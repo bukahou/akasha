@@ -1,0 +1,20 @@
+# resources.yaml 示例 —— 资源登记: akasha 可以给哪些应用接口签访问令牌 (RFC 8707)
+#
+# 外部程序 (例如 MCP 客户端) 代表用户调某个应用的接口时, 带 resource=<接口地址>
+# 来要令牌; 只有这里登记过的地址才签, 签出的访问令牌 aud 就是这个地址。
+# 不需要时不配 AKASHA_RESOURCES_FILE 即可 (= 一个资源都没有, 登录不受影响)。
+#
+# 提交前自查 (sector 要对照 clients 文件, 两个都要给):
+#   go run ./cmd/akasha validate-resources <resources.yaml> <clients.yaml>
+resources:
+  - resource: https://example-app.example.com/mcp   # 与应用资源元数据里的 resource 逐字相同
+    name: "示例应用"                               # 同意页上「要访问哪个应用」
+    # 这个应用登录客户端的 client_id: 令牌里的 sub 与这个人登录该应用时拿到的 sub 相同
+    sector: example-app
+    access_token_ttl: 1h                            # 可省略, 默认 1h, 上限 24h
+    scopes:                                         # 可以为空; 请求不带 scope 时给全部
+      - name: example.read
+        description:                                # 可省略; 语言 zh-CN / ja / en
+          zh-CN: "读取你在示例应用里的数据"
+          ja: "サンプルアプリのデータを読み取る"
+          en: "Read your data in the example app"

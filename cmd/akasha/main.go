@@ -73,6 +73,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -86,6 +87,7 @@ import (
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/internal/resource"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 )
@@ -102,6 +104,11 @@ func main() {
 		}
 		fmt.Printf("✓ %s 合法, %d 个 client\n", os.Args[2], reg.Size())
 		return
+	}
+	// 子命令: akasha validate-resources <resources.yaml> <clients.yaml> —— 资源文件的本地自查。
+	// sector 必须指向 clients 文件里登记过的客户端, 所以两个文件都要给。
+	if len(os.Args) > 1 && os.Args[1] == "validate-resources" {
+		os.Exit(runValidateResources(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	// 子命令: akasha validate-config —— 用与启动相同的校验检查当前环境里的配置。
 	// 只解析与校验: 不连数据库、不访问上游、不读文件。盐与凭证的值不会被输出。
@@ -171,6 +178,15 @@ func main() {
 		slog.Error("client 注册表加载失败", "path", cfg.ClientsFile, "err", err)
 		os.Exit(1)
 	}
+
+	// resource: 可以给哪些应用接口签访问令牌。与 clients 同一套 (随部署挂载、坏文件起不来);
+	// 没配文件就一个都没有。sector 要指向登记过的客户端, 所以排在 clients 之后。
+	resourceReg, err := loadResources(cfg.ResourcesFile, clientReg, settings.bundle)
+	if err != nil {
+		slog.Error("资源登记加载失败", "path", cfg.ResourcesFile, "err", err)
+		os.Exit(1)
+	}
+	slog.Info("资源登记就绪", "resources", resourceReg.Size())
 
 	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
 	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
@@ -271,6 +287,44 @@ func main() {
 
 // schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
 const schemaCheckTimeout = 10 * time.Second
+
+// loadResources 加载资源登记; path 为空 (没配) 时返回空登记。
+// 启动与 validate-resources 子命令共用, 判据不会分叉。
+func loadResources(path string, clients *client.Registry, bundle *i18n.Bundle) (*resource.Registry, error) {
+	if path == "" {
+		return resource.NewEmptyRegistry(), nil
+	}
+	return resource.NewRegistryFromFile(path, resource.LoadOptions{
+		IsClient:  clients.Has,
+		Languages: bundle.Supported(),
+	})
+}
+
+// runValidateResources validate-resources 子命令, 返回进程退出码。
+func runValidateResources(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 2 {
+		fmt.Fprintln(stderr, "用法: akasha validate-resources <resources.yaml> <clients.yaml>")
+		return 2
+	}
+	clients, err := client.NewRegistryFromFile(args[1])
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ %v\n", err)
+		return 1
+	}
+	// 页面语言只用来判定 scope 说明的语言标签, 与默认语言无关
+	bundle, err := i18n.NewBundle("en")
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ %v\n", err)
+		return 1
+	}
+	reg, err := loadResources(args[0], clients, bundle)
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "✓ %s 合法, %d 个资源\n", args[0], reg.Size())
+	return 0
+}
 
 // settings 启动所需的全部配置, 加上几样由配置值推出、取值归别的包判定的东西。
 type settings struct {

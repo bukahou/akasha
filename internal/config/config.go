@@ -36,6 +36,9 @@ type Config struct {
 	// ClientsFile RP 注册表 yaml 路径 (K8s 经 Secret 挂载, 本地开发指向自己的文件)。
 	// 无默认值: clients 是登录的第一道门, 忘配时启动即炸优于"默默加载了空表"。
 	ClientsFile string `env:"AKASHA_CLIENTS_FILE,required,notEmpty"`
+	// ResourcesFile 资源登记 yaml 路径: 可以给哪些应用接口签访问令牌 (RFC 8707)。
+	// 可选: 不配 = 一个资源都没有, 带 resource 的授权请求一律 invalid_target, 登录不受影响。
+	ResourcesFile string `env:"AKASHA_RESOURCES_FILE"`
 
 	// ---- 页面 ----
 	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
