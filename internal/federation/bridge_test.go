@@ -22,7 +22,7 @@ func TestCombineBridges(t *testing.T) {
 		SafeNext: func(next string) bool { return next == "/account/x" },
 		Complete: func(http.ResponseWriter, *http.Request, string, int64) { got = append(got, "account.complete") },
 		Deny:     func(http.ResponseWriter, *http.Request, string, string, string) { got = append(got, "account.deny") },
-	})
+	}, mk("third", "/third"))
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	b.Complete(httptest.NewRecorder(), r, "/authorize?a=1", 1)
 	b.Complete(httptest.NewRecorder(), r, "/account/x", 1)
@@ -31,7 +31,7 @@ func TestCombineBridges(t *testing.T) {
 	if want := "op.complete account.complete account.deny op.deny"; strings.Join(got, " ") != want {
 		t.Errorf("分派 = %v, 期望 %s", got, want)
 	}
-	if b.Prompt("/authorize?a=1") != "op" || b.Prompt("/account/x") != "" {
+	if b.Prompt("/authorize?a=1") != "op" || b.Prompt("/third") != "third" || b.Prompt("/account/x") != "" {
 		t.Error("prompt 没交给认领的那一类 (没有 Prompt 的取空串)")
 	}
 	for next, want := range map[string]bool{"/authorize?a=1": true, "/account/x": true, "/account/y": false, "https://evil.test/": false, "": false} {

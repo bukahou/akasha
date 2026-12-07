@@ -145,6 +145,9 @@ func runStoreContract(t *testing.T, newEnv func(*testing.T) (Store, string)) {
 		if got, _ := s.ActiveFor(ctx, user, tag+"-b", ""); len(got) != 1 {
 			t.Error("撤销波及了别的客户端")
 		}
+		if all, _ := s.ListActive(ctx, user); countTagged(all, tag) != 1 {
+			t.Errorf("撤销后 ListActive 拿到 %d 条本用例的, 期望 1 (已撤销的不列)", countTagged(all, tag))
+		}
 		// 再撤一次: 没有可撤销的
 		if ids, err := s.RevokeActive(ctx, user, tag+"-a", a.Resource, at); err != nil || len(ids) != 0 {
 			t.Errorf("再撤一次得到 %v (%v)", ids, err)
