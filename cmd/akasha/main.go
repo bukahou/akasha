@@ -179,6 +179,8 @@ func main() {
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,
 		AuthCode:    cfg.AuthCodeTTL,
+
+		RefreshMaxLifetime: cfg.RefreshMaxLifetime,
 	})
 
 	// federation: 上游 broker (akasha 当 RP 的那一侧, 与 op 镜像)。

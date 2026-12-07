@@ -113,6 +113,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   -- 允许为空: 加列之前签发的 refresh 没有这个值 (迁移 00003)
   auth_time  DATETIME    NULL     COMMENT '这条链最初那次认证的时刻, 刷新时沿用',
+  -- 允许为空: 加列之前签发的 refresh 没有这个值, 按已到期处理 (迁移 00004)
+  family_started_at DATETIME NULL COMMENT '令牌链第一次签发的时刻, 总寿命从它算起',
   UNIQUE KEY uk_token_hash (token_hash),
   KEY idx_family (family_id),
   KEY idx_user_client (user_id, client_id)

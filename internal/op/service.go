@@ -22,15 +22,22 @@ import (
 type TTLConfig struct {
 	IDToken     time.Duration
 	AccessToken time.Duration
-	Refresh     time.Duration
+	Refresh     time.Duration // 单张 refresh 的有效期, 每次滚动重新计
 	AuthCode    time.Duration
+
+	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起, 滚动不续。
+	RefreshMaxLifetime time.Duration
 }
+
+// scopeOfflineAccess 申请 refresh 令牌的 scope (OIDC Core §11)。
+const scopeOfflineAccess = "offline_access"
 
 // TokenSet /token 响应体。
 type TokenSet struct {
-	IDToken      string `json:"id_token"`
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
+	IDToken     string `json:"id_token"`
+	AccessToken string `json:"access_token"`
+	// RefreshToken 只在授权含 offline_access 时签发; 没有就不出现这个字段
+	RefreshToken string `json:"refresh_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
 }
@@ -49,6 +56,7 @@ var (
 	ErrPKCEMalformed       = errors.New("code_verifier 不合 RFC 7636 的长度或字符集")
 	ErrRedirectURIMismatch = errors.New("redirect_uri 与授权请求时的不一致")
 	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
+	ErrRefreshExpired      = errors.New("refresh 令牌链已超过总寿命")
 )
 
 // MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。
@@ -166,7 +174,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, grantFromCode(ac))
+	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)))
 }
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
@@ -174,10 +182,16 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
 	}
-	// 归属在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
+	// 归属与总寿命在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
+	now := time.Now()
 	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
 		if rt.ClientID != clientID {
 			return ErrRefreshInvalid
+		}
+		// 总寿命从这条链第一次签发算起。起始时间未知的 (记录这项之前签发的)
+		// 按已到期处理: 说不清它已经续了多久, 就不让它再续下去
+		if rt.FamilyStartedAt == nil || !now.Before(rt.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime)) {
+			return ErrRefreshExpired
 		}
 		return nil
 	})
@@ -191,15 +205,18 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 //
 // 单独抽出来是因为【字段漏传不会报错】—— 少写一行 Scope, 编译通过、
 // 运行正常, 只是刷新之后 claims 悄悄变样。这两个函数是纯的, 可以直接断言。
-func grantFromCode(ac *AuthCode) tokenGrant {
+//
+// grantFromCode 的 now 是这次兑换的时刻: 若签出 refresh, 它就是这条链的起点。
+func grantFromCode(ac *AuthCode, now time.Time) tokenGrant {
 	return tokenGrant{
 		UserID:   ac.UserID,
 		ClientID: ac.ClientID,
 		Nonce:    ac.Nonce,
 		// 家族起点: 这张 code 的 hash。之后每次滚动都继承它, 使整条链可被连坐撤销
-		FamilyID: ac.CodeHash,
-		Scope:    ac.Scope,
-		AuthTime: ac.AuthTime,
+		FamilyID:        ac.CodeHash,
+		FamilyStartedAt: &now,
+		Scope:           ac.Scope,
+		AuthTime:        ac.AuthTime,
 	}
 }
 
@@ -207,8 +224,10 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 	return tokenGrant{
 		UserID:   rt.UserID,
 		ClientID: rt.ClientID,
-		// 继承家族: 滚动出的新 token 与被它取代的旧 token 同属一条链
-		FamilyID: rt.FamilyID,
+		// 继承家族: 滚动出的新 token 与被它取代的旧 token 同属一条链,
+		// 总寿命也接着这条链的起点算, 滚动不续
+		FamilyID:        rt.FamilyID,
+		FamilyStartedAt: rt.FamilyStartedAt,
 		// scope 同样继承 —— 否则刷新一次 claims 就变样了
 		// (RFC 6749 §6: 刷新出的 token 其范围不得超过原始授权)
 		Scope: rt.Scope,
@@ -230,8 +249,10 @@ type tokenGrant struct {
 	ClientID string
 	Nonce    string     // 仅 code 兑换时有值; 刷新不是新的认证事件
 	FamilyID string     // refresh 链归属, 重放时按它连坐撤销
-	Scope    string     // 决定发哪些身份 claims (OIDC Core §5.4)
+	Scope    string     // 决定发哪些身份 claims (OIDC Core §5.4); 含 offline_access 才签 refresh
 	AuthTime *time.Time // 用户完成认证的时刻; nil = 未知, id_token 不带 auth_time
+	// FamilyStartedAt refresh 链第一次签发的时刻, 总寿命从它算起
+	FamilyStartedAt *time.Time
 }
 
 // issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发面向该 client 的三 token。
@@ -294,32 +315,53 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 		return nil, err
 	}
 
+	ts := &TokenSet{
+		IDToken:     idToken,
+		AccessToken: accessToken,
+		TokenType:   "Bearer",
+		ExpiresIn:   int64(s.ttl.AccessToken.Seconds()),
+	}
+	// refresh 只发给申请了 offline_access 的授权 (OIDC Core §11)。刷新时 scope 原样继承,
+	// 所以一条链一旦开始, 滚动时照样续发。
+	if hasScope(g.Scope, scopeOfflineAccess) {
+		if ts.RefreshToken, err = s.issueRefresh(ctx, g, u.ID, familyID, now); err != nil {
+			return nil, err
+		}
+	}
+	return ts, nil
+}
+
+// issueRefresh 签一张 refresh 并落库, 返回明文。
+func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, familyID string, now time.Time) (string, error) {
+	if g.FamilyStartedAt == nil {
+		// 起始时间未知的链在刷新核对时已被拒, 走到这里说明调用方漏填了
+		return "", errors.New("refresh 令牌链缺少起始时间")
+	}
 	refresh, err := randomOpaque()
 	if err != nil {
-		return nil, err
+		return "", err
+	}
+	// 单张的有效期不越过整条链的总寿命: 到点的链在存储层就已是"过期", 清理也按时进行
+	expiresAt := now.Add(s.ttl.Refresh)
+	if end := g.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime); end.Before(expiresAt) {
+		expiresAt = end
 	}
 	if err := s.grants.InsertRefresh(ctx, &RefreshToken{
 		TokenHash: hashOpaque(refresh),
 		FamilyID:  familyID,
-		UserID:    u.ID,
-		ClientID:  clientID,
+		UserID:    userID,
+		ClientID:  g.ClientID,
 		// scope 必须落库: refresh token 是不透明随机串, 本身携带不了任何信息。
 		// 不存的话, 滚动刷新时就不知道原始授权范围了 —— 结果是首次登录按 scope
 		// 分发、刷新一次退化成全发, 比不做分发更糟 (行为不一致且无人察觉)
-		Scope:     g.Scope,
-		AuthTime:  g.AuthTime,
-		ExpiresAt: now.Add(s.ttl.Refresh),
+		Scope:           g.Scope,
+		AuthTime:        g.AuthTime,
+		FamilyStartedAt: g.FamilyStartedAt,
+		ExpiresAt:       expiresAt,
 	}); err != nil {
-		return nil, err
+		return "", err
 	}
-
-	return &TokenSet{
-		IDToken:      idToken,
-		AccessToken:  accessToken,
-		RefreshToken: refresh,
-		TokenType:    "Bearer",
-		ExpiresIn:    int64(s.ttl.AccessToken.Seconds()),
-	}, nil
+	return refresh, nil
 }
 
 // LookupUserBySub 由 (client_id, pairwise sub) 反查用户 id; 查不到返回 0。

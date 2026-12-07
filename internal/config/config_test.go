@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 )
@@ -252,5 +253,25 @@ func TestIssuerIsHTTPS(t *testing.T) {
 		if got := cfg.IssuerIsHTTPS(); got != want {
 			t.Errorf("%q: IssuerIsHTTPS = %v, 期望 %v", issuer, got, want)
 		}
+	}
+}
+
+// TestLoadConfig_refresh总寿命 默认 90 天; 0 或负数拒绝启动 (那会让每次刷新都被拒)。
+func TestLoadConfig_refresh总寿命(t *testing.T) {
+	cfg, err := loadConfigFrom(validEnv())
+	if err != nil {
+		t.Fatalf("合法配置被拒: %v", err)
+	}
+	if cfg.RefreshMaxLifetime != 90*24*time.Hour {
+		t.Errorf("默认总寿命 = %v, 期望 90 天", cfg.RefreshMaxLifetime)
+	}
+	for _, v := range []string{"0s", "-1h"} {
+		if _, err := loadConfigFrom(withEnv("AKASHA_REFRESH_MAX_LIFETIME", v)); !errors.Is(err, errRefreshMaxLifetime) {
+			t.Errorf("总寿命 %s: 返回 %v, 期望 errRefreshMaxLifetime", v, err)
+		}
+	}
+	// 对照: 合法的取值照用
+	if cfg, err := loadConfigFrom(withEnv("AKASHA_REFRESH_MAX_LIFETIME", "720h")); err != nil || cfg.RefreshMaxLifetime != 720*time.Hour {
+		t.Errorf("总寿命 720h: (%v, %v), 期望照用", cfg, err)
 	}
 }

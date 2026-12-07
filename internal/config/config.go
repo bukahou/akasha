@@ -63,6 +63,9 @@ type Config struct {
 	IDTokenTTL     time.Duration `env:"AKASHA_ID_TOKEN_TTL"     envDefault:"10m"`
 	AccessTokenTTL time.Duration `env:"AKASHA_ACCESS_TOKEN_TTL" envDefault:"1h"`
 	RefreshTTL     time.Duration `env:"AKASHA_REFRESH_TTL"      envDefault:"720h"` // 30d 滚动
+	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起; 到期后刷新被拒,
+	// 要重新登录。滚动续期只续单张的有效期, 不续这条链。
+	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
 }
@@ -87,6 +90,7 @@ const minPairwiseSaltBytes = 32
 var (
 	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
+	errRefreshMaxLifetime   = errors.New("AKASHA_REFRESH_MAX_LIFETIME 必须大于 0")
 )
 
 // blankValueError 必填项的值去掉首尾空白后为空。错误信息只带变量名, 不带值。
@@ -119,6 +123,7 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 		validateNotBlank(environ, cfg),
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
+		validateRefreshMaxLifetime(cfg.RefreshMaxLifetime),
 	); err != nil {
 		return nil, err
 	}
@@ -171,6 +176,15 @@ func validateNotBlank(environ map[string]string, spec any) error {
 // 永远是明文 HTTP (r.TLS 恒为 nil)。
 func (c *Config) IssuerIsHTTPS() bool {
 	return strings.HasPrefix(c.Issuer, "https://")
+}
+
+// validateRefreshMaxLifetime 总寿命为 0 或负数会让每一次刷新都被拒, 等于不签 refresh ——
+// 那该是一个明说的配置, 不该由写错的数值悄悄造成。
+func validateRefreshMaxLifetime(d time.Duration) error {
+	if d <= 0 {
+		return errRefreshMaxLifetime
+	}
+	return nil
 }
 
 func validatePairwiseSalt(salt string) error {

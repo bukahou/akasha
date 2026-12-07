@@ -180,6 +180,19 @@ func TestDiscovery_AlgAndPKCEMatchImplementation(t *testing.T) {
 	assertOnlyValue(t, doc, "response_types_supported", "code")
 }
 
+// TestDiscovery_OfflineAccessDeclared refresh 只签给申请了 offline_access 的授权,
+// 所以这个 scope 必须声明出来, 通用 RP 才知道要申请它。
+func TestDiscovery_OfflineAccessDeclared(t *testing.T) {
+	doc := fetchDiscovery(t)
+	scopes, _ := doc["scopes_supported"].([]any)
+	for _, s := range scopes {
+		if s == "offline_access" {
+			return
+		}
+	}
+	t.Errorf("scopes_supported = %v, 缺 offline_access", scopes)
+}
+
 // TestDiscovery_RequestObjectNotSupported 不支持请求对象就必须明说:
 // request_uri_parameter_supported 不声明时缺省为 true (OIDC Discovery §3)。
 func TestDiscovery_RequestObjectNotSupported(t *testing.T) {
@@ -475,16 +488,21 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 		UserID: 42, ClientID: "geass", Nonce: "n1",
 		CodeHash: "codehash", Scope: "openid email", AuthTime: &authTime,
 	}
-	got := grantFromCode(ac)
+	started := time.Unix(1700000060, 0)
+	got := grantFromCode(ac, started)
+	if got.FamilyStartedAt == nil || !got.FamilyStartedAt.Equal(started) {
+		t.Errorf("grantFromCode 的链起点 = %v, 期望兑换时刻 %v", got.FamilyStartedAt, started)
+	}
+	got.FamilyStartedAt = nil
 	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	if got != want {
 		t.Errorf("grantFromCode 结果不符\n  得到: %+v\n  期望: %+v", got, want)
 	}
 
-	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
+	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	gotR := grantFromRefresh(rt)
-	// Nonce 刻意不继承, 其余必须原样传递 (含最初那次认证的时刻)
-	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
+	// Nonce 刻意不继承, 其余必须原样传递 (含最初那次认证的时刻与链的起点)
+	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	if gotR != wantR {
 		t.Errorf("grantFromRefresh 结果不符 (scope 丢失会让刷新后的 claims 变样)\n  得到: %+v\n  期望: %+v", gotR, wantR)
 	}
@@ -495,7 +513,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	const known = 6 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime
+	const known = 7 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+

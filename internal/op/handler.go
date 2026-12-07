@@ -55,7 +55,8 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		// 各下游面向完全不同的人群, 身份隔离是刻意的。
 		"subject_types_supported":               []string{"pairwise"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported":                      []string{"openid", "email", "profile"},
+		// offline_access: 申请了它才签 refresh (OIDC Core §11)
+		"scopes_supported":                      []string{"openid", "email", "profile", "offline_access"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic", "none"},
 		"response_modes_supported":              []string{"query"},
@@ -374,6 +375,7 @@ var grantErrors = []struct {
 	{ErrRefreshInvalid, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrRefreshReplayed, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrUserUnavailable, "invalid_grant", "the user account is not available"},
+	{ErrRefreshExpired, "invalid_grant", "refresh token has reached its maximum lifetime; sign in again"},
 }
 
 // grantErrorResponse 把兑换与刷新返回的错误映射成协议错误; ok=false 表示服务端故障。

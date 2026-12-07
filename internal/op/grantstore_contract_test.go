@@ -117,14 +117,15 @@ func (e contractEnv) insertRefreshWith(t *testing.T, name, familyID string, expi
 	token = e.tag + "-refresh-" + name
 	authTime := contractAuthTime
 	if err := e.store.InsertRefresh(context.Background(), &RefreshToken{
-		Revoked:   revoked,
-		AuthTime:  &authTime,
-		TokenHash: hashOpaque(token),
-		FamilyID:  familyID,
-		UserID:    7,
-		ClientID:  e.tag,
-		Scope:     "openid email",
-		ExpiresAt: expiresAt,
+		Revoked:         revoked,
+		AuthTime:        &authTime,
+		FamilyStartedAt: &authTime,
+		TokenHash:       hashOpaque(token),
+		FamilyID:        familyID,
+		UserID:          7,
+		ClientID:        e.tag,
+		Scope:           "openid email",
+		ExpiresAt:       expiresAt,
 	}); err != nil {
 		t.Fatalf("插入 refresh %s 失败: %v", name, err)
 	}
@@ -324,6 +325,9 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		}
 		if rt.AuthTime == nil || !rt.AuthTime.Equal(contractAuthTime) {
 			t.Errorf("取回的认证时刻 = %v, 期望 %v", rt.AuthTime, contractAuthTime)
+		}
+		if rt.FamilyStartedAt == nil || !rt.FamilyStartedAt.Equal(contractAuthTime) {
+			t.Errorf("取回的链起点 = %v, 期望 %v", rt.FamilyStartedAt, contractAuthTime)
 		}
 		e.mustConsumeRefresh(t, r2, "同家族的另一张 (正常滚动不连坐)")
 	})

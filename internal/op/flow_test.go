@@ -40,6 +40,9 @@ const flowSalt = "flow-test-salt-not-a-secret-0000000000000000"
 // flowScope 申请 offline_access: 按 OIDC Core §11, refresh 令牌属于这项授权。
 const flowScope = "openid email profile offline_access"
 
+// flowRefreshMaxLifetime refresh 链的总寿命 (与默认配置相同)。
+const flowRefreshMaxLifetime = 90 * 24 * time.Hour
+
 // 两个 PKCE verifier, 都满足 RFC 7636 的长度与字符集。
 const (
 	verifierA = "flow-verifier-a-0123456789-0123456789-0123456789"
@@ -131,6 +134,7 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
 	})
 	svc := NewService(store, store, testSigner{}, users, testIssuer, flowSalt, TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
+		RefreshMaxLifetime: flowRefreshMaxLifetime,
 	})
 	// 签名密钥管理器传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
@@ -733,4 +737,79 @@ func TestFlow_认证时刻未知时不下发auth_time(t *testing.T) {
 	if verifiedClaims(t, ts.IDToken)["sub"] == nil {
 		t.Error("id_token 缺 sub, 装置不对")
 	}
+}
+
+// TestFlow_只在申请offline_access时签refresh OIDC Core §11: refresh 属于 offline_access
+// 这项授权。没申请就不签, 响应里也不出现 refresh_token 字段。
+func TestFlow_只在申请offline_access时签refresh(t *testing.T) {
+	store := newMemGrantStore()
+	f := newFlowFixtureWith(t, store)
+	q := authorizeQuery(appA, appA.redirect(), verifierA)
+	q.Set("scope", "openid email profile")
+
+	code := f.login(t, q, f.user.ID)
+	w := f.token(exchangeForm(code, verifierA, appA.redirect()), &appA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/token 返回 %d: %s", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是 JSON: %v", err)
+	}
+	if _, ok := body["refresh_token"]; ok {
+		t.Errorf("没申请 offline_access 却签了 refresh: %v", body["refresh_token"])
+	}
+	if body["id_token"] == nil || body["access_token"] == nil {
+		t.Errorf("id_token 与 access_token 照常签发, 实际响应 = %v", body)
+	}
+	if n := len(store.refreshes); n != 0 {
+		t.Errorf("存储里有 %d 张 refresh, 期望 0", n)
+	}
+
+	// 对照: 申请了 offline_access 就签, 滚动刷新时也照样续签
+	ts := f.loginAndExchange(t, appA, f.user.ID)
+	mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+}
+
+// TestFlow_refresh总寿命 一条链从第一次签发起最多活 RefreshMaxLifetime; 滚动只续单张,
+// 不续整条链。到期后刷新被拒 (invalid_grant), 用户重新登录。
+func TestFlow_refresh总寿命(t *testing.T) {
+	store := newMemGrantStore()
+	f := newFlowFixtureWith(t, store)
+	record := func(token string) *RefreshToken { return store.refreshes[hashOpaque(token)] }
+	ago := func(d time.Duration) *time.Time { at := time.Now().Add(-d).Truncate(time.Second); return &at }
+
+	ts := f.loginAndExchange(t, appA, f.user.ID)
+	first := record(ts.RefreshToken)
+	if first.FamilyStartedAt == nil || time.Since(*first.FamilyStartedAt) > time.Minute {
+		t.Fatalf("新链的起点 = %v, 期望兑换的时刻", first.FamilyStartedAt)
+	}
+
+	t.Run("差一小时到期: 照常刷新, 新的一张不越过链的终点", func(t *testing.T) {
+		first.FamilyStartedAt = ago(flowRefreshMaxLifetime - time.Hour)
+		next := mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+		rt := record(next.RefreshToken)
+		end := first.FamilyStartedAt.Add(flowRefreshMaxLifetime)
+		if rt.FamilyStartedAt == nil || !rt.FamilyStartedAt.Equal(*first.FamilyStartedAt) {
+			t.Errorf("滚动后的链起点 = %v, 期望继承 %v", rt.FamilyStartedAt, first.FamilyStartedAt)
+		}
+		if !rt.ExpiresAt.Equal(end) {
+			t.Errorf("新的一张到期于 %v, 期望截在链的终点 %v (而不是再续 30 天)", rt.ExpiresAt, end)
+		}
+		ts = next
+	})
+
+	t.Run("超过总寿命: 刷新被拒", func(t *testing.T) {
+		record(ts.RefreshToken).FamilyStartedAt = ago(flowRefreshMaxLifetime + time.Minute)
+		mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "超过总寿命的链")
+		// 被拒的是这条链本身, 不是重放: 再出示一次仍是同样的拒绝, 别的链不受影响
+		mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "再出示一次")
+		mustTokenSet(t, f.token(refreshForm(f.loginAndExchange(t, appA, f.user.ID).RefreshToken), &appA))
+	})
+
+	t.Run("起点未知 (这项出现之前签发的): 按已到期处理", func(t *testing.T) {
+		legacy := f.loginAndExchange(t, appA, f.user.ID)
+		record(legacy.RefreshToken).FamilyStartedAt = nil
+		mustInvalidGrant(t, f.token(refreshForm(legacy.RefreshToken), &appA), "起点未知的链")
+	})
 }

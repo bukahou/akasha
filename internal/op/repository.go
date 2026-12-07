@@ -48,6 +48,9 @@ type RefreshToken struct {
 	// AuthTime 这条链最初那次认证的时刻, 滚动刷新时原样继承 (OIDC Core §12.2)。
 	// nil = 时刻未知。
 	AuthTime *time.Time `gorm:"column:auth_time"`
+	// FamilyStartedAt 这条链第一次签发的时刻, 滚动刷新时原样继承; 总寿命从它算起。
+	// nil = 这一列出现之前签发的, 起始时间未知。
+	FamilyStartedAt *time.Time `gorm:"column:family_started_at"`
 }
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }
