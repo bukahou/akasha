@@ -63,7 +63,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		h.renderLoggedOut(w)
 		return
 	}
-	if err := h.clients.ValidatePostLogoutRedirectURI(c, postLogoutURI); err != nil {
+	if err := c.ValidatePostLogoutRedirectURI(postLogoutURI); err != nil {
 		// 关键防线: 未注册的地址绝不跳 —— 否则任何人都能构造一个登出链接
 		// 把用户送去钓鱼站, 而链接本身指向的是可信域名
 		slog.Warn("登出回跳地址不在白名单", "client_id", clientID)

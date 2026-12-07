@@ -46,6 +46,10 @@ type Client struct {
 	// 两者语义不同: 一个接收授权码, 一个是给用户看的落地页; 混用会让
 	// "能接收 code 的端点"和"能被登出流程跳到的页面"这两个权限意外等价。
 	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
+	// SkipConsent 部署者自己的应用: 授权时不显示同意页。
+	//
+	// 不写即为 false —— 没标明的客户端一律要用户点允许, 安全开关默认取安全的一边。
+	SkipConsent bool `yaml:"skip_consent"`
 }
 
 // IsPublic 是否为公开客户端 (不要求 client_secret)。
@@ -58,7 +62,16 @@ var (
 	ErrSecretNotAllowed  = errors.New("public 客户端不应携带 client_secret")
 )
 
-// Registry 注册表的查询与校验门面。
+// Directory 按 client_id 找到客户端的登记。
+//
+// 协议核心只认这个接口: 随部署挂载的固定名单 (Registry) 是一种实现, 别的来源
+// 实现同一个方法即可接入, 协议核心不用改。回调白名单与 secret 的核对是 Client
+// 自己的方法, 与登记从哪来无关。查不到返回 ErrClientNotFound。
+type Directory interface {
+	FindByClientID(ctx context.Context, clientID string) (*Client, error)
+}
+
+// Registry 注册表的查询门面 (Directory 的固定名单实现)。
 //
 // 内容在进程启动时从文件一次性加载并校验, 之后只读 —— 变更靠改文件触发
 // 滚动重启, 不做运行时热更新 (ConfigMap 卷更新有 kubelet 延迟且 subPath
@@ -66,6 +79,8 @@ var (
 type Registry struct {
 	byID map[string]*Client
 }
+
+var _ Directory = (*Registry)(nil)
 
 // newRegistry 由已通过校验的条目构建注册表。
 func newRegistry(clients []Client) *Registry {
@@ -86,11 +101,17 @@ func (r *Registry) FindByClientID(_ context.Context, clientID string) (*Client, 
 	return c, nil
 }
 
+// Has 是否登记了这个 client_id。
+func (r *Registry) Has(clientID string) bool {
+	_, ok := r.byID[clientID]
+	return ok
+}
+
 // ValidateRedirectURI 回调白名单校验 —— 开放重定向的唯一防线。
 //
 // 默认精确匹配, 不做前缀或通配。唯一的例外是 loopback (见 loopbackMatches),
 // 那是 RFC 8252 §7.3 的硬性要求而非放松。
-func (r *Registry) ValidateRedirectURI(c *Client, redirectURI string) error {
+func (c *Client) ValidateRedirectURI(redirectURI string) error {
 	return matchURI(c.RedirectURIs, redirectURI)
 }
 
@@ -99,8 +120,20 @@ func (r *Registry) ValidateRedirectURI(c *Client, redirectURI string) error {
 // 与授权回调分开校验 —— 它们是两份独立的白名单。一个应用可能有多个授权回调
 // 端点却只有一个登出落地页, 反之亦然; 更重要的是不该让"能接收授权码"顺带
 // 获得"能被登出流程跳到"的能力。
-func (r *Registry) ValidatePostLogoutRedirectURI(c *Client, uri string) error {
+func (c *Client) ValidatePostLogoutRedirectURI(uri string) error {
 	return matchURI(c.PostLogoutRedirectURIs, uri)
+}
+
+// IsLocalRedirect 回调地址是否指向本机 (localhost / 127.0.0.1 / [::1])。
+//
+// 回调到本机的授权, akasha 证明不了接收方就是登记的那个客户端 —— 本机任何程序
+// 都能监听那个地址并冒用公开的 client_id (RFC 8252 §8.6)。
+func IsLocalRedirect(redirectURI string) bool {
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return false
+	}
+	return isLocalHost(u.Hostname())
 }
 
 func matchURI(uris []string, want string) error {
@@ -182,8 +215,8 @@ func isLocalHost(host string) bool {
 //
 // 反过来, public 客户端【携带】secret 会被拒绝: 那说明调用方对自己的类型有误解,
 // 静默忽略只会让这种误解一直留到生产。
-func (r *Registry) Authenticate(ctx context.Context, clientID, clientSecret string) (*Client, error) {
-	c, err := r.FindByClientID(ctx, clientID)
+func Authenticate(ctx context.Context, dir Directory, clientID, clientSecret string) (*Client, error) {
+	c, err := dir.FindByClientID(ctx, clientID)
 	if err != nil {
 		return nil, err
 	}

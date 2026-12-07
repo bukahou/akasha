@@ -16,13 +16,13 @@ import (
 // Handler OIDC 协议端点的 HTTP 层。
 type Handler struct {
 	svc      *Service
-	clients  *client.Registry
+	clients  client.Directory
 	km       *keys.Manager // 只用于 /jwks
 	verifier TokenVerifier // /userinfo 与登出验本服务签的令牌
 	issuer   string
 }
 
-func NewHandler(svc *Service, clients *client.Registry, km *keys.Manager, verifier TokenVerifier, issuer string) *Handler {
+func NewHandler(svc *Service, clients client.Directory, km *keys.Manager, verifier TokenVerifier, issuer string) *Handler {
 	return &Handler{svc: svc, clients: clients, km: km, verifier: verifier, issuer: issuer}
 }
 
@@ -156,7 +156,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 	clientID, redirectURI := q.Get("client_id"), q.Get("redirect_uri")
 	if len(q["client_id"]) == 1 && len(q["redirect_uri"]) == 1 && clientID != "" && redirectURI != "" {
 		if c, cerr := h.clients.FindByClientID(r.Context(), clientID); cerr == nil {
-			if h.clients.ValidateRedirectURI(c, redirectURI) == nil {
+			if c.ValidateRedirectURI(redirectURI) == nil {
 				// 目标可信, 按规范回投
 				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state")); rerr == nil {
 					slog.Info("回投 authorize 错误", "error", ae.Code, "client_id", clientID)
@@ -278,7 +278,7 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 		// client 都不存在, 更谈不上信任它给的 redirect_uri —— 这个错误注定无法回投
 		return nil, authErr(ErrCodeUnauthorizedClient, "client is not registered")
 	}
-	if err := h.clients.ValidateRedirectURI(c, req.RedirectURI); err != nil {
+	if err := c.ValidateRedirectURI(req.RedirectURI); err != nil {
 		return nil, authErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
 	}
 	return req, nil
@@ -313,7 +313,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		writeInvalidClient(w)
 		return
 	}
-	c, err := h.clients.Authenticate(r.Context(), clientID, clientSecret)
+	c, err := client.Authenticate(r.Context(), h.clients, clientID, clientSecret)
 	if err != nil {
 		writeInvalidClient(w)
 		return

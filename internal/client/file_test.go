@@ -48,10 +48,10 @@ func TestLoadFile_合法文件(t *testing.T) {
 	if err != nil || c.Name != "应用一" {
 		t.Fatalf("app1 查找失败: %v %+v", err, c)
 	}
-	if err := r.ValidateRedirectURI(c, "https://app1.example/cb"); err != nil {
+	if err := c.ValidateRedirectURI("https://app1.example/cb"); err != nil {
 		t.Errorf("白名单内地址被拒: %v", err)
 	}
-	if err := r.ValidateRedirectURI(c, "https://evil.example/cb"); err == nil {
+	if err := c.ValidateRedirectURI("https://evil.example/cb"); err == nil {
 		t.Error("白名单外地址被放行")
 	}
 	if _, err := r.FindByClientID(t.Context(), "ghost"); err == nil {
@@ -280,13 +280,13 @@ func TestLoadFile_公开客户端认证语义(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Authenticate(t.Context(), "cli1", ""); err != nil {
+	if _, err := Authenticate(t.Context(), r, "cli1", ""); err != nil {
 		t.Errorf("public 无 secret 应通过: %v", err)
 	}
-	if _, err := r.Authenticate(t.Context(), "cli1", "sneaky"); err == nil {
+	if _, err := Authenticate(t.Context(), r, "cli1", "sneaky"); err == nil {
 		t.Error("public 带 secret 应被拒")
 	}
-	if _, err := r.Authenticate(t.Context(), "app1", "wrong"); err == nil {
+	if _, err := Authenticate(t.Context(), r, "app1", "wrong"); err == nil {
 		t.Error("confidential 错 secret 应被拒")
 	}
 }
