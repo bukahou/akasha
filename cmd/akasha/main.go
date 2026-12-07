@@ -55,11 +55,13 @@
 //
 //	op 包 (协议, 机器读):
 //	  GET  /.well-known/openid-configuration  发现文档 (RP 自动配置的入口)
+//	  GET  /.well-known/oauth-authorization-server  同一份文档 (RFC 8414 的地址)
 //	  GET  /jwks                              公钥集 (下游验签的数据源)
 //	  GET  /authorize                         前信道: 校验后一律送去登录页
 //	  POST /token                             后信道: code/refresh → 三 token
 //	  GET  /userinfo                          Bearer 换用户资料 (实时状态)
 //	  GET  /end_session                       RP 发起登出 (无状态可清, 只管送回)
+//	  POST /revoke                            客户端作废自己的 refresh (RFC 7009)
 //	server 包 (探针, K8s 读):
 //	  GET  /healthz                           存活: 不查任何依赖 (查了会导致误重启)
 //	  GET  /readyz                            就绪: DB 可达 + 密钥已加载
@@ -246,6 +248,7 @@ func main() {
 		Verifier:  km,
 		Consent:   consentGate,
 		Issuer:    cfg.Issuer,
+		UILocales: settings.bundle.Supported(),
 	})
 	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
 	// 撤销时作废令牌的是 op 的授权记录存储

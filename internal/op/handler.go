@@ -28,6 +28,8 @@ type HandlerDeps struct {
 	// Consent 同意页与同意记录; nil 时没标 skip_consent 的客户端一律授权失败
 	Consent ConsentGate
 	Issuer  string
+	// UILocales 页面支持的界面语言, 发现文档里声明
+	UILocales []string
 }
 
 // Handler OIDC 协议端点的 HTTP 层。
@@ -39,6 +41,7 @@ type Handler struct {
 	verifier  TokenVerifier
 	consent   ConsentGate
 	issuer    string
+	uiLocales []string
 }
 
 func NewHandler(d HandlerDeps) *Handler {
@@ -48,13 +51,16 @@ func NewHandler(d HandlerDeps) *Handler {
 	}
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
-		km: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer,
+		km: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
 	}
 }
 
 // Register 挂载协议端点。
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /.well-known/openid-configuration", h.discovery)
+	// 同一份元数据另挂 RFC 8414 的地址: 只认 OAuth 授权服务器元数据的客户端 (MCP 客户端等)
+	// 先找这里。issuer 不带路径, 所以就是这个固定地址 (§3)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.discovery)
 	mux.HandleFunc("GET /jwks", h.jwks)
 	mux.HandleFunc("GET /authorize", h.authorize)
 	mux.HandleFunc("POST /token", h.token)
@@ -69,7 +75,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 // discovery RFC 8414 / OIDC Discovery 发现文档。
 func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	doc := map[string]any{
 		"issuer":                   h.issuer,
 		"authorization_endpoint":   h.issuer + "/authorize",
 		"token_endpoint":           h.issuer + "/token",
@@ -85,15 +91,21 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		// offline_access: 申请了它才签 refresh (OIDC Core §11)
 		"scopes_supported":                      []string{"openid", "email", "profile", "offline_access"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic", "none"},
-		"response_modes_supported":              []string{"query"},
+		"token_endpoint_auth_methods_supported": tokenEndpointAuthMethods,
+		// 撤销接口 (RFC 7009), 客户端认证与 /token 相同
+		"revocation_endpoint":                        h.issuer + "/revoke",
+		"revocation_endpoint_auth_methods_supported": tokenEndpointAuthMethods,
+		// 授权响应 (成功与失败) 都带 iss (RFC 9207 §3)
+		"authorization_response_iss_parameter_supported": true,
+		"response_modes_supported":                       []string{"query"},
 		// 不支持请求对象 (OIDC Core §6): 不声明时 request_uri_parameter_supported
 		// 的缺省值是 true (OIDC Discovery §3), 通用 RP 会以为可以用
 		"request_parameter_supported":     false,
 		"request_uri_parameter_supported": false,
 		// 声明 none 是有意义的: 它告诉 RP "静默认证这条路存在但会失败",
 		// RP 据此知道该拿到 login_required 而不是超时
-		"prompt_values_supported": []string{"none", "login", "select_account"},
+		// consent: 没标 skip_consent 的客户端带上它, 同意过也再问一次
+		"prompt_values_supported": []string{"none", "login", "select_account", "consent"},
 		// claims_supported 让 RP 知道能拿到哪些字段, 不必靠试。
 		// 后半段那些【按 scope 分发】(见 identityClaims): 只申请 openid 的 RP
 		// 一个都拿不到 —— 这里声明的是"能拿到什么", 不是"一定会拿到什么"
@@ -102,8 +114,16 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 			"email", "email_verified", // scope=email
 			"name", "picture", // scope=profile
 		},
-	})
+	}
+	// 页面支持的界面语言 (ui_locales 认得的值)
+	if len(h.uiLocales) > 0 {
+		doc["ui_locales_supported"] = h.uiLocales
+	}
+	writeJSON(w, http.StatusOK, doc)
 }
+
+// tokenEndpointAuthMethods /token 与 /revoke 认的客户端认证方式。
+var tokenEndpointAuthMethods = []string{"client_secret_post", "client_secret_basic", "none"}
 
 // jwksMaxAge 公钥集的缓存时长。
 //
@@ -139,6 +159,12 @@ func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
 // 实际体验损失有限: 上游 (Google) 自己有会话, 重新走一遍通常只是几百毫秒的
 // 静默重定向, 不需要重新输密码。
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
+	// 整个请求停车时要放进 cookie (联邦往返与同意页各一个), cookie 有 4KB 上限,
+	// 超长时浏览器会悄悄丢掉它, 用户在上游登录完回来才莫名失败。在入口就拒掉
+	if len(r.URL.RawQuery) > MaxAuthorizeQueryLength {
+		h.failAuthorize(w, r, r.URL.Query(), authErr(ErrCodeInvalidRequest, "the authorization request is too long"))
+		return
+	}
 	a, err := h.validateAuthorizeRequest(r.Context(), r.URL.Query())
 	if err != nil {
 		h.failAuthorize(w, r, r.URL.Query(), err)
@@ -151,7 +177,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	// SPA 常用隐藏 iframe + prompt=none 探测登录态, 显示登录页会让探测永远无结论。
 	if req.RequiresSilentAuth() {
 		ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "user interaction is required; this server keeps no login session"}
-		if err := RedirectWithError(w, r, req.RedirectURI, ae, req.State); err != nil {
+		if err := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); err != nil {
 			slog.Error("回投 authorize 错误失败", "err", err, "client_id", req.ClientID)
 			http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		}
@@ -163,6 +189,13 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	next := url.QueryEscape("/authorize?" + r.URL.RawQuery)
 	http.Redirect(w, r, "/login?next="+next, http.StatusFound)
 }
+
+// MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节)。
+//
+// 停车的请求原样进 cookie: 联邦往返的签名 cookie 与同意页的加密 cookie 都要装下它
+// 再加上各自的随机串与编码膨胀, 仍在浏览器单个 cookie 的 4KB 以内 (测试按这个数核对)。
+// 正常的授权请求只有几百字节。
+const MaxAuthorizeQueryLength = 2048
 
 // failAuthorize 决定一个 authorize 错误是【回投给 RP】还是【直接显示】。
 //
@@ -186,7 +219,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 		if c, cerr := h.clients.FindByClientID(r.Context(), clientID); cerr == nil {
 			if c.ValidateRedirectURI(redirectURI) == nil {
 				// 目标可信, 按规范回投
-				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state")); rerr == nil {
+				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state"), h.issuer); rerr == nil {
 					slog.Info("回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
 						"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
 					return
@@ -284,7 +317,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 		return
 	}
 	slog.Info("签发授权码", "client_id", req.ClientID, "user_id", userID)
-	if err := RedirectWithCode(w, r, req.RedirectURI, code, req.State); err != nil {
+	if err := RedirectWithCode(w, r, req.RedirectURI, code, req.State, h.issuer); err != nil {
 		// code 已签发但送不回去 —— 它 60 秒后自然过期, 无需额外清理
 		slog.Error("回跳 RP 失败", "err", err, "client_id", req.ClientID)
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
@@ -311,7 +344,7 @@ func (h *Handler) DenyAuthorize(w http.ResponseWriter, r *http.Request, next, er
 	}
 	req := a.req
 	ae := &AuthorizeError{Code: errCode, Desc: desc}
-	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State); rerr != nil {
+	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); rerr != nil {
 		slog.Error("回投 authorize 拒绝失败", "err", rerr, "client_id", req.ClientID)
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		return

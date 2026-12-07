@@ -84,6 +84,7 @@ var endpointFields = map[string]string{
 	"jwks_uri":               http.MethodGet,
 	"userinfo_endpoint":      http.MethodGet,
 	"end_session_endpoint":   http.MethodGet,
+	"revocation_endpoint":    http.MethodPost,
 }
 
 // TestDiscovery_DeclaredEndpointsAreRouted 声明的每个端点都必须真的能路由到。
@@ -132,6 +133,7 @@ func TestDiscovery_RoutedEndpointsAreDeclared(t *testing.T) {
 		"/jwks":        "jwks_uri",
 		"/userinfo":    "userinfo_endpoint",
 		"/end_session": "end_session_endpoint",
+		"/revoke":      "revocation_endpoint",
 	}
 
 	for path, field := range routeToField {

@@ -224,7 +224,9 @@ func UILocalesFromNext(next string) string {
 // ⚠️ 调用前【必须】已经确认 redirect_uri 属于该 client 的白名单。
 // 次序反了就是开放重定向漏洞: 任何人都能构造一个指向自己站点的 redirect_uri,
 // 让 akasha 把用户送过去 —— 而地址栏全程显示的是可信域名。
-func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state string) error {
+//
+// issuer 作为 iss 参数带上 (RFC 9207), 与成功的回跳一样。
+func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state, issuer string) error {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return fmt.Errorf("redirect_uri 解析失败: %w", err)
@@ -238,6 +240,7 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 	if state != "" {
 		q.Set("state", state)
 	}
+	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 	return nil
@@ -254,7 +257,11 @@ func SafeLocalNext(next string) bool {
 // 但"可信来源"不等于"格式合法": 一个手滑写坏的白名单值会让 url.Parse 返回 nil,
 // 紧接着的 u.Query() 就是 nil 解引用 panic, 整个 IdP 随之崩溃。
 // 触发概率低而代价是全线不可用, 所以这里必须把 error 收上来。
-func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state string) error {
+//
+// iss (RFC 9207): 告诉客户端这个响应来自哪个授权服务器。同时接了几个授权服务器的
+// 客户端靠它识破「把别处的授权码混进来」(mix-up 攻击); 不认它的客户端按 RFC 6749
+// 忽略不认识的参数, 不受影响。
+func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state, issuer string) error {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return fmt.Errorf("redirect_uri 解析失败: %w", err)
@@ -264,6 +271,7 @@ func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code,
 	if state != "" {
 		q.Set("state", state)
 	}
+	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 	return nil

@@ -139,6 +139,7 @@ var corsAllowedPaths = map[string]bool{
 	"/userinfo":                         true, // Authorization: Bearer 认证
 	"/jwks":                             true, // 公开数据
 	"/.well-known/openid-configuration": true, // 公开数据
+	"/.well-known/oauth-authorization-server": true, // 公开数据 (同一份)
 }
 
 // maxRequestBody 请求体上限 (64KB)。
