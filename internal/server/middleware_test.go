@@ -38,7 +38,7 @@ func TestSecurityHeaders_AlwaysPresent(t *testing.T) {
 		"Referrer-Policy":        "no-referrer", // URL 里带 code/state, 不能外泄
 	}
 
-	h := SecurityHeaders("https://akasha.test", okHandler())
+	h := SecurityHeaders(true, okHandler())
 	for _, p := range paths {
 		w := serve(h, http.MethodGet, p)
 		for k, v := range want {
@@ -55,7 +55,7 @@ func TestSecurityHeaders_AlwaysPresent(t *testing.T) {
 // TestSecurityHeaders_CSPDirectives CSP 是一串字符串, 少一条指令不会报错。
 // 这里逐条钉住有实际防护意义的指令。
 func TestSecurityHeaders_CSPDirectives(t *testing.T) {
-	csp := serve(SecurityHeaders("https://akasha.test", okHandler()),
+	csp := serve(SecurityHeaders(true, okHandler()),
 		http.MethodGet, "/login").Header().Get("Content-Security-Policy")
 
 	required := map[string]string{
@@ -78,24 +78,25 @@ func TestSecurityHeaders_CSPDirectives(t *testing.T) {
 
 // TestSecurityHeaders_HSTSFollowsIssuer HSTS 的开关看 issuer 协议, 不看 r.TLS。
 //
-// 生产在反向代理 (cloudflared → Gateway) 后面, 到达进程时永远是明文 HTTP,
-// r.TLS 恒为 nil —— 靠它判断会导致生产【永远不发】HSTS, 而且没人会注意到。
+// 在终止 TLS 的反向代理后面, 到达进程时永远是明文 HTTP, r.TLS 恒为 nil ——
+// 靠它判断会导致生产【永远不发】HSTS, 而且没人会注意到。
+// "issuer 是不是 https" 由 config 判定 (见 config_test), 这里只验开关生效。
 func TestSecurityHeaders_HSTSFollowsIssuer(t *testing.T) {
 	cases := []struct {
-		issuer string
-		want   bool
-		why    string
+		issuerHTTPS bool
+		want        bool
+		why         string
 	}{
-		{"https://akasha.example.com", true, "生产形态的 issuer 是 https, 必须发"},
-		{"http://localhost:9100", false, "本地明文, 发了浏览器也忽略, 只是噪音"},
+		{true, true, "生产形态的 issuer 是 https, 必须发"},
+		{false, false, "本地明文, 发了浏览器也忽略, 只是噪音"},
 	}
 
 	for _, c := range cases {
 		// 请求本身是明文 (httptest 不带 TLS), 模拟反向代理后的真实情形
-		w := serve(SecurityHeaders(c.issuer, okHandler()), http.MethodGet, "/login")
+		w := serve(SecurityHeaders(c.issuerHTTPS, okHandler()), http.MethodGet, "/login")
 		got := w.Header().Get("Strict-Transport-Security") != ""
 		if got != c.want {
-			t.Errorf("issuer=%s: 发送 HSTS = %v, 期望 %v (%s)", c.issuer, got, c.want, c.why)
+			t.Errorf("issuerHTTPS=%v: 发送 HSTS = %v, 期望 %v (%s)", c.issuerHTTPS, got, c.want, c.why)
 		}
 	}
 }

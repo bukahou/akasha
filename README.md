@@ -25,20 +25,16 @@ akasha **不做本地密码认证**——没有注册页，没有找回密码，
 
 ## 状态
 
-**核心协议链路已跑通并验证**，尚未上线。
+**核心协议链路已跑通并验证**。
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M1 | discovery / JWKS / authorize / token | ✅ 代码完成 |
 | M1.5 | 运行时验收（完整授权码流程 + 外部验签） | ✅ 通过 |
 | M2 | Google 上游联邦 / 落地页 / 移除临时密码登录 | ✅ 完成 |
-| M3 | 安全加固 + 部署上线 | 计划中 |
-| M4 | GitHub provider / 更多应用接入 | 计划中 |
 
 协议两侧已双向打通：既能作为 Provider 给下游签发身份，也能作为 Relying Party
 向上游（Google）换取身份。
-
-⚠️ **尚未做安全加固**（CSRF token、速率限制、安全响应头等），请勿直接用于生产。
 
 ## 设计要点
 
@@ -93,7 +89,7 @@ mysql -u root -p < scripts/schema.sql
 ./scripts/genkey.sh ./signing-key.pem
 
 # 3. 配置
-cp .env.example .env && vim .env        # 至少填 AKASHA_DB_DSN / AKASHA_CLIENTS_FILE
+cp .env.example .env && vim .env        # 填齐必填项 (见文件内注释)
 set -a && source .env && set +a
 
 # 4. 注册一个下游应用 (RP 注册表是文件, 不是数据库表)
@@ -101,6 +97,7 @@ cp scripts/clients.example.yaml ./clients.yaml
 go run ./scripts/bcryptgen "your-client-secret"   # 输出的 bcrypt 填进 secret_hash
 vim ./clients.yaml                                 # 填 client_id / name / redirect_uris
 go run ./cmd/akasha validate-clients ./clients.yaml # 与启动同一套校验, 先自查
+go run ./cmd/akasha validate-config                 # 同上, 检查当前环境里的配置
 
 # 5. 运行
 go run ./cmd/akasha

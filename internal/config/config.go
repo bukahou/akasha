@@ -3,9 +3,17 @@
 // 值的来源: 本地 = 环境变量 (见 .env.example); 生产 = K8s ConfigMap + Secret。
 // 纪律: 凡是凭证类 (DSN 含密码) 一律 required 无默认值 —— 本仓公开,
 // 任何"图方便"的默认凭证都会随源码泄漏, 且默认值容易在生产被忘记覆盖。
+//
+// required 只判断变量【在不在】; 变量在但值为空 (例如 source 了一份空模板)
+// 要靠 notEmpty 拦。两者一起写, 缺失与为空各报各的错。
 package config
 
 import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -16,60 +24,141 @@ type Config struct {
 	Addr string `env:"AKASHA_ADDR" envDefault:":9100"`
 	// Issuer 写进每张 JWT 的 iss, 也是 discovery 文档的根。
 	// 协议层身份: 一旦上线不可更改 (改 = 全体已签发 token 作废)。
-	Issuer string `env:"AKASHA_ISSUER" envDefault:"http://localhost:9100"`
+	// 无默认值: 带着一个本地地址启动的生产实例, 签出的每张令牌下游都不认。
+	// 格式见 validateIssuer。
+	Issuer string `env:"AKASHA_ISSUER,required,notEmpty"`
 
 	// ---- 存储 ----
-	// DBLogLevel GORM 日志级别: silent / error / warn / info。
+	// DBLogLevel GORM 日志级别: silent / error / warn / info (写错拒绝启动,
+	// 取值由 storage.ParseLogLevel 判定)。
 	// 默认 warn (只留慢查询与真实错误)。调成 info 会打印每条 SQL ——
 	// 排查时很有用, 但【参数仍然不会出现】(见 storage 包的 ParameterizedQueries),
 	// 所以开 info 不会把用户输入写进日志。
-	// 加这一项是因为此前它写死在代码里: 想看一眼 SQL 得改代码重新编译。
 	DBLogLevel string `env:"AKASHA_DB_LOG_LEVEL" envDefault:"warn"`
 	// 形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
 	// loc=UTC 而非 Local: 容器内是 UTC, 混用会让日志时间与 DB 时间对不上
-	DBDSN string `env:"AKASHA_DB_DSN,required"`
+	DBDSN string `env:"AKASHA_DB_DSN,required,notEmpty"`
 
 	// ClientsFile RP 注册表 yaml 路径 (K8s 经 Secret 挂载, 本地开发指向自己的文件)。
 	// 无默认值: clients 是登录的第一道门, 忘配时启动即炸优于"默默加载了空表"。
-	ClientsFile string `env:"AKASHA_CLIENTS_FILE,required"`
+	ClientsFile string `env:"AKASHA_CLIENTS_FILE,required,notEmpty"`
 
 	// ---- 签名 ----
 	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"` // RSA 私钥 PEM (永不入库/入 git)
 
-	// PairwiseSalt pairwise sub 计算的密钥 (HMAC key)。
+	// PairwiseSalt pairwise sub 计算的密钥 (HMAC key), 也是联邦 cookie 密钥的派生源。
 	//
-	// 无默认值且 required —— 它比 RSA 私钥更不能丢:
-	// 私钥丢了重签一把即可 (旧 token 自然过期); 这个盐丢了, 所有下游算出的 sub 全变,
-	// 每个应用里的用户关联【永久失效且无法重算】, 只能让全体用户重新绑定。
+	// 无默认值且必填非空, 至少 minPairwiseSaltBytes 字节 —— 它比 RSA 私钥更不能丢:
+	// 私钥丢了重签一把即可 (旧 token 自然过期); 这个盐丢了或换了, 所有下游算出的
+	// sub 全变, 每个应用里的用户关联【永久失效且无法重算】, 只能让全体用户重新绑定。
+	// 所以太短或为空的盐只能在第一次启动前拦下, 上线之后就换不掉了。
 	// 生成: openssl rand -hex 32
-	PairwiseSalt string `env:"AKASHA_PAIRWISE_SALT,required"`
+	PairwiseSalt string `env:"AKASHA_PAIRWISE_SALT,required,notEmpty"`
 
 	// ---- 上游联邦 (Google) ----
 	// 凭证类, 无默认值。生产忘配时启动即炸, 优于"起来了但没人能登录"。
-	GoogleClientID     string `env:"AKASHA_GOOGLE_CLIENT_ID,required"`
-	GoogleClientSecret string `env:"AKASHA_GOOGLE_CLIENT_SECRET,required"`
+	GoogleClientID     string `env:"AKASHA_GOOGLE_CLIENT_ID,required,notEmpty"`
+	GoogleClientSecret string `env:"AKASHA_GOOGLE_CLIENT_SECRET,required,notEmpty"`
 	// FederationTTL 一次联邦往返的有效期 (含用户在上游输密码/过 MFA 的时间)。
 	// 太短会让慢吞吞的用户白跑一趟, 太长则拉大 CSRF 攻击窗口。
 	FederationTTL time.Duration `env:"AKASHA_FEDERATION_TTL" envDefault:"10m"`
 
-	// ---- 联邦状态 cookie ----
-	// akasha 无会话, 这个开关管的是【联邦往返的签名 cookie】(state/nonce/next)。
-	// 生产必须 true: false 时它允许走明文 HTTP, 被中间人读到 state 即可发起登录 CSRF。
-	CookieSecure bool `env:"AKASHA_COOKIE_SECURE" envDefault:"false"`
+	// ※ 联邦状态 cookie 的 Secure 不单独配置, 由 IssuerIsHTTPS 推出 (见该方法)。
 
 	// ---- TTL ----
 	IDTokenTTL     time.Duration `env:"AKASHA_ID_TOKEN_TTL"     envDefault:"10m"`
 	AccessTokenTTL time.Duration `env:"AKASHA_ACCESS_TOKEN_TTL" envDefault:"1h"`
 	RefreshTTL     time.Duration `env:"AKASHA_REFRESH_TTL"      envDefault:"720h"` // 30d 滚动
-	// ※ 没有会话 TTL —— akasha 不保留登录态 (2026-08-16 无会话定案),
-	//   每次 authorize 都重新走一遍上游认证。
+	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
 }
 
+// minPairwiseSaltBytes 盐的最小长度: HMAC-SHA256 的密钥至少与输出等长 (32 字节)
+// 才不削弱它。openssl rand -hex 32 产出 64 个字符, 远高于此线。
+const minPairwiseSaltBytes = 32
+
+var (
+	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
+	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
+)
+
+// LoadConfig 从进程环境读取配置并校验。任何一项不合格都返回错误, 调用方据此拒绝启动。
+//
+// 错误信息只含变量名与原因, 不含变量的值 —— 它会进日志, 而盐与凭证不能。
 func LoadConfig() (*Config, error) {
+	return loadConfigFrom(env.ToMap(os.Environ()))
+}
+
+// loadConfigFrom 从给定的环境读取配置。与进程环境解耦, 测试因此不受开发机上
+// 已加载的变量影响。
+func loadConfigFrom(environ map[string]string) (*Config, error) {
 	cfg := &Config{}
-	if err := env.Parse(cfg); err != nil {
+	if err := env.ParseWithOptions(cfg, env.Options{Environment: environ}); err != nil {
+		return nil, err
+	}
+	// errors.Join 一次报出全部不合格的项, 免得改一项、重启、再撞下一项
+	if err := errors.Join(
+		validatePairwiseSalt(cfg.PairwiseSalt),
+		validateIssuer(cfg.Issuer),
+	); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// IssuerIsHTTPS issuer 是否 https —— 全仓判断"是否走 https"的唯一出处。
+//
+// 联邦状态 cookie 的 Secure 与 HSTS 都由它决定, 而不是各自另配一个开关:
+// 两个开关就可能一个开一个关, 而 issuer 本身已经说明了对外是不是 https。
+// 判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求
+// 永远是明文 HTTP (r.TLS 恒为 nil)。
+func (c *Config) IssuerIsHTTPS() bool {
+	return strings.HasPrefix(c.Issuer, "https://")
+}
+
+func validatePairwiseSalt(salt string) error {
+	if len(salt) < minPairwiseSaltBytes {
+		return errPairwiseSaltTooShort
+	}
+	return nil
+}
+
+// validateIssuer issuer 必须是规范形态的绝对地址。
+//
+//   - https; 本机开发放行 http://localhost 与 http://127.0.0.1 (端口任意)
+//   - scheme 小写且带 "//" —— 下游逐字比对 iss, 大小写不同就是另一个 issuer
+//   - 有主机, 无用户名部分, 无 query, 无 fragment (OIDC Discovery §3 的要求)
+//   - 结尾不带 "/" —— 端点地址由 issuer 直接拼接, 多一个斜杠就变成 "//token"
+func validateIssuer(raw string) error {
+	https := strings.HasPrefix(raw, "https://")
+	if !https && !strings.HasPrefix(raw, "http://") {
+		return fmt.Errorf("%w: 必须以 https:// 开头 (本机开发可用 http://localhost 或 http://127.0.0.1)", errInvalidIssuer)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		// 不包 url.Parse 的原错误: 它会把整个值带进日志
+		return fmt.Errorf("%w: 无法解析为 URL", errInvalidIssuer)
+	}
+	switch {
+	case u.Host == "":
+		return fmt.Errorf("%w: 缺少主机", errInvalidIssuer)
+	case u.User != nil:
+		return fmt.Errorf("%w: 不得带用户名部分", errInvalidIssuer)
+	case u.RawQuery != "" || u.ForceQuery:
+		return fmt.Errorf("%w: 不得带 query", errInvalidIssuer)
+	case strings.Contains(raw, "#"):
+		return fmt.Errorf("%w: 不得带 fragment", errInvalidIssuer)
+	case strings.HasSuffix(raw, "/"):
+		return fmt.Errorf("%w: 结尾不得带 /", errInvalidIssuer)
+	}
+	if !https && !isLocalDevHost(u.Hostname()) {
+		return fmt.Errorf("%w: 非本机地址必须用 https", errInvalidIssuer)
+	}
+	return nil
+}
+
+// isLocalDevHost 允许用 http 的本机开发主机。只认这两个字面量:
+// 别的主机名都可能被解析到外部, 明文 http 下令牌与 cookie 会被中间人读到。
+func isLocalDevHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1"
 }

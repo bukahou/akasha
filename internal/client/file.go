@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -9,6 +10,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+// errInsecureURIScheme 回调或登出地址的协议不可接受。
+var errInsecureURIScheme = errors.New("非本机地址必须是 https (本机地址 localhost / 127.0.0.1 / [::1] 可用 http)")
 
 // clientsFile clients.yaml 的顶层结构。
 type clientsFile struct {
@@ -94,11 +98,15 @@ func validateClient(c *Client) error {
 	return nil
 }
 
-// validateURI 白名单条目必须是不带 fragment 的绝对 URL。
+// validateURI 白名单条目必须是不带 fragment 的绝对 URL, 且非本机地址只收 https。
 //
 // 绝对: 相对路径拼不出确定的落点。
 // 无 fragment: RFC 6749 §3.1.2 明文禁止 redirect_uri 携带 fragment ——
 // OP 回投时要在它后面追加自己的参数, fragment 会吞掉它们。
+// https: http 回调让授权码在网络上明文传输 (RFC 6749 §3.1.2.1 要求 TLS);
+// javascript: / data: / 自定义协议都不是本服务能投递授权码的地方。
+// 本机地址 (见 isLocalHost) 只有本机进程能监听, 允许 http —— 桌面应用、CLI
+// 与本地开发靠它接收回调。
 func validateURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -109,6 +117,12 @@ func validateURI(raw string) error {
 	}
 	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return fmt.Errorf("不得携带 fragment (RFC 6749 §3.1.2)")
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && isLocalHost(u.Hostname()):
+	default:
+		return errInsecureURIScheme
 	}
 	return nil
 }

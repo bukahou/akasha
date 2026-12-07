@@ -100,12 +100,22 @@ func main() {
 		fmt.Printf("✓ %s 合法, %d 个 client\n", os.Args[2], reg.Size())
 		return
 	}
+	// 子命令: akasha validate-config —— 用与启动相同的校验检查当前环境里的配置。
+	// 只解析与校验: 不连数据库、不访问上游、不读文件。输出只有变量名与原因, 没有值。
+	if len(os.Args) > 1 && os.Args[1] == "validate-config" {
+		if _, _, err := loadConfig(); err != nil {
+			fmt.Fprintf(os.Stderr, "✗ %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("✓ 配置合法")
+		return
+	}
 
 	// ① 结构化日志
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
 	// ② 配置
-	cfg, err := config.LoadConfig()
+	cfg, dbLogLevel, err := loadConfig()
 	if err != nil {
 		slog.Error("加载配置失败", "err", err)
 		os.Exit(1)
@@ -113,7 +123,7 @@ func main() {
 
 	// ③ 存储 — 七张表的唯一连接池, 后面所有 repository 共用这一个 *gorm.DB
 	//    连接参数与日志策略见 storage 包 (装配蓝图不管那些细节)
-	db, err := storage.OpenMySQL(cfg.DBDSN, cfg.DBLogLevel)
+	db, err := storage.OpenMySQL(cfg.DBDSN, dbLogLevel)
 	if err != nil {
 		slog.Error("连接数据库失败", "err", err)
 		os.Exit(1)
@@ -165,8 +175,9 @@ func main() {
 		os.Exit(1)
 	}
 	providerRegistry := federation.NewRegistry(googleProvider)
-	// 联邦往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项)
-	stateKeeper, err := federation.NewStateKeeper(cfg.PairwiseSalt, cfg.FederationTTL, cfg.CookieSecure)
+	// 联邦往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项);
+	// cookie 是否 Secure 跟着 issuer 走, 与下面的 HSTS 同一个出处
+	stateKeeper, err := federation.NewStateKeeper(cfg.PairwiseSalt, cfg.FederationTTL, cfg.IssuerIsHTTPS())
 	if err != nil {
 		slog.Error("初始化联邦状态保管失败", "err", err)
 		os.Exit(1)
@@ -220,7 +231,7 @@ func main() {
 	// 全局 middleware: 安全头 (点击劫持/嗅探/Referer 泄漏防护) + CORS + 请求体上限。
 	// 包在最外层 —— 每一条响应都该带上, 包括 404 与各类错误页。
 	// CORS 只对不依赖 cookie 的端点放行 (见 server.corsAllowedPaths)。
-	handler := server.SecurityHeaders(cfg.Issuer, server.CORS(server.LimitBody(mux)))
+	handler := server.SecurityHeaders(cfg.IssuerIsHTTPS(), server.CORS(server.LimitBody(mux)))
 
 	// ⑦ 后台清理 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删。
 	//    随进程生命周期: server.Run 返回后 cancel 触发, goroutine 自行退出。
@@ -233,4 +244,21 @@ func main() {
 		slog.Error("服务退出", "err", err)
 		os.Exit(1)
 	}
+}
+
+// loadConfig 读取并校验启动所需的全部配置, 不连接任何外部依赖。
+//
+// 启动与 validate-config 子命令共用这一个函数, 两边的判据不会分叉。
+// 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 所以在这里
+// 与 config 的校验接在一起, 而不是让 config 另抄一份取值表。
+func loadConfig() (*config.Config, storage.LogLevel, error) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return nil, 0, err
+	}
+	level, err := storage.ParseLogLevel(cfg.DBLogLevel)
+	if err != nil {
+		return nil, 0, fmt.Errorf("AKASHA_DB_LOG_LEVEL: %w", err)
+	}
+	return cfg, level, nil
 }

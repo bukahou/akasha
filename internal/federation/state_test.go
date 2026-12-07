@@ -3,6 +3,7 @@ package federation
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -244,5 +245,17 @@ func TestNewStateKeeper_DerivesKey(t *testing.T) {
 	k2, _ := NewStateKeeper(testSalt, time.Minute, false)
 	if string(k.key) != string(k2.key) {
 		t.Error("同一 salt 派生出不同密钥 —— 派生不是确定性的")
+	}
+}
+
+// TestNewStateKeeper_RejectsEmptySalt 空 salt 派生出的密钥是任何人都能算出的固定值,
+// 签名 cookie 等于没签。配置层已经拦空值, 这里是构造函数自己再守一道。
+func TestNewStateKeeper_RejectsEmptySalt(t *testing.T) {
+	if _, err := NewStateKeeper("", time.Minute, false); !errors.Is(err, errEmptySalt) {
+		t.Fatalf("空 salt 应被拒, 实际: %v", err)
+	}
+	// 阳性对照: 非空 salt 照常构造
+	if _, err := NewStateKeeper(testSalt, time.Minute, false); err != nil {
+		t.Fatalf("非空 salt 被拒: %v", err)
 	}
 }

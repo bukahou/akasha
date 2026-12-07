@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,67 @@ clients:
 				t.Errorf("错误信息缺少关键词 %q:\n  %v", c.wantErr, err)
 			}
 		})
+	}
+}
+
+// oneClientYAML 只有一条 public client 的注册表, 回调与登出地址由用例给出。
+func oneClientYAML(redirectURI, postLogoutURI string) string {
+	body := `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: ["` + redirectURI + `"]`
+	if postLogoutURI != "" {
+		body += `
+    post_logout_redirect_uris: ["` + postLogoutURI + `"]`
+	}
+	return body
+}
+
+// TestLoadFile_回调地址协议 非本机地址只收 https。
+//
+// http 回调让授权码走明文; javascript: / data: 这类地址根本不是回调。
+// 本机地址 (localhost / 127.0.0.1 / [::1]) 只有本机进程能监听, 允许 http ——
+// 桌面应用、CLI 与本地开发都靠它。
+func TestLoadFile_回调地址协议(t *testing.T) {
+	accepted := []string{
+		"https://app.example/cb",
+		"https://app.example:8443/cb",
+		"http://127.0.0.1:0/callback",
+		"http://[::1]:0/callback",
+		"http://localhost:8899/callback",
+		"http://localhost:3399/",
+		"https://localhost/cb",
+	}
+	for _, uri := range accepted {
+		if _, err := NewRegistryFromFile(writeYAML(t, oneClientYAML(uri, ""))); err != nil {
+			t.Errorf("redirect_uris 合法地址被拒 %q: %v", uri, err)
+		}
+		if _, err := NewRegistryFromFile(writeYAML(t, oneClientYAML("https://app.example/cb", uri))); err != nil {
+			t.Errorf("post_logout_redirect_uris 合法地址被拒 %q: %v", uri, err)
+		}
+	}
+
+	rejected := map[string]string{
+		"http://app.example/cb":           "非本机地址用 http",
+		"http://localhost.example.com/cb": "形似 localhost 的域名",
+		"http://127.0.0.1.example.com/cb": "形似本机 IP 的域名",
+		"javascript://app.example/%0a1":   "javascript 伪协议",
+		"data:text/html,x":                "data 协议",
+		"ftp://app.example/cb":            "其他协议",
+		"com.example.app:/callback":       "自定义协议",
+		"HTTP://app.example/cb":           "大写的 http 同样是 http",
+	}
+	for uri, why := range rejected {
+		_, err := NewRegistryFromFile(writeYAML(t, oneClientYAML(uri, "")))
+		if !errors.Is(err, errInsecureURIScheme) {
+			t.Errorf("redirect_uris 放行了 (%s) %q: %v", why, uri, err)
+		}
+		_, err = NewRegistryFromFile(writeYAML(t, oneClientYAML("https://app.example/cb", uri)))
+		if !errors.Is(err, errInsecureURIScheme) {
+			t.Errorf("post_logout_redirect_uris 放行了 (%s) %q: %v", why, uri, err)
+		}
 	}
 }
 

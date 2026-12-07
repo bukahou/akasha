@@ -8,6 +8,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -18,21 +19,27 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// parseLogLevel 配置值 → GORM 日志级别。无法识别的值退回 warn 并告警,
-// 而不是静默用默认值 —— 后者会让"我明明配了 info 怎么没生效"变成一桩悬案。
-func parseLogLevel(v string) gormlogger.LogLevel {
+// LogLevel 数据库日志级别。只能由 ParseLogLevel 得到 —— OpenMySQL 因此
+// 不可能收到一个没校验过的级别。
+type LogLevel gormlogger.LogLevel
+
+var errUnknownLogLevel = errors.New("无法识别的数据库日志级别 (可选 silent / error / warn / info)")
+
+// ParseLogLevel 配置值 → 数据库日志级别。无法识别的值 (含空串) 返回错误,
+// 调用方据此拒绝启动: 退回某个默认值会让"配了 info 却看不到 SQL"变成一桩悬案。
+// 默认值由配置层的 envDefault 给出, 不在这里另定一份。
+func ParseLogLevel(v string) (LogLevel, error) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "silent":
-		return gormlogger.Silent
+		return LogLevel(gormlogger.Silent), nil
 	case "error":
-		return gormlogger.Error
-	case "warn", "":
-		return gormlogger.Warn
+		return LogLevel(gormlogger.Error), nil
+	case "warn":
+		return LogLevel(gormlogger.Warn), nil
 	case "info":
-		return gormlogger.Info
+		return LogLevel(gormlogger.Info), nil
 	default:
-		slog.Warn("无法识别的数据库日志级别, 已退回 warn", "value", v)
-		return gormlogger.Warn
+		return 0, errUnknownLogLevel
 	}
 }
 
@@ -67,7 +74,7 @@ const (
 )
 
 // OpenMySQL 建立连接池并装上日志桥接。失败即返回 error 让调用方 fail-fast。
-func OpenMySQL(dsn, logLevel string) (*gorm.DB, error) {
+func OpenMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: newGormLogger(logLevel)})
 	if err != nil {
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
@@ -118,9 +125,9 @@ func PingContext(ctx context.Context, db *gorm.DB) error {
 //
 //	默认 logger 输出带 ANSI 颜色的纯文本, 与本服务的 JSON 日志混在一起,
 //	集群侧采集器解析会失败。桥接到 slog 后全链路都是 JSON。
-func newGormLogger(level string) gormlogger.Interface {
+func newGormLogger(level LogLevel) gormlogger.Interface {
 	return gormlogger.NewSlogLogger(slog.Default(), gormlogger.Config{
-		LogLevel:                  parseLogLevel(level),
+		LogLevel:                  gormlogger.LogLevel(level),
 		SlowThreshold:             slowQueryThreshold,
 		IgnoreRecordNotFoundError: true,
 		ParameterizedQueries:      true,

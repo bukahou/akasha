@@ -71,9 +71,15 @@ func TestLoopbackExemption(t *testing.T) {
 
 	t.Run("端口之外的一切仍须一致", func(t *testing.T) {
 		denied := map[string]string{
-			"http://127.0.0.1:8080/other":        "路径不同",
-			"https://127.0.0.1:8080/callback":    "协议不同",
-			"http://127.0.0.1:8080/callback?x=1": "多了查询参数",
+			"http://127.0.0.1:8080/other":          "路径不同",
+			"https://127.0.0.1:8080/callback":      "协议不同",
+			"http://127.0.0.1:8080/callback?x=1":   "多了查询参数",
+			"http://127.0.0.1:8080/callback#x":     "多了 fragment",
+			"http://127.0.0.1:8080/callback#":      "多了空 fragment",
+			"http://u@127.0.0.1:8080/callback":     "多了用户名部分",
+			"http://u:p@127.0.0.1:8080/callback":   "多了用户名和密码",
+			"http://@127.0.0.1:8080/callback":      "多了空的用户名部分",
+			"http://127.0.0.1:8080/callback#a?x=1": "fragment 里藏查询参数",
 		}
 		for uri, why := range denied {
 			if err := r.ValidateRedirectURI(c, uri); err == nil {
@@ -118,6 +124,14 @@ func TestLoopbackExemption(t *testing.T) {
 		v6 := &Client{RedirectURIs: []string{"http://[::1]:0/callback"}}
 		if err := r.ValidateRedirectURI(v6, "http://[::1]:12345/callback"); err != nil {
 			t.Errorf("IPv6 loopback 应放行: %v", err)
+		}
+		for _, uri := range []string{
+			"http://[::1]:12345/callback#x",
+			"http://u@[::1]:12345/callback",
+		} {
+			if err := r.ValidateRedirectURI(v6, uri); err == nil {
+				t.Errorf("IPv6 loopback 的端口豁免放行了 fragment 或用户名部分: %s", uri)
+			}
 		}
 	})
 }

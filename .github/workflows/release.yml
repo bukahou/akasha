@@ -32,8 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 集群是 amd64 (desk×3) + aarch64 (raspi×4) 混合架构,
-      # 单架构镜像会让一半节点调度失败
+      # 同时构建 amd64 与 arm64: 部署目标可能是其中任一种架构,
+      # 单架构镜像在另一种架构的节点上无法运行
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 

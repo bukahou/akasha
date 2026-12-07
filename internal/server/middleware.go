@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"strings"
 )
 
 // # 为什么 IdP 尤其需要这组头
@@ -34,10 +33,10 @@ const (
 
 // SecurityHeaders 给所有响应加上浏览器侧防护头。
 //
-// https 由 issuer 是否 https 决定, 而非猜测请求协议 —— 生产在反向代理后面,
-// r.TLS 恒为 nil, 靠它判断会永远不发 HSTS。
-func SecurityHeaders(issuer string, next http.Handler) http.Handler {
-	https := strings.HasPrefix(issuer, "https://")
+// issuerHTTPS 由调用方按 issuer 是否 https 传入, 而非猜测请求协议 —— 在终止
+// TLS 的反向代理后面 r.TLS 恒为 nil, 靠它判断会永远不发 HSTS。
+// 本包不自己解析 issuer: "是不是 https" 只在配置层判断一次。
+func SecurityHeaders(issuerHTTPS bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", cspPolicy)
@@ -47,7 +46,7 @@ func SecurityHeaders(issuer string, next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		// 不外泄 Referer —— URL 里可能带 state/code 等一次性凭证
 		h.Set("Referrer-Policy", "no-referrer")
-		if https {
+		if issuerHTTPS {
 			h.Set("Strict-Transport-Security", hstsPolicy)
 		}
 		next.ServeHTTP(w, r)
