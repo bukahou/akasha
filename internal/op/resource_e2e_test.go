@@ -34,7 +34,7 @@ import (
 )
 
 // 端到端, 资源服务器的视角: 进程内起 akasha (真实的协议核心、同意页、签名密钥与数据库),
-// 一个公开客户端 (没有 secret, 只靠 PKCE, 回调到本机 —— 与 Claude Code 同形) 带 resource
+// 一个公开客户端 (没有 secret, 只靠 PKCE, 回调到本机 —— 与本机命令行里的 MCP 客户端同形) 带 resource
 // 走完 授权 → 同意 → 兑换 → 刷新 → 撤销; 拿到的访问令牌像应用那样只用 /jwks 的公钥离线验
 // (签名、iss、aud、exp、typ)。只有上游登录那一步由测试直接调 CompleteAuthorize。
 
