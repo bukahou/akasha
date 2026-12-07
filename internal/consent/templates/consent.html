@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{t "consent.title"}}</title>
+  {{template "style"}}
+</head>
+<body>
+  <div class="card">
+    <div class="brand"><h1>AKASHA</h1></div>
+    <h2>{{t "consent.heading"}}</h2>
+    {{if .AccountLabel}}<p class="muted">{{thf "common.account_html" .AccountLabel}}</p>{{end}}
+
+    {{if .IsResource}}
+    <p class="ask">{{thf "consent.request_resource_html" .ClientName .ResourceName}}</p>
+    {{else}}
+    <p class="ask">{{thf "consent.request_login_html" .ClientName}}</p>
+    {{end}}
+
+    <h3>{{t "consent.scopes_heading"}}</h3>
+    {{if .Scopes}}
+    <ul class="scopes">
+      {{range .Scopes}}<li>{{if .Label}}{{.Label}} {{end}}<code>{{.Name}}</code></li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">{{t "consent.no_scopes"}}</p>
+    {{end}}
+
+    <p class="muted">{{t "consent.redirect"}} <strong>{{.RedirectHost}}</strong></p>
+    {{if .LocalRedirect}}
+    <div class="warn">{{thf "consent.local_warning_html" .RedirectHost}}</div>
+    {{else}}
+    <p class="muted">{{t "consent.remembered"}}</p>
+    {{end}}
+
+    <form method="post" action="/consent">
+      <input type="hidden" name="ticket" value="{{.Ticket}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="actions">
+        <button type="submit" name="decision" value="deny" class="secondary">{{t "consent.deny"}}</button>
+        <button type="submit" name="decision" value="allow">{{t "consent.allow"}}</button>
+      </div>
+    </form>
+    <p class="hint">{{th "consent.revoke_hint_html"}}</p>
+  </div>
+</body>
+</html>

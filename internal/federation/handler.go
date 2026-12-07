@@ -203,3 +203,43 @@ func failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
 	}
 	http.Redirect(w, r, target, http.StatusFound)
 }
+
+// CombineBridges 把几类停车事务合成一个 OPBridge: 每个 next 交给第一个认领它
+// (SafeNext 为真) 的那一类。
+//
+// 上游认证之后要去的地方不止一种 (停车的授权请求、「已授权的应用」页), 各自认自己的
+// next。合成后的 SafeNext 是「有人认领」; 都不认领的 next 在 start 时就被清掉, 其余
+// 三个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
+func CombineBridges(bridges ...OPBridge) OPBridge {
+	owner := func(next string) *OPBridge {
+		for i := range bridges {
+			if bridges[i].SafeNext(next) {
+				return &bridges[i]
+			}
+		}
+		return nil
+	}
+	return OPBridge{
+		SafeNext: func(next string) bool { return owner(next) != nil },
+		Complete: func(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+			if b := owner(next); b != nil {
+				b.Complete(w, r, next, userID)
+				return
+			}
+			failBack(w, r, "internal", "")
+		},
+		Deny: func(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
+			if b := owner(next); b != nil {
+				b.Deny(w, r, next, errCode, desc)
+				return
+			}
+			failBack(w, r, "internal", "")
+		},
+		Prompt: func(next string) string {
+			if b := owner(next); b != nil && b.Prompt != nil {
+				return b.Prompt(next)
+			}
+			return ""
+		},
+	}
+}

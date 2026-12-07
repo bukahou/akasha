@@ -118,15 +118,19 @@ func TestLoadFile_各条校验(t *testing.T) {
 		{"scope 重复", one(base + "scopes:\n  - name: a\n  - name: a\n"), errDuplicateScope},
 		{"说明的语言不支持", one(base + "scopes:\n  - name: a\n    description:\n      fr: lire\n"), errUnknownLanguage},
 		{"说明是空串", one(base + "scopes:\n  - name: a\n    description:\n      en: \"\"\n"), errEmptyDescription},
+		{"范围连起来超过 255 字节", one(base + "scopes:\n  - name: " + strings.Repeat("a", 128) + "\n  - name: " + strings.Repeat("b", 127) + "\n"), errScopesTooLong},
 	}
 	for _, c := range cases {
 		if _, err := load(t, c.body); !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, 期望 %v", c.name, err, c.want)
 		}
 	}
-	// 对照: 基础那一条本身合法
+	// 对照: 基础那一条本身合法; 范围连起来正好 255 字节也合法
 	if _, err := load(t, one(base)); err != nil {
 		t.Errorf("基础条目被拒: %v", err)
+	}
+	if _, err := load(t, one(base+"scopes:\n  - name: "+strings.Repeat("a", 127)+"\n  - name: "+strings.Repeat("b", 127)+"\n")); err != nil {
+		t.Errorf("255 字节的范围被拒: %v", err)
 	}
 
 	for name, body := range map[string]string{

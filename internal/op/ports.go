@@ -2,6 +2,8 @@ package op
 
 import (
 	"context"
+	"net/http"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -51,6 +53,13 @@ type GrantStore interface {
 	ConsumeCode(ctx context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error)
 	InsertRefresh(ctx context.Context, rt *RefreshToken) error
 	ConsumeRefresh(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error)
+
+	// ExpireGrant 撤销同意时用: (用户, client, 资源) 仍有效的 refresh 与未兑换的授权码
+	// 立即过期, 返回 refresh 的条数。资源为空串时也认库里的 NULL (旧版本写的行)。
+	//
+	// 让它们过期而不是标成已吊销: 已吊销的 refresh 再出现会被当成重放, 用户撤销之后
+	// 客户端来刷新是正常的事, 不该记成安全事件。
+	ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error)
 }
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
@@ -65,6 +74,18 @@ type PairwiseSubStore interface {
 // 查不到返回 resource.ErrNotRegistered。
 type ResourceDirectory interface {
 	FindResource(uri string) (*resource.Resource, error)
+}
+
+// ConsentGate 同意: 这个人同意过没有、没有就去问。
+//
+// 问不问由协议核心决定 (客户端标了 skip_consent 不问; 回调到本机、prompt=consent
+// 每次都问; 其余看 Granted)。实现方负责同意页本身与同意记录。
+type ConsentGate interface {
+	// Granted 同一人、同一客户端、同一资源有仍有效的同意, 且范围包含 scope。
+	Granted(ctx context.Context, userID int64, clientID, resource, scope string) (bool, error)
+	// Ask 把人送去同意页; 用户允许后实现方调 Handler.ApproveAuthorize 续跑。
+	// 返回错误时还没写响应。
+	Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error
 }
 
 // UserReader 按表内主键读用户。查不到返回 nil 与 nil。

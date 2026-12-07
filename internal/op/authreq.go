@@ -59,6 +59,7 @@ const (
 	promptNone           = "none"
 	promptLogin          = "login"
 	promptSelectAccount  = "select_account"
+	promptConsent        = "consent"
 )
 
 func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc: desc} }

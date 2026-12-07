@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Akasha</title>
+  {{template "style"}}
+</head>
+<body>
+  <div class="card">
+    <div class="brand"><h1>AKASHA</h1></div>
+    <p class="message">{{t .MessageKey}}</p>
+    {{if .Detail}}<p class="muted">{{.Detail}}</p>{{end}}
+  </div>
+</body>
+</html>

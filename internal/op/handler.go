@@ -25,7 +25,9 @@ type HandlerDeps struct {
 	JWKS *keys.Manager
 	// Verifier /userinfo 与登出验本服务签的令牌
 	Verifier TokenVerifier
-	Issuer   string
+	// Consent 同意页与同意记录; nil 时没标 skip_consent 的客户端一律授权失败
+	Consent ConsentGate
+	Issuer  string
 }
 
 // Handler OIDC 协议端点的 HTTP 层。
@@ -35,6 +37,7 @@ type Handler struct {
 	resources ResourceDirectory
 	km        *keys.Manager
 	verifier  TokenVerifier
+	consent   ConsentGate
 	issuer    string
 }
 
@@ -45,7 +48,7 @@ func NewHandler(d HandlerDeps) *Handler {
 	}
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
-		km: d.JWKS, verifier: d.Verifier, issuer: d.Issuer,
+		km: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer,
 	}
 }
 
@@ -135,11 +138,12 @@ func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
 // 实际体验损失有限: 上游 (Google) 自己有会话, 重新走一遍通常只是几百毫秒的
 // 静默重定向, 不需要重新输密码。
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
-	req, err := h.validateAuthorizeRequest(r.Context(), r.URL.Query())
+	a, err := h.validateAuthorizeRequest(r.Context(), r.URL.Query())
 	if err != nil {
 		h.failAuthorize(w, r, r.URL.Query(), err)
 		return
 	}
+	req := a.req
 
 	// prompt=none 要求"绝不与用户交互"。akasha 不保留登录态, 静默认证永远无法满足 ——
 	// 但必须按规范回 error=login_required 给 RP, 而不是把登录页显示出来:
@@ -182,14 +186,16 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 			if c.ValidateRedirectURI(redirectURI) == nil {
 				// 目标可信, 按规范回投
 				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state")); rerr == nil {
-					slog.Info("回投 authorize 错误", "error", ae.Code, "client_id", clientID)
+					slog.Info("回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
+						"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
 					return
 				}
 			}
 		}
 	}
 	// 目标不可信或不可用 —— 只能在本站显示
-	slog.Warn("authorize 请求不合法且无法回投", "error", ae.Code, "desc", ae.Desc)
+	slog.Warn("authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
+		"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
 	http.Error(w, "授权请求不合法: "+ae.Desc, http.StatusBadRequest)
 }
 
@@ -201,21 +207,75 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 // 这里【重新校验一遍】client 与 redirect_uri: next 虽有签名保护不可篡改, 但
 // 从停车到回来中间隔着整个上游往返, 期间 client 可能已被删除或改了白名单。
 // 签发 code 前的最后一道关必须自己把住。
+//
+// 签 code 之前先过同意 (见 needsConsent): 要问就把人送去同意页, 用户允许后由同意页
+// 调 ApproveAuthorize 接着签。
 func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next string, userID int64) {
-	u, err := url.Parse(next)
+	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
-		slog.Error("停车的 authorize 请求解析失败", "err", err)
+		h.failParked(w, r, q, err)
+		return
+	}
+	ask, err := h.needsConsent(r.Context(), a, userID)
+	if err != nil {
+		slog.Error("判断是否需要同意失败", "err", err, "client_id", a.req.ClientID)
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
-	req, err := h.validateAuthorizeRequest(r.Context(), u.Query())
-	if err != nil {
-		// 停车期间 client 被删或白名单变了 —— 此时用户已完成认证, 回投比白页友好
-		slog.Warn("停车的 authorize 请求已失效", "err", err)
-		h.failAuthorize(w, r, u.Query(), err)
+	if ask {
+		if err := h.consent.Ask(w, r, next, userID); err != nil {
+			slog.Error("转去同意页失败", "err", err, "client_id", a.req.ClientID)
+			http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		}
 		return
 	}
+	h.issueCode(w, r, a, userID)
+}
 
+// ApproveAuthorize 用户在同意页点了允许: 重新校验停车的请求, 签 code 并回跳 (不再问)。
+//
+// 只给同意页用 (经 main 注入); 调它之前同意页已核对过加密凭证与防跨站令牌并记下同意。
+func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+	a, q, err := h.parkedAuthorization(r.Context(), next)
+	if err != nil {
+		h.failParked(w, r, q, err)
+		return
+	}
+	h.issueCode(w, r, a, userID)
+}
+
+// needsConsent 这次授权要不要问用户。
+//
+//   - 客户端标了 skip_consent (部署者自己的应用): 不问
+//   - 回调到本机: 每次都问 —— 证明不了接收方就是这个客户端, 以前同意过也不算 (RFC 8252 §8.6)
+//   - prompt=consent: 每次都问 (OIDC Core §3.1.2.1)
+//   - 其余: 同一人、同一客户端、同一资源同意过且范围没扩大, 就不问
+//
+// 没有装配同意 (ConsentGate 为 nil) 时, 没标 skip_consent 的客户端一律报错 —— 宁可
+// 授权失败, 也不跳过同意。
+func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID int64) (bool, error) {
+	if a.client.SkipConsent {
+		return false, nil
+	}
+	if h.consent == nil {
+		return false, errors.New("客户端要求同意, 但没有装配同意页")
+	}
+	if client.IsLocalRedirect(a.req.RedirectURI) || hasPrompt(a.req.Prompt, promptConsent) {
+		return true, nil
+	}
+	granted, err := h.consent.Granted(ctx, userID, a.req.ClientID, a.req.Resource, a.req.Scope)
+	if err != nil {
+		return false, err
+	}
+	if granted {
+		slog.Info("沿用已有的同意", "event", eventConsentReused, "client_id", a.req.ClientID, "resource", a.req.Resource)
+	}
+	return !granted, nil
+}
+
+// issueCode 签授权码并回跳 RP。
+func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authorization, userID int64) {
+	req := a.req
 	code, err := h.svc.IssueCode(r.Context(), req, userID)
 	if err != nil {
 		slog.Error("签发授权码失败", "err", err, "client_id", req.ClientID)
@@ -237,23 +297,18 @@ func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next
 // 典型场景是账号被封禁: 重试没有意义, 换一个上游 provider 也照样进不去,
 // 把人留在 akasha 的裸页面上只会让 RP 永远不知道发生了什么 ——
 // 而 geass 用自己的页面告诉用户"该账号无法登录"显然更合适。
+// 同意页上用户点了拒绝, 也经这里回投 access_denied。
 //
 // 与 CompleteAuthorize 同样【重新校验】client 与白名单: 回投的前提永远是
 // "这个地址确实属于这个 client"。验不过就退回本站显示, 绝不盲跳。
 func (h *Handler) DenyAuthorize(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
-	u, err := url.Parse(next)
+	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
-		slog.Error("停车的 authorize 请求解析失败", "err", err)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
-		return
-	}
-	q := u.Query()
-	req, verr := h.validateAuthorizeRequest(r.Context(), q)
-	if verr != nil {
 		// 连 client 都验不过 —— 交给 failAuthorize 自己判断能不能回投
-		h.failAuthorize(w, r, q, verr)
+		h.failParked(w, r, q, err)
 		return
 	}
+	req := a.req
 	ae := &AuthorizeError{Code: errCode, Desc: desc}
 	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State); rerr != nil {
 		slog.Error("回投 authorize 拒绝失败", "err", rerr, "client_id", req.ClientID)
@@ -261,6 +316,29 @@ func (h *Handler) DenyAuthorize(w http.ResponseWriter, r *http.Request, next, er
 		return
 	}
 	slog.Info("回投 authorize 拒绝", "error", errCode, "client_id", req.ClientID)
+}
+
+// parkedAuthorization 解析并重新校验停车的请求。解析失败时 q 为 nil。
+func (h *Handler) parkedAuthorization(ctx context.Context, next string) (*authorization, url.Values, error) {
+	u, err := url.Parse(next)
+	if err != nil {
+		return nil, nil, fmt.Errorf("停车的 authorize 请求解析失败: %w", err)
+	}
+	q := u.Query()
+	a, err := h.validateAuthorizeRequest(ctx, q)
+	return a, q, err
+}
+
+// failParked 停车的请求已失效 (client 被删、白名单或资源登记变了): 此时用户已完成认证,
+// 能回投就回投 (比白页友好); 连解析都失败的, 送回登录页报内部错误。
+func (h *Handler) failParked(w http.ResponseWriter, r *http.Request, q url.Values, err error) {
+	if q == nil {
+		slog.Error("停车的 authorize 请求无法解析", "err", err)
+		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		return
+	}
+	slog.Warn("停车的 authorize 请求已失效", "err", err)
+	h.failAuthorize(w, r, q, err)
 }
 
 // ClientNameFromNext 由停车的 authorize 请求取出该 client 的展示名。
@@ -289,9 +367,16 @@ func (h *Handler) ClientNameFromNext(ctx context.Context, next string) string {
 	return c.Name
 }
 
-// validateAuthorizeRequest 解析并校验 authorize 参数 + client 注册状态 + 回调白名单。
+// authorization 一次校验通过的授权请求, 连同它的客户端与资源登记。
+type authorization struct {
+	req    *AuthorizeRequest
+	client *client.Client
+	res    *resource.Resource // 不带资源时为 nil
+}
+
+// validateAuthorizeRequest 解析并校验 authorize 参数 + client 注册状态 + 回调白名单 + 资源登记。
 // authorize 入口与 CompleteAuthorize 共用它, 保证"进来时"和"发 code 前"用的是同一套判据。
-func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*AuthorizeRequest, error) {
+func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*authorization, error) {
 	req, err := ParseAuthorizeRequest(q)
 	if err != nil {
 		return nil, err
@@ -304,6 +389,7 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 	if err := c.ValidateRedirectURI(req.RedirectURI); err != nil {
 		return nil, authErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
 	}
+	a := &authorization{req: req, client: c}
 	// 资源要登记过; 实际授予的范围按登记换算 (身份类与不认得的范围忽略, 不带时给全部)。
 	// 停车之后回来时再算一遍, 用的是那时的登记 —— 期间资源被删, 这次授权就不成立
 	if req.Resource != "" {
@@ -312,8 +398,9 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 			return nil, authErr(ErrCodeInvalidTarget, "the requested resource is not registered")
 		}
 		req.Scope = res.GrantScope(req.Scope)
+		a.res = res
 	}
-	return req, nil
+	return a, nil
 }
 
 // tokenParams /token 读取的参数。每个最多出现一次 (RFC 6749 §3.2)。
@@ -353,7 +440,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	res, desc := h.tokenResource(r.PostForm)
 	if desc != "" {
-		slog.Info("token 请求的资源被拒", "client_id", c.ClientID, "reason", desc)
+		slog.Info("token 请求的资源被拒", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
 		writeTokenError(w, http.StatusBadRequest, ErrCodeInvalidTarget, desc)
 		return
 	}
@@ -380,6 +467,9 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		if code, desc, ok := grantErrorResponse(err); ok {
+			if code == ErrCodeInvalidTarget {
+				slog.Info("token 请求的资源与授权不一致", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
+			}
 			writeTokenError(w, http.StatusBadRequest, code, desc)
 			return
 		}

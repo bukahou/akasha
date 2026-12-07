@@ -29,7 +29,8 @@
 //
 // # 依赖方向 (架构红线, 不允许反向)
 //
-//	op         → keys / client / account / resource   (协议层调所有下层)
+//	op         → keys / client / account / resource / consent   (协议层调所有下层)
+//	consent    → i18n / server             (同意页与同意记录; op 的能力经注入送达)
 //	federation → account                   (上游 broker)
 //	login      → i18n                      (纯渲染器; op 的判据经注入送达)
 //	account    → 无                        (身份权威在最底层, 不知道任何人)
@@ -47,6 +48,7 @@
 //	     → /federation/{p}/start (state/nonce/next 进签名 cookie; prompt 透传) → 上游
 //	     → /federation/{p}/callback (验 state → 换身份 → 裁决账号)
 //	     → op.CompleteAuthorize (就地签 code, 不回跳 /authorize —— 无会话下会死循环)
+//	       (没标 skip_consent 的客户端先去 /consent 让用户点允许, 再由同意页续跑)
 //	     → 302 回下游 redirect_uri?code=...
 //
 // # 路由表 (这个进程对外的全部表面)
@@ -65,6 +67,11 @@
 //	login 包 (柜台, 人读):
 //	  GET  /       说明页 (这是中枢, 请从应用发起登录)
 //	  GET  /login  上游登录入口 (无密码表单, 无注册, 无登出)
+//	  GET  /privacy  隐私政策
+//	consent 包 (同意, 人读):
+//	  GET/POST /consent                        同意页 (允许 / 拒绝)
+//	  GET  /account/authorized-apps            已授权的应用 (先经上游登录)
+//	  POST /account/authorized-apps/revoke     撤销一个授权
 //	federation 包 (上游往返):
 //	  GET  /federation/{provider}/start     生成 state/nonce → 跳去上游
 //	  GET  /federation/{provider}/callback  验 state → 换身份 → 交给 op 签 code
@@ -83,6 +90,7 @@ import (
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/config"
+	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/keys"
@@ -221,6 +229,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
+	// 凭证 cookie 的密钥由 pairwise salt 派生, Secure 跟着 issuer 走 (与联邦 cookie 同理)
+	consentGate, err := consent.NewGate(consent.NewRepository(db), cfg.PairwiseSalt, cfg.IssuerIsHTTPS())
+	if err != nil {
+		slog.Error("初始化同意页失败", "err", err)
+		os.Exit(1)
+	}
+
 	// handler 层: 只做 HTTP 编解码 + 调 service, 不含业务判断
 	opHandler := op.NewHandler(op.HandlerDeps{
 		Service:   opSvc,
@@ -228,15 +244,50 @@ func main() {
 		Resources: resourceReg,
 		JWKS:      km,
 		Verifier:  km,
+		Consent:   consentGate,
 		Issuer:    cfg.Issuer,
 	})
+	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
+	// 撤销时作废令牌的是 op 的授权记录存储
+	consentHandler, err := consent.NewHandler(consent.Deps{
+		Gate:   consentGate,
+		Bundle: settings.bundle,
+		OP: consent.OPBridge{
+			Describe: opHandler.DescribeAuthorize,
+			Approve:  opHandler.ApproveAuthorize,
+			Deny:     opHandler.DenyAuthorize,
+		},
+		Lookup:       opHandler,
+		Grants:       opRepo,
+		PairwiseSalt: cfg.PairwiseSalt,
+		CookieSecure: cfg.IssuerIsHTTPS(),
+	})
+	if err != nil {
+		slog.Error("初始化同意页失败", "err", err)
+		os.Exit(1)
+	}
+	// 上游认证之后可以去的两类地方: 停车的授权请求 (op), 「已授权的应用」页 (consent)。
+	// 各自认自己的 next; 登录页与联邦流程用合成后的判据
+	afterSignIn := federation.CombineBridges(
+		federation.OPBridge{
+			Complete: opHandler.CompleteAuthorize,
+			Deny:     opHandler.DenyAuthorize,
+			SafeNext: op.SafeLocalNext,
+			Prompt:   op.PromptFromNext,
+		},
+		federation.OPBridge{
+			Complete: consentHandler.CompleteSignIn,
+			Deny:     consentHandler.DenySignIn,
+			SafeNext: consent.IsAccountPageNext,
+		},
+	)
 	// login 的构造会解析 embed 模板 — 模板语法错误在启动时暴露, 而不是等用户点登录才 500。
 	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
 	// 都不该为一个谓词去 import 整个协议核心。
 	loginHandler, err := login.NewHandler(login.Deps{
 		Bundle:     settings.bundle,
 		Providers:  providerRegistry.Names(),
-		SafeNext:   op.SafeLocalNext,
+		SafeNext:   afterSignIn.SafeNext,
 		ClientName: opHandler.ClientNameFromNext,
 		UILocales:  op.UILocalesFromNext,
 	})
@@ -244,14 +295,8 @@ func main() {
 		slog.Error("初始化登录页失败", "err", err)
 		os.Exit(1)
 	}
-	// op 的四项能力经 bridge 注入, 让 federation 不必依赖 op
-	// (login 包为复用其中一个函数直接 import 了 op, 造成计划外的依赖方向; 这里避开)
-	fedHandler := federation.NewHandler(providerRegistry, accountSvc, stateKeeper, federation.OPBridge{
-		Complete: opHandler.CompleteAuthorize,
-		Deny:     opHandler.DenyAuthorize,
-		SafeNext: op.SafeLocalNext,
-		Prompt:   op.PromptFromNext,
-	})
+	// op 与 consent 的能力经 bridge 注入, 让 federation 不必依赖它们
+	fedHandler := federation.NewHandler(providerRegistry, accountSvc, stateKeeper, afterSignIn)
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
 	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥。
@@ -271,6 +316,7 @@ func main() {
 	// ⑥ 路由 — 各 feature 自治注册自己的端点 (加端点只改对应包, main 不动)
 	mux := http.NewServeMux()
 	opHandler.Register(mux)
+	consentHandler.Register(mux)
 	loginHandler.Register(mux)
 	fedHandler.Register(mux)
 	healthHandler.Register(mux)

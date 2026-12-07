@@ -1,0 +1,107 @@
+package op
+
+import (
+	"context"
+	"strings"
+
+	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/consent"
+)
+
+// 同意页需要协议核心提供的东西 (经 main 注入给 consent 包, 它不依赖本包):
+// 把停车的请求整理成要给用户看的内容, 以及「已授权的应用」页上的名字。
+
+// DescribeAuthorize 整理停车的请求给同意页显示。请求已失效 (客户端、白名单、资源登记
+// 变了) 或用户不可用时返回错误。
+func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID int64) (*consent.Prompt, error) {
+	a, _, err := h.parkedAuthorization(ctx, next)
+	if err != nil {
+		return nil, err
+	}
+	u, err := h.svc.users.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil || u.Status != account.StatusActive {
+		return nil, ErrUserUnavailable
+	}
+	req := a.req
+	p := &consent.Prompt{
+		ClientID:      req.ClientID,
+		ClientName:    a.client.Name,
+		Resource:      req.Resource,
+		Scope:         req.Scope,
+		RedirectURI:   req.RedirectURI,
+		LocalRedirect: client.IsLocalRedirect(req.RedirectURI),
+		AccountLabel:  accountLabel(u),
+		UILocales:     req.UILocales,
+	}
+	// 留痕用的 sub: 这次授权之后应用会看到的那个 (登录时 sector 是客户端, 资源时是资源的 sector)
+	sector := req.ClientID
+	if a.res != nil {
+		sector = a.res.Sector
+		p.ResourceName = a.res.Name
+	}
+	if u.InternalID != "" {
+		p.Subject = PairwiseSub(sector, u.InternalID, h.svc.pairwiseSalt)
+	}
+	for _, name := range strings.Fields(req.Scope) {
+		if a.res != nil {
+			if s, ok := a.res.FindScope(name); ok {
+				p.Scopes = append(p.Scopes, consent.ScopeInfo{Name: s.Name, Description: s.Description})
+			}
+			continue
+		}
+		// 登录请求: 只列身份类范围 (别的范围对令牌内容没有影响)
+		if identityScopes[name] {
+			p.Scopes = append(p.Scopes, consent.ScopeInfo{Name: name})
+		}
+	}
+	return p, nil
+}
+
+// identityScopes 登录请求里有意义的范围 (决定 id_token 与 /userinfo 给哪些资料, 以及签不签 refresh)。
+var identityScopes = map[string]bool{"openid": true, "email": true, "profile": true, scopeOfflineAccess: true}
+
+// accountLabel 同意页与「已授权的应用」页上「当前账号」那一行: 名字与邮箱。
+// 不用用户名与任何内部标识。
+func accountLabel(u *account.User) string {
+	switch {
+	case u.Name != "" && u.Email != "":
+		return u.Name + " (" + u.Email + ")"
+	case u.Name != "":
+		return u.Name
+	default:
+		return u.Email
+	}
+}
+
+// ClientName 客户端的展示名; 没登记返回空串。
+func (h *Handler) ClientName(ctx context.Context, clientID string) string {
+	c, err := h.clients.FindByClientID(ctx, clientID)
+	if err != nil {
+		return ""
+	}
+	return c.Name
+}
+
+// ResourceName 资源的展示名; 没登记返回空串。
+func (h *Handler) ResourceName(uri string) string {
+	res, err := h.resources.FindResource(uri)
+	if err != nil {
+		return ""
+	}
+	return res.Name
+}
+
+// AccountLabel 「当前账号」那一行; 查不到返回空串。
+func (h *Handler) AccountLabel(ctx context.Context, userID int64) string {
+	u, err := h.svc.users.GetUserByID(ctx, userID)
+	if err != nil || u == nil {
+		return ""
+	}
+	return accountLabel(u)
+}
+
+var _ consent.Lookup = (*Handler)(nil)

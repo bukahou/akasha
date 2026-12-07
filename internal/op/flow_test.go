@@ -156,6 +156,7 @@ func flowRegistry(t *testing.T) *client.Registry {
 		entries = append(entries, client.Client{
 			ClientID: c.id, ClientType: client.TypeConfidential, SecretHash: string(hash),
 			Name: c.id, RedirectURIs: c.redirects,
+			SkipConsent: true, // 部署者自己的应用: 登录不经同意页 (与现有的登录客户端相同)
 		})
 	}
 	raw, err := yaml.Marshal(map[string][]client.Client{"clients": entries})

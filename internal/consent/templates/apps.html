@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{t "apps.title"}}</title>
+  {{template "style"}}
+</head>
+<body>
+  <div class="card wide">
+    <div class="brand"><h1>AKASHA</h1></div>
+    <h2>{{t "apps.title"}}</h2>
+    {{if .AccountLabel}}<p class="muted">{{thf "common.account_html" .AccountLabel}}</p>{{end}}
+    {{if .Revoked}}<div class="ok">{{t "apps.revoked"}}</div>{{end}}
+    <p class="muted">{{t "apps.intro"}}</p>
+
+    {{if .Rows}}
+    {{range .Rows}}
+    <div class="app">
+      <div class="app-head">
+        <strong>{{.ClientName}}</strong>
+        <form method="post" action="/account/authorized-apps/revoke">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="client_id" value="{{.ClientID}}">
+          <input type="hidden" name="resource" value="{{.Resource}}">
+          <button type="submit" class="secondary small">{{t "apps.revoke"}}</button>
+        </form>
+      </div>
+      <dl>
+        <dt>{{t "apps.resource"}}</dt><dd>{{if .ResourceName}}{{.ResourceName}}{{else}}{{t "apps.identity_only"}}{{end}}</dd>
+        <dt>{{t "apps.scopes"}}</dt><dd>{{if .Scopes}}<code>{{.Scopes}}</code>{{else}}—{{end}}</dd>
+        <dt>{{t "apps.since"}}</dt><dd>{{.Since}}</dd>
+      </dl>
+    </div>
+    {{end}}
+    {{else}}
+    <p class="empty">{{t "apps.empty"}}</p>
+    {{end}}
+
+    <p class="hint">{{t "apps.session_note"}}</p>
+  </div>
+</body>
+</html>

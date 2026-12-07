@@ -159,3 +159,29 @@ func TestRepository_旧版本写的行没有资源(t *testing.T) {
 		t.Errorf("装置不对: resource 为 NULL 的授权码 %d 行 (%v)", nulls, err)
 	}
 }
+
+// TestRepository_撤销同意也作废旧版本写的行 旧版本写的登录 refresh 资源是 NULL;
+// 按「资源为空」撤销时它也要算进去。
+func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
+	db := storagetest.Open(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-expire")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+
+	token := tag + "-refresh"
+	if err := db.Exec("INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, expires_at, family_started_at) VALUES (?, 'f', 7, ?, ?, ?)",
+		hashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 对照: 按某个资源撤销, 不动它
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now()); err != nil || n != 0 {
+		t.Fatalf("按资源撤销动了 NULL 行: %d (%v)", n, err)
+	}
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "", time.Now()); err != nil || n != 1 {
+		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
+	}
+	if _, err := repo.ConsumeRefresh(ctx, token, acceptRefresh); err != ErrRefreshInvalid {
+		t.Errorf("作废后再用: %v", err)
+	}
+}

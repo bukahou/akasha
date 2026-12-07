@@ -126,6 +126,7 @@ func interopRegistry(t *testing.T, clientID, redirect string) *client.Registry {
 	raw, err := yaml.Marshal(map[string][]client.Client{"clients": {{
 		ClientID: clientID, ClientType: client.TypeConfidential, SecretHash: string(hash),
 		Name: "interop", RedirectURIs: []string{redirect},
+		SkipConsent: true, // 部署者自己的应用: 登录不经同意页
 	}}})
 	if err != nil {
 		t.Fatalf("生成 clients 文件失败: %v", err)

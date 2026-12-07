@@ -41,8 +41,12 @@ var declaredDeps = map[string][]string{
 	"server":   {},
 	"storage":  {},
 
-	// 协议层调所有下层
-	"op": {"account", "client", "keys", "resource"},
+	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
+	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
+	"op": {"account", "client", "consent", "keys", "resource"},
+
+	// 同意页与同意记录: 页面文案来自 i18n, 页面的 CSP 来自 server
+	"consent": {"i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
