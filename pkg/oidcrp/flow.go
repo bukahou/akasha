@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -19,7 +20,8 @@ import (
 // 种 cookie 要 w, 取 X-Forwarded-For / User-Agent 要 r, ctx 也从 r 里拿。
 //
 // 返回的 redirectTo 是最终要把浏览器送去的地方 —— 调用方【不要】自己调
-// http.Redirect, 由本包统一处理, 免得出现"跳了两次"。
+// http.Redirect, 由本包统一处理, 免得出现"跳了两次"。无法解析的地址
+// (例如含控制字符) 不会被写出, 按 ReasonApplication 走失败分支。
 //
 // 返回 error 时本包会渲染失败页, 且【不会】泄漏 error 的内容给用户。
 type OnAuthenticated func(w http.ResponseWriter, r *http.Request, res Result) (redirectTo string, err error)
@@ -37,16 +39,24 @@ type OnError func(w http.ResponseWriter, r *http.Request, reason, next string)
 
 // 失败原因码。
 const (
-	// ReasonCancelled 用户在 provider 那边点了取消 / 拒绝授权。
+	// ReasonCancelled 这次授权被拒绝: 回调带 error=access_denied (RFC 6749 §4.1.2.1)。
+	// 协议上它同时涵盖"用户自己取消"与"provider 拒绝了这个用户"(例如账号被停用),
+	// 调用方无从区分 —— 给用户的提示宜用中性说法, 不要断言是用户取消的。
 	ReasonCancelled = "cancelled"
 	// ReasonState state 校验失败: cookie 缺失、签名不符、超时。
 	// 上下文已经丢了 —— 连"用户原本要去哪"都不知道。
 	ReasonState = "state"
-	// ReasonUpstream 与 provider 通信失败, 或它返回的东西不合法。可重试。
+	// ReasonUpstream 与 provider 通信失败, 或它返回的东西不合法, 或它在回调里
+	// 报告了 access_denied 以外的错误 (server_error 等)。可重试。
 	ReasonUpstream = "upstream"
-	// ReasonApplication 调用方的 OnAuthenticated 返回了错误。
+	// ReasonApplication 调用方的 OnAuthenticated 返回了错误,
+	// 或返回的跳转地址无法解析。
 	ReasonApplication = "application"
 )
+
+// errorAccessDenied RFC 6749 §4.1.2.1: 资源所有者 (或授权服务器) 拒绝了请求。
+// 回调里只有这一种错误码表示"用户自己取消"。
+const errorAccessDenied = "access_denied"
 
 // Config 构造 Flow 所需的全部配置。
 type Config struct {
@@ -86,7 +96,7 @@ type Config struct {
 	OnAuthenticated OnAuthenticated
 	// OnError 可选。
 	OnError OnError
-	// SafeNext 校验回跳目标。留空则只放行本站绝对路径 (见 defaultSafeNext)。
+	// SafeNext 校验回跳目标。留空则只放行本站绝对路径 (见 DefaultSafeNext)。
 	SafeNext func(next string) bool
 	// Logger 留空则用 slog.Default()。
 	Logger *slog.Logger
@@ -171,20 +181,28 @@ func (f *Flow) Start(w http.ResponseWriter, r *http.Request) {
 func (f *Flow) Callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	// 用户在 provider 那边点了取消, 或对方拒绝授权
+	// provider 在回调里报告了错误: 用户取消, 或对方出了问题
 	if e := q.Get("error"); e != "" {
-		f.log.Info("用户在上游取消或被拒绝", "reason", e)
+		// 只有 access_denied 是"用户取消"; 其余 (server_error 等) 是上游失败。
+		// 混为一谈的话, 调用方会对一次上游故障显示"你取消了登录"。
+		reason := ReasonUpstream
+		if e == errorAccessDenied {
+			reason = ReasonCancelled
+			f.log.Info("用户在上游取消或被拒绝", "error", e)
+		} else {
+			f.log.Warn("上游在回调中报告错误", "error", e)
+		}
 		// 这条路径【不消费 state】—— 状态 cookie 留着自然过期即可。
 		// 用户很可能只是想换个方式再试一次, 没必要现在就把上下文清掉。
 		//
-		// 但仍要把回跳目标读出来 (peek 只验签不清除): 取消也是一种结局,
+		// 但仍要把回跳目标读出来 (peek 只验签不清除): 失败也是一种结局,
 		// 得把用户送回他来的地方 —— 原生客户端尤其如此, 送错地方就等于
 		// 让 App 的登录会话悬在那儿。读不出来就退化成空串。
 		var next string
 		if fs, err := f.keeper.peek(r, q.Get("state")); err == nil {
 			next = fs.Next
 		}
-		f.fail(w, r, ReasonCancelled, next)
+		f.fail(w, r, reason, next)
 		return
 	}
 
@@ -223,6 +241,14 @@ func (f *Flow) Callback(w http.ResponseWriter, r *http.Request) {
 	if redirectTo == "" {
 		redirectTo = "/"
 	}
+	// 写进 Location 之前先确认它能解析。http.Redirect 遇到解析不了的地址
+	// (例如含控制字符) 不做任何清理, 原样写出; 浏览器解析时再删掉制表符,
+	// "/\t/evil" 就成了协议相对地址 "//evil"。
+	if _, err := url.Parse(redirectTo); err != nil {
+		f.log.Error("应用侧返回的跳转地址无法解析")
+		f.fail(w, r, ReasonApplication, fs.Next)
+		return
+	}
 	http.Redirect(w, r, redirectTo, http.StatusFound)
 }
 
@@ -242,18 +268,56 @@ func (f *Flow) fail(w http.ResponseWriter, r *http.Request, reason, next string)
 // 放行一个自定义 scheme 回调。把下面这几条开放重定向的判定复制一份出去,
 // 两份迟早会有一份忘了跟进, 而那种失效不会有任何外部症状。
 //
+// 判定分三层, 任何一层不过即拒绝:
+//
+//  1. 原串: 不得含 ASCII 控制字符 (< 0x20 与 0x7f) 或反斜杠;
+//     必须以 "/" 开头且不以 "//" 开头。
+//  2. 解析成结构: 没有 scheme、没有 host —— 不靠字符串前缀判断落点。
+//  3. 解码后的路径: 同样不含控制字符, 不以 "//" 或 "/\" 开头。
+//
 // ⚠️ "//evil.com" 必须拦掉: 它以 / 开头, 看着像本站路径, 但浏览器会把它当作
 // 【协议相对 URL】解析成 https://evil.com —— 这是开放重定向最经典的绕过手法。
 // 同理 "/\evil.com" 在部分浏览器上等价于 "//evil.com"。
+//
+// ⚠️ 控制字符: 浏览器解析 URL 前会先删掉制表符、换行、回车 (WHATWG URL 规范),
+// "/\t/evil.com" 于是变成 "//evil.com"。只拦这三个不够稳妥, 全部控制字符一并拒绝,
+// 合法的站内路径不会含有它们。
+//
+// ⚠️ 解码后的路径: "/%2F/evil.com"、"/%09/evil.com" 交给浏览器本身无害, 但调用方
+// 若把 next 再解码一次就会变成上面两种形态。合法目标几乎不会以编码过的 "/"
+// 开头或含编码过的控制字符, 一并拒绝的误伤近乎为零。
 func DefaultSafeNext(next string) bool {
-	if next == "" {
+	if next == "" || containsControlOrBackslash(next) {
 		return false
 	}
-	if !strings.HasPrefix(next, "/") {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
 		return false
 	}
-	if strings.HasPrefix(next, "//") || strings.HasPrefix(next, `/\`) {
+	u, err := url.Parse(next)
+	if err != nil {
 		return false
 	}
-	return true
+	if u.Scheme != "" || u.Host != "" {
+		return false
+	}
+	return strings.HasPrefix(u.Path, "/") &&
+		!strings.HasPrefix(u.Path, "//") &&
+		!strings.HasPrefix(u.Path, `/\`) &&
+		!containsControl(u.Path)
+}
+
+// containsControlOrBackslash 是否含 ASCII 控制字符或反斜杠。
+func containsControlOrBackslash(s string) bool {
+	return containsControl(s) || strings.ContainsRune(s, '\\')
+}
+
+// containsControl 是否含 ASCII 控制字符 (C0 区段 0x00-0x1f 与 DEL 0x7f)。
+// 按字节判断: 多字节 UTF-8 字符的每个字节都 >= 0x80, 不会被误判。
+func containsControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }

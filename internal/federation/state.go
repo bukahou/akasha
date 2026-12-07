@@ -78,6 +78,7 @@ var (
 	errStateBadSig   = errors.New("联邦状态签名校验失败")
 	errStateMismatch = errors.New("state 与 cookie 不匹配")
 	errStateExpired  = errors.New("联邦流程已超时, 请重新登录")
+	errEmptySalt     = errors.New("pairwise salt 不能为空")
 )
 
 // flowState 一次联邦往返期间要跨请求保管的全部内容。
@@ -111,7 +112,13 @@ type StateKeeper struct {
 // 密码学用途时, 对一方的分析可能削弱另一方。派生后两者数学上独立, 且 HKDF
 // 单向: 即便 cookie 密钥泄漏也反推不回 salt (那个丢了全部下游关联永久失效)。
 // 派生不新增配置项, 零运维成本。
+//
+// 空 salt 直接拒绝: 由它派生的密钥是任何人都能算出的固定值, 签名等于没签。
+// cookieSecure 由调用方按 issuer 是否 https 传入, 本包不另做判断。
 func NewStateKeeper(pairwiseSalt string, ttl time.Duration, cookieSecure bool) (*StateKeeper, error) {
+	if pairwiseSalt == "" {
+		return nil, errEmptySalt
+	}
 	key := make([]byte, 32)
 	// info 串把用途写死: 将来若需要第三种用途, 换 info 即可再派生一把独立密钥
 	kdf := hkdf.New(sha256.New, []byte(pairwiseSalt), nil, []byte("akasha-federation-cookie-v1"))

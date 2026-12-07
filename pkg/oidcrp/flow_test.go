@@ -12,11 +12,18 @@ import (
 // 最容易漏的是 "//evil.com": 它以 / 开头, 长得像本站路径, 但浏览器把它当作
 // 【协议相对 URL】解析成 https://evil.com。只判 HasPrefix(next, "/") 会直接放行它。
 func TestDefaultSafeNext(t *testing.T) {
+	// 放行表同时是阳性对照: 下面的拒绝表若因判定过严而"全拒", 这里会先红。
 	allow := []string{
 		"/",
 		"/anime/123",
+		"/app/home",
 		"/search?q=x&page=2",
 		"/a/b/c#frag",
+		"/a%20b",              // 编码过的空格
+		"/作品/1",               // 非 ASCII 路径
+		"/a%5Cb",              // 解码后的反斜杠不在开头, 不构成协议相对地址
+		"/search?q=%2F%2Fx",   // query 里的编码不影响落点
+		"/a/b?next=%2F%09%2F", // 同上: 只有路径决定跳到哪
 	}
 	deny := []string{
 		"",                        // 缺失
@@ -28,6 +35,35 @@ func TestDefaultSafeNext(t *testing.T) {
 		"anime/123",               // 相对路径, 拼接后落点不可控
 		"javascript:alert(1)",     // 伪协议
 		"\\\\evil.test",           // UNC 风格
+		"%2Fevil.test",            // 解码后像绝对路径, 原样却是相对路径
+
+		// ⭐ 控制字符: 浏览器解析 URL 前先删掉制表符、换行、回车,
+		// "/\t/evil.test" 于是变成 "//evil.test"。其余控制字符一并拒绝。
+		"/\t/evil.test",
+		"/\n/evil.test",
+		"/\r/evil.test",
+		"/\t\\evil.test", // 制表符 + 反斜杠
+		"/\t\t/evil.test",
+		"/\x0b/evil.test", // 垂直制表符
+		"/\x00/evil.test", // NUL
+		"/\x7f/evil.test", // DEL
+		"/app/\thome",     // 控制字符不在开头也拒绝
+		"/app?x=\n",       // query 里的控制字符同样拒绝
+
+		// 反斜杠出现在任何位置都拒绝: 部分浏览器把它当作 "/"
+		`/app\home`,
+		`/app?x=\`,
+
+		// ⭐ 二次编码: 浏览器把 %09、%2F 当普通路径字符, 本身无害;
+		// 但消费方若再解码一次就会变成上面那些形态。按解码后的路径再判一次。
+		"/%09/evil.test",
+		"/%0A/evil.test",
+		"/%0d/evil.test",
+		"/%2F/evil.test",
+		"/%2f/evil.test",
+		"/%5Cevil.test",
+		"/%5cevil.test",
+		"/a/%7F",
 	}
 
 	for _, s := range allow {

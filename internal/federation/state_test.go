@@ -3,6 +3,7 @@ package federation
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,6 +227,40 @@ func TestStateKeeper_CookieAttributes(t *testing.T) {
 	}
 }
 
+// TestStateKeeper_CookieSecureFollowsFlag 写入与清除用的 cookie 都跟随构造时的 cookieSecure。
+// 两处必须一致: 属性不同浏览器会当成两个 cookie, 清除就删不掉写入的那个。
+func TestStateKeeper_CookieSecureFollowsFlag(t *testing.T) {
+	for _, secure := range []bool{true, false} {
+		k, err := NewStateKeeper(testSalt, 10*time.Minute, secure)
+		if err != nil {
+			t.Fatalf("构造失败: %v", err)
+		}
+		w := httptest.NewRecorder()
+		fs, err := k.Begin(w, "/authorize?x=1")
+		if err != nil {
+			t.Fatalf("Begin 失败: %v", err)
+		}
+		written := w.Result().Cookies()[0]
+		if written.Secure != secure {
+			t.Errorf("cookieSecure=%v 时写入的 cookie Secure=%v", secure, written.Secure)
+		}
+
+		r := httptest.NewRequest(http.MethodGet, "/federation/google/callback", nil)
+		r.AddCookie(written)
+		w = httptest.NewRecorder()
+		if _, err := k.Finish(w, r, fs.State); err != nil {
+			t.Fatalf("Finish 失败: %v", err)
+		}
+		cleared := w.Result().Cookies()
+		if len(cleared) != 1 {
+			t.Fatalf("Finish 应发出一个清除用的 cookie, 实际 %d 个", len(cleared))
+		}
+		if cleared[0].Secure != secure {
+			t.Errorf("cookieSecure=%v 时清除用的 cookie Secure=%v", secure, cleared[0].Secure)
+		}
+	}
+}
+
 // TestNewStateKeeper_DerivesKey 密钥由 pairwise salt 派生, 而非直接复用。
 // 派生后两个用途的密钥数学上独立: 即便 cookie 密钥泄漏也反推不回 salt。
 func TestNewStateKeeper_DerivesKey(t *testing.T) {
@@ -244,5 +279,17 @@ func TestNewStateKeeper_DerivesKey(t *testing.T) {
 	k2, _ := NewStateKeeper(testSalt, time.Minute, false)
 	if string(k.key) != string(k2.key) {
 		t.Error("同一 salt 派生出不同密钥 —— 派生不是确定性的")
+	}
+}
+
+// TestNewStateKeeper_RejectsEmptySalt 空 salt 派生出的密钥是任何人都能算出的固定值,
+// 签名 cookie 等于没签。配置层已经拦空值, 这里是构造函数自己再守一道。
+func TestNewStateKeeper_RejectsEmptySalt(t *testing.T) {
+	if _, err := NewStateKeeper("", time.Minute, false); !errors.Is(err, errEmptySalt) {
+		t.Fatalf("空 salt 应被拒, 实际: %v", err)
+	}
+	// 阳性对照: 非空 salt 照常构造
+	if _, err := NewStateKeeper(testSalt, time.Minute, false); err != nil {
+		t.Fatalf("非空 salt 被拒: %v", err)
 	}
 }

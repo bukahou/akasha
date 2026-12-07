@@ -10,7 +10,7 @@
 *.env
 !.env.example
 
-# 项目级配置 (含基建拓扑)
+# 本机文件, 不进构建上下文
 CLAUDE.md
 docs/
 

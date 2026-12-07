@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -127,7 +128,14 @@ func matchURI(uris []string, want string) error {
 // 严格限制: 只认 IP 字面量 127.0.0.1 与 [::1]。"localhost" 【不】豁免, 因为它
 // 要经过 DNS 解析, 可被 hosts 文件或 DNS 投毒指向别处 (RFC 8252 §8.3 明确建议
 // 用 IP 字面量而非 localhost)。scheme 与路径仍须逐字相同。
+//
+// 豁免只放宽端口这一项: 带 fragment 或用户名部分的请求一律不走豁免 ——
+// 注册值在加载时已禁止 fragment, 请求值若带上它, 就不是"同一个回调换了端口"。
+// 判 "#" 看原串而不是解析结果: "...#" 解析后 Fragment 为空, 但它确实带了 fragment。
 func loopbackMatches(registered, given string) bool {
+	if strings.Contains(given, "#") {
+		return false
+	}
 	ru, err := url.Parse(registered)
 	if err != nil {
 		return false
@@ -139,6 +147,9 @@ func loopbackMatches(registered, given string) bool {
 	if !isLoopbackHost(ru.Hostname()) || !isLoopbackHost(gu.Hostname()) {
 		return false
 	}
+	if ru.User != nil || gu.User != nil {
+		return false
+	}
 	// 端口之外的一切必须完全一致: scheme / host / path / query
 	return ru.Scheme == gu.Scheme &&
 		ru.Hostname() == gu.Hostname() &&
@@ -146,8 +157,18 @@ func loopbackMatches(registered, given string) bool {
 		ru.RawQuery == gu.RawQuery
 }
 
+// isLoopbackHost 享受端口豁免的主机: 只认 IP 字面量。
 func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1"
+}
+
+// isLocalHost 只有本机进程能监听的主机, 回调地址可以用 http。
+//
+// 比 isLoopbackHost 多一个主机名 localhost: 这里管的是"授权码会不会在网络上
+// 明文传输", 而 localhost 按标准解析到回环地址 (RFC 6761 §6.3), 能把它改指向
+// 别处的人已经控制了这台机器。它不享受端口豁免另有原因, 见 loopbackMatches。
+func isLocalHost(host string) bool {
+	return host == "localhost" || isLoopbackHost(host)
 }
 
 // Authenticate 后信道 client 认证 (/token 用)。

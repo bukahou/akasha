@@ -1,0 +1,198 @@
+package config
+
+import (
+	"errors"
+	"maps"
+	"strings"
+	"testing"
+
+	"github.com/caarlos0/env/v11"
+)
+
+// 测试用的占位值, 一眼即假; 盐取 64 个十六进制字符, 与 openssl rand -hex 32 同形。
+const (
+	testIssuer = "https://akasha.example.com"
+	testSalt   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+)
+
+// validEnv 一份能通过全部校验的环境。每个用例在它的副本上改一处,
+// 这样失败只可能来自被改的那一项 (阳性对照见 TestLoadConfig_合法配置通过)。
+func validEnv() map[string]string {
+	return map[string]string{
+		"AKASHA_ISSUER":               testIssuer,
+		"AKASHA_DB_DSN":               "user:password@tcp(127.0.0.1:3306)/akasha",
+		"AKASHA_CLIENTS_FILE":         "./clients.yaml",
+		"AKASHA_PAIRWISE_SALT":        testSalt,
+		"AKASHA_GOOGLE_CLIENT_ID":     "placeholder-client-id",
+		"AKASHA_GOOGLE_CLIENT_SECRET": "placeholder-client-secret",
+	}
+}
+
+func withEnv(key, value string) map[string]string {
+	m := maps.Clone(validEnv())
+	m[key] = value
+	return m
+}
+
+func withoutEnv(key string) map[string]string {
+	m := maps.Clone(validEnv())
+	delete(m, key)
+	return m
+}
+
+func TestLoadConfig_合法配置通过(t *testing.T) {
+	cfg, err := loadConfigFrom(validEnv())
+	if err != nil {
+		t.Fatalf("合法配置被拒: %v", err)
+	}
+	if !cfg.IssuerIsHTTPS() {
+		t.Error("https 的 issuer 被判为非 https —— cookie 的 Secure 与 HSTS 都会因此关掉")
+	}
+}
+
+// TestLoadConfig_必填项缺失或为空都被拒 required 只判断变量在不在;
+// 变量在但值为空 (例如 source 了一份空模板) 同样必须拒绝启动。
+func TestLoadConfig_必填项缺失或为空都被拒(t *testing.T) {
+	required := []string{
+		"AKASHA_ISSUER",
+		"AKASHA_DB_DSN",
+		"AKASHA_CLIENTS_FILE",
+		"AKASHA_PAIRWISE_SALT",
+		"AKASHA_GOOGLE_CLIENT_ID",
+		"AKASHA_GOOGLE_CLIENT_SECRET",
+	}
+	for _, key := range required {
+		t.Run(key+" 为空", func(t *testing.T) {
+			_, err := loadConfigFrom(withEnv(key, ""))
+			var emptyErr env.EmptyVarError
+			if !errors.As(err, &emptyErr) || emptyErr.Key != key {
+				t.Fatalf("%s 为空却没有报空值错误: %v", key, err)
+			}
+		})
+		t.Run(key+" 缺失", func(t *testing.T) {
+			_, err := loadConfigFrom(withoutEnv(key))
+			var unsetErr env.VarIsNotSetError
+			if !errors.As(err, &unsetErr) || unsetErr.Key != key {
+				t.Fatalf("%s 缺失却没有报未设置错误: %v", key, err)
+			}
+		})
+	}
+}
+
+// TestLoadConfig_盐长度 盐是 HMAC 密钥, 也是联邦 cookie 密钥的派生源。
+// 太短的盐一旦上线就再也换不掉 (换盐 = 全部下游关联失效), 只能在启动时拦。
+func TestLoadConfig_盐长度(t *testing.T) {
+	cases := []struct {
+		name string
+		salt string
+		ok   bool
+	}{
+		{"31 字节被拒", strings.Repeat("a", 31), false},
+		{"32 字节通过", strings.Repeat("a", 32), true},
+		{"64 位十六进制通过", testSalt, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := loadConfigFrom(withEnv("AKASHA_PAIRWISE_SALT", c.salt))
+			if c.ok && err != nil {
+				t.Fatalf("应通过却被拒: %v", err)
+			}
+			if !c.ok && !errors.Is(err, errPairwiseSaltTooShort) {
+				t.Fatalf("应因长度不足被拒, 实际: %v", err)
+			}
+		})
+	}
+}
+
+// TestLoadConfig_错误信息不带盐的值 启动失败的错误会进日志, 盐不能跟着进去。
+func TestLoadConfig_错误信息不带盐的值(t *testing.T) {
+	short := "short-salt-must-not-be-logged"
+	_, err := loadConfigFrom(withEnv("AKASHA_PAIRWISE_SALT", short))
+	if err == nil {
+		t.Fatal("过短的盐被放行")
+	}
+	if strings.Contains(err.Error(), short) {
+		t.Fatal("错误信息里出现了盐的值")
+	}
+}
+
+// TestLoadConfig_issuer格式 issuer 写进每张令牌的 iss, 下游逐字比对;
+// 也是发现文档里所有端点地址的前缀。格式不对时启动即失败, 不带着它上线。
+func TestLoadConfig_issuer格式(t *testing.T) {
+	accepted := []string{
+		"https://akasha.example.com",
+		"https://akasha.example.com:8443",
+		"https://akasha.example.com/tenant",
+		"http://localhost",
+		"http://localhost:9100",
+		"http://127.0.0.1:9100",
+	}
+	for _, issuer := range accepted {
+		if _, err := loadConfigFrom(withEnv("AKASHA_ISSUER", issuer)); err != nil {
+			t.Errorf("合法的 issuer 被拒 %q: %v", issuer, err)
+		}
+	}
+
+	rejected := map[string]string{
+		"https://akasha.example.com/":       "结尾带斜杠, 端点地址会出现双斜杠",
+		"https://akasha.example.com/t/":     "路径结尾带斜杠",
+		"http://akasha.example.com":         "非本机地址用 http",
+		"http://localhost:9100/":            "本机地址结尾带斜杠",
+		"http://localhost.example.com":      "形似 localhost 的域名",
+		"http://127.0.0.2:9100":             "只放行 127.0.0.1",
+		"https://akasha.example.com?x=1":    "带 query",
+		"https://akasha.example.com?":       "带空 query",
+		"https://akasha.example.com#frag":   "带 fragment",
+		"https://akasha.example.com#":       "带空 fragment",
+		"https://user@akasha.example.com":   "带用户名部分",
+		"akasha.example.com":                "没有 scheme",
+		"/issuer":                           "相对地址",
+		"ftp://akasha.example.com":          "其他 scheme",
+		"HTTPS://akasha.example.com":        "scheme 大小写不规范, 与下游逐字比对时对不上",
+		"https:akasha.example.com":          "没有 //",
+		"https://":                          "没有主机",
+		"https://akasha.example.com/\tpath": "含控制字符",
+		"https://akasha.example.com ":       "结尾带空格",
+		" https://akasha.example.com":       "开头带空格",
+		"https://akasha.example.com/a b":    "中间带空格",
+		"https://akasha.example.com:":       "端口为空",
+		"http://localhost:":                 "本机地址端口为空",
+	}
+	for issuer, why := range rejected {
+		_, err := loadConfigFrom(withEnv("AKASHA_ISSUER", issuer))
+		if !errors.Is(err, errInvalidIssuer) {
+			t.Errorf("不合法的 issuer 被放行 (%s) %q: %v", why, issuer, err)
+		}
+	}
+}
+
+// TestLoadConfig_不再读取COOKIE_SECURE cookie 的 Secure 由 issuer 推出。
+// 环境里残留这个变量时必须照常启动, 且不能影响结果。
+func TestLoadConfig_不再读取COOKIE_SECURE(t *testing.T) {
+	for _, v := range []string{"true", "false", "not-a-bool"} {
+		cfg, err := loadConfigFrom(withEnv("AKASHA_COOKIE_SECURE", v))
+		if err != nil {
+			t.Fatalf("环境里留着 AKASHA_COOKIE_SECURE=%s 时启动失败: %v", v, err)
+		}
+		if !cfg.IssuerIsHTTPS() {
+			t.Errorf("AKASHA_COOKIE_SECURE=%s 改变了 https 判定", v)
+		}
+	}
+}
+
+func TestIssuerIsHTTPS(t *testing.T) {
+	cases := map[string]bool{
+		"https://akasha.example.com": true,
+		"http://localhost:9100":      false,
+		"http://127.0.0.1:9100":      false,
+	}
+	for issuer, want := range cases {
+		cfg, err := loadConfigFrom(withEnv("AKASHA_ISSUER", issuer))
+		if err != nil {
+			t.Fatalf("%q: %v", issuer, err)
+		}
+		if got := cfg.IssuerIsHTTPS(); got != want {
+			t.Errorf("%q: IssuerIsHTTPS = %v, 期望 %v", issuer, got, want)
+		}
+	}
+}
