@@ -82,6 +82,9 @@ type Manager struct {
 // 即可让每个请求都打一次数据库。轮换是分钟级的事件, 1 分钟的滞后无关紧要。
 const verifyKeyRefreshInterval = time.Minute
 
+// errNoKeyStore 没有配置数据库, 查不了历史公钥。
+var errNoKeyStore = errors.New("未配置数据库, 无法查询历史公钥")
+
 // NewManager 加载私钥 → 算 kid → 把公钥登记进 signing_keys。
 //
 // 必须在 op 之前构造 (main 的 ④ 早于 ⑤): JWKS 端点读的就是这里登记的表。
@@ -214,7 +217,7 @@ func (m *Manager) refreshVerifyKeys(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if m.db == nil {
-		return errors.New("未配置数据库, 无法查询历史公钥")
+		return errNoKeyStore
 	}
 	active, err := m.ActiveKeys(ctx)
 	if err != nil {

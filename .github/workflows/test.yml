@@ -19,6 +19,15 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 需要数据库的测试 (原子消费、重放撤销、并发建号、清理) 判据是数据库的锁与
+    # affected-rows 行为, 只能对着真实引擎验。这里起一个单实例 TiDB,
+    # 一次性容器, root 空密码只存在于这个容器里。
+    services:
+      tidb:
+        image: pingcap/tidb:v8.5.3
+        ports:
+          - 4000:4000
     steps:
       - uses: actions/checkout@v4
 
@@ -46,9 +55,23 @@ jobs:
       - name: 静态检查
         run: go vet ./...
 
+      - name: 等待测试数据库就绪并建表
+        # 容器启动不等于能接受连接。等待有上限: 超时即失败, 不无限挂着
+        run: |
+          command -v mysql >/dev/null || { echo "运行环境缺少 mysql 客户端"; exit 1; }
+          timeout 180 bash -c 'until mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done' || {
+            echo "测试数据库 180 秒内未就绪, 最后一次连接的报错:"
+            mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" || true
+            exit 1
+          }
+          mysql -h 127.0.0.1 -P 4000 -u root < scripts/schema.sql
+
       - name: 测试
         # -race 检测数据竞争: 本服务的原子消费与并发建号都依赖竞态正确性
         # -count=1 禁用缓存, 确保每次真的跑
+        # 不带 -short: 需要数据库的测试在这里必须真的跑, 没连上库就失败而不是跳过
+        env:
+          AKASHA_TEST_DB_DSN: root@tcp(127.0.0.1:4000)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
         run: go test -race -count=1 ./...
 
   # pkg/oidcrp 是嵌套 Go 模块 (自带 go.mod), 根模块的 go build ./... 不会
@@ -84,9 +107,24 @@ jobs:
         with:
           fetch-depth: 0   # 要看全部历史, 不只是最新一次提交
 
+      # 三个步骤都先对一个必然命中的样本跑同一个表达式 (阳性对照):
+      # 表达式写坏了, 扫描会一直报"干净"; 对照扫不到就失败。
+      # 对照只管表达式; 扫描命令自己出错 (grep 的退出码大于 1, 或 git 失败)
+      # 由各步骤单独判断, 同样算失败, 不当成"没扫到"。
+      # 样本在运行时拼出来, 免得本文件自己命中规则。
+
       - name: 密钥材料不得入库
         run: |
-          tracked=$(git ls-files | grep -iE '\.(pem|key|p12|pfx)$' || true)
+          key_files='\.(pem|key|p12|pfx)$'
+          if ! printf '%s\n' "sample.$(echo pem)" | grep -qiE "$key_files"; then
+            echo "阳性对照未命中: 规则失效"; exit 1
+          fi
+          files=$(git ls-files)
+          status=0
+          tracked=$(printf '%s\n' "$files" | grep -iE "$key_files") || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
           if [ -n "$tracked" ]; then
             echo "以下密钥材料被 git 跟踪:"; echo "$tracked"; exit 1
           fi
@@ -99,18 +137,47 @@ jobs:
           #    (首次运行就是这么失败的: 规则把自身也纳入了检查范围)
           # ② 匹配完整的 PEM 分隔符而非 "BEGIN.*PRIVATE", 既更精确
           #    (真实私钥一定带 -----), 也不会被讨论私钥的注释文字误伤
-          if git log -p --all -- ':(exclude).github/workflows' \
-             | grep -qE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+          private_key='-----BEGIN [A-Z ]*PRIVATE KEY-----'
+          dashes='-----'
+          if ! printf '%s\n' "${dashes}BEGIN RSA PRIVATE KEY${dashes}" | grep -qE -- "$private_key"; then
+            echo "阳性对照未命中: 规则失效"; exit 1
+          fi
+          history=$(mktemp)
+          git log -p --all -- ':(exclude).github/workflows' > "$history"
+          status=0
+          grep -qE -- "$private_key" "$history" || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "git 历史中发现私钥内容 —— 需轮换该密钥并重写历史"
             exit 1
+          fi
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
           fi
           echo "✅ 历史中无私钥"
 
       - name: 不得出现内网地址
         # 本仓是公开的; 内网拓扑不得出现在代码里
         run: |
-          hits=$(git grep -nE '192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+' \
-                 -- . ':!*_test.go' || true)
+          private_net='192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+'
+          # 对照: 两个网段各一个样本文件, 用与下面相同的 git grep 扫 (--no-index 扫非仓库目录)
+          sample_dir=$(mktemp -d)
+          printf '%s.%s.%s.%s\n' 192 168 0 1 > "$sample_dir/a.txt"
+          printf '%s.%s.%s.%s\n' 10 0 0 1 > "$sample_dir/b.txt"
+          status=0
+          sample_hits=$(cd "$sample_dir" && git grep --no-index -nE "$private_net" -- . ':!*_test.go') || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
+          for f in a.txt b.txt; do
+            if ! printf '%s\n' "$sample_hits" | grep -q "^$f:"; then
+              echo "阳性对照未命中 ($f): 规则失效"; exit 1
+            fi
+          done
+          status=0
+          hits=$(git grep -nE "$private_net" -- . ':!*_test.go') || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
           if [ -n "$hits" ]; then
             echo "发现内网地址:"; echo "$hits"; exit 1
           fi

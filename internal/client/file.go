@@ -11,11 +11,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// errInsecureURIScheme 回调或登出地址的协议不可接受。
-var errInsecureURIScheme = errors.New("非本机地址必须是 https (本机地址 localhost / 127.0.0.1 / [::1] 可用 http)")
-
-// errURIMissingHost 回调或登出地址没有主机。
-var errURIMissingHost = errors.New("必须带主机")
+// 加载 clients.yaml 时各条校验规则的错误。错误信息会进启动日志, 人靠它定位;
+// 程序 (与测试) 靠 errors.Is 区分是哪一条。
+var (
+	errNoClients         = errors.New("clients 文件没有任何条目 —— 空注册表意味着没有应用能登录, 若是有意为之请显式确认文件内容")
+	errDuplicateClientID = errors.New("client_id 重复 —— 后一条会静默覆盖前一条, 拒绝加载")
+	errEmptyClientID     = errors.New("client_id 不能为空")
+	errInvalidClientType = fmt.Errorf("client_type 必须是 %q 或 %q", TypeConfidential, TypePublic)
+	errEmptyName         = errors.New("name 不能为空")
+	errPublicWithSecret  = errors.New("public 客户端不得配置 secret_hash (它无法保管 secret, 配了说明类型写错了)")
+	errMissingSecretHash = errors.New("confidential 客户端必须配置 secret_hash")
+	errSecretNotBcrypt   = errors.New("secret_hash 不是合法的 bcrypt 哈希 —— 最常见的原因是把明文 secret 粘了进来; 明文须放各应用的 K8s Secret, 这里只放 bcrypt")
+	errNoRedirectURIs    = errors.New("redirect_uris 至少要有一条")
+	errURINotAbsolute    = errors.New("必须是绝对 URL (含 scheme)")
+	errURIHasFragment    = errors.New("不得携带 fragment (RFC 6749 §3.1.2)")
+	// errInsecureURIScheme 回调或登出地址的协议不可接受。
+	errInsecureURIScheme = errors.New("非本机地址必须是 https (本机地址 localhost / 127.0.0.1 / [::1] 可用 http)")
+	// errURIMissingHost 回调或登出地址没有主机。
+	errURIMissingHost = errors.New("必须带主机")
+)
 
 // clientsFile clients.yaml 的顶层结构。
 type clientsFile struct {
@@ -49,7 +63,7 @@ func NewRegistryFromFile(path string) (*Registry, error) {
 	}
 
 	if len(f.Clients) == 0 {
-		return nil, fmt.Errorf("clients 文件没有任何条目 —— 空注册表意味着没有应用能登录, 若是有意为之请显式确认文件内容")
+		return nil, errNoClients
 	}
 	seen := make(map[string]bool, len(f.Clients))
 	for i := range f.Clients {
@@ -58,7 +72,7 @@ func NewRegistryFromFile(path string) (*Registry, error) {
 			return nil, fmt.Errorf("clients[%d] (%s): %w", i, c.ClientID, err)
 		}
 		if seen[c.ClientID] {
-			return nil, fmt.Errorf("client_id %q 重复 —— 后一条会静默覆盖前一条, 拒绝加载", c.ClientID)
+			return nil, fmt.Errorf("%w: %q", errDuplicateClientID, c.ClientID)
 		}
 		seen[c.ClientID] = true
 	}
@@ -68,25 +82,25 @@ func NewRegistryFromFile(path string) (*Registry, error) {
 // validateClient 单条注册记录的完整性校验。
 func validateClient(c *Client) error {
 	if c.ClientID == "" {
-		return fmt.Errorf("client_id 不能为空")
+		return errEmptyClientID
 	}
 	if c.ClientType != TypeConfidential && c.ClientType != TypePublic {
-		return fmt.Errorf("client_type 必须是 %q 或 %q, 实际是 %q", TypeConfidential, TypePublic, c.ClientType)
+		return fmt.Errorf("%w, 实际是 %q", errInvalidClientType, c.ClientType)
 	}
 	if c.Name == "" {
 		// 登录页要显示"继续前往 <name>" —— 空名会让反钓鱼提示变成空白
-		return fmt.Errorf("name 不能为空")
+		return errEmptyName
 	}
 	switch {
 	case c.IsPublic() && c.SecretHash != "":
-		return fmt.Errorf("public 客户端不得配置 secret_hash (它无法保管 secret, 配了说明类型写错了)")
+		return errPublicWithSecret
 	case !c.IsPublic() && c.SecretHash == "":
-		return fmt.Errorf("confidential 客户端必须配置 secret_hash")
+		return errMissingSecretHash
 	case !c.IsPublic() && !bcryptPattern.MatchString(c.SecretHash):
-		return fmt.Errorf("secret_hash 不是合法的 bcrypt 哈希 —— 最常见的原因是把明文 secret 粘了进来; 明文须放各应用的 K8s Secret, 这里只放 bcrypt")
+		return errSecretNotBcrypt
 	}
 	if len(c.RedirectURIs) == 0 {
-		return fmt.Errorf("redirect_uris 至少要有一条")
+		return errNoRedirectURIs
 	}
 	for _, u := range c.RedirectURIs {
 		if err := validateURI(u); err != nil {
@@ -116,10 +130,10 @@ func validateURI(raw string) error {
 		return fmt.Errorf("无法解析: %w", err)
 	}
 	if !u.IsAbs() {
-		return fmt.Errorf("必须是绝对 URL (含 scheme)")
+		return errURINotAbsolute
 	}
 	if u.Fragment != "" || strings.Contains(raw, "#") {
-		return fmt.Errorf("不得携带 fragment (RFC 6749 §3.1.2)")
+		return errURIHasFragment
 	}
 	switch {
 	case u.Scheme == "https":

@@ -5,7 +5,8 @@
 // 任何"图方便"的默认凭证都会随源码泄漏, 且默认值容易在生产被忘记覆盖。
 //
 // required 只判断变量【在不在】; 变量在但值为空 (例如 source 了一份空模板)
-// 要靠 notEmpty 拦。两者一起写, 缺失与为空各报各的错。
+// 要靠 notEmpty 拦。两者一起写, 缺失与为空各报各的错。只有空白字符的值
+// notEmpty 拦不住, 由 validateNotBlank 补上。
 package config
 
 import (
@@ -83,6 +84,15 @@ var (
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
 )
 
+// blankValueError 必填项的值去掉首尾空白后为空。错误信息只带变量名, 不带值。
+type blankValueError struct {
+	Key string
+}
+
+func (e blankValueError) Error() string {
+	return e.Key + " 不能只有空白字符"
+}
+
 // LoadConfig 从进程环境读取配置并校验。任何一项不合格都返回错误, 调用方据此拒绝启动。
 //
 // 盐与凭证的值不会出现在错误信息里 —— 它会进日志。(这几项是字符串, 解析不会
@@ -98,15 +108,38 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 	if err := env.ParseWithOptions(cfg, env.Options{Environment: environ}); err != nil {
 		return nil, err
 	}
-	// 盐与 issuer 两项一起报, 免得改一项、重启、再撞下一项
+	// 以下几项一起报, 免得改一项、重启、再撞下一项
 	// (缺失或为空在上面的解析阶段就已返回, 到不了这里)
 	if err := errors.Join(
+		validateNotBlank(environ),
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
 	); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// validateNotBlank 必填项去掉首尾空白后不能为空。
+//
+// notEmpty 只拦空串: 只有空格或换行的值 (例如往 Secret 里多敲了一个换行)
+// 会被当成有值。这里只判断、不修改 —— 值照原样使用; 尤其是盐, 改它一个字节
+// 就等于换了盐。哪些是必填项由结构体的 env 标签决定, 不另列一份清单。
+func validateNotBlank(environ map[string]string) error {
+	params, err := env.GetFieldParams(&Config{})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range params {
+		if !p.Required && !p.NotEmpty {
+			continue
+		}
+		if v, ok := environ[p.Key]; ok && strings.TrimSpace(v) == "" {
+			errs = append(errs, blankValueError{Key: p.Key})
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // IssuerIsHTTPS issuer 是否 https —— 全仓判断"是否走 https"的唯一出处。

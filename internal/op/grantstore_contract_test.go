@@ -1,0 +1,339 @@
+package op
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/bukahou/akasha/internal/storage/storagetest"
+)
+
+// 授权记录存储的契约: 内存实现与 Repository (真实数据库) 跑同一组测试。
+//
+// 流程测试用内存实现, 不需要数据库; 它和 Repository 的语义只要差一点,
+// 流程测试测到的就不是线上会发生的事。所以两边必须过同一组断言。
+//
+// 原子消费、重放判定、整族撤销的判据是"一条 UPDATE 命中几行", 那是数据库的
+// 行为。真实库那一半因此跑两遍: 一遍用默认连接, 一遍让 RowsAffected 按匹配行数
+// 计 (见 storagetest.OpenCountingMatchedRows) —— 连接参数不同, 结果必须相同。
+
+// grantStoreUnderTest 被测对象要提供的全部能力 = 两个存储接口之和。
+type grantStoreUnderTest interface {
+	GrantStore
+	PairwiseSubStore
+}
+
+// contractEnv 一个用例拿到的存储与它独有的标记。
+// 标记就是这个用例写入的所有行的 client_id, 凭证明文也以它开头:
+// 真实库可能是共用的开发库, 靠它隔离与清理。
+type contractEnv struct {
+	store grantStoreUnderTest
+	tag   string
+}
+
+// newContractEnv 为一个子测试造一套干净的环境。
+type newContractEnv func(t *testing.T) contractEnv
+
+func TestGrantStoreContract_Memory(t *testing.T) {
+	runGrantStoreContract(t, func(*testing.T) contractEnv {
+		return contractEnv{store: newMemGrantStore(), tag: uniqueTag("mem")}
+	})
+}
+
+func TestGrantStoreContract_Database(t *testing.T) {
+	runGrantStoreContract(t, repositoryEnv(storagetest.Open(t)))
+}
+
+func TestGrantStoreContract_DatabaseCountingMatchedRows(t *testing.T) {
+	runGrantStoreContract(t, repositoryEnv(storagetest.OpenCountingMatchedRows(t)))
+}
+
+func repositoryEnv(db *gorm.DB) newContractEnv {
+	return func(t *testing.T) contractEnv {
+		tag := uniqueTag("contract")
+		t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+		return contractEnv{store: NewRepository(db), tag: tag}
+	}
+}
+
+// deleteTaggedRows 删掉一个用例写入的全部行 (三张表都以 client_id 打标记)。
+func deleteTaggedRows(t *testing.T, db *gorm.DB, tag string) {
+	t.Helper()
+	for _, model := range []any{&AuthCode{}, &RefreshToken{}, &PairwiseSubRecord{}} {
+		if err := db.Where("client_id = ?", tag).Delete(model).Error; err != nil {
+			t.Errorf("清理测试数据失败 (%T): %v", model, err)
+		}
+	}
+}
+
+// uniqueTag 本次运行独有的标记; client_id 列宽 64, 这里远低于它。
+func uniqueTag(prefix string) string {
+	return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+}
+
+func (e contractEnv) insertCode(t *testing.T, name string, expiresAt time.Time) (code string) {
+	t.Helper()
+	code = e.tag + "-code-" + name
+	if err := e.store.InsertCode(context.Background(), &AuthCode{
+		CodeHash:      hashOpaque(code),
+		ClientID:      e.tag,
+		UserID:        7,
+		RedirectURI:   "https://app.example.test/cb",
+		Scope:         "openid email",
+		Nonce:         "nonce-" + name,
+		PKCEChallenge: "challenge-" + name,
+		ExpiresAt:     expiresAt,
+	}); err != nil {
+		t.Fatalf("插入授权码 %s 失败: %v", name, err)
+	}
+	return code
+}
+
+func (e contractEnv) insertRefresh(t *testing.T, name, familyID string, expiresAt time.Time) (token string) {
+	t.Helper()
+	token = e.tag + "-refresh-" + name
+	if err := e.store.InsertRefresh(context.Background(), &RefreshToken{
+		TokenHash: hashOpaque(token),
+		FamilyID:  familyID,
+		UserID:    7,
+		ClientID:  e.tag,
+		Scope:     "openid email",
+		ExpiresAt: expiresAt,
+	}); err != nil {
+		t.Fatalf("插入 refresh %s 失败: %v", name, err)
+	}
+	return token
+}
+
+// mustConsumeRefresh 断言这张 refresh 仍然可用 (并因此把它用掉)。
+func (e contractEnv) mustConsumeRefresh(t *testing.T, token, why string) {
+	t.Helper()
+	if _, err := e.store.ConsumeRefresh(context.Background(), token); err != nil {
+		t.Errorf("%s: 应当仍可使用, 却返回 %v", why, err)
+	}
+}
+
+// mustBeRevoked 断言这张 refresh 已被撤销: 再用它就是重放。
+func (e contractEnv) mustBeRevoked(t *testing.T, token, why string) {
+	t.Helper()
+	if _, err := e.store.ConsumeRefresh(context.Background(), token); !errors.Is(err, ErrRefreshReplayed) {
+		t.Errorf("%s: 应当已被撤销 (再用即重放), 实际返回 %v", why, err)
+	}
+}
+
+func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
+	ctx := context.Background()
+	later := func() time.Time { return time.Now().Add(time.Hour) }
+	earlier := func() time.Time { return time.Now().Add(-time.Hour) }
+
+	t.Run("授权码: 首次消费取回签发时的记录", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+
+		ac, err := e.store.ConsumeCode(ctx, code)
+		if err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		want := AuthCode{
+			CodeHash: hashOpaque(code), ClientID: e.tag, UserID: 7,
+			RedirectURI: "https://app.example.test/cb", Scope: "openid email",
+			Nonce: "nonce-a", PKCEChallenge: "challenge-a",
+		}
+		got := AuthCode{
+			CodeHash: ac.CodeHash, ClientID: ac.ClientID, UserID: ac.UserID,
+			RedirectURI: ac.RedirectURI, Scope: ac.Scope,
+			Nonce: ac.Nonce, PKCEChallenge: ac.PKCEChallenge,
+		}
+		if got != want {
+			t.Errorf("取回的记录与签发时不同\n  得到: %+v\n  期望: %+v", got, want)
+		}
+	})
+
+	t.Run("授权码: 正常消费不撤销任何 refresh", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		family := e.insertRefresh(t, "f", hashOpaque(code), later())
+
+		if _, err := e.store.ConsumeCode(ctx, code); err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		e.mustConsumeRefresh(t, family, "同家族的 refresh")
+	})
+
+	t.Run("授权码: 第二次消费是重放, 撤销由它签发的整个家族", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		family1 := e.insertRefresh(t, "f1", hashOpaque(code), later())
+		family2 := e.insertRefresh(t, "f2", hashOpaque(code), later())
+		otherCode := e.insertCode(t, "b", later())
+		other := e.insertRefresh(t, "o", hashOpaque(otherCode), later())
+
+		if _, err := e.store.ConsumeCode(ctx, code); err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		_, err := e.store.ConsumeCode(ctx, code)
+		if !errors.Is(err, ErrCodeReplayed) {
+			t.Fatalf("第二次消费返回 %v, 期望 ErrCodeReplayed —— 一张授权码换出了第二套凭证", err)
+		}
+		e.mustBeRevoked(t, family1, "被重放的授权码签出的 refresh")
+		e.mustBeRevoked(t, family2, "被重放的授权码签出的另一张 refresh")
+		// 对照: 撤销只到本家族为止
+		e.mustConsumeRefresh(t, other, "别的授权码签出的 refresh")
+	})
+
+	t.Run("授权码: 不存在与已过期都不是重放", func(t *testing.T) {
+		e := newEnv(t)
+		expired := e.insertCode(t, "expired", earlier())
+		family := e.insertRefresh(t, "f", hashOpaque(expired), later())
+		live := e.insertCode(t, "live", later())
+
+		if _, err := e.store.ConsumeCode(ctx, e.tag+"-never-issued"); !errors.Is(err, ErrCodeInvalid) {
+			t.Errorf("不存在的授权码返回 %v, 期望 ErrCodeInvalid", err)
+		}
+		if _, err := e.store.ConsumeCode(ctx, expired); !errors.Is(err, ErrCodeInvalid) {
+			t.Errorf("过期的授权码返回 %v, 期望 ErrCodeInvalid —— 过期是迟到的正常请求", err)
+		}
+		e.mustConsumeRefresh(t, family, "过期授权码同家族的 refresh (过期不该触发撤销)")
+		// 对照: 没过期的照常可用
+		if _, err := e.store.ConsumeCode(ctx, live); err != nil {
+			t.Errorf("未过期的授权码被拒: %v", err)
+		}
+	})
+
+	t.Run("授权码: 并发消费恰好一个成功", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeCode(ctx, code); return err }); n != 1 {
+			t.Errorf("8 个并发兑换中 %d 个成功, 期望恰好 1 个 —— 一次授权被用了多次", n)
+		}
+	})
+
+	t.Run("授权码: 同一哈希不能登记两次", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		err := e.store.InsertCode(ctx, &AuthCode{
+			CodeHash: hashOpaque(code), ClientID: e.tag, UserID: 8,
+			RedirectURI: "https://app.example.test/cb", Scope: "openid",
+			PKCEChallenge: "x", ExpiresAt: later(),
+		})
+		if err == nil {
+			t.Error("同一 code_hash 登记了两次 —— 后一条会让兑换取回错的用户")
+		}
+	})
+
+	t.Run("refresh: 首次消费取回记录, 只作废它自己", func(t *testing.T) {
+		e := newEnv(t)
+		r1 := e.insertRefresh(t, "r1", "family-"+e.tag, later())
+		r2 := e.insertRefresh(t, "r2", "family-"+e.tag, later())
+
+		rt, err := e.store.ConsumeRefresh(ctx, r1)
+		if err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		want := RefreshToken{TokenHash: hashOpaque(r1), FamilyID: "family-" + e.tag, UserID: 7, ClientID: e.tag, Scope: "openid email"}
+		got := RefreshToken{TokenHash: rt.TokenHash, FamilyID: rt.FamilyID, UserID: rt.UserID, ClientID: rt.ClientID, Scope: rt.Scope}
+		if got != want {
+			t.Errorf("取回的记录不符\n  得到: %+v\n  期望: %+v", got, want)
+		}
+		e.mustConsumeRefresh(t, r2, "同家族的另一张 (正常滚动不连坐)")
+	})
+
+	t.Run("refresh: 再次使用是重放, 撤销整个家族", func(t *testing.T) {
+		e := newEnv(t)
+		r1 := e.insertRefresh(t, "r1", "family-a-"+e.tag, later())
+		r2 := e.insertRefresh(t, "r2", "family-a-"+e.tag, later())
+		other := e.insertRefresh(t, "o", "family-b-"+e.tag, later())
+
+		if _, err := e.store.ConsumeRefresh(ctx, r1); err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, r1); !errors.Is(err, ErrRefreshReplayed) {
+			t.Fatalf("再次使用返回 %v, 期望 ErrRefreshReplayed", err)
+		}
+		e.mustBeRevoked(t, r2, "同家族的另一张")
+		e.mustConsumeRefresh(t, other, "别的家族")
+	})
+
+	t.Run("refresh: 不存在与已过期都不是重放", func(t *testing.T) {
+		e := newEnv(t)
+		expired := e.insertRefresh(t, "expired", "family-"+e.tag, earlier())
+		live := e.insertRefresh(t, "live", "family-"+e.tag, later())
+
+		if _, err := e.store.ConsumeRefresh(ctx, e.tag+"-never-issued"); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("不存在的 refresh 返回 %v, 期望 ErrRefreshInvalid", err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, expired); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("过期的 refresh 返回 %v, 期望 ErrRefreshInvalid", err)
+		}
+		e.mustConsumeRefresh(t, live, "过期那张同家族的 (过期不该触发撤销)")
+	})
+
+	t.Run("refresh: 并发消费恰好一个成功", func(t *testing.T) {
+		e := newEnv(t)
+		r := e.insertRefresh(t, "r", "family-"+e.tag, later())
+		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeRefresh(ctx, r); return err }); n != 1 {
+			t.Errorf("8 个并发刷新中 %d 个成功, 期望恰好 1 个", n)
+		}
+	})
+
+	// 家族标识为空的行不属于任何家族: 它的重放只作废它自己,
+	// 不能变成"撤销所有家族标识为空的行"。
+	t.Run("refresh: 空家族标识的重放不波及别的行", func(t *testing.T) {
+		e := newEnv(t)
+		a := e.insertRefresh(t, "a", "", later())
+		b := e.insertRefresh(t, "b", "", later())
+
+		if _, err := e.store.ConsumeRefresh(ctx, a); err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, a); !errors.Is(err, ErrRefreshReplayed) {
+			t.Fatalf("再次使用返回 %v, 期望 ErrRefreshReplayed", err)
+		}
+		e.mustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")
+	})
+
+	t.Run("pairwise: 登记后可反查, 重复登记不报错, 查不到返回 0", func(t *testing.T) {
+		e := newEnv(t)
+		const sub = "0000000000000000000000000000000000000000000000000000000000000001"
+		for i := range 2 {
+			if err := e.store.RecordPairwiseSub(ctx, e.tag, sub, 42); err != nil {
+				t.Fatalf("第 %d 次登记失败: %v", i+1, err)
+			}
+		}
+		if got, err := e.store.LookupPairwiseSub(ctx, e.tag, sub); err != nil || got != 42 {
+			t.Errorf("反查得到 (%d, %v), 期望 (42, nil)", got, err)
+		}
+		if got, err := e.store.LookupPairwiseSub(ctx, e.tag, "never-recorded"); err != nil || got != 0 {
+			t.Errorf("查不到时得到 (%d, %v), 期望 (0, nil)", got, err)
+		}
+	})
+}
+
+// countSuccesses 让 n 个 goroutine 同时调用 call, 返回成功 (nil) 的次数。
+func countSuccesses(n int, call func() error) int {
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start // 尽量让它们真的同时冲进去
+			errs[i] = call()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		}
+	}
+	return ok
+}

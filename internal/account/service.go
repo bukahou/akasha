@@ -94,10 +94,14 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		// 不去匹配驱动特定的错误码 (那随 MySQL/TiDB 版本漂移), 而是直接重查:
 		// 关联现在存在 = 有人赢了这场竞争, 事实比错误码可靠。
 		//
-		// 重查【必然能查到】而不是碰运气: 撞唯一索引的一方会被数据库阻塞到
-		// 先来者提交或回滚为止, 所以拿到 1062 的那一刻, 赢家的事务 (含 identity 行)
-		// 已经提交完毕。实测中撞的多是 users.uk_username —— 并发请求邮箱相同,
-		// 生成的用户名基名也相同 —— 同一套补偿逻辑照样成立。
+		// 重查能查到的前提: 撞唯一索引的一方被数据库阻塞到先来者提交或回滚为止,
+		// 所以拿到 1062 的那一刻, 赢家的事务 (含 identity 行) 已经提交完毕。
+		// MySQL (InnoDB) 与 TiDB 的悲观事务模式 (TiDB 的默认) 都是这样 —— 在 TiDB
+		// 上实测: 输家一直等到赢家提交才拿到 1062; 赢家回滚, 输家就插入成功。
+		// TiDB 的乐观事务模式下唯一约束默认到提交时才检查, 这个前提不成立,
+		// 重查可能查不到, 请求以错误结束。
+		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
+		// 同一套补偿逻辑照样成立。
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
 			slog.Info("并发首登, 复用另一请求建好的账号",
 				"provider", id.Provider, "user_id", existing.UserID)

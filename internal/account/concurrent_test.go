@@ -3,37 +3,15 @@ package account
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"gorm.io/driver/mysql"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
 // 并发建号的正确性没法用纯函数验证 —— 它的判据是"数据库里最后剩下什么"。
-// 所以这一组【需要真实数据库】, 默认跳过, 只在显式给出 AKASHA_TEST_DB_DSN 时运行:
-//
-//	AKASHA_TEST_DB_DSN="$AKASHA_DB_DSN" go test ./internal/account/ -run Concurrent -v
-//
-// 单独用一个环境变量而不是复用 AKASHA_DB_DSN, 是为了让"跑测试"必须是一个
-// 有意识的动作 —— 它会往库里写数据, 不该因为终端里恰好加载了开发配置就发生。
-func testDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("AKASHA_TEST_DB_DSN")
-	if dsn == "" {
-		t.Skip("未设置 AKASHA_TEST_DB_DSN, 跳过需要数据库的测试")
-	}
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("连接测试数据库失败: %v", err)
-	}
-	return db
-}
+// 所以这一组【需要真实数据库】, 开库规则见 storagetest 包 (没配库就失败, -short 才跳过)。
 
 // TestConcurrentFirstLogin 同一个上游身份并发首次登录。
 //
@@ -49,7 +27,7 @@ func testDB(t *testing.T) *gorm.DB {
 // 唯一索引挡住了重复关联, 挡不住这个。判据因此不是"有没有报错",
 // 而是【库里最后剩下几条 user】。
 func TestConcurrentFirstLogin(t *testing.T) {
-	db := testDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 	svc := NewService(repo)
 

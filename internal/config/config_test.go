@@ -50,18 +50,21 @@ func TestLoadConfig_合法配置通过(t *testing.T) {
 	}
 }
 
+// requiredKeys 必填项。测试按这份清单逐项断言, 不从结构体标签推导 ——
+// 推导出来的清单与被测代码同源, 标签写漏了测试也跟着漏。
+var requiredKeys = []string{
+	"AKASHA_ISSUER",
+	"AKASHA_DB_DSN",
+	"AKASHA_CLIENTS_FILE",
+	"AKASHA_PAIRWISE_SALT",
+	"AKASHA_GOOGLE_CLIENT_ID",
+	"AKASHA_GOOGLE_CLIENT_SECRET",
+}
+
 // TestLoadConfig_必填项缺失或为空都被拒 required 只判断变量在不在;
 // 变量在但值为空 (例如 source 了一份空模板) 同样必须拒绝启动。
 func TestLoadConfig_必填项缺失或为空都被拒(t *testing.T) {
-	required := []string{
-		"AKASHA_ISSUER",
-		"AKASHA_DB_DSN",
-		"AKASHA_CLIENTS_FILE",
-		"AKASHA_PAIRWISE_SALT",
-		"AKASHA_GOOGLE_CLIENT_ID",
-		"AKASHA_GOOGLE_CLIENT_SECRET",
-	}
-	for _, key := range required {
+	for _, key := range requiredKeys {
 		t.Run(key+" 为空", func(t *testing.T) {
 			_, err := loadConfigFrom(withEnv(key, ""))
 			var emptyErr env.EmptyVarError
@@ -76,6 +79,61 @@ func TestLoadConfig_必填项缺失或为空都被拒(t *testing.T) {
 				t.Fatalf("%s 缺失却没有报未设置错误: %v", key, err)
 			}
 		})
+	}
+}
+
+// TestLoadConfig_必填项只有空白被拒 只有空格、制表符或换行的值等于没配,
+// 必须拒绝启动。盐尤其如此: 40 个空格满足长度要求, 却是一把谁都猜得到的密钥。
+func TestLoadConfig_必填项只有空白被拒(t *testing.T) {
+	blanks := []string{" ", "\t", "\n", "\r\n", " \t\n ", strings.Repeat(" ", 40)}
+	for _, key := range requiredKeys {
+		for _, blank := range blanks {
+			_, err := loadConfigFrom(withEnv(key, blank))
+			var blankErr blankValueError
+			if !errors.As(err, &blankErr) || blankErr.Key != key {
+				t.Errorf("%s = %q 没有被当成空白拒绝: %v", key, blank, err)
+			}
+		}
+	}
+}
+
+// TestLoadConfig_首尾带空白的值照原样使用 对照: 去掉空白后不为空就不拒绝,
+// 而且值一个字节都不改 —— 改了盐就等于换了盐, 所有下游的 sub 都会变。
+// issuer 不在此列: 它另有格式校验, 带空白本身就不合法。
+func TestLoadConfig_首尾带空白的值照原样使用(t *testing.T) {
+	loaded := map[string]func(*Config) string{
+		"AKASHA_DB_DSN":               func(c *Config) string { return c.DBDSN },
+		"AKASHA_CLIENTS_FILE":         func(c *Config) string { return c.ClientsFile },
+		"AKASHA_PAIRWISE_SALT":        func(c *Config) string { return c.PairwiseSalt },
+		"AKASHA_GOOGLE_CLIENT_ID":     func(c *Config) string { return c.GoogleClientID },
+		"AKASHA_GOOGLE_CLIENT_SECRET": func(c *Config) string { return c.GoogleClientSecret },
+	}
+	for key, value := range loaded {
+		padded := " " + validEnv()[key] + "\n"
+		cfg, err := loadConfigFrom(withEnv(key, padded))
+		if err != nil {
+			t.Fatalf("%s 首尾带空白但有内容, 却被拒: %v", key, err)
+		}
+		if got := value(cfg); got != padded {
+			t.Errorf("%s 的值被改动了: 得到 %q, 期望原样 %q", key, got, padded)
+		}
+	}
+}
+
+// TestLoadConfig_非必填项只有空白不归这条检查 对照: 空白检查只管必填项。
+// 哪些是必填项由结构体的 env 标签决定; 有默认值的项不在其中。
+func TestLoadConfig_非必填项只有空白不归这条检查(t *testing.T) {
+	const optionalKey = "AKASHA_SIGNING_KEY_PATH"
+	cfg, err := loadConfigFrom(withEnv(optionalKey, " "))
+	var blankErr blankValueError
+	if errors.As(err, &blankErr) {
+		t.Fatalf("%s 不是必填项, 却被空白检查拒绝: %v", optionalKey, err)
+	}
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.SigningKeyPath != " " {
+		t.Errorf("%s 的值被改动了: 得到 %q", optionalKey, cfg.SigningKeyPath)
 	}
 }
 

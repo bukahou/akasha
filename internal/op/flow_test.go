@@ -1,0 +1,558 @@
+package op
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
+	"gopkg.in/yaml.v3"
+
+	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/client"
+)
+
+// 完整流程测试: 真实的 Handler 与 Service, 只把存储、读用户、签名换成内存实现。
+//
+//	GET /authorize → 302 /login?next=… → (上游认证, 由测试直接调 CompleteAuthorize)
+//	→ 302 回调?code=… → POST /token 兑换 → POST /token 刷新
+//
+// 每个"必须被拒"的用例都配一个"必须通过"的对照: 对照通过, 才说明被拒的原因
+// 确实是用例改动的那一项, 而不是装置本身坏了。
+//
+// 内存存储与 Repository 跑同一组契约测试 (grantstore_contract_test.go)。
+
+// flowSalt 测试用的 pairwise 盐, 一眼即假。
+const flowSalt = "flow-test-salt-not-a-secret-0000000000000000"
+
+// flowScope 申请 offline_access: 按 OIDC Core §11, refresh 令牌属于这项授权。
+const flowScope = "openid email profile offline_access"
+
+// 两个 PKCE verifier, 都满足 RFC 7636 的长度与字符集。
+const (
+	verifierA = "flow-verifier-a-0123456789-0123456789-0123456789"
+	verifierB = "flow-verifier-b-0123456789-0123456789-0123456789"
+)
+
+type flowClient struct {
+	id, secret string
+	redirects  []string // 第一条是默认回调
+}
+
+func (c flowClient) redirect() string { return c.redirects[0] }
+
+var (
+	appA = flowClient{
+		id: "example-app", secret: "example-app-secret",
+		redirects: []string{"https://app.example.test/cb", "https://app.example.test/cb2"},
+	}
+	appB = flowClient{
+		id: "other-app", secret: "other-app-secret",
+		redirects: []string{"https://other.example.test/cb"},
+	}
+)
+
+// flowKey 测试运行时生成的签名密钥, 不落盘。生成一次复用: RSA-2048 生成要上百毫秒。
+var flowKey = sync.OnceValue(func() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
+})
+
+// testSigner ClaimsSigner 的测试实现: 与 keys.Manager 一样签 RS256 并带 kid。
+type testSigner struct{}
+
+func (testSigner) SignClaims(claims jwt.MapClaims) (string, error) {
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	tok.Header["kid"] = "flow-test-kid"
+	return tok.SignedString(flowKey())
+}
+
+type flowFixture struct {
+	mux     *http.ServeMux
+	handler *Handler
+	users   *memUsers
+	user    account.User // 一个正常状态、资料齐全的用户
+}
+
+func newFlowFixture(t *testing.T) *flowFixture {
+	t.Helper()
+	users := newMemUsers()
+	user := users.add(account.User{
+		InternalID:    account.DeriveInternalID("example-provider", "000000000000000000001"),
+		Username:      "someone",
+		Email:         "someone@example.test",
+		EmailVerified: true,
+		Name:          "Some One",
+		AvatarURL:     "https://example.test/a.png",
+		Status:        account.StatusActive,
+	})
+	store := newMemGrantStore()
+	svc := NewService(store, store, testSigner{}, users, testIssuer, flowSalt, TTLConfig{
+		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
+	})
+	// 签名密钥管理器传 nil: /authorize、/token 与 CompleteAuthorize 都不经过它
+	// (签名走 Service 的 ClaimsSigner); 它只服务 /jwks、/userinfo 与登出。
+	h := NewHandler(svc, flowRegistry(t), nil, testIssuer)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	return &flowFixture{mux: mux, handler: h, users: users, user: user}
+}
+
+// flowRegistry 由两个 confidential client 组成的注册表, 走与生产相同的文件加载与校验。
+func flowRegistry(t *testing.T) *client.Registry {
+	t.Helper()
+	var entries []client.Client
+	for _, c := range []flowClient{appA, appB} {
+		hash, err := bcrypt.GenerateFromPassword([]byte(c.secret), bcrypt.MinCost)
+		if err != nil {
+			t.Fatalf("生成 secret 哈希失败: %v", err)
+		}
+		entries = append(entries, client.Client{
+			ClientID: c.id, ClientType: client.TypeConfidential, SecretHash: string(hash),
+			Name: c.id, RedirectURIs: c.redirects,
+		})
+	}
+	raw, err := yaml.Marshal(map[string][]client.Client{"clients": entries})
+	if err != nil {
+		t.Fatalf("生成 clients 文件失败: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "clients.yaml")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("写 clients 文件失败: %v", err)
+	}
+	reg, err := client.NewRegistryFromFile(path)
+	if err != nil {
+		t.Fatalf("加载 clients 文件失败: %v", err)
+	}
+	return reg
+}
+
+// s256 PKCE challenge, 按 RFC 7636 §4.2 独立计算 (不借用被测代码里的同名函数)。
+func s256(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// authorizeQuery 一个合法的授权请求。
+func authorizeQuery(c flowClient, redirectURI, verifier string) url.Values {
+	return url.Values{
+		"response_type":         {"code"},
+		"client_id":             {c.id},
+		"redirect_uri":          {redirectURI},
+		"scope":                 {flowScope},
+		"state":                 {"state-123"},
+		"nonce":                 {"nonce-123"},
+		"code_challenge":        {s256(verifier)},
+		"code_challenge_method": {"S256"},
+	}
+}
+
+func (f *flowFixture) authorize(q url.Values) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/authorize?"+q.Encode(), nil))
+	return w
+}
+
+// login 走一遍 /authorize, 再以 userID 的身份完成认证, 返回回调里的授权码。
+func (f *flowFixture) login(t *testing.T, q url.Values, userID int64) (code string) {
+	t.Helper()
+	w := f.authorize(q)
+	if w.Code != http.StatusFound {
+		t.Fatalf("/authorize 返回 %d, 期望 302 去登录页: %s", w.Code, w.Body.String())
+	}
+	loc := locationOf(t, w)
+	if loc.Path != "/login" {
+		t.Fatalf("/authorize 跳到了 %s, 期望 /login (无会话, 一律先去认证)", loc)
+	}
+	next := loc.Query().Get("next")
+	if next != "/authorize?"+q.Encode() {
+		t.Fatalf("停车的请求被改动了\n  得到: %s\n  期望: /authorize?%s", next, q.Encode())
+	}
+
+	// 上游认证成功后, federation 调的就是这个
+	cw := httptest.NewRecorder()
+	f.handler.CompleteAuthorize(cw, httptest.NewRequest(http.MethodGet, "/federation/example/callback", nil), next, userID)
+	if cw.Code != http.StatusFound {
+		t.Fatalf("CompleteAuthorize 返回 %d, 期望 302 回调: %s", cw.Code, cw.Body.String())
+	}
+	cb := locationOf(t, cw)
+	if got := cb.Scheme + "://" + cb.Host + cb.Path; got != q.Get("redirect_uri") {
+		t.Fatalf("回调到了 %s, 期望 %s", got, q.Get("redirect_uri"))
+	}
+	if cb.Query().Get("state") != q.Get("state") {
+		t.Errorf("回调的 state = %q, 期望原样回传 %q", cb.Query().Get("state"), q.Get("state"))
+	}
+	code = cb.Query().Get("code")
+	if code == "" {
+		t.Fatalf("回调没有带授权码: %s", cb)
+	}
+	return code
+}
+
+// token 调 /token; c 非 nil 时用 client_secret_basic 认证。
+func (f *flowFixture) token(form url.Values, c *flowClient) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if c != nil {
+		r.SetBasicAuth(c.id, c.secret)
+	}
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, r)
+	return w
+}
+
+func exchangeForm(code, verifier, redirectURI string) url.Values {
+	return url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {redirectURI},
+	}
+}
+
+func refreshForm(refreshToken string) url.Values {
+	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
+}
+
+// loginAndExchange 正常登录一次并兑换, 返回三张票。
+func (f *flowFixture) loginAndExchange(t *testing.T, c flowClient, userID int64) TokenSet {
+	t.Helper()
+	code := f.login(t, authorizeQuery(c, c.redirect(), verifierA), userID)
+	return mustTokenSet(t, f.token(exchangeForm(code, verifierA, c.redirect()), &c))
+}
+
+func mustTokenSet(t *testing.T, w *httptest.ResponseRecorder) TokenSet {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("/token 返回 %d, 期望 200: %s", w.Code, w.Body.String())
+	}
+	var ts TokenSet
+	if err := json.Unmarshal(w.Body.Bytes(), &ts); err != nil {
+		t.Fatalf("/token 响应不是合法 JSON: %v", err)
+	}
+	if ts.IDToken == "" || ts.AccessToken == "" || ts.RefreshToken == "" {
+		t.Fatalf("/token 响应缺票: %s", w.Body.String())
+	}
+	return ts
+}
+
+// mustInvalidGrant 断言 /token 以 400 invalid_grant 拒绝 (RFC 6749 §5.2)。
+func mustInvalidGrant(t *testing.T, w *httptest.ResponseRecorder, why string) {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Errorf("%s: /token 返回 %d, 响应体不是 JSON: %v", why, w.Code, err)
+		return
+	}
+	if w.Code != http.StatusBadRequest || body.Error != "invalid_grant" {
+		t.Errorf("%s: /token 返回 %d %q, 期望 400 invalid_grant", why, w.Code, body.Error)
+	}
+}
+
+// verifiedClaims 用测试签名密钥的公钥验签并取出 claims。
+func verifiedClaims(t *testing.T, token string) jwt.MapClaims {
+	t.Helper()
+	claims := jwt.MapClaims{}
+	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
+		return &flowKey().PublicKey, nil
+	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired())
+	if err != nil {
+		t.Fatalf("验签失败: %v", err)
+	}
+	return claims
+}
+
+func locationOf(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+	u, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("Location 不是合法 URL: %q", w.Header().Get("Location"))
+	}
+	return u
+}
+
+// profileClaims 用户资料类 claim (OIDC Core §5.1 中 email / profile 两组里本服务会发的)。
+var profileClaims = []string{"email", "email_verified", "name", "preferred_username", "picture"}
+
+// TestFlow_兑换与刷新 正常路径: 授权码 → 三张票 → 刷新换新 → 旧 refresh 作废。
+func TestFlow_兑换与刷新(t *testing.T) {
+	f := newFlowFixture(t)
+	wantSub := PairwiseSub(appA.id, f.user.InternalID, flowSalt)
+
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+	if ts.TokenType != "Bearer" || ts.ExpiresIn != int64(time.Hour.Seconds()) {
+		t.Errorf("token_type = %q, expires_in = %d; 期望 Bearer 与 access_token 的 TTL", ts.TokenType, ts.ExpiresIn)
+	}
+
+	t.Run("id_token", func(t *testing.T) {
+		c := verifiedClaims(t, ts.IDToken)
+		want := map[string]any{
+			"iss": testIssuer, "aud": appA.id, "azp": appA.id, "sub": wantSub, "nonce": "nonce-123",
+			"email": f.user.Email, "name": f.user.Name,
+		}
+		for k, v := range want {
+			if c[k] != v {
+				t.Errorf("id_token 的 %s = %v, 期望 %v", k, c[k], v)
+			}
+		}
+		atHash := sha256.Sum256([]byte(ts.AccessToken))
+		if c["at_hash"] != base64.RawURLEncoding.EncodeToString(atHash[:16]) {
+			t.Errorf("at_hash 与同一次签发的 access_token 对不上")
+		}
+	})
+
+	t.Run("access_token", func(t *testing.T) {
+		c := verifiedClaims(t, ts.AccessToken)
+		want := map[string]any{"iss": testIssuer, "aud": testIssuer, "azp": appA.id, "sub": wantSub, "scope": flowScope}
+		for k, v := range want {
+			if c[k] != v {
+				t.Errorf("access_token 的 %s = %v, 期望 %v", k, c[k], v)
+			}
+		}
+		for _, k := range profileClaims {
+			if _, ok := c[k]; ok {
+				t.Errorf("access_token 带了用户资料 %q —— 资料只走 id_token 与 /userinfo", k)
+			}
+		}
+	})
+
+	t.Run("sub 不是内部标识", func(t *testing.T) {
+		if wantSub == f.user.InternalID || strings.Contains(wantSub, f.user.InternalID) {
+			t.Error("sub 就是 internal_id —— 下游之间可以比对出同一个人")
+		}
+	})
+
+	// 刷新: 换出一套新票, sub 不变
+	ts2 := mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+	if ts2.RefreshToken == ts.RefreshToken {
+		t.Error("刷新后 refresh 没有换新")
+	}
+	for name, tok := range map[string]string{"id_token": ts2.IDToken, "access_token": ts2.AccessToken} {
+		if c := verifiedClaims(t, tok); c["sub"] != wantSub || c["azp"] != appA.id {
+			t.Errorf("刷新后的 %s: sub = %v, azp = %v; 期望与首次签发相同", name, c["sub"], c["azp"])
+		}
+	}
+	// 新 refresh 可以接着滚动 (对照: 下面旧 refresh 被拒不是因为整条链坏了)
+	mustTokenSet(t, f.token(refreshForm(ts2.RefreshToken), &appA))
+	mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "用过的旧 refresh")
+}
+
+// TestTokenResponse_NoStore token 响应装着凭证, 不能被任何中间层缓存 (RFC 6749 §5.1)。
+// 与 /jwks 刚好相反: 那边的公钥本来就该被缓存。
+func TestTokenResponse_NoStore(t *testing.T) {
+	f := newFlowFixture(t)
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	exchanged := f.token(exchangeForm(code, verifierA, appA.redirect()), &appA)
+	refreshed := f.token(refreshForm(mustTokenSet(t, exchanged).RefreshToken), &appA)
+	mustTokenSet(t, refreshed)
+
+	for name, w := range map[string]*httptest.ResponseRecorder{"授权码兑换": exchanged, "刷新": refreshed} {
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s的响应 Cache-Control = %q, 期望 no-store", name, got)
+		}
+		if got := w.Header().Get("Pragma"); got != "no-cache" {
+			t.Errorf("%s的响应 Pragma = %q, 期望 no-cache", name, got)
+		}
+	}
+}
+
+// TestFlow_PKCE不匹配 兑换时出示的 verifier 与签发时的 challenge 对不上。
+// 截获授权码的人拿不出 verifier, 这是授权码被截获后的最后一道防线。
+func TestFlow_PKCE不匹配(t *testing.T) {
+	f := newFlowFixture(t)
+	q := authorizeQuery(appA, appA.redirect(), verifierA)
+
+	code := f.login(t, q, f.user.ID)
+	mustInvalidGrant(t, f.token(exchangeForm(code, verifierB, appA.redirect()), &appA), "verifier 对不上")
+
+	// 对照: 同样的请求出示正确的 verifier 能兑换
+	code = f.login(t, q, f.user.ID)
+	mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+}
+
+// TestFlow_PKCE长度不合规 RFC 7636 §4.1: verifier 43-128 个字符。
+// 这里 challenge 与 verifier 是对得上的, 被拒只能是因为长度。
+func TestFlow_PKCE长度不合规(t *testing.T) {
+	f := newFlowFixture(t)
+	exchangeWith := func(verifier string) *httptest.ResponseRecorder {
+		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifier), f.user.ID)
+		return f.token(exchangeForm(code, verifier, appA.redirect()), &appA)
+	}
+
+	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 42)), "42 个字符的 verifier")
+	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 129)), "129 个字符的 verifier")
+
+	// 对照: 两端的边界值都能兑换
+	mustTokenSet(t, exchangeWith(strings.Repeat("v", 43)))
+	mustTokenSet(t, exchangeWith(strings.Repeat("v", 128)))
+}
+
+// TestFlow_client不匹配 授权码只能由它签发给的那个 client 兑换。
+func TestFlow_client不匹配(t *testing.T) {
+	f := newFlowFixture(t)
+	q := authorizeQuery(appA, appA.redirect(), verifierA)
+
+	code := f.login(t, q, f.user.ID)
+	// appB 自己的认证是合法的, 但这张授权码不是发给它的
+	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appB), "别的 client 来兑换")
+
+	// 对照: 授权码的主人来兑换
+	code = f.login(t, q, f.user.ID)
+	mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+}
+
+// TestFlow_refresh的client不匹配 refresh 只能由它签发给的那个 client 使用。
+func TestFlow_refresh的client不匹配(t *testing.T) {
+	f := newFlowFixture(t)
+	issued := f.loginAndExchange(t, appA, f.user.ID)
+	other := f.loginAndExchange(t, appA, f.user.ID)
+
+	// appB 自己的认证是合法的, 但这张 refresh 不是发给它的
+	mustInvalidGrant(t, f.token(refreshForm(issued.RefreshToken), &appB), "别的 client 拿来刷新")
+
+	// 对照: 另一次登录换出的 refresh, 由它的主人来刷新
+	mustTokenSet(t, f.token(refreshForm(other.RefreshToken), &appA))
+}
+
+// TestFlow_回调地址不匹配 兑换时的 redirect_uri 必须与签发时一致 (RFC 6749 §4.1.3)。
+func TestFlow_回调地址不匹配(t *testing.T) {
+	f := newFlowFixture(t)
+	other := appA.redirects[1] // 同一个 client 的另一条已登记回调
+
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, other), &appA), "换成另一条已登记的回调")
+
+	code = f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, ""), &appA), "兑换时不带回调")
+
+	// 对照: 用另一条回调发起, 兑换时也用它
+	code = f.login(t, authorizeQuery(appA, other, verifierA), f.user.ID)
+	mustTokenSet(t, f.token(exchangeForm(code, verifierA, other), &appA))
+}
+
+// TestFlow_封禁用户不能刷新 封禁之后拿旧 refresh 来刷新必须被拒, 并且是 400 而不是 500:
+// 500 会让下游当成服务故障去重试, 而不是把用户送回登录。
+func TestFlow_封禁用户不能刷新(t *testing.T) {
+	f := newFlowFixture(t)
+	ts := f.loginAndExchange(t, appA, f.user.ID)
+
+	// 对照: 封禁之前可以刷新
+	ts = mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+
+	f.users.setStatus(f.user.ID, account.StatusBanned)
+	mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "封禁用户刷新")
+}
+
+// TestFlow_授权码重放 同一张授权码第二次兑换被拒, 并且第一次换出的 refresh 一起作废:
+// 授权码被用了两次, 说明它落到了第二个人手里, 两套票分不清谁是谁的。
+func TestFlow_授权码重放(t *testing.T) {
+	f := newFlowFixture(t)
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	first := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+	other := f.loginAndExchange(t, appA, f.user.ID)
+
+	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA), "授权码第二次兑换")
+	mustInvalidGrant(t, f.token(refreshForm(first.RefreshToken), &appA), "重放的授权码第一次换出的 refresh")
+
+	// 对照: 另一次登录换出的 refresh 不受牵连
+	mustTokenSet(t, f.token(refreshForm(other.RefreshToken), &appA))
+}
+
+// TestFlow_refresh重放 用过的 refresh 再出现, 整条链一起作废 —— 包括合法方手里那张新的。
+func TestFlow_refresh重放(t *testing.T) {
+	f := newFlowFixture(t)
+	first := f.loginAndExchange(t, appA, f.user.ID)
+	other := f.loginAndExchange(t, appA, f.user.ID)
+	second := mustTokenSet(t, f.token(refreshForm(first.RefreshToken), &appA))
+
+	mustInvalidGrant(t, f.token(refreshForm(first.RefreshToken), &appA), "用过的 refresh 再次出现")
+	mustInvalidGrant(t, f.token(refreshForm(second.RefreshToken), &appA), "同一条链上滚动出的新 refresh")
+
+	// 对照: 另一次登录的链不受牵连
+	mustTokenSet(t, f.token(refreshForm(other.RefreshToken), &appA))
+}
+
+// TestAuthorize_无法确认回调地址时不跳转 client 未注册、或回调不在它的白名单里时,
+// 错误只能在本站显示 —— 跳过去就是开放重定向。
+func TestAuthorize_无法确认回调地址时不跳转(t *testing.T) {
+	f := newFlowFixture(t)
+
+	// 对照: 已注册的 client 与白名单内的回调, 正常去登录页
+	if w := f.authorize(authorizeQuery(appA, appA.redirect(), verifierA)); w.Code != http.StatusFound || locationOf(t, w).Path != "/login" {
+		t.Fatalf("合法请求返回 %d → %q, 期望 302 /login", w.Code, w.Header().Get("Location"))
+	}
+
+	unknown := authorizeQuery(flowClient{id: "unknown-app"}, appA.redirect(), verifierA)
+	notListed := authorizeQuery(appA, "https://evil.example.test/cb", verifierA)
+	otherClients := authorizeQuery(appA, appB.redirect(), verifierA)
+	for name, q := range map[string]url.Values{
+		"未注册的 client":         unknown,
+		"回调不在白名单":             notListed,
+		"回调属于另一个 client 的白名单": otherClients,
+	} {
+		w := f.authorize(q)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: 返回 %d, 期望 400", name, w.Code)
+		}
+		if loc := w.Header().Get("Location"); loc != "" {
+			t.Errorf("%s: 跳到了 %q —— 无法确认归属的地址一律不跳", name, loc)
+		}
+	}
+}
+
+// TestAuthorize_可确认回调地址时把错误送回 client 与回调都核实过之后, 其余参数错误
+// 按 RFC 6749 §4.1.2.1 带着 error 与原样的 state 302 回调, 让下游知道发生了什么。
+func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
+	f := newFlowFixture(t)
+	cases := []struct {
+		name, wantError string
+		mutate          func(url.Values)
+	}{
+		{"缺 PKCE", ErrCodeInvalidRequest, func(q url.Values) { q.Del("code_challenge") }},
+		{"PKCE 方法不是 S256", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge_method", "plain") }},
+		{"response_type 不是 code", ErrCodeUnsupportedRespType, func(q url.Values) { q.Set("response_type", "token") }},
+		{"scope 不含 openid", ErrCodeInvalidScope, func(q url.Values) { q.Set("scope", "email profile") }},
+		{"要求静默认证", ErrCodeLoginRequired, func(q url.Values) { q.Set("prompt", "none") }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := authorizeQuery(appA, appA.redirect(), verifierA)
+			c.mutate(q)
+			w := f.authorize(q)
+			if w.Code != http.StatusFound {
+				t.Fatalf("返回 %d, 期望 302 回调", w.Code)
+			}
+			loc := locationOf(t, w)
+			if got := loc.Scheme + "://" + loc.Host + loc.Path; got != appA.redirect() {
+				t.Fatalf("跳到了 %s, 期望回调 %s", got, appA.redirect())
+			}
+			if loc.Query().Get("error") != c.wantError {
+				t.Errorf("error = %q, 期望 %q", loc.Query().Get("error"), c.wantError)
+			}
+			if loc.Query().Get("state") != q.Get("state") {
+				t.Errorf("state = %q, 期望原样回传", loc.Query().Get("state"))
+			}
+			if loc.Query().Has("code") {
+				t.Error("出错的请求却带回了授权码")
+			}
+		})
+	}
+}

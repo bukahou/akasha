@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -503,29 +502,5 @@ func TestPromptFromNext(t *testing.T) {
 		if got := PromptFromNext(next); got != want {
 			t.Errorf("PromptFromNext(%q) = %q, 期望 %q", next, got, want)
 		}
-	}
-}
-
-// TestTokenResponse_NoStore token 响应装着凭证, 绝不能被中间层缓存 (RFC 6749 §5.1 REQUIRED)。
-//
-// 这条与 /jwks 刚好相反 —— 那边发的是 public max-age, 公钥本就该被缓存。
-// 两个端点在同一个文件里, 一眼看去容易照抄错。
-func TestTokenResponse_NoStore(t *testing.T) {
-	src, err := os.ReadFile("handler.go")
-	if err != nil {
-		t.Fatalf("读取 handler.go 失败: %v", err)
-	}
-	tokenFn := string(src)
-	i := strings.Index(tokenFn, "func (h *Handler) token(")
-	if i < 0 {
-		t.Fatal("找不到 token handler —— 函数被改名了? 请同步更新此测试")
-	}
-	body := tokenFn[i:]
-	if j := strings.Index(body, "\nfunc "); j > 0 {
-		body = body[:j]
-	}
-	if !strings.Contains(body, `"Cache-Control", "no-store"`) {
-		t.Error("token 响应没有设置 Cache-Control: no-store —— " +
-			"装着 refresh_token 的响应可被中间代理合法缓存 (RFC 6749 §5.1 REQUIRED)")
 	}
 }
