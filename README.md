@@ -82,8 +82,9 @@ internal/
 需要 Go 1.24+ 与 MySQL 8+。
 
 ```bash
-# 1. 建库
-mysql -u root -p < scripts/schema.sql
+# 1. 建库并执行表结构迁移 (账号要有建表、改表权限)
+mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4"
+AKASHA_DB_DSN="..." go run ./cmd/akasha migrate up    # 查看状态: migrate status
 
 # 2. 生成签名密钥
 ./scripts/genkey.sh ./signing-key.pem
@@ -119,7 +120,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 ## 技术选型
 
 标准库 `net/http` + `html/template`；GORM（MySQL）；`golang-jwt/v5`；`caarlos0/env`；`log/slog`。
-散件组合，不用框架全家桶。Schema 手工管理（`scripts/schema.sql` 是唯一真理源，不调用 `AutoMigrate`）。
+散件组合，不用框架全家桶。表结构用带版本号的迁移文件管理（`internal/storage/migrations/`，goose 执行，`akasha migrate up` 由人触发；服务启动时只核对版本，不调用 `AutoMigrate`）。`scripts/schema.sql` 是迁移之后的结构抄本，只供阅读。
 
 ## License
 

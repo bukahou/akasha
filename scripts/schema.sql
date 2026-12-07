@@ -1,12 +1,16 @@
--- Akasha schema (真理源, 手动 SQL 纪律 — 不用 migration 工具, 不调 AutoMigrate)
+-- Akasha 表结构: 全部迁移执行之后的样子, 给人读的抄本。
 --
--- ※ 【没有 sessions 表】akasha 不保留登录态 (2026-08-16 定案): 每次 authorize
---   都重新走一遍上游认证。放弃 SSO, 换来应用间彻底无关联、用户随时可换上游账号、
---   以及一个无状态的服务。联邦往返期间的临时状态存在签名 cookie 里, 不落库。
--- 执行: mysql -h <host> -u <user> -p < scripts/schema.sql
-
-CREATE DATABASE IF NOT EXISTS akasha DEFAULT CHARACTER SET utf8mb4;
-USE akasha;
+-- ⚠️ 以 internal/storage/migrations/ 为准。表结构只通过新增迁移文件来改, 由
+--    `akasha migrate up` 执行并登记版本; 改了迁移就同步改这里
+--    (internal/storage/migrate_test.go 逐列、逐索引比对两边)。不调 AutoMigrate。
+--
+-- ⚠️ 不要用这个文件建库: 它建出的表没有登记版本, 服务拒绝启动, 而补跑迁移
+--    会撞上已经存在的列。建库:
+--      CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4;
+--      AKASHA_DB_DSN=... akasha migrate up
+--
+-- ※ 【没有 sessions 表】akasha 不保留登录态: 每次 authorize 都重新走一遍上游认证。
+--   联邦往返期间的临时状态存在签名 cookie 里, 不落库。
 
 -- 用户库 = 身份权威
 --
