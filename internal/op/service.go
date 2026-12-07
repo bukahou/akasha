@@ -375,7 +375,14 @@ func (s *Service) UserClaims(ctx context.Context, userID int64) (*account.User, 
 	return s.users.GetUserByID(ctx, userID)
 }
 
-// PairwiseSub 计算面向某个 client 的 sub (OIDC Core §8 pairwise)。
+// PairwiseSub 计算面向某个 sector 的 sub (OIDC Core §8 pairwise)。
+//
+// # sector
+//
+// 同一个 sector 内 sub 相同, 不同 sector 之间互不相关。登录时 sector 就是拿令牌的
+// client_id; 给资源 (应用的接口) 签的访问令牌, sector 是资源登记里写明的那个应用
+// 登录客户端的 client_id —— 于是应用经登录拿到的 sub 与外部程序代它调接口时令牌里的
+// sub 是同一个。给不同资源服务器的令牌用互不相关的 sub 见 RFC 9068 §6。
 //
 // # 为什么是 pairwise 而不是所有 client 共用一个 sub
 //
@@ -394,13 +401,13 @@ func (s *Service) UserClaims(ctx context.Context, userID int64) (*account.User, 
 // # 为什么用 HMAC 而非 SHA256(salt ‖ 数据)
 //
 // salt 在这里的角色是密钥而非数据 —— 没有它就不能伪造出合法 sub。HMAC 是密钥
-// 场景的标准构造 (顺带免疫长度扩展攻击)。\x00 作分隔符: client_id 与 internal_id
-// 都不含它, 避免拼接歧义。
+// 场景的标准构造 (顺带免疫长度扩展攻击)。\x00 作分隔符: sector (即某个 client_id)
+// 与 internal_id 都不含它, 避免拼接歧义。
 //
 // ⚠️ salt 一旦更换或丢失, 全体下游的用户关联立即永久失效且无法重算。
-func PairwiseSub(clientID, internalID, salt string) string {
+func PairwiseSub(sector, internalID, salt string) string {
 	mac := hmac.New(sha256.New, []byte(salt))
-	mac.Write([]byte(clientID + "\x00" + internalID))
+	mac.Write([]byte(sector + "\x00" + internalID))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
