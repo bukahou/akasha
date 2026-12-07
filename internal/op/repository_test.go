@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
 // 原子消费与家族撤销是这个系统里安全含量最高的逻辑, 此前【零测试覆盖】——
 // "重放真的会触发连坐撤销"一直只是读代码得出的结论。
 //
 // 这组必须对着真实数据库跑: 判据是"原子 UPDATE 命中几行", 那是数据库的行为,
-// 不是 Go 的行为。用 mock 测等于测了个寂寞。
-//
-//	AKASHA_TEST_DB_DSN="$AKASHA_DB_DSN" go test ./internal/op/ -run Consume -v
+// 不是 Go 的行为。开库规则见 storagetest 包。
 
 // seedFixture 造一条 code + 同家族的两条 refresh, 返回明文凭证。
 // familyID 就是 code 的 hash —— 与生产完全一致的家族关系。
@@ -63,7 +63,7 @@ func countRevoked(t *testing.T, db *gorm.DB, tag string) int64 {
 // RFC 6819 §5.2.1.1: 同一张一次性票被用了两次, 说明它落到了第二个人手里。
 // 只拒绝这一次是不够的 —— 攻击者手上那套已经换到的 token 仍然有效。
 func TestConsumeCode_Replay(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 	code, _, tag := seedFixture(t, db, repo)
 
@@ -92,7 +92,7 @@ func TestConsumeCode_Replay(t *testing.T) {
 
 // TestConsumeCode_Distinguishes 三种失败必须区分 —— 只有"已消费"是安全事件。
 func TestConsumeCode_Distinguishes(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 
 	t.Run("不存在", func(t *testing.T) {
@@ -126,7 +126,7 @@ func TestConsumeCode_Distinguishes(t *testing.T) {
 // 这正是"原子 UPDATE ... WHERE consumed=0"存在的理由。先查后改会让两个
 // 请求都读到 consumed=0 并各自签出一套 token —— 一张 code 换两套。
 func TestConsumeCode_Concurrent(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 	code, _, _ := seedFixture(t, db, repo)
 
@@ -162,7 +162,7 @@ func TestConsumeCode_Concurrent(t *testing.T) {
 // 这是最典型的泄漏形态: 攻击者窃得 refresh 抢先用掉, 合法用户随后使用被拒。
 // 若只是拒绝, 系统等于"挡住了受害者、放过了攻击者", 且无人察觉。
 func TestConsumeRefresh_ReplayRevokesFamily(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 	_, refreshes, tag := seedFixture(t, db, repo)
 
@@ -194,7 +194,7 @@ func TestConsumeRefresh_ReplayRevokesFamily(t *testing.T) {
 //
 // family_id 写错或 WHERE 漏条件, 后果是把无关用户一起踢下线。
 func TestRevokeFamily_ScopedToFamily(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 
 	_, _, tagA := seedFixture(t, db, repo)
@@ -236,7 +236,7 @@ func TestRevokeFamily_ScopedToFamily(t *testing.T) {
 // 守卫真正防的是"库里存在 family_id 为空的行"这种情形 (历史数据 / 手工插入 /
 // 将来某条路径漏传)。要测它, 就必须让那种行真的存在。
 func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 	_, _, tag := seedFixture(t, db, repo)
 

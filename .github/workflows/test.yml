@@ -19,6 +19,15 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 需要数据库的测试 (原子消费、重放撤销、并发建号、清理) 判据是数据库的锁与
+    # affected-rows 行为, 只能对着真实引擎验。这里起一个单实例 TiDB,
+    # 一次性容器, root 空密码只存在于这个容器里。
+    services:
+      tidb:
+        image: pingcap/tidb:v8.5.3
+        ports:
+          - 4000:4000
     steps:
       - uses: actions/checkout@v4
 
@@ -46,9 +55,20 @@ jobs:
       - name: 静态检查
         run: go vet ./...
 
+      - name: 等待测试数据库就绪并建表
+        # 容器启动不等于能接受连接。等待有上限: 超时即失败, 不无限挂着
+        run: |
+          command -v mysql >/dev/null || { echo "运行环境缺少 mysql 客户端"; exit 1; }
+          timeout 180 bash -c 'until mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done' \
+            || { echo "测试数据库 180 秒内未就绪"; exit 1; }
+          mysql -h 127.0.0.1 -P 4000 -u root < scripts/schema.sql
+
       - name: 测试
         # -race 检测数据竞争: 本服务的原子消费与并发建号都依赖竞态正确性
         # -count=1 禁用缓存, 确保每次真的跑
+        # 不带 -short: 需要数据库的测试在这里必须真的跑, 没连上库就失败而不是跳过
+        env:
+          AKASHA_TEST_DB_DSN: root@tcp(127.0.0.1:4000)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
         run: go test -race -count=1 ./...
 
   # pkg/oidcrp 是嵌套 Go 模块 (自带 go.mod), 根模块的 go build ./... 不会

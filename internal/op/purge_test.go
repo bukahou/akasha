@@ -3,41 +3,23 @@ package op
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
-	"gorm.io/driver/mysql"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
 // PurgeExpired 是本仓唯一的 DELETE。WHERE 写错不会报错, 只会把还在用的
 // refresh token 删掉 —— 所有用户在下次刷新时被静默登出, 且无从追溯。
 // 这类语句必须对着【真实数据库】验, SQL 方言与时间比较都不能靠推理。
-//
-// 与 account 的并发测试同一模式, 默认跳过:
-//
-//	AKASHA_TEST_DB_DSN="$AKASHA_DB_DSN" go test ./internal/op/ -run Purge -v
-func purgeTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("AKASHA_TEST_DB_DSN")
-	if dsn == "" {
-		t.Skip("未设置 AKASHA_TEST_DB_DSN, 跳过需要数据库的测试")
-	}
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("连接测试数据库失败: %v", err)
-	}
-	return db
-}
+// 开库规则见 storagetest 包 (没配库就失败, -short 才跳过)。
 
 // TestPurgeExpired ⭐ 只删过了保留期的, 一行都不能多删。
 //
 // 布置六行数据横跨保留期两侧, 断言【每一行】的去留 —— 而不只是
 // "删掉的条数对不对"。条数对而删错行, 是这类 bug 最典型的形态。
 func TestPurgeExpired(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 
 	now := time.Now()
@@ -116,7 +98,7 @@ func TestPurgeExpired(t *testing.T) {
 // 它是 /userinfo 的反查表, 与 token 生命周期无关 ——
 // 删掉等于让老用户的 userinfo 永久失效 (sub 是单向哈希, 反推不回来)。
 func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
-	db := purgeTestDB(t)
+	db := storagetest.Open(t)
 	repo := NewRepository(db)
 
 	tag := fmt.Sprintf("purge-sub-%d", time.Now().UnixNano())

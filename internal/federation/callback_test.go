@@ -9,16 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
 // 复用 state.go 里同款的解码方式, 免得测试自己再引一遍 encoding 包。
@@ -31,7 +29,7 @@ func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 // 封禁不回投都在这里)。
 //
 // 好消息是: 六条里有五条【走不到 account】, 因此不需要数据库。
-// 只有"正常完成"与"账号被封"要真实用户, 那两条走 opt-in。
+// 只有"正常完成"与"账号被封"要真实用户, 那两条需要数据库。
 
 // fakeProvider 可控的上游: 想让它成功就给 identity, 想让它失败就给 err。
 type fakeProvider struct {
@@ -252,20 +250,11 @@ func TestCallback_UnknownProvider(t *testing.T) {
 	}
 }
 
-// ---- 以下两条需要真实用户, 因此需要数据库 (opt-in, 同 account/op 两包的模式) ----
-//
-//	AKASHA_TEST_DB_DSN="$AKASHA_DB_DSN" go test ./internal/federation/ -run Callback
+// ---- 以下两条需要真实用户, 因此需要数据库 (开库规则见 storagetest 包) ----
 
 func accountsForTest(t *testing.T) (*account.Service, *gorm.DB) {
 	t.Helper()
-	dsn := os.Getenv("AKASHA_TEST_DB_DSN")
-	if dsn == "" {
-		t.Skip("未设置 AKASHA_TEST_DB_DSN, 跳过需要数据库的测试")
-	}
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("连接测试数据库失败: %v", err)
-	}
+	db := storagetest.Open(t)
 	return account.NewService(account.NewRepository(db)), db
 }
 
