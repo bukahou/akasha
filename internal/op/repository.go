@@ -268,6 +268,27 @@ func (r *Repository) ExpireGrant(ctx context.Context, userID int64, clientID, re
 	return res.RowsAffected, nil
 }
 
+// RevokeRefreshFamily 撤销接口用 (契约见 GrantStore)。
+func (r *Repository) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+	rt, err := r.findRefresh(ctx, hashOpaque(token))
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := verify(rt); err != nil {
+		return nil, 0, err
+	}
+	at := now.Truncate(time.Second)
+	q := r.db.WithContext(ctx).Model(&RefreshToken{}).Where("revoked = 0 AND expires_at > ?", at)
+	if rt.FamilyID != "" {
+		q = q.Where("family_id = ?", rt.FamilyID)
+	} else {
+		// 没有家族标识的老记录: 只动它自己, 不波及别的同样没有标识的行
+		q = q.Where("token_hash = ?", rt.TokenHash)
+	}
+	res := q.Update("expires_at", at)
+	return rt, res.RowsAffected, res.Error
+}
+
 // whereResource 按资源过滤; 空串同时认 NULL (加列之前、以及旧版本程序写的行)。
 func whereResource(q *gorm.DB, resource string) *gorm.DB {
 	if resource == "" {

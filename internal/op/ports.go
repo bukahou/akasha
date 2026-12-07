@@ -60,6 +60,12 @@ type GrantStore interface {
 	// 让它们过期而不是标成已吊销: 已吊销的 refresh 再出现会被当成重放, 用户撤销之后
 	// 客户端来刷新是正常的事, 不该记成安全事件。
 	ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error)
+
+	// RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
+	// 核对归属, 通过后让它所在家族里仍有效的 refresh 立即过期, 返回这张的记录与过期条数。
+	// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。
+	// 与 ExpireGrant 同理用过期而不是吊销: 撤销之后再出现不是重放。
+	RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error)
 }
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。

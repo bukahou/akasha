@@ -135,6 +135,7 @@ func CORS(next http.Handler) http.Handler {
 // /end_session 也不需要 —— 它是浏览器顶级导航, 不是 XHR。
 var corsAllowedPaths = map[string]bool{
 	"/token":                            true, // code + PKCE verifier 认证
+	"/revoke":                           true, // 与 /token 相同的客户端认证
 	"/userinfo":                         true, // Authorization: Bearer 认证
 	"/jwks":                             true, // 公开数据
 	"/.well-known/openid-configuration": true, // 公开数据

@@ -149,6 +149,33 @@ func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, r
 	return n, nil
 }
 
+// RevokeRefreshFamily 对应 Repository.RevokeRefreshFamily。
+func (m *memGrantStore) RevokeRefreshFamily(_ context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt, ok := m.refreshes[hashOpaque(token)]
+	if !ok {
+		return nil, 0, ErrRefreshInvalid
+	}
+	snapshot := *rt
+	if err := verify(&snapshot); err != nil {
+		return nil, 0, err
+	}
+	at := now.Truncate(time.Second)
+	var n int64
+	for _, other := range m.refreshes {
+		same := other.FamilyID == rt.FamilyID
+		if rt.FamilyID == "" {
+			same = other.TokenHash == rt.TokenHash
+		}
+		if same && !other.Revoked && other.ExpiresAt.After(at) {
+			other.ExpiresAt = at
+			n++
+		}
+	}
+	return &snapshot, n, nil
+}
+
 func (m *memGrantStore) RecordPairwiseSub(_ context.Context, clientID, sub string, userID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

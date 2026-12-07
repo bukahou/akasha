@@ -536,6 +536,31 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 			t.Errorf("作废的登录 refresh 再用: %v", err)
 		}
 	})
+
+	t.Run("撤销接口: 核对归属后作废整个家族 (含已滚动掉的那张交来的情况), 不算重放", func(t *testing.T) {
+		e := newEnv(t)
+		old := e.insertRefreshWith(t, "old", "fam", later(), true) // 已滚动掉
+		current := e.insertRefresh(t, "cur", "fam", later())
+		other := e.insertRefresh(t, "other", "fam-other", later())
+
+		if _, _, err := e.store.RevokeRefreshFamily(ctx, old, func(*RefreshToken) error { return errVerifyRejected }, time.Now()); !errors.Is(err, errVerifyRejected) {
+			t.Fatalf("核对不通过: %v", err)
+		}
+		e.mustConsumeRefresh(t, current, "核对不通过时同家族的 refresh")
+		next := e.insertRefresh(t, "next", "fam", later())
+
+		rt, n, err := e.store.RevokeRefreshFamily(ctx, old, acceptRefresh, time.Now())
+		if err != nil || n != 1 || rt == nil || rt.FamilyID != "fam" {
+			t.Fatalf("撤销: %+v, %d 条 (%v), 期望作废家族里仍有效的 1 条", rt, n, err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, next, acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("作废后再用: %v, 期望 ErrRefreshInvalid (不是重放)", err)
+		}
+		e.mustConsumeRefresh(t, other, "别的家族")
+		if _, _, err := e.store.RevokeRefreshFamily(ctx, e.tag+"-never", acceptRefresh, time.Now()); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("查不到: %v", err)
+		}
+	})
 }
 
 func resourceOf(ac *AuthCode) string {
