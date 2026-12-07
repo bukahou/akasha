@@ -206,3 +206,18 @@ func TestLoginPage_认不出语言时用默认语言(t *testing.T) {
 		}
 	}
 }
+
+// TestPrivacyPage_说明授权记录 隐私页要说明会记录授权过哪些应用, 并指向查看与撤销的页面。
+func TestPrivacyPage_说明授权记录(t *testing.T) {
+	bundle, err := i18n.NewBundle("en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, Deps{Bundle: bundle})
+	for tag, want := range map[string]string{"zh-CN": "授权记录", "ja": "許可の記録", "en": "Authorization records"} {
+		body := renderWith(h, "/privacy", tag).Body.String()
+		if !strings.Contains(body, want) || !strings.Contains(body, `href="/account/authorized-apps"`) {
+			t.Errorf("%s 的隐私页没有说明授权记录或没有链接", tag)
+		}
+	}
+}

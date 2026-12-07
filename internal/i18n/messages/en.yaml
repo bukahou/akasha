@@ -38,6 +38,9 @@ privacy.use_item_2: "To give your account information (identifier, email, name, 
 privacy.use_ids_1: "Each app receives a different user identifier, so apps cannot match you to each other by it."
 privacy.use_ids_2: "Your email address is the same everywhere, though: apps that all ask for your email can still match you by it."
 privacy.use_no_sale: "We never sell or rent your information, never use it for advertising, and never share it with anyone other than the apps above."
+privacy.consent_heading: "Authorization records"
+privacy.consent_1: "When you allow a program to access an app on your behalf on the authorization page, we record which program, which app, what access and when. If you revoke it, the record is kept along with the time you revoked it."
+privacy.consent_2_html: "You can review and revoke these authorizations on the <a href=\"/account/authorized-apps\">Authorized apps</a> page."
 privacy.storage_heading: "Storage and retention"
 privacy.storage_1: "Account information is kept in a database reached only over encrypted connections, until you ask us to delete it."
 privacy.storage_2: "Temporary cookies used during sign-in only protect against forged requests and expire within minutes."
@@ -54,6 +57,7 @@ privacy.summary_3_html: ""
 privacy.summary_4_html: ""
 privacy.summary_5_html: ""
 privacy.summary_6_html: ""
+privacy.summary_7_html: ""
 
 # ---- 同意页与「已授权的应用」页 ----
 common.account_html: "Signed in as <strong>%s</strong>"

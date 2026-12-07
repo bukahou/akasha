@@ -38,6 +38,9 @@ privacy.use_item_2: "把你的账号信息（标识、邮箱、名称、头像�
 privacy.use_ids_1: "每个应用拿到的用户标识互不相同，应用之间不能凭这个标识认出是同一个人。"
 privacy.use_ids_2: "但邮箱是同一个：如果几个应用都申请了你的邮箱，它们之间仍然可以按邮箱认出是同一个人。"
 privacy.use_no_sale: "我们不出售、不出租你的信息，不用于广告，也不提供给上述应用以外的第三方。"
+privacy.consent_heading: "授权记录"
+privacy.consent_1: "如果你在授权页面上允许某个程序代你访问某个应用，我们会记录你允许了哪个程序、访问哪个应用、什么范围以及时间；撤销后记录仍保留，并注明撤销时间。"
+privacy.consent_2_html: "你可以在<a href=\"/account/authorized-apps\">已授权的应用</a>页面查看并撤销这些授权。"
 privacy.storage_heading: "存储与保留"
 privacy.storage_1: "账号信息保存在加密传输的数据库中，保留至你要求删除为止。"
 privacy.storage_2: "登录过程中使用的临时 Cookie 只用于防止伪造请求，几分钟后自动失效。"
@@ -55,6 +58,7 @@ privacy.summary_3_html: "email address, display name and profile picture URL. Th
 privacy.summary_4_html: "the app you are signing in to. Each app receives a different user identifier, so apps cannot match you by it;"
 privacy.summary_5_html: "apps that receive your email address can still match you by email. Your data is never sold, used for advertising,"
 privacy.summary_6_html: "or shared with anyone else. akasha stores no passwords. To access or delete your data, contact <a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>."
+privacy.summary_7_html: "If you allow a program to access an app on your behalf, akasha keeps a record of that authorization; you can review and revoke it under <a href=\"/account/authorized-apps\">Authorized apps</a>."
 
 # ---- 同意页与「已授权的应用」页 ----
 common.account_html: "当前账号：<strong>%s</strong>"

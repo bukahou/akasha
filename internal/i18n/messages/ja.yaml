@@ -38,6 +38,9 @@ privacy.use_item_2: "アカウント情報（識別子、メールアドレス�
 privacy.use_ids_1: "アプリごとに受け取る利用者の識別子は異なるため、アプリどうしがこの識別子で同じ人だと突き合わせることはできません。"
 privacy.use_ids_2: "ただしメールアドレスは共通です。複数のアプリがメールアドレスを求めた場合、それらのアプリはメールアドレスで同じ人だと判断できます。"
 privacy.use_no_sale: "情報を販売・貸与したり、広告に使ったり、上記のアプリ以外の第三者に提供したりすることはありません。"
+privacy.consent_heading: "許可の記録"
+privacy.consent_1: "許可の画面で、あるプログラムがあなたに代わってアプリにアクセスすることを許可すると、どのプログラムに、どのアプリへの、どの範囲のアクセスを、いつ許可したかを記録します。取り消した後も記録は残り、取り消した日時が加わります。"
+privacy.consent_2_html: "<a href=\"/account/authorized-apps\">許可したアプリ</a>のページで、これらの許可を確認し、取り消すことができます。"
 privacy.storage_heading: "保存と保持"
 privacy.storage_1: "アカウント情報は通信を暗号化したデータベースに保存し、削除を求められるまで保持します。"
 privacy.storage_2: "ログインの途中で使う一時的な Cookie は、偽のリクエストを防ぐためだけのもので、数分で失効します。"
@@ -54,6 +57,7 @@ privacy.summary_3_html: ""
 privacy.summary_4_html: ""
 privacy.summary_5_html: ""
 privacy.summary_6_html: ""
+privacy.summary_7_html: ""
 
 # ---- 同意页与「已授权的应用」页 ----
 common.account_html: "現在のアカウント：<strong>%s</strong>"
