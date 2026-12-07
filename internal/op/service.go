@@ -210,8 +210,12 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	}
 
 	// access_token 先签 —— id_token 的 at_hash 要拿它的字符串来算, 顺序不能反
-	accessToken, err := s.signer.SignClaims(
-		accessTokenClaims(base, g, s.issuer, now.Add(s.ttl.AccessToken)))
+	jti, err := randomOpaque()
+	if err != nil {
+		return nil, err
+	}
+	accessToken, err := s.signer.SignClaims(typAccessToken,
+		accessTokenClaims(base, g, s.issuer, jti, now.Add(s.ttl.AccessToken)))
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +227,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	// 等严格实现会直接判 id_token 非法。
 	idClaims["at_hash"] = accessTokenHash(accessToken)
 
-	idToken, err := s.signer.SignClaims(idClaims)
+	idToken, err := s.signer.SignClaims(typIDToken, idClaims)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +299,16 @@ func PairwiseSub(clientID, internalID, salt string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// accessTokenClaims 组装 access_token 的 claims (RFC 9068 结构)。
+// 令牌头部的 typ (RFC 7515 §4.1.9)。
+const (
+	// typAccessToken RFC 9068 §2.1: JWT 格式的 access_token 带这个 typ;
+	// 资源服务器据此拒绝其他种类的令牌 (§4)。
+	typAccessToken = "at+jwt"
+	// typIDToken id_token 用通用的 JWT (OIDC Core 没有为它另定 typ)。
+	typIDToken = "JWT"
+)
+
+// accessTokenClaims 组装 access_token 的 claims (RFC 9068 §2.2 的必填项齐全)。
 //
 // # 不带身份 claims (A6)
 //
@@ -319,11 +332,17 @@ func PairwiseSub(clientID, internalID, salt string) string {
 // 两张票的 aud 从此不同, 这是对的, 不是不一致。
 //
 // ⚠️ 往这里加字段前先想清楚: 加进来的东西会在网络上多待 50 分钟。
-func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud string, exp time.Time) jwt.MapClaims {
+//
+// # client_id 与 jti (RFC 9068 §2.2)
+//
+// client_id: 这张票发给了哪个 client, /userinfo 用它 (而非 aud) 反查 pairwise 映射。
+// azp 与它同值, 一并保留。jti: 每张票唯一的随机标识, 由调用方生成传入。
+func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud, jti string, exp time.Time) jwt.MapClaims {
 	c := cloneClaims(base)
 	c["aud"] = resourceAud
-	// azp: 这张票发给了哪个 client。/userinfo 靠它 (而非 aud) 反查 pairwise 映射
+	c["client_id"] = g.ClientID
 	c["azp"] = g.ClientID
+	c["jti"] = jti
 	c["exp"] = exp.Unix()
 	c["scope"] = g.Scope
 	return c

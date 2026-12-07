@@ -131,17 +131,31 @@ func NewManager(privateKeyPath string, db *gorm.DB) (*Manager, error) {
 // Kid 当前签名密钥指纹 (启动日志打它, 排查验签问题时对照 JWT header)。
 func (m *Manager) Kid() string { return m.kid }
 
-// SignClaims 用当前私钥签发 RS256 JWT。
-// 这是本包对外的唯一出口 —— claims 由调用方 (op) 组装, 本包只管盖章。
-func (m *Manager) SignClaims(claims jwt.MapClaims) (string, error) {
+// SignClaims 用当前私钥签发 RS256 JWT, 头部带 kid 与 typ。
+// 这是本包对外的唯一签名出口 —— claims 由调用方 (op) 组装, 本包只管盖章。
+//
+// typ 是 JOSE 头部的令牌类型 (RFC 7515 §4.1.9): 不同用途的令牌用不同的 typ,
+// 验证方据此拒绝拿错用途的令牌 (RFC 8725 §3.11)。
+func (m *Manager) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	token.Header["kid"] = m.kid
+	token.Header["typ"] = typ
 	return token.SignedString(m.private)
 }
 
+// signedAlgorithms 本服务签发令牌用的算法; 验签只认这些。
+var signedAlgorithms = []string{jwt.SigningMethodRS256.Alg()}
+
 // VerifyToken 验证本 Manager 签发的 JWT (内部自检用; 下游应用走 JWKS 各验各的)。
-func (m *Manager) VerifyToken(tokenStr string) (jwt.MapClaims, error) {
-	return m.parse(tokenStr)
+//
+// 固定的校验: 算法只认 RS256; exp 必须存在且未过期 (不带 exp 的令牌不能被当成永不过期)。
+// 其余随用途而定的校验 (iss、aud 等) 由调用方经 opts 指定。返回的令牌含头部与 claims。
+func (m *Manager) VerifyToken(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
+	base := []jwt.ParserOption{
+		jwt.WithValidMethods(signedAlgorithms),
+		jwt.WithExpirationRequired(),
+	}
+	return m.parse(tokenStr, append(base, opts...)...)
 }
 
 // VerifyTokenIgnoringExpiry 验签但不检查过期。
@@ -152,17 +166,18 @@ func (m *Manager) VerifyToken(tokenStr string) (jwt.MapClaims, error) {
 // 但过期必须容忍 (否则正常的登出请求会被拒)。
 //
 // ⚠️ 只能用于识别, 绝不可用于授权判断 —— 一张过期的 token 不代表任何有效权限。
-func (m *Manager) VerifyTokenIgnoringExpiry(tokenStr string) (jwt.MapClaims, error) {
-	return m.parse(tokenStr, jwt.WithoutClaimsValidation())
+func (m *Manager) VerifyTokenIgnoringExpiry(tokenStr string) (*jwt.Token, error) {
+	return m.parse(tokenStr, jwt.WithValidMethods(signedAlgorithms), jwt.WithoutClaimsValidation())
 }
 
-func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (jwt.MapClaims, error) {
+func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
 	claims := jwt.MapClaims{}
-	_, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
-		// 算法白名单 —— 防 alg confusion 攻击:
+	token, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
+		// 算法类型断言 —— 防 alg confusion 攻击:
 		// 攻击者把 header 改成 alg=HS256, 用我们**公开的**公钥当 HMAC 密钥重签,
 		// 若此处不校验算法类型, 库会拿公钥去做 HMAC 验证并通过, token 随便伪造。
-		// 所以永远不能"信 token 自己声明的 alg"。
+		// 所以永远不能"信 token 自己声明的 alg"。WithValidMethods 已把算法限定为
+		// RS256; 这里再断言一次类型, 两道各自独立, 漏掉其中一道仍拦得住。
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("非预期的签名算法: %v", t.Header["alg"])
 		}
@@ -174,7 +189,7 @@ func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (jwt.MapClaim
 	if err != nil {
 		return nil, err
 	}
-	return claims, nil
+	return token, nil
 }
 
 // publicKeyByKid 按 kid 取验签公钥。

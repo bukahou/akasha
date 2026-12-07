@@ -15,14 +15,15 @@ import (
 
 // Handler OIDC 协议端点的 HTTP 层。
 type Handler struct {
-	svc     *Service
-	clients *client.Registry
-	km      *keys.Manager
-	issuer  string
+	svc      *Service
+	clients  *client.Registry
+	km       *keys.Manager // 只用于 /jwks
+	verifier TokenVerifier // /userinfo 与登出验本服务签的令牌
+	issuer   string
 }
 
-func NewHandler(svc *Service, clients *client.Registry, km *keys.Manager, issuer string) *Handler {
-	return &Handler{svc: svc, clients: clients, km: km, issuer: issuer}
+func NewHandler(svc *Service, clients *client.Registry, km *keys.Manager, verifier TokenVerifier, issuer string) *Handler {
+	return &Handler{svc: svc, clients: clients, km: km, verifier: verifier, issuer: issuer}
 }
 
 // Register 挂载协议端点。

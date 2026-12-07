@@ -73,14 +73,31 @@ var flowKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// testSigner ClaimsSigner 的测试实现: 与 keys.Manager 一样签 RS256 并带 kid。
+// testSigner ClaimsSigner 的测试实现: 与 keys.Manager 一样签 RS256 并带 kid 与 typ。
 type testSigner struct{}
 
-func (testSigner) SignClaims(claims jwt.MapClaims) (string, error) {
+func (testSigner) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	tok.Header["kid"] = "flow-test-kid"
+	tok.Header["typ"] = typ
 	return tok.SignedString(flowKey())
 }
+
+// testVerifier TokenVerifier 的测试实现: 固定校验与 keys.Manager 相同
+// (只认 RS256、exp 必填), 调用方给的 opts 原样交给 golang-jwt。
+type testVerifier struct{}
+
+func (testVerifier) VerifyToken(token string, opts ...jwt.ParserOption) (*jwt.Token, error) {
+	base := []jwt.ParserOption{jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired()}
+	return jwt.ParseWithClaims(token, jwt.MapClaims{}, flowPublicKey, append(base, opts...)...)
+}
+
+func (testVerifier) VerifyTokenIgnoringExpiry(token string) (*jwt.Token, error) {
+	return jwt.ParseWithClaims(token, jwt.MapClaims{}, flowPublicKey,
+		jwt.WithValidMethods([]string{"RS256"}), jwt.WithoutClaimsValidation())
+}
+
+func flowPublicKey(*jwt.Token) (any, error) { return &flowKey().PublicKey, nil }
 
 type flowFixture struct {
 	mux     *http.ServeMux
@@ -105,9 +122,9 @@ func newFlowFixture(t *testing.T) *flowFixture {
 	svc := NewService(store, store, testSigner{}, users, testIssuer, flowSalt, TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 	})
-	// 签名密钥管理器传 nil: /authorize、/token 与 CompleteAuthorize 都不经过它
-	// (签名走 Service 的 ClaimsSigner); 它只服务 /jwks、/userinfo 与登出。
-	h := NewHandler(svc, flowRegistry(t), nil, testIssuer)
+	// 签名密钥管理器传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
+	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
+	h := NewHandler(svc, flowRegistry(t), nil, testVerifier{}, testIssuer)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}
@@ -279,6 +296,16 @@ func verifiedClaims(t *testing.T, token string) jwt.MapClaims {
 	return claims
 }
 
+// headerOf 令牌的 JOSE 头部 (不验签; 调用方另行验签)。
+func headerOf(t *testing.T, token string) map[string]any {
+	t.Helper()
+	tok, _, err := jwt.NewParser().ParseUnverified(token, jwt.MapClaims{})
+	if err != nil {
+		t.Fatalf("解析令牌头部失败: %v", err)
+	}
+	return tok.Header
+}
+
 func locationOf(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
 	t.Helper()
 	u, err := url.Parse(w.Header().Get("Location"))
@@ -304,6 +331,9 @@ func TestFlow_兑换与刷新(t *testing.T) {
 
 	t.Run("id_token", func(t *testing.T) {
 		c := verifiedClaims(t, ts.IDToken)
+		if typ := headerOf(t, ts.IDToken)["typ"]; typ != "JWT" {
+			t.Errorf("id_token 的 typ = %v, 期望 JWT", typ)
+		}
 		want := map[string]any{
 			"iss": testIssuer, "aud": appA.id, "azp": appA.id, "sub": wantSub, "nonce": "nonce-123",
 			"email": f.user.Email, "name": f.user.Name,
@@ -321,11 +351,21 @@ func TestFlow_兑换与刷新(t *testing.T) {
 
 	t.Run("access_token", func(t *testing.T) {
 		c := verifiedClaims(t, ts.AccessToken)
-		want := map[string]any{"iss": testIssuer, "aud": testIssuer, "azp": appA.id, "sub": wantSub, "scope": flowScope}
+		want := map[string]any{
+			"iss": testIssuer, "aud": testIssuer, "client_id": appA.id, "azp": appA.id,
+			"sub": wantSub, "scope": flowScope,
+		}
 		for k, v := range want {
 			if c[k] != v {
 				t.Errorf("access_token 的 %s = %v, 期望 %v", k, c[k], v)
 			}
+		}
+		// RFC 9068 §2: 头部 typ 是 at+jwt; jti 必填且每张票不同
+		if typ := headerOf(t, ts.AccessToken)["typ"]; typ != "at+jwt" {
+			t.Errorf("access_token 的 typ = %v, 期望 at+jwt", typ)
+		}
+		if jti, _ := c["jti"].(string); jti == "" {
+			t.Error("access_token 缺 jti")
 		}
 		for _, k := range profileClaims {
 			if _, ok := c[k]; ok {
@@ -349,6 +389,9 @@ func TestFlow_兑换与刷新(t *testing.T) {
 		if c := verifiedClaims(t, tok); c["sub"] != wantSub || c["azp"] != appA.id {
 			t.Errorf("刷新后的 %s: sub = %v, azp = %v; 期望与首次签发相同", name, c["sub"], c["azp"])
 		}
+	}
+	if verifiedClaims(t, ts2.AccessToken)["jti"] == verifiedClaims(t, ts.AccessToken)["jti"] {
+		t.Error("两张 access_token 的 jti 相同")
 	}
 	// 新 refresh 可以接着滚动 (对照: 下面旧 refresh 被拒不是因为整条链坏了)
 	mustTokenSet(t, f.token(refreshForm(ts2.RefreshToken), &appA))

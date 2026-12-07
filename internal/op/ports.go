@@ -11,15 +11,25 @@ import (
 
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
 //
-// Service 只认这几个接口, 具体实现由 main 注入: 签名是 keys.Manager,
+// Service 与 Handler 只认这几个接口, 具体实现由 main 注入: 签名与验签是 keys.Manager,
 // 两种存储是本包的 Repository, 读用户是 account.Repository。
 // 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
 // 存储的内存实现与 Repository 跑同一组契约测试 (grantstore_contract_test.go),
 // 保证换掉的只是存放位置, 不是语义。
 
-// ClaimsSigner 把组装好的 claims 签成 JWT。私钥只在实现方手里, 协议核心拿不到。
+// ClaimsSigner 把组装好的 claims 签成 JWT, typ 写进头部 (RFC 7515 §4.1.9)。
+// 私钥只在实现方手里, 协议核心拿不到。
 type ClaimsSigner interface {
-	SignClaims(claims jwt.MapClaims) (string, error)
+	SignClaims(typ string, claims jwt.MapClaims) (string, error)
+}
+
+// TokenVerifier 验证本服务签发的令牌, 返回头部与 claims。
+//
+// 签名、算法与 exp 由实现方固定校验; 随用途而定的校验 (iss、aud 等) 由调用方
+// 经 opts 交给 golang-jwt 执行。VerifyTokenIgnoringExpiry 只验签名与算法。
+type TokenVerifier interface {
+	VerifyToken(token string, opts ...jwt.ParserOption) (*jwt.Token, error)
+	VerifyTokenIgnoringExpiry(token string) (*jwt.Token, error)
 }
 
 // GrantStore 授权记录: 一次性授权码与 refresh 令牌家族。
@@ -53,6 +63,7 @@ type UserReader interface {
 // 而不是等到 main 装配时。
 var (
 	_ ClaimsSigner     = (*keys.Manager)(nil)
+	_ TokenVerifier    = (*keys.Manager)(nil)
 	_ GrantStore       = (*Repository)(nil)
 	_ PairwiseSubStore = (*Repository)(nil)
 	_ UserReader       = (*account.Repository)(nil)

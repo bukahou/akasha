@@ -233,8 +233,9 @@ func TestDiscovery_IssuedClaimsAreDeclared(t *testing.T) {
 	}
 
 	for name := range issuableClaims() {
-		// scope 是 access_token 的授权元数据, 不是身份 claim, 不进 claims_supported
-		if name == "scope" {
+		// scope / client_id / jti 是 access_token 的授权元数据 (RFC 9068 §2.2),
+		// 不是身份 claim, 不进 claims_supported
+		if name == "scope" || name == "client_id" || name == "jti" {
 			continue
 		}
 		if !declared[name] {
@@ -261,7 +262,7 @@ func issuableClaims() map[string]bool {
 	for k := range idTokenClaims(base, u, g, now, now) {
 		out[k] = true
 	}
-	for k := range accessTokenClaims(base, g, testIssuer, now) {
+	for k := range accessTokenClaims(base, g, testIssuer, "test-jti", now) {
 		out[k] = true
 	}
 	// at_hash 由 issueTokens 在签完 access_token 之后补上 (它依赖签名结果, 无法在纯函数里算)
@@ -368,10 +369,11 @@ func registeredMux() *http.ServeMux {
 // "没有 email"。理由: 将来往 base 里加字段时, 黑名单不会红, 白名单会。
 // 这正是 2026-08-17 变异测试暴露的缺口 (当时把 email 加回 access_token, 无人察觉)。
 func TestAccessTokenClaims_NoIdentityClaims(t *testing.T) {
-	got := accessTokenClaims(testBase(), testGrant(), testIssuer, time.Unix(1700003600, 0))
+	got := accessTokenClaims(testBase(), testGrant(), testIssuer, "test-jti", time.Unix(1700003600, 0))
 
 	allowed := map[string]bool{
 		"iss": true, "sub": true, "aud": true, "azp": true, "iat": true, "exp": true,
+		"client_id": true, "jti": true, // RFC 9068 §2.2 的必填项, 非身份信息
 		"scope": true, // /userinfo 的唯一输入; 非身份信息
 	}
 	for k := range got {
@@ -395,16 +397,16 @@ func TestTokenAudiences(t *testing.T) {
 	g := testGrant()
 	now := time.Unix(1700000000, 0)
 
-	at := accessTokenClaims(testBase(), g, testIssuer, now)
+	at := accessTokenClaims(testBase(), g, testIssuer, "test-jti", now)
 	if at["aud"] != testIssuer {
 		t.Errorf("access_token 的 aud = %v, 期望资源服务器标识 %q", at["aud"], testIssuer)
 	}
 	if at["aud"] == g.ClientID {
 		t.Error("access_token 的 aud 退回成了 client_id —— /userinfo 的 aud 校验会失去意义")
 	}
-	if at["azp"] != g.ClientID {
-		t.Errorf("access_token 的 azp = %v, 期望 client_id %q —— /userinfo 靠它反查 pairwise 映射",
-			at["azp"], g.ClientID)
+	if at["client_id"] != g.ClientID || at["azp"] != g.ClientID {
+		t.Errorf("access_token 的 client_id = %v, azp = %v; 期望都是 %q —— /userinfo 靠 client_id 反查 pairwise 映射",
+			at["client_id"], at["azp"], g.ClientID)
 	}
 
 	// id_token 的 aud 【必须】是 client_id: OIDC Core §2 的 REQUIRED 规定。
