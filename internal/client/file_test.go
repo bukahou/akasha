@@ -2,10 +2,12 @@ package client
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // devBcrypt 测试用哈希 (bcrypt("x"), cost 10) —— 只求格式合法, 无真实意义。
@@ -58,69 +60,71 @@ func TestLoadFile_合法文件(t *testing.T) {
 }
 
 // TestLoadFile_坏文件全家桶 每条校验规则各一个反例。
-// 断言错误信息包含关键词 —— 启动失败时人靠它定位, 报错含糊等于没报。
+// 用 errors.Is 断言是哪一条规则拒绝的 —— 文件因为别的原因被拒, 这条规则
+// 有没有生效就没被测到。
 func TestLoadFile_坏文件全家桶(t *testing.T) {
 	cases := []struct {
-		name, yaml, wantErr string
+		name, yaml string
+		wantErr    error
 	}{
-		{"文件不存在时报读取错误", "", "读取"},
-		{"空注册表被拒", "clients: []", "没有任何条目"},
+		{"文件不存在时报读取错误", "", fs.ErrNotExist},
+		{"空注册表被拒", "clients: []", errNoClients},
 		{"client_id 为空", `
 clients:
   - client_id: ""
     client_type: public
     name: x
-    redirect_uris: ["https://a.example/cb"]`, "client_id 不能为空"},
+    redirect_uris: ["https://a.example/cb"]`, errEmptyClientID},
 		{"client_type 非枚举", `
 clients:
   - client_id: a
     client_type: internal
     name: x
-    redirect_uris: ["https://a.example/cb"]`, "client_type"},
+    redirect_uris: ["https://a.example/cb"]`, errInvalidClientType},
 		{"name 为空", `
 clients:
   - client_id: a
     client_type: public
     name: ""
-    redirect_uris: ["https://a.example/cb"]`, "name 不能为空"},
+    redirect_uris: ["https://a.example/cb"]`, errEmptyName},
 		{"confidential 缺 secret_hash", `
 clients:
   - client_id: a
     client_type: confidential
     name: x
-    redirect_uris: ["https://a.example/cb"]`, "必须配置 secret_hash"},
+    redirect_uris: ["https://a.example/cb"]`, errMissingSecretHash},
 		{"⭐ 明文被当成哈希粘进来", `
 clients:
   - client_id: a
     client_type: confidential
     name: x
     secret_hash: "my-plaintext-secret-oops"
-    redirect_uris: ["https://a.example/cb"]`, "不是合法的 bcrypt"},
+    redirect_uris: ["https://a.example/cb"]`, errSecretNotBcrypt},
 		{"public 带了 secret_hash", `
 clients:
   - client_id: a
     client_type: public
     name: x
     secret_hash: "` + devBcrypt + `"
-    redirect_uris: ["https://a.example/cb"]`, "public 客户端不得配置"},
+    redirect_uris: ["https://a.example/cb"]`, errPublicWithSecret},
 		{"redirect_uris 为空", `
 clients:
   - client_id: a
     client_type: public
     name: x
-    redirect_uris: []`, "至少要有一条"},
+    redirect_uris: []`, errNoRedirectURIs},
 		{"相对路径回调", `
 clients:
   - client_id: a
     client_type: public
     name: x
-    redirect_uris: ["/callback"]`, "绝对 URL"},
+    redirect_uris: ["/callback"]`, errURINotAbsolute},
 		{"回调带 fragment", `
 clients:
   - client_id: a
     client_type: public
     name: x
-    redirect_uris: ["https://a.example/cb#frag"]`, "fragment"},
+    redirect_uris: ["https://a.example/cb#frag"]`, errURIHasFragment},
 		{"client_id 重复", `
 clients:
   - client_id: a
@@ -130,17 +134,17 @@ clients:
   - client_id: a
     client_type: public
     name: y
-    redirect_uris: ["https://b.example/cb"]`, "重复"},
+    redirect_uris: ["https://b.example/cb"]`, errDuplicateClientID},
 		{"⭐ 字段名笔误被拒而非静默丢弃", `
 clients:
   - client_id: a
     client_type: public
     name: x
-    redirect_uri: ["https://a.example/cb"]`, "field"},
+    redirect_uri: ["https://a.example/cb"]`, nil}, // 未知字段: 由 yaml 库报 *yaml.TypeError, 见下
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			path := "/nonexistent/clients.yaml"
+			path := filepath.Join(t.TempDir(), "nonexistent", "clients.yaml")
 			if c.yaml != "" {
 				path = writeYAML(t, c.yaml)
 			}
@@ -148,10 +152,46 @@ clients:
 			if err == nil {
 				t.Fatalf("坏文件被放行")
 			}
-			if !strings.Contains(err.Error(), c.wantErr) {
-				t.Errorf("错误信息缺少关键词 %q:\n  %v", c.wantErr, err)
+			if c.wantErr == nil {
+				var typeErr *yaml.TypeError
+				if !errors.As(err, &typeErr) {
+					t.Errorf("期望 yaml 的字段错误 (*yaml.TypeError), 实际: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, c.wantErr) {
+				t.Errorf("期望被「%v」拒绝, 实际: %v", c.wantErr, err)
 			}
 		})
+	}
+}
+
+// TestLoadFile_对照 上面每个反例都只改了一处; 改之前的同形文件必须能加载,
+// 否则反例被拒可能只是因为别的地方本来就不合法。
+func TestLoadFile_对照(t *testing.T) {
+	for name, body := range map[string]string{
+		"public": oneClientYAML("https://a.example/cb", ""),
+		"confidential": `
+clients:
+  - client_id: a
+    client_type: confidential
+    name: x
+    secret_hash: "` + devBcrypt + `"
+    redirect_uris: ["https://a.example/cb"]`,
+		"两个不同的 client_id": `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: ["https://a.example/cb"]
+  - client_id: b
+    client_type: public
+    name: y
+    redirect_uris: ["https://b.example/cb"]`,
+	} {
+		if _, err := NewRegistryFromFile(writeYAML(t, body)); err != nil {
+			t.Errorf("%s: 合法文件被拒: %v", name, err)
+		}
 	}
 }
 

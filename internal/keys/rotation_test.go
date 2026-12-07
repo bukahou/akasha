@@ -3,7 +3,7 @@ package keys
 import (
 	"crypto/rand"
 	"crypto/rsa"
-	"strings"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -166,11 +166,9 @@ func TestRefreshVerifyKeys_RateLimited(t *testing.T) {
 		t.Errorf("距上次刷新不足 %v 时应当直接跳过, 却尝试了查库: %v", verifyKeyRefreshInterval, err)
 	}
 
-	// 超过间隔后才真正尝试 (此处 db 为 nil, 预期报错 —— 说明它确实去查了)
+	// 超过间隔后才真正尝试 (此处 db 为 nil, 预期报"没有库可查" —— 说明它确实去查了)
 	m.lastRefresh = time.Now().Add(-2 * verifyKeyRefreshInterval)
-	if err := m.refreshVerifyKeys(t.Context()); err == nil {
-		t.Error("超过刷新间隔后应当真正尝试查库")
-	} else if !strings.Contains(err.Error(), "数据库") {
-		t.Errorf("预期是查库相关的错误, 得到: %v", err)
+	if err := m.refreshVerifyKeys(t.Context()); !errors.Is(err, errNoKeyStore) {
+		t.Errorf("超过刷新间隔后应当真正尝试查库 (期望 errNoKeyStore), 得到: %v", err)
 	}
 }
