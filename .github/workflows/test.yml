@@ -104,9 +104,17 @@ jobs:
         with:
           fetch-depth: 0   # 要看全部历史, 不只是最新一次提交
 
+      # 三个步骤都先对一个必然命中的样本跑同一个表达式 (阳性对照):
+      # 表达式写坏了, 扫描会一直报"干净"; 对照扫不到就失败, 坏掉的装置不会被当成通过。
+      # 样本在运行时拼出来, 免得本文件自己命中规则。
+
       - name: 密钥材料不得入库
         run: |
-          tracked=$(git ls-files | grep -iE '\.(pem|key|p12|pfx)$' || true)
+          key_files='\.(pem|key|p12|pfx)$'
+          if ! printf '%s\n' "sample.$(echo pem)" | grep -qiE "$key_files"; then
+            echo "阳性对照未命中: 规则失效"; exit 1
+          fi
+          tracked=$(git ls-files | grep -iE "$key_files" || true)
           if [ -n "$tracked" ]; then
             echo "以下密钥材料被 git 跟踪:"; echo "$tracked"; exit 1
           fi
@@ -119,8 +127,13 @@ jobs:
           #    (首次运行就是这么失败的: 规则把自身也纳入了检查范围)
           # ② 匹配完整的 PEM 分隔符而非 "BEGIN.*PRIVATE", 既更精确
           #    (真实私钥一定带 -----), 也不会被讨论私钥的注释文字误伤
+          private_key='-----BEGIN [A-Z ]*PRIVATE KEY-----'
+          dashes='-----'
+          if ! printf '%s\n' "${dashes}BEGIN RSA PRIVATE KEY${dashes}" | grep -qE -- "$private_key"; then
+            echo "阳性对照未命中: 规则失效"; exit 1
+          fi
           if git log -p --all -- ':(exclude).github/workflows' \
-             | grep -qE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+             | grep -qE -- "$private_key"; then
             echo "git 历史中发现私钥内容 —— 需轮换该密钥并重写历史"
             exit 1
           fi
@@ -129,8 +142,18 @@ jobs:
       - name: 不得出现内网地址
         # 本仓是公开的; 内网拓扑不得出现在代码里
         run: |
-          hits=$(git grep -nE '192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+' \
-                 -- . ':!*_test.go' || true)
+          private_net='192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+'
+          # 对照: 两个网段各一个样本文件, 用与下面相同的 git grep 扫 (--no-index 扫非仓库目录)
+          sample_dir=$(mktemp -d)
+          printf '%s.%s.%s.%s\n' 192 168 0 1 > "$sample_dir/a.txt"
+          printf '%s.%s.%s.%s\n' 10 0 0 1 > "$sample_dir/b.txt"
+          sample_hits=$(cd "$sample_dir" && git grep --no-index -nE "$private_net" -- . ':!*_test.go' || true)
+          for f in a.txt b.txt; do
+            if ! printf '%s\n' "$sample_hits" | grep -q "^$f:"; then
+              echo "阳性对照未命中 ($f): 规则失效"; exit 1
+            fi
+          done
+          hits=$(git grep -nE "$private_net" -- . ':!*_test.go' || true)
           if [ -n "$hits" ]; then
             echo "发现内网地址:"; echo "$hits"; exit 1
           fi
