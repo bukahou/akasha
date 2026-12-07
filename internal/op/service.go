@@ -37,18 +37,50 @@ type TokenSet struct {
 
 // RFC 7636 §4.1: code_verifier 是 43-128 个字符的高熵随机串。
 // 太短 = 熵不足, 截获 challenge 后可暴力反推; 太长 = 拒绝服务面。
-// 字符集限定 [A-Za-z0-9-._~] 全 ASCII, 故字节数即字符数。
+// 字符集限定 [A-Za-z0-9-._~] 全 ASCII, 故字节数即字符数 (见 isValidVerifier)。
 const (
 	pkceVerifierMinLen = 43
 	pkceVerifierMaxLen = 128
 )
 
-// 这三个都是"请求方的错", 必须映射成 400 invalid_grant 而非 500 —— 见 handler.token。
+// 以下都是"请求方的错", 映射成 400 而非 500 —— 见 handler.grantErrors。
 var (
-	ErrPKCEMismatch    = errors.New("PKCE verifier 校验失败")
-	ErrPKCEMalformed   = errors.New("code_verifier 长度不合规 (RFC 7636 要求 43-128 字符)")
-	ErrUserUnavailable = errors.New("用户不存在或已封禁")
+	ErrPKCEMismatch        = errors.New("PKCE verifier 校验失败")
+	ErrPKCEMalformed       = errors.New("code_verifier 不合 RFC 7636 的长度或字符集")
+	ErrRedirectURIMismatch = errors.New("redirect_uri 与授权请求时的不一致")
+	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
 )
+
+// MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。
+type MissingParameterError struct {
+	Name string
+}
+
+func (e *MissingParameterError) Error() string { return "缺少必填参数 " + e.Name }
+
+// InvalidRequestError 请求不合规 (RFC 6749 §5.2 invalid_request)。
+// Desc 会进 error_description, 只用 ASCII 可打印字符。
+type InvalidRequestError struct {
+	Desc string
+}
+
+func (e *InvalidRequestError) Error() string { return e.Desc }
+
+// isValidVerifier code_verifier 是否合 RFC 7636 §4.1: 43-128 个 unreserved 字符
+// (ALPHA / DIGIT / "-" / "." / "_" / "~")。
+func isValidVerifier(v string) bool {
+	if len(v) < pkceVerifierMinLen || len(v) > pkceVerifierMaxLen {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+			b == '-' || b == '.' || b == '_' || b == '~') {
+			return false
+		}
+	}
+	return true
+}
 
 // Service OIDC 协议核心业务: code 签发/兑换 + 三 token 组装。
 //
@@ -95,17 +127,28 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 // ExchangeCode 后信道兑换: code + PKCE verifier + redirect_uri 三重校验 → 三 token。
 // client 认证由 handler 先行完成 (clientID 已可信)。
 func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string) (*TokenSet, error) {
+	// 必填参数与 verifier 的形状先于一切: 不合规的请求不碰存储 (RFC 6749 §4.1.3, RFC 7636 §4.5)。
+	// 授权请求一律带 redirect_uri 与 PKCE, 所以兑换时这两项都必填。
+	for _, p := range []struct{ name, value string }{
+		{"code", code}, {"redirect_uri", redirectURI}, {"code_verifier", verifier},
+	} {
+		if p.value == "" {
+			return nil, &MissingParameterError{Name: p.name}
+		}
+	}
+	if !isValidVerifier(verifier) {
+		return nil, ErrPKCEMalformed
+	}
 	ac, err := s.grants.ConsumeCode(ctx, code)
 	if err != nil {
 		return nil, err
 	}
-	// code 归属校验: 必须是签发给这个 client、这个回调地址的
-	if ac.ClientID != clientID || ac.RedirectURI != redirectURI {
+	// code 归属校验: 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
+	if ac.ClientID != clientID {
 		return nil, ErrCodeInvalid
 	}
-	// PKCE: 先验形状再验值 —— 长度不合规的 verifier 根本没资格参与比对
-	if len(verifier) < pkceVerifierMinLen || len(verifier) > pkceVerifierMaxLen {
-		return nil, ErrPKCEMalformed
+	if ac.RedirectURI != redirectURI {
+		return nil, ErrRedirectURIMismatch
 	}
 	// S256(verifier) == 签发时的 challenge。
 	//
@@ -121,6 +164,9 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
 func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string) (*TokenSet, error) {
+	if refreshToken == "" {
+		return nil, &MissingParameterError{Name: "refresh_token"}
+	}
 	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken)
 	if err != nil {
 		return nil, err

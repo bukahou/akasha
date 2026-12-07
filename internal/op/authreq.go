@@ -30,7 +30,7 @@ type AuthorizeRequest struct {
 // 不知道发生了什么, 用户停在一个陌生域名的白页上。
 type AuthorizeError struct {
 	Code string // RFC 定义的错误码, 会作为 error 参数回投
-	Desc string // 给人看的补充说明
+	Desc string // 补充说明, 会作为 error_description 回投: 只用 ASCII 可打印字符
 }
 
 func (e *AuthorizeError) Error() string { return e.Desc }
@@ -44,6 +44,8 @@ const (
 	ErrCodeServerError         = "server_error"
 	ErrCodeUnauthorizedClient  = "unauthorized_client"
 	ErrCodeAccessDenied        = "access_denied"
+	ErrCodeRequestNotSupported = "request_not_supported"
+	ErrCodeRequestURINotSupp   = "request_uri_not_supported"
 	promptNone                 = "none"
 	promptLogin                = "login"
 	promptSelectAccount        = "select_account"
@@ -51,16 +53,66 @@ const (
 
 func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc: desc} }
 
+// authorizeParams /authorize 读取的参数。每个最多出现一次 (RFC 6749 §3.1)。
+var authorizeParams = []string{
+	"response_type", "client_id", "redirect_uri", "scope", "state", "nonce",
+	"code_challenge", "code_challenge_method", "prompt", "login_hint", "request", "request_uri",
+}
+
+// repeatedParam 找出出现了不止一次的参数 (RFC 6749 §3.1 / §3.2: 请求参数不得重复)。
+// 只查本服务读取的参数: 不认识的参数按规范忽略, 重复与否也不管。
+func repeatedParam(values url.Values, names []string) (string, bool) {
+	for _, name := range names {
+		if len(values[name]) > 1 {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// s256ChallengeLen S256 的 code_challenge = BASE64URL(SHA-256(verifier)), 固定 43 个字符 (RFC 7636 §4.2)。
+const s256ChallengeLen = 43
+
+// isS256Challenge code_challenge 是否是 S256 的形状: 43 个 base64url 字符。
+// 畸形的 challenge 永远匹配不上任何 verifier, 在入口就拒掉, 不等到兑换时才失败。
+func isS256Challenge(c string) bool {
+	if len(c) != s256ChallengeLen {
+		return false
+	}
+	for i := 0; i < len(c); i++ {
+		b := c[i]
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseAuthorizeRequest 解析并做与 client 无关的结构校验。
 //
 // 返回的 error 若为 *AuthorizeError, 调用方应在确认 redirect_uri 可信后回投给 RP。
+// 说明文字会进 error_description, 只用 ASCII 可打印字符 (RFC 6749 §4.1.2.1)。
 func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
+	if name, repeated := repeatedParam(q, authorizeParams); repeated {
+		return nil, authErr(ErrCodeInvalidRequest, "parameter "+name+" must not be repeated")
+	}
+	// 不支持请求对象 (OIDC Core §6.1 / §6.2): 用了就明确拒绝, 不能静默忽略 ——
+	// 忽略的话, RP 以为放在请求对象里的参数生效了。空值等同未提供 (RFC 6749 §3.1)。
+	if q.Get("request") != "" {
+		return nil, authErr(ErrCodeRequestNotSupported, "the request parameter is not supported")
+	}
+	if q.Get("request_uri") != "" {
+		return nil, authErr(ErrCodeRequestURINotSupp, "the request_uri parameter is not supported")
+	}
 	if q.Get("response_type") != "code" {
-		return nil, authErr(ErrCodeUnsupportedRespType, "response_type 仅支持 code")
+		return nil, authErr(ErrCodeUnsupportedRespType, "response_type must be code")
 	}
 	// 第一方策略: PKCE 一律强制 (机密客户端也带, 防前信道 code 截获)
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
-		return nil, authErr(ErrCodeInvalidRequest, "必须携带 PKCE (code_challenge + code_challenge_method=S256)")
+		return nil, authErr(ErrCodeInvalidRequest, "PKCE is required: code_challenge with code_challenge_method=S256")
+	}
+	if !isS256Challenge(q.Get("code_challenge")) {
+		return nil, authErr(ErrCodeInvalidRequest, "code_challenge must be 43 base64url characters")
 	}
 	req := &AuthorizeRequest{
 		ClientID:      q.Get("client_id"),
@@ -73,14 +125,14 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		LoginHint:     q.Get("login_hint"),
 	}
 	if req.ClientID == "" || req.RedirectURI == "" {
-		return nil, authErr(ErrCodeInvalidRequest, "缺少 client_id 或 redirect_uri")
+		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
 	}
 	if req.Scope == "" {
 		req.Scope = "openid email profile"
 	}
 	// OIDC 请求必须含 openid scope; 没有它这就不是一个 OIDC 请求
 	if !hasScope(req.Scope, "openid") {
-		return nil, authErr(ErrCodeInvalidScope, "scope 必须包含 openid")
+		return nil, authErr(ErrCodeInvalidScope, "scope must include openid")
 	}
 	return req, nil
 }

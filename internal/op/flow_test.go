@@ -62,6 +62,11 @@ var (
 		id: "other-app", secret: "other-app-secret",
 		redirects: []string{"https://other.example.test/cb"},
 	}
+	// appC 的 secret 含表单编码里有特殊含义的字符, 测 Basic 认证的解码
+	appC = flowClient{
+		id: "third-app", secret: "third+app/secret:with=chars",
+		redirects: []string{"https://third.example.test/cb"},
+	}
 )
 
 // flowKey 测试运行时生成的签名密钥, 不落盘。生成一次复用: RSA-2048 生成要上百毫秒。
@@ -130,11 +135,11 @@ func newFlowFixture(t *testing.T) *flowFixture {
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}
 }
 
-// flowRegistry 由两个 confidential client 组成的注册表, 走与生产相同的文件加载与校验。
+// flowRegistry 由三个 confidential client 组成的注册表, 走与生产相同的文件加载与校验。
 func flowRegistry(t *testing.T) *client.Registry {
 	t.Helper()
 	var entries []client.Client
-	for _, c := range []flowClient{appA, appB} {
+	for _, c := range []flowClient{appA, appB, appC} {
 		hash, err := bcrypt.GenerateFromPassword([]byte(c.secret), bcrypt.MinCost)
 		if err != nil {
 			t.Fatalf("生成 secret 哈希失败: %v", err)
@@ -271,15 +276,39 @@ func mustTokenSet(t *testing.T, w *httptest.ResponseRecorder) TokenSet {
 // mustInvalidGrant 断言 /token 以 400 invalid_grant 拒绝 (RFC 6749 §5.2)。
 func mustInvalidGrant(t *testing.T, w *httptest.ResponseRecorder, why string) {
 	t.Helper()
+	mustTokenError(t, w, http.StatusBadRequest, "invalid_grant", why)
+}
+
+// mustTokenError 断言 /token 的错误响应 (RFC 6749 §5.2): 状态码与 error 对得上,
+// 说明只含规范允许的字符, 且和成功响应一样不许缓存。
+func mustTokenError(t *testing.T, w *httptest.ResponseRecorder, status int, code, why string) {
+	t.Helper()
 	var body struct {
-		Error string `json:"error"`
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Errorf("%s: /token 返回 %d, 响应体不是 JSON: %v", why, w.Code, err)
 		return
 	}
-	if w.Code != http.StatusBadRequest || body.Error != "invalid_grant" {
-		t.Errorf("%s: /token 返回 %d %q, 期望 400 invalid_grant", why, w.Code, body.Error)
+	if w.Code != status || body.Error != code {
+		t.Errorf("%s: /token 返回 %d %q (%s), 期望 %d %s", why, w.Code, body.Error, body.Description, status, code)
+	}
+	assertProtocolText(t, why+" 的 error_description", body.Description)
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("%s: 错误响应的 Cache-Control = %q, 期望 no-store", why, got)
+	}
+}
+
+// assertProtocolText RFC 6749 §5.2 / §4.1.2.1: error 与 error_description 只能用
+// %x20-21 / %x23-5B / %x5D-7E (ASCII 可打印字符, 不含 " 与 \)。
+func assertProtocolText(t *testing.T, what, s string) {
+	t.Helper()
+	for _, r := range s {
+		if r < 0x20 || r > 0x7e || r == '"' || r == '\\' {
+			t.Errorf("%s 含 RFC 6749 不允许的字符 %q: %q", what, r, s)
+			return
+		}
 	}
 }
 
@@ -431,21 +460,34 @@ func TestFlow_PKCE不匹配(t *testing.T) {
 	mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
 }
 
-// TestFlow_PKCE长度不合规 RFC 7636 §4.1: verifier 43-128 个字符。
-// 这里 challenge 与 verifier 是对得上的, 被拒只能是因为长度。
-func TestFlow_PKCE长度不合规(t *testing.T) {
+// TestFlow_PKCE格式不合规 RFC 7636 §4.1: verifier 是 43-128 个 unreserved 字符。
+// 这里 challenge 与 verifier 是对得上的, 被拒只能是因为形状。
+//
+// 错误码是 invalid_request 而不是 invalid_grant: 参数值不合语法属于"请求本身不合规"
+// (RFC 6749 §5.2 invalid_request: "includes an unsupported parameter value …
+// or is otherwise malformed"); invalid_grant 留给"合规的 verifier 与 challenge
+// 对不上"(RFC 7636 §4.6)。
+func TestFlow_PKCE格式不合规(t *testing.T) {
 	f := newFlowFixture(t)
 	exchangeWith := func(verifier string) *httptest.ResponseRecorder {
 		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifier), f.user.ID)
 		return f.token(exchangeForm(code, verifier, appA.redirect()), &appA)
 	}
 
-	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 42)), "42 个字符的 verifier")
-	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 129)), "129 个字符的 verifier")
+	for why, verifier := range map[string]string{
+		"42 个字符":   strings.Repeat("v", 42),
+		"129 个字符":  strings.Repeat("v", 129),
+		"含 + 号":    strings.Repeat("v", 42) + "+",
+		"含空格":      strings.Repeat("v", 42) + " ",
+		"含非 ASCII": strings.Repeat("v", 41) + "é",
+	} {
+		mustTokenError(t, exchangeWith(verifier), http.StatusBadRequest, "invalid_request", why+"的 verifier")
+	}
 
-	// 对照: 两端的边界值都能兑换
+	// 对照: 两端的边界值、以及字符集里全部四个符号都能兑换
 	mustTokenSet(t, exchangeWith(strings.Repeat("v", 43)))
 	mustTokenSet(t, exchangeWith(strings.Repeat("v", 128)))
+	mustTokenSet(t, exchangeWith("AZaz09-._~"+strings.Repeat("v", 33)))
 }
 
 // TestFlow_client不匹配 授权码只能由它签发给的那个 client 兑换。
@@ -483,8 +525,9 @@ func TestFlow_回调地址不匹配(t *testing.T) {
 	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
 	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, other), &appA), "换成另一条已登记的回调")
 
+	// 授权请求带了回调, 兑换时就必须带 (RFC 6749 §4.1.3); 空值等同未提供 (§3.2) ⇒ 缺必填参数
 	code = f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
-	mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, ""), &appA), "兑换时不带回调")
+	mustTokenError(t, f.token(exchangeForm(code, verifierA, ""), &appA), http.StatusBadRequest, "invalid_request", "兑换时不带回调")
 
 	// 对照: 用另一条回调发起, 兑换时也用它
 	code = f.login(t, authorizeQuery(appA, other, verifierA), f.user.ID)
@@ -546,10 +589,17 @@ func TestAuthorize_无法确认回调地址时不跳转(t *testing.T) {
 	unknown := authorizeQuery(flowClient{id: "unknown-app"}, appA.redirect(), verifierA)
 	notListed := authorizeQuery(appA, "https://evil.example.test/cb", verifierA)
 	otherClients := authorizeQuery(appA, appB.redirect(), verifierA)
+	// 参数重复时不知道该信哪一个: 即使每个值单独看都合法, 也不跳
+	dupRedirect := authorizeQuery(appA, appA.redirect(), verifierA)
+	dupRedirect.Add("redirect_uri", appA.redirects[1])
+	dupClient := authorizeQuery(appA, appA.redirect(), verifierA)
+	dupClient.Add("client_id", appA.id)
 	for name, q := range map[string]url.Values{
 		"未注册的 client":         unknown,
 		"回调不在白名单":             notListed,
 		"回调属于另一个 client 的白名单": otherClients,
+		"redirect_uri 重复":     dupRedirect,
+		"client_id 重复":        dupClient,
 	} {
 		w := f.authorize(q)
 		if w.Code != http.StatusBadRequest {
@@ -574,6 +624,14 @@ func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
 		{"response_type 不是 code", ErrCodeUnsupportedRespType, func(q url.Values) { q.Set("response_type", "token") }},
 		{"scope 不含 openid", ErrCodeInvalidScope, func(q url.Values) { q.Set("scope", "email profile") }},
 		{"要求静默认证", ErrCodeLoginRequired, func(q url.Values) { q.Set("prompt", "none") }},
+		{"code_challenge 不是 43 个字符", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge", q.Get("code_challenge")[:42]) }},
+		{"code_challenge 含 base64url 以外的字符", ErrCodeInvalidRequest, func(q url.Values) {
+			q.Set("code_challenge", "+"+q.Get("code_challenge")[1:])
+		}},
+		{"state 重复", ErrCodeInvalidRequest, func(q url.Values) { q.Add("state", "state-123") }},
+		{"scope 重复", ErrCodeInvalidRequest, func(q url.Values) { q.Add("scope", "openid") }},
+		{"带请求对象 request", ErrCodeRequestNotSupported, func(q url.Values) { q.Set("request", "eyJhbGciOiJub25lIn0.e30.") }},
+		{"带请求对象 request_uri", ErrCodeRequestURINotSupp, func(q url.Values) { q.Set("request_uri", "https://app.example.test/req") }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -596,6 +654,7 @@ func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
 			if loc.Query().Has("code") {
 				t.Error("出错的请求却带回了授权码")
 			}
+			assertProtocolText(t, "error_description", loc.Query().Get("error_description"))
 		})
 	}
 }

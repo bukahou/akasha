@@ -180,6 +180,17 @@ func TestDiscovery_AlgAndPKCEMatchImplementation(t *testing.T) {
 	assertOnlyValue(t, doc, "response_types_supported", "code")
 }
 
+// TestDiscovery_RequestObjectNotSupported 不支持请求对象就必须明说:
+// request_uri_parameter_supported 不声明时缺省为 true (OIDC Discovery §3)。
+func TestDiscovery_RequestObjectNotSupported(t *testing.T) {
+	doc := fetchDiscovery(t)
+	for _, field := range []string{"request_parameter_supported", "request_uri_parameter_supported"} {
+		if v, ok := doc[field]; !ok || v != false {
+			t.Errorf("%s = %v (声明了: %v), 期望明确声明 false", field, v, ok)
+		}
+	}
+}
+
 func assertOnlyValue(t *testing.T, doc map[string]any, field, want string) {
 	t.Helper()
 	vals, ok := doc[field].([]any)

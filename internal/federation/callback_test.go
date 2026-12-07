@@ -50,9 +50,10 @@ func (f *fakeProvider) Exchange(_ context.Context, req ExchangeRequest) (account
 
 // spyBridge 记录 op 侧被怎么调用 —— 认证的最终归宿就体现在这两个回调上。
 type spyBridge struct {
-	completed []int64  // Complete 拿到的 userID
-	denied    []string // Deny 拿到的 errCode
-	lastNext  string
+	completed  []int64  // Complete 拿到的 userID
+	denied     []string // Deny 拿到的 errCode
+	deniedDesc []string // Deny 拿到的说明 (会进协议字段 error_description)
+	lastNext   string
 }
 
 func (s *spyBridge) bridge() OPBridge {
@@ -61,8 +62,9 @@ func (s *spyBridge) bridge() OPBridge {
 			s.completed = append(s.completed, userID)
 			s.lastNext = next
 		},
-		Deny: func(_ http.ResponseWriter, _ *http.Request, next, errCode, _ string) {
+		Deny: func(_ http.ResponseWriter, _ *http.Request, next, errCode, desc string) {
 			s.denied = append(s.denied, errCode)
+			s.deniedDesc = append(s.deniedDesc, desc)
 			s.lastNext = next
 		},
 		SafeNext: func(n string) bool { return strings.HasPrefix(n, "/authorize?") },
@@ -327,5 +329,14 @@ func TestCallback_BannedGoesBackToRP(t *testing.T) {
 	}
 	if !strings.Contains(f.spy.lastNext, "client_id=geass") {
 		t.Errorf("Deny 拿到的 next = %q, 回投需要它才知道往哪送", f.spy.lastNext)
+	}
+	// 说明会原样进 error_description: RFC 6749 §4.1.2.1 只允许 ASCII 可打印字符 (不含 " 与 \)
+	for _, desc := range f.spy.deniedDesc {
+		for _, r := range desc {
+			if r < 0x20 || r > 0x7e || r == '"' || r == '\\' {
+				t.Errorf("Deny 的说明含不允许的字符 %q: %q", r, desc)
+				break
+			}
+		}
 	}
 }
