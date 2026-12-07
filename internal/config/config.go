@@ -37,6 +37,11 @@ type Config struct {
 	// 无默认值: clients 是登录的第一道门, 忘配时启动即炸优于"默默加载了空表"。
 	ClientsFile string `env:"AKASHA_CLIENTS_FILE,required,notEmpty"`
 
+	// ---- 页面 ----
+	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
+	// 用的语言, BCP 47 标签。取值由 i18n 判定 (支持哪些语言它才知道), 写错拒绝启动。
+	DefaultLocale string `env:"AKASHA_DEFAULT_LOCALE" envDefault:"en"`
+
 	// ---- 签名 ----
 	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"` // RSA 私钥 PEM (永不入库/入 git)
 

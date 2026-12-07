@@ -35,6 +35,7 @@ var declaredDeps = map[string][]string{
 	// 以下几个是自足的基础设施, 不依赖任何内部包
 	"client":  {},
 	"config":  {},
+	"i18n":    {},
 	"keys":    {},
 	"server":  {},
 	"storage": {},
@@ -46,10 +47,10 @@ var declaredDeps = map[string][]string{
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
 	"federation": {"account"},
 
-	// 托管页是纯渲染器, 不依赖任何内部包。
+	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入 ——
 	// 曾经这里直接 import 了 op (计划外偏差), 2026-08-18 拍板改为注入。
-	"login": {},
+	"login": {"i18n"},
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"

@@ -1,0 +1,141 @@
+package i18n
+
+import (
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strings"
+	"text/template/parse"
+)
+
+// Templates 一组页面模板, 按语言各解析一份。
+//
+// 模板里取文案的函数:
+//
+//	lang              当前语言的标签 (写进 <html lang>)
+//	t   "键"          纯文本, 由模板转义
+//	tf  "键" 参数…    纯文本 (文案里 %s 占位), 由模板转义
+//	th  "键"          _html 文案, 原样输出
+//	thf "键" 参数…    _html 文案 (文案里 %s 占位), 参数先按 HTML 转义
+//
+// 解析时检查模板里写死的每个键都在文案里, 缺了就返回错误 (调用方据此拒绝启动)。
+type Templates struct {
+	byTag map[string]*template.Template
+}
+
+// templateFuncNames 取文案的函数名; 解析时据此找出模板里用到的键。
+var templateFuncNames = map[string]bool{"t": true, "tf": true, "th": true, "thf": true}
+
+var errMissingKey = errors.New("模板用到的文案键不存在")
+
+// ParseTemplates 解析 fsys 里符合 patterns 的模板, 每种语言一份。
+func (b *Bundle) ParseTemplates(fsys fs.FS, patterns ...string) (*Templates, error) {
+	ts := &Templates{byTag: map[string]*template.Template{}}
+	for _, l := range b.langs {
+		tmpl, err := template.New("").Funcs(funcsFor(l)).ParseFS(fsys, patterns...)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkKeys(tmpl, l); err != nil {
+			return nil, err
+		}
+		ts.byTag[l.tag] = tmpl
+	}
+	return ts, nil
+}
+
+func funcsFor(l *Language) template.FuncMap {
+	return template.FuncMap{
+		"lang": l.Tag,
+		"t":    l.Text,
+		"tf":   l.Textf,
+		"th":   l.HTML,
+		"thf":  l.HTMLf,
+	}
+}
+
+// Render 用 lang 那一份模板渲染 name 页。
+//
+// 页面随 Accept-Language 变化, 带上 Vary 让中间层按语言分开缓存。
+func (ts *Templates) Render(w http.ResponseWriter, status int, lang *Language, name string, data any) {
+	tmpl := ts.byTag[lang.Tag()]
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Language", lang.Tag())
+	h.Add("Vary", "Accept-Language")
+	w.WriteHeader(status)
+	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
+		// 已经写过 header 了, 这里只能记录 —— 所以模板与文案的错误要在解析时抓住
+		slog.Error("页面渲染失败", "err", err, "template", name, "lang", lang.Tag())
+	}
+}
+
+// checkKeys 模板里以字符串字面量写的每个键都必须在这种语言的文案里;
+// th / thf 用的键必须以 _html 结尾。
+func checkKeys(tmpl *template.Template, l *Language) error {
+	var errs []error
+	for _, t := range tmpl.Templates() {
+		if t.Tree == nil {
+			continue
+		}
+		walkNode(t.Tree.Root, func(fn, key string) {
+			if _, ok := l.messages[key]; !ok {
+				errs = append(errs, fmt.Errorf("%w: 模板 %s 的 %s %q (%s)", errMissingKey, t.Name(), fn, key, l.tag))
+			}
+			if (fn == "th" || fn == "thf") != strings.HasSuffix(key, htmlSuffix) {
+				errs = append(errs, fmt.Errorf("模板 %s: %s 不能用键 %q (_html 结尾的键只能用 th / thf, 反之亦然)", t.Name(), fn, key))
+			}
+		})
+	}
+	return errors.Join(errs...)
+}
+
+// walkNode 遍历模板语法树, 对每个「取文案函数 + 字符串字面量键」调用 visit。
+func walkNode(n parse.Node, visit func(fn, key string)) {
+	switch n := n.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Nodes {
+			walkNode(c, visit)
+		}
+	case *parse.ActionNode:
+		walkNode(n.Pipe, visit)
+	case *parse.IfNode:
+		walkBranch(&n.BranchNode, visit)
+	case *parse.RangeNode:
+		walkBranch(&n.BranchNode, visit)
+	case *parse.WithNode:
+		walkBranch(&n.BranchNode, visit)
+	case *parse.TemplateNode:
+		walkNode(n.Pipe, visit)
+	case *parse.PipeNode:
+		if n == nil {
+			return
+		}
+		for _, cmd := range n.Cmds {
+			walkNode(cmd, visit)
+		}
+	case *parse.CommandNode:
+		if len(n.Args) >= 2 {
+			if id, ok := n.Args[0].(*parse.IdentifierNode); ok && templateFuncNames[id.Ident] {
+				if s, ok := n.Args[1].(*parse.StringNode); ok {
+					visit(id.Ident, s.Text)
+				}
+			}
+		}
+		for _, a := range n.Args {
+			walkNode(a, visit)
+		}
+	}
+}
+
+func walkBranch(b *parse.BranchNode, visit func(fn, key string)) {
+	walkNode(b.Pipe, visit)
+	walkNode(b.List, visit)
+	walkNode(b.ElseList, visit)
+}

@@ -1,0 +1,56 @@
+# 界面文案: English。键与另外两份 (zh-CN.yaml / ja.yaml) 必须完全相同。
+# 以 _html 结尾的键原样当 HTML 输出; 其余由模板转义。
+
+# ---- 各页共用 ----
+brand.tagline: "bukahou unified identity"
+common.privacy: "Privacy policy"
+
+# ---- 登录页 ----
+login.title: "Akasha — Sign in"
+login.destination_html: "Continue to <strong>%s</strong>"
+login.provider: "Sign in with %s"
+login.hint: "akasha stores no passwords. Sign-in is handled entirely by the service above."
+login.error.cancelled: "Sign-in was cancelled. You can choose a sign-in method again."
+login.error.state: "The sign-in attempt expired or is no longer valid. Please sign in again."
+login.error.upstream: "Sign-in with the external service failed. Please try again later."
+login.error.banned: "This account has been suspended."
+login.error.internal: "A server error occurred. Please try again later."
+
+# ---- 说明页 ----
+notice.authenticated: "You have been verified, but no app is waiting for this sign-in."
+notice.line1: "This is an identity service and offers no other features."
+notice.line2: "Start from the app you want to sign in to; akasha sends you back once you are verified."
+
+# ---- 隐私政策 ----
+privacy.title: "Akasha Privacy Policy"
+privacy.updated: "Last updated: 2026-12-07"
+privacy.intro_1_html: "akasha is the sign-in service shared by bukahou's apps (such as Geass). It only confirms who you are"
+privacy.intro_2: "and provides no other features. This page explains what personal information akasha handles and how."
+privacy.collect_heading: "What we collect"
+privacy.collect_intro_html: "When you sign in with Google, akasha requests only three basic permissions, <code>openid</code>, <code>email</code> and <code>profile</code>, and receives from Google:"
+privacy.collect_item_1: "Your Google account's unique identifier (to recognize you next time)"
+privacy.collect_item_2: "Your email address and whether it is verified"
+privacy.collect_item_3: "Your display name and profile picture link"
+privacy.collect_note: "akasha stores no passwords and does not read your Google mail, files, contacts or any other data."
+privacy.use_heading: "How we use it"
+privacy.use_item_1: "To confirm your identity and complete sign-in"
+privacy.use_item_2: "To give your account information (identifier, email, name, picture) to the app you are signing in to, and only the parts that app asks for"
+privacy.use_ids_1: "Each app receives a different user identifier, so apps cannot match you to each other by it."
+privacy.use_ids_2: "Your email address is the same everywhere, though: apps that all ask for your email can still match you by it."
+privacy.use_no_sale: "We never sell or rent your information, never use it for advertising, and never share it with anyone other than the apps above."
+privacy.storage_heading: "Storage and retention"
+privacy.storage_1: "Account information is kept in a database reached only over encrypted connections, until you ask us to delete it."
+privacy.storage_2: "Temporary cookies used during sign-in only protect against forged requests and expire within minutes."
+privacy.contact_heading: "Deletion and contact"
+privacy.contact_1: "To see, correct or delete your account information, or with any question about this policy, email"
+privacy.contact_email_html: "<a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>."
+privacy.contact_3: "You can also revoke akasha's access at any time under \"Third-party apps & services\" in your Google Account."
+privacy.changes_heading: "Changes to this policy"
+privacy.changes: "If this policy changes, we will update this page and the date at the top."
+privacy.summary_heading: ""
+privacy.summary_1_html: ""
+privacy.summary_2_html: ""
+privacy.summary_3_html: ""
+privacy.summary_4_html: ""
+privacy.summary_5_html: ""
+privacy.summary_6_html: ""

@@ -6,10 +6,20 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/bukahou/akasha/internal/i18n"
 )
 
 func newTestHandler(t *testing.T, deps Deps) *Handler {
 	t.Helper()
+	if deps.Bundle == nil {
+		// 默认语言取中文: 这一组测试写于页面只有中文的时候, 不带 Accept-Language 的请求照旧看到中文
+		bundle, err := i18n.NewBundle("zh-CN")
+		if err != nil {
+			t.Fatalf("加载界面文案失败: %v", err)
+		}
+		deps.Bundle = bundle
+	}
 	if deps.SafeNext == nil {
 		deps.SafeNext = func(n string) bool { return strings.HasPrefix(n, "/authorize?") }
 	}

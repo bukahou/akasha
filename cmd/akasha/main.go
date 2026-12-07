@@ -31,8 +31,9 @@
 //
 //	op         → keys / client / account   (协议层调所有下层)
 //	federation → account                   (上游 broker)
-//	login      → 无                        (纯渲染器; op 的判据经注入送达)
+//	login      → i18n                      (纯渲染器; op 的判据经注入送达)
 //	account    → 无                        (身份权威在最底层, 不知道任何人)
+//	i18n       → 无                        (界面文案与语言协商)
 //
 // op 与 federation 是同一套 OIDC 概念的镜像两侧: op 发 code 给下游 (akasha 当
 // Provider), federation 拿 code 找上游换 (akasha 当 Relying Party), 中间同为
@@ -81,6 +82,7 @@ import (
 	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/federation"
+	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/op"
@@ -104,7 +106,7 @@ func main() {
 	// 子命令: akasha validate-config —— 用与启动相同的校验检查当前环境里的配置。
 	// 只解析与校验: 不连数据库、不访问上游、不读文件。盐与凭证的值不会被输出。
 	if len(os.Args) > 1 && os.Args[1] == "validate-config" {
-		if _, _, err := loadConfig(); err != nil {
+		if _, err := loadSettings(); err != nil {
 			fmt.Fprintf(os.Stderr, "✗ %v\n", err)
 			os.Exit(1)
 		}
@@ -121,15 +123,16 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
 	// ② 配置
-	cfg, dbLogLevel, err := loadConfig()
+	settings, err := loadSettings()
 	if err != nil {
 		slog.Error("加载配置失败", "err", err)
 		os.Exit(1)
 	}
+	cfg := settings.cfg
 
 	// ③ 存储 — 七张表的唯一连接池, 后面所有 repository 共用这一个 *gorm.DB
 	//    连接参数与日志策略见 storage 包 (装配蓝图不管那些细节)
-	db, err := storage.OpenMySQL(cfg.DBDSN, dbLogLevel)
+	db, err := storage.OpenMySQL(cfg.DBDSN, settings.dbLogLevel)
 	if err != nil {
 		slog.Error("连接数据库失败", "err", err)
 		os.Exit(1)
@@ -207,9 +210,11 @@ func main() {
 	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
 	// 都不该为一个谓词去 import 整个协议核心。
 	loginHandler, err := login.NewHandler(login.Deps{
+		Bundle:     settings.bundle,
 		Providers:  providerRegistry.Names(),
 		SafeNext:   op.SafeLocalNext,
 		ClientName: opHandler.ClientNameFromNext,
+		UILocales:  op.UILocalesFromNext,
 	})
 	if err != nil {
 		slog.Error("初始化登录页失败", "err", err)
@@ -267,19 +272,31 @@ func main() {
 // schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
 const schemaCheckTimeout = 10 * time.Second
 
-// loadConfig 读取并校验启动所需的全部配置, 不连接任何外部依赖。
+// settings 启动所需的全部配置, 加上几样由配置值推出、取值归别的包判定的东西。
+type settings struct {
+	cfg        *config.Config
+	dbLogLevel storage.LogLevel
+	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale
+}
+
+// loadSettings 读取并校验启动所需的全部配置, 不连接任何外部依赖。
 //
 // 启动与 validate-config 子命令共用这一个函数, 两边的判据不会分叉。
-// 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 所以在这里
-// 与 config 的校验接在一起, 而不是让 config 另抄一份取值表。
-func loadConfig() (*config.Config, storage.LogLevel, error) {
+// 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 默认页面语言的
+// 取值归 i18n 判定 (它知道支持哪些语言), 所以在这里与 config 的校验接在一起,
+// 而不是让 config 另抄一份取值表。
+func loadSettings() (*settings, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	level, err := storage.ParseLogLevel(cfg.DBLogLevel)
 	if err != nil {
-		return nil, 0, fmt.Errorf("AKASHA_DB_LOG_LEVEL: %w", err)
+		return nil, fmt.Errorf("AKASHA_DB_LOG_LEVEL: %w", err)
 	}
-	return cfg, level, nil
+	bundle, err := i18n.NewBundle(cfg.DefaultLocale)
+	if err != nil {
+		return nil, fmt.Errorf("AKASHA_DEFAULT_LOCALE: %w", err)
+	}
+	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle}, nil
 }

@@ -1,0 +1,56 @@
+# 界面文案: 日本語。键与另外两份 (zh-CN.yaml / en.yaml) 必须完全相同。
+# 以 _html 结尾的键原样当 HTML 输出; 其余由模板转义。
+
+# ---- 各页共用 ----
+brand.tagline: "bukahou 統一 ID"
+common.privacy: "プライバシーポリシー"
+
+# ---- 登录页 ----
+login.title: "Akasha — ログイン"
+login.destination_html: "<strong>%s</strong> に進みます"
+login.provider: "%s でログイン"
+login.hint: "akasha はパスワードを保存しません。ログインは上記の外部サービスだけで行います。"
+login.error.cancelled: "ログインがキャンセルされました。ログイン方法をもう一度選べます"
+login.error.state: "ログインの手続きが無効になったか、時間切れになりました。もう一度ログインしてください"
+login.error.upstream: "外部サービスでのログインに失敗しました。しばらくしてからもう一度お試しください"
+login.error.banned: "このアカウントは停止されています"
+login.error.internal: "サーバーでエラーが発生しました。しばらくしてからもう一度お試しください"
+
+# ---- 说明页 ----
+notice.authenticated: "本人確認は完了しました。ただし、このログインを待っているアプリはありません。"
+notice.line1: "ここは ID の中継サービスで、ほかの機能はありません。"
+notice.line2: "ログインが必要なアプリから始めてください。確認が済むと、akasha がそのアプリに戻します。"
+
+# ---- 隐私政策 ----
+privacy.title: "Akasha プライバシーポリシー"
+privacy.updated: "最終更新：2026-12-07"
+privacy.intro_1_html: "akasha は bukahou のアプリ（Geass など）が共同で使うログインサービスです。「あなたが誰か」を確認するだけで、"
+privacy.intro_2: "ほかの機能は提供しません。このページでは、akasha が扱う個人情報とその扱い方を説明します。"
+privacy.collect_heading: "取得する情報"
+privacy.collect_intro_html: "Google でログインするとき、akasha は <code>openid</code>、<code>email</code>、<code>profile</code> の基本的な 3 つの権限だけを求め、Google から次の情報を受け取ります："
+privacy.collect_item_1: "Google アカウントの一意の識別子（次回、同じ人だと判断するため）"
+privacy.collect_item_2: "メールアドレスと、それが確認済みかどうか"
+privacy.collect_item_3: "表示名とプロフィール画像のリンク"
+privacy.collect_note: "akasha はパスワードを一切保存せず、Google アカウントのメール、ファイル、連絡先などほかのデータも読み取りません。"
+privacy.use_heading: "情報の利用目的"
+privacy.use_item_1: "本人を確認し、ログインを完了するため"
+privacy.use_item_2: "アカウント情報（識別子、メールアドレス、名前、プロフィール画像）を、ログイン先のアプリに提供するため。提供するのは、そのアプリが求めた部分だけです"
+privacy.use_ids_1: "アプリごとに受け取る利用者の識別子は異なるため、アプリどうしがこの識別子で同じ人だと突き合わせることはできません。"
+privacy.use_ids_2: "ただしメールアドレスは共通です。複数のアプリがメールアドレスを求めた場合、それらのアプリはメールアドレスで同じ人だと判断できます。"
+privacy.use_no_sale: "情報を販売・貸与したり、広告に使ったり、上記のアプリ以外の第三者に提供したりすることはありません。"
+privacy.storage_heading: "保存と保持"
+privacy.storage_1: "アカウント情報は通信を暗号化したデータベースに保存し、削除を求められるまで保持します。"
+privacy.storage_2: "ログインの途中で使う一時的な Cookie は、偽のリクエストを防ぐためだけのもので、数分で失効します。"
+privacy.contact_heading: "削除とお問い合わせ"
+privacy.contact_1: "アカウント情報の照会・訂正・削除や、このポリシーについてのご質問は、次のアドレスまでメールでご連絡ください："
+privacy.contact_email_html: "<a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>"
+privacy.contact_3: "Google アカウントの「サードパーティ製のアプリとサービス」から、akasha への許可をいつでも取り消すこともできます。"
+privacy.changes_heading: "ポリシーの変更"
+privacy.changes: "このポリシーを変更するときは、このページを更新し、上部の日付を改めます。"
+privacy.summary_heading: ""
+privacy.summary_1_html: ""
+privacy.summary_2_html: ""
+privacy.summary_3_html: ""
+privacy.summary_4_html: ""
+privacy.summary_5_html: ""
+privacy.summary_6_html: ""

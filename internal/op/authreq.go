@@ -21,6 +21,8 @@ type AuthorizeRequest struct {
 	Prompt string
 	// LoginHint 用户名提示, 透传给上游预填账号
 	LoginHint string
+	// UILocales 应用希望的界面语言, 空格分隔、按偏好排序 (OIDC Core §3.1.2.1)
+	UILocales string
 }
 
 // AuthorizeError 可回投给 RP 的 authorize 错误 (RFC 6749 §4.1.2.1)。
@@ -57,6 +59,7 @@ func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc:
 var authorizeParams = []string{
 	"response_type", "client_id", "redirect_uri", "scope", "state", "nonce",
 	"code_challenge", "code_challenge_method", "prompt", "login_hint", "request", "request_uri",
+	"ui_locales",
 }
 
 // repeatedParam 找出出现了不止一次的参数 (RFC 6749 §3.1 / §3.2: 请求参数不得重复)。
@@ -123,6 +126,7 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		CodeChallenge: q.Get("code_challenge"),
 		Prompt:        q.Get("prompt"),
 		LoginHint:     q.Get("login_hint"),
+		UILocales:     q.Get("ui_locales"),
 	}
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
@@ -182,6 +186,18 @@ func PromptFromNext(next string) string {
 		return ""
 	}
 	return u.Query().Get("prompt")
+}
+
+// UILocalesFromNext 从停车的 "/authorize?..." 请求中取出 ui_locales (页面挑语言用)。
+//
+// 与 PromptFromNext 同一模式: 托管页需要它, 但不该为此依赖 op 的类型。
+// 解析失败返回空串: 语言偏好是辅助信息, 坏了当没提供。
+func UILocalesFromNext(next string) string {
+	u, err := url.Parse(next)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("ui_locales")
 }
 
 // RedirectWithError 把错误回投给 RP (RFC 6749 §4.1.2.1)。

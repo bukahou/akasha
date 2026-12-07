@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="{{lang}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -34,17 +34,17 @@
 <body>
   <div class="card">
     <h1>AKASHA</h1>
-    <div class="sub">bukahou 统一身份</div>
+    <div class="sub">{{t "brand.tagline"}}</div>
 
     {{if .Authenticated}}
-      <div class="ok">身份已验证 —— 但没有应用在等待这次登录。</div>
+      <div class="ok">{{t "notice.authenticated"}}</div>
     {{end}}
 
     <p>
-      这里是身份中枢，不提供任何业务功能。<br>
-      请从需要登录的应用发起，akasha 会在完成验证后把你送回去。
+      {{t "notice.line1"}}<br>
+      {{t "notice.line2"}}
     </p>
-    <p class="foot"><a href="/privacy">隐私政策</a></p>
+    <p class="foot"><a href="/privacy">{{t "common.privacy"}}</a></p>
   </div>
 </body>
 </html>
