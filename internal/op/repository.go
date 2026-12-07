@@ -46,8 +46,8 @@ type RefreshToken struct {
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }
 
-// 两种凭证各有各的错误 —— 文案会原样进 RP 收到的 error_description,
-// 复用一个变量会让 refresh 失败时报"授权码无效", 排查的人直接被带偏。
+// 两种凭证各有各的错误 —— 日志与协议说明都按它区分, 复用一个变量会让
+// refresh 失败时报"授权码无效", 排查的人直接被带偏。
 //
 // Replayed 与 Invalid 分开, 是因为两者的【安全含义】不同:
 // Invalid 可能只是过期或手误, Replayed 则意味着有人手里握着一份本该作废的凭证 ——
@@ -73,9 +73,9 @@ func (r *Repository) InsertCode(ctx context.Context, ac *AuthCode) error {
 	return r.db.WithContext(ctx).Create(ac).Error
 }
 
-// ConsumeCode 原子消费: UPDATE ... WHERE consumed=0 命中才算成功 (一次性, 防并发双兑)。
+// ConsumeCode 核对后原子消费一张授权码 (契约见 GrantStore)。
 //
-// RowsAffected==0 有三种原因, 必须区分开 —— 只有"已消费"是安全事件:
+// 先读出记录定性, 只有"已消费"是安全事件:
 //
 //	code 不存在   → 无意义的请求
 //	code 已过期   → 迟到的正常请求
@@ -83,8 +83,24 @@ func (r *Repository) InsertCode(ctx context.Context, ac *AuthCode) error {
 //
 // 第三种触发 RFC 6819 §5.2.1.1 的要求: 撤销由这张 code 签发的全部 token。
 // 只拒绝这一次是不够的 —— 攻击者手上那套已经换到的 token 仍然有效。
-func (r *Repository) ConsumeCode(ctx context.Context, code string) (*AuthCode, error) {
+//
+// 核对通过后用 UPDATE ... WHERE consumed = 0 消费, 命中一行才算成功 (一次性,
+// 防并发双兑); 没命中说明核对期间被别的请求抢先消费了 (或恰好过期), 重查一次定性。
+func (r *Repository) ConsumeCode(ctx context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
 	hash := hashOpaque(code)
+	ac, err := r.findCode(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if ac.Consumed {
+		return nil, r.codeReplayed(ctx, ac)
+	}
+	if !ac.ExpiresAt.After(time.Now()) {
+		return nil, ErrCodeInvalid
+	}
+	if err := verify(ac); err != nil {
+		return nil, err
+	}
 	res := r.db.WithContext(ctx).Model(&AuthCode{}).
 		Where("code_hash = ? AND consumed = 0 AND expires_at > ?", hash, time.Now()).
 		Update("consumed", true)
@@ -92,31 +108,49 @@ func (r *Repository) ConsumeCode(ctx context.Context, code string) (*AuthCode, e
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		var ac AuthCode
-		if err := r.db.WithContext(ctx).Where("code_hash = ?", hash).First(&ac).Error; err == nil && ac.Consumed {
-			// family_id 就是这张 code 的 hash —— 由它签发的整条 refresh 链一起作废
-			revoked, rerr := r.RevokeFamily(ctx, hash)
-			if rerr != nil {
-				return nil, rerr
-			}
-			slog.Warn("检测到授权码重放, 已撤销该家族全部 refresh token",
-				"client_id", ac.ClientID, "user_id", ac.UserID, "revoked_count", revoked)
-			return nil, ErrCodeReplayed
+		again, err := r.findCode(ctx, hash)
+		if err != nil {
+			return nil, err
+		}
+		if again.Consumed {
+			return nil, r.codeReplayed(ctx, again)
 		}
 		return nil, ErrCodeInvalid
 	}
+	ac.Consumed = true
+	return ac, nil
+}
+
+// findCode 按哈希取授权码。查不到返回 ErrCodeInvalid; 查询出错返回那个错误。
+func (r *Repository) findCode(ctx context.Context, hash string) (*AuthCode, error) {
 	var ac AuthCode
-	if err := r.db.WithContext(ctx).Where("code_hash = ?", hash).First(&ac).Error; err != nil {
+	err := r.db.WithContext(ctx).Where("code_hash = ?", hash).First(&ac).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrCodeInvalid
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &ac, nil
+}
+
+// codeReplayed 已消费的授权码又出现: 撤销它签出的整条 refresh 链, 记安全事件。
+// family_id 就是这张 code 的 hash。
+func (r *Repository) codeReplayed(ctx context.Context, ac *AuthCode) error {
+	revoked, err := r.RevokeFamily(ctx, ac.CodeHash)
+	if err != nil {
+		return err
+	}
+	slog.Warn("检测到授权码重放, 已撤销该家族全部 refresh token",
+		"client_id", ac.ClientID, "user_id", ac.UserID, "revoked_count", revoked)
+	return ErrCodeReplayed
 }
 
 func (r *Repository) InsertRefresh(ctx context.Context, rt *RefreshToken) error {
 	return r.db.WithContext(ctx).Create(rt).Error
 }
 
-// ConsumeRefresh 滚动刷新: 旧 token 原子吊销, 成功才发新的。
+// ConsumeRefresh 核对后原子吊销一张 refresh (滚动刷新的前半步; 契约见 GrantStore)。
 //
 // 与 ConsumeCode 同理, "已吊销的 token 又被使用"是重放信号 —— 而且是最典型的
 // 泄漏形态: 攻击者窃得 refresh 抢先用掉, 合法用户随后使用被拒。若只是拒绝,
@@ -125,8 +159,21 @@ func (r *Repository) InsertRefresh(ctx context.Context, rt *RefreshToken) error 
 // ⚠️ 已知取舍: 客户端并发刷新或网络重试也会撞上这条判定, 导致整条链被撤销、
 // 用户需要重新登录。RFC 9700 讨论过这个误报, 结论是宁可误伤 —— 无法从服务端
 // 区分"重试"与"窃取", 而放过后者的代价高得多。
-func (r *Repository) ConsumeRefresh(ctx context.Context, token string) (*RefreshToken, error) {
+func (r *Repository) ConsumeRefresh(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error) {
 	hash := hashOpaque(token)
+	rt, err := r.findRefresh(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if rt.Revoked {
+		return nil, r.refreshReplayed(ctx, rt)
+	}
+	if !rt.ExpiresAt.After(time.Now()) {
+		return nil, ErrRefreshInvalid
+	}
+	if err := verify(rt); err != nil {
+		return nil, err
+	}
 	res := r.db.WithContext(ctx).Model(&RefreshToken{}).
 		Where("token_hash = ? AND revoked = 0 AND expires_at > ?", hash, time.Now()).
 		Update("revoked", true)
@@ -134,23 +181,41 @@ func (r *Repository) ConsumeRefresh(ctx context.Context, token string) (*Refresh
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		var rt RefreshToken
-		if err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&rt).Error; err == nil && rt.Revoked {
-			revoked, rerr := r.RevokeFamily(ctx, rt.FamilyID)
-			if rerr != nil {
-				return nil, rerr
-			}
-			slog.Warn("检测到 refresh token 重放, 已撤销整个令牌家族",
-				"client_id", rt.ClientID, "user_id", rt.UserID, "revoked_count", revoked)
-			return nil, ErrRefreshReplayed
+		again, err := r.findRefresh(ctx, hash)
+		if err != nil {
+			return nil, err
+		}
+		if again.Revoked {
+			return nil, r.refreshReplayed(ctx, again)
 		}
 		return nil, ErrRefreshInvalid
 	}
+	rt.Revoked = true
+	return rt, nil
+}
+
+// findRefresh 按哈希取 refresh。查不到返回 ErrRefreshInvalid; 查询出错返回那个错误。
+func (r *Repository) findRefresh(ctx context.Context, hash string) (*RefreshToken, error) {
 	var rt RefreshToken
-	if err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&rt).Error; err != nil {
+	err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&rt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrRefreshInvalid
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &rt, nil
+}
+
+// refreshReplayed 已吊销的 refresh 又出现: 撤销整个令牌家族, 记安全事件。
+func (r *Repository) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
+	revoked, err := r.RevokeFamily(ctx, rt.FamilyID)
+	if err != nil {
+		return err
+	}
+	slog.Warn("检测到 refresh token 重放, 已撤销整个令牌家族",
+		"client_id", rt.ClientID, "user_id", rt.UserID, "revoked_count", revoked)
+	return ErrRefreshReplayed
 }
 
 // RevokeFamily 撤销一个令牌家族中所有仍然有效的 refresh token, 返回撤销条数。

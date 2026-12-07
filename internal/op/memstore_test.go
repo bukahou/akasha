@@ -12,7 +12,7 @@ import (
 // memGrantStore GrantStore 与 PairwiseSubStore 的内存实现, 只给测试用。
 //
 // 语义以 Repository 为准, 两者跑同一组契约测试 (grantstore_contract_test.go)。
-// 这里的每个判断都对应 Repository 里一句 SQL 条件, 改其中一边时两边一起改,
+// 这里的每个判断都对应 Repository 里的一步, 改其中一边时两边一起改,
 // 契约测试会指出哪里不一致。
 type memGrantStore struct {
 	mu        sync.Mutex
@@ -53,8 +53,9 @@ func (m *memGrantStore) InsertCode(_ context.Context, ac *AuthCode) error {
 	return nil
 }
 
-// ConsumeCode 对应 UPDATE … SET consumed = 1 WHERE code_hash = ? AND consumed = 0 AND expires_at > now。
-func (m *memGrantStore) ConsumeCode(_ context.Context, code string) (*AuthCode, error) {
+// ConsumeCode 与 Repository 同序: 查不到 → 已消费 (重放) → 已过期 → 核对 → 消费。
+// 整个过程持锁, 所以并发时恰好一个成功。
+func (m *memGrantStore) ConsumeCode(_ context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
 	hash := hashOpaque(code)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -68,6 +69,10 @@ func (m *memGrantStore) ConsumeCode(_ context.Context, code string) (*AuthCode, 
 	}
 	if !ac.ExpiresAt.After(time.Now()) {
 		return nil, ErrCodeInvalid
+	}
+	snapshot := *ac
+	if err := verify(&snapshot); err != nil {
+		return nil, err
 	}
 	ac.Consumed = true
 	out := *ac
@@ -87,8 +92,8 @@ func (m *memGrantStore) InsertRefresh(_ context.Context, rt *RefreshToken) error
 	return nil
 }
 
-// ConsumeRefresh 对应 UPDATE … SET revoked = 1 WHERE token_hash = ? AND revoked = 0 AND expires_at > now。
-func (m *memGrantStore) ConsumeRefresh(_ context.Context, token string) (*RefreshToken, error) {
+// ConsumeRefresh 与 ConsumeCode 同序, 见上。
+func (m *memGrantStore) ConsumeRefresh(_ context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error) {
 	hash := hashOpaque(token)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -102,6 +107,10 @@ func (m *memGrantStore) ConsumeRefresh(_ context.Context, token string) (*Refres
 	}
 	if !rt.ExpiresAt.After(time.Now()) {
 		return nil, ErrRefreshInvalid
+	}
+	snapshot := *rt
+	if err := verify(&snapshot); err != nil {
+		return nil, err
 	}
 	rt.Revoked = true
 	out := *rt

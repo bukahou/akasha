@@ -113,6 +113,12 @@ type flowFixture struct {
 
 func newFlowFixture(t *testing.T) *flowFixture {
 	t.Helper()
+	return newFlowFixtureWith(t, newMemGrantStore())
+}
+
+// newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储)。
+func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
+	t.Helper()
 	users := newMemUsers()
 	user := users.add(account.User{
 		InternalID:    account.DeriveInternalID("example-provider", "000000000000000000001"),
@@ -123,7 +129,6 @@ func newFlowFixture(t *testing.T) *flowFixture {
 		AvatarURL:     "https://example.test/a.png",
 		Status:        account.StatusActive,
 	})
-	store := newMemGrantStore()
 	svc := NewService(store, store, testSigner{}, users, testIssuer, flowSalt, TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 	})
@@ -657,4 +662,28 @@ func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
 			assertProtocolText(t, "error_description", loc.Query().Get("error_description"))
 		})
 	}
+}
+
+// TestFlow_核对不通过不消费凭证 归属与 PKCE 在消费之前核对: 没通过的请求不烧掉凭证,
+// 合法客户端随后带对参数重试照常成功, 不会被当成重放 (也不撤销它的令牌家族)。
+func TestFlow_核对不通过不消费凭证(t *testing.T) {
+	f := newFlowFixture(t)
+
+	t.Run("授权码", func(t *testing.T) {
+		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+		mustInvalidGrant(t, f.token(exchangeForm(code, verifierB, appA.redirect()), &appA), "verifier 对不上")
+		mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, appA.redirects[1]), &appA), "回调地址对不上")
+		mustInvalidGrant(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appB), "别的 client 来兑换")
+
+		ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+		// 换出的 refresh 能用: 上面几次失败没有被记成重放而撤销这一家
+		mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+	})
+
+	t.Run("refresh", func(t *testing.T) {
+		ts := f.loginAndExchange(t, appA, f.user.ID)
+		mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appB), "别的 client 拿来刷新")
+		next := mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+		mustTokenSet(t, f.token(refreshForm(next.RefreshToken), &appA))
+	})
 }

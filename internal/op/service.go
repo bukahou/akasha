@@ -139,25 +139,28 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if !isValidVerifier(verifier) {
 		return nil, ErrPKCEMalformed
 	}
-	ac, err := s.grants.ConsumeCode(ctx, code)
+	// 归属与 PKCE 在消费之前核对 (见 GrantStore): 核对没通过不消费授权码,
+	// 合法客户端带对参数重试不会被当成重放。
+	ac, err := s.grants.ConsumeCode(ctx, code, func(ac *AuthCode) error {
+		// 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
+		if ac.ClientID != clientID {
+			return ErrCodeInvalid
+		}
+		if ac.RedirectURI != redirectURI {
+			return ErrRedirectURIMismatch
+		}
+		// S256(verifier) == 签发时的 challenge (RFC 7636 §4.6)。
+		//
+		// 用常数时间比较而非 != : 联邦侧的 state 与 HMAC 比对已经用了
+		// hmac.Equal 与 subtle.ConstantTimeCompare —— 同一个代码库里凭证比较
+		// 两种写法并存, 迟早有人照抄那个不安全的。统一成一种更省心。
+		if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
+			return ErrPKCEMismatch
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	// code 归属校验: 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
-	if ac.ClientID != clientID {
-		return nil, ErrCodeInvalid
-	}
-	if ac.RedirectURI != redirectURI {
-		return nil, ErrRedirectURIMismatch
-	}
-	// S256(verifier) == 签发时的 challenge。
-	//
-	// 用常数时间比较而非 != : 可利用性确实低 (challenge 随 code 一次性作废,
-	// 攻击者没有反复试探的机会), 但联邦侧的 state 与 HMAC 比对已经用了
-	// hmac.Equal 与 subtle.ConstantTimeCompare —— 同一个代码库里凭证比较
-	// 两种写法并存, 迟早有人照抄那个不安全的。统一成一种更省心。
-	if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
-		return nil, ErrPKCEMismatch
 	}
 	return s.issueTokens(ctx, grantFromCode(ac))
 }
@@ -167,12 +170,15 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
 	}
-	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken)
+	// 归属在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
+	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
+		if rt.ClientID != clientID {
+			return ErrRefreshInvalid
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if rt.ClientID != clientID {
-		return nil, ErrRefreshInvalid
 	}
 	return s.issueTokens(ctx, grantFromRefresh(rt))
 }
