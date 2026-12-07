@@ -216,6 +216,24 @@ func TestLoadFile_回调地址协议(t *testing.T) {
 	}
 }
 
+// TestLoadFile_回调地址须带主机 协议合法但没有主机的地址同样拒绝。
+func TestLoadFile_回调地址须带主机(t *testing.T) {
+	for _, uri := range []string{"https:///cb", "https:cb"} {
+		_, err := NewRegistryFromFile(writeYAML(t, oneClientYAML(uri, "")))
+		if !errors.Is(err, errURIMissingHost) {
+			t.Errorf("redirect_uris 放行了没有主机的地址 %q: %v", uri, err)
+		}
+		_, err = NewRegistryFromFile(writeYAML(t, oneClientYAML("https://app.example/cb", uri)))
+		if !errors.Is(err, errURIMissingHost) {
+			t.Errorf("post_logout_redirect_uris 放行了没有主机的地址 %q: %v", uri, err)
+		}
+	}
+	// 阳性对照: 带主机的同形地址通过
+	if _, err := NewRegistryFromFile(writeYAML(t, oneClientYAML("https://app.example/cb", ""))); err != nil {
+		t.Errorf("带主机的地址被拒: %v", err)
+	}
+}
+
 // TestLoadFile_公开客户端认证语义 加载出来的 Registry 行为与旧 DB 版一致。
 func TestLoadFile_公开客户端认证语义(t *testing.T) {
 	r, err := NewRegistryFromFile(writeYAML(t, validYAML))

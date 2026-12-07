@@ -101,7 +101,7 @@ func main() {
 		return
 	}
 	// 子命令: akasha validate-config —— 用与启动相同的校验检查当前环境里的配置。
-	// 只解析与校验: 不连数据库、不访问上游、不读文件。输出只有变量名与原因, 没有值。
+	// 只解析与校验: 不连数据库、不访问上游、不读文件。盐与凭证的值不会被输出。
 	if len(os.Args) > 1 && os.Args[1] == "validate-config" {
 		if _, _, err := loadConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "✗ %v\n", err)

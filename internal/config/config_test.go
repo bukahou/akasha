@@ -152,6 +152,11 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 		"https:akasha.example.com":          "没有 //",
 		"https://":                          "没有主机",
 		"https://akasha.example.com/\tpath": "含控制字符",
+		"https://akasha.example.com ":       "结尾带空格",
+		" https://akasha.example.com":       "开头带空格",
+		"https://akasha.example.com/a b":    "中间带空格",
+		"https://akasha.example.com:":       "端口为空",
+		"http://localhost:":                 "本机地址端口为空",
 	}
 	for issuer, why := range rejected {
 		_, err := loadConfigFrom(withEnv("AKASHA_ISSUER", issuer))
@@ -162,7 +167,7 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 }
 
 // TestLoadConfig_不再读取COOKIE_SECURE cookie 的 Secure 由 issuer 推出。
-// 旧的部署配置里还留着这个变量 —— 它在的时候必须照常启动, 且不能影响结果。
+// 环境里残留这个变量时必须照常启动, 且不能影响结果。
 func TestLoadConfig_不再读取COOKIE_SECURE(t *testing.T) {
 	for _, v := range []string{"true", "false", "not-a-bool"} {
 		cfg, err := loadConfigFrom(withEnv("AKASHA_COOKIE_SECURE", v))

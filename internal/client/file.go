@@ -14,6 +14,9 @@ import (
 // errInsecureURIScheme 回调或登出地址的协议不可接受。
 var errInsecureURIScheme = errors.New("非本机地址必须是 https (本机地址 localhost / 127.0.0.1 / [::1] 可用 http)")
 
+// errURIMissingHost 回调或登出地址没有主机。
+var errURIMissingHost = errors.New("必须带主机")
+
 // clientsFile clients.yaml 的顶层结构。
 type clientsFile struct {
 	Clients []Client `yaml:"clients"`
@@ -123,6 +126,11 @@ func validateURI(raw string) error {
 	case u.Scheme == "http" && isLocalHost(u.Hostname()):
 	default:
 		return errInsecureURIScheme
+	}
+	// "https:///cb" 与 "https:cb" 都是绝对 URL 且协议合法, 但没有主机:
+	// 浏览器会把前者的第一段路径当成主机, 落点与写的人以为的不是同一个
+	if u.Host == "" {
+		return errURIMissingHost
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/caarlos0/env/v11"
 )
@@ -84,7 +85,8 @@ var (
 
 // LoadConfig 从进程环境读取配置并校验。任何一项不合格都返回错误, 调用方据此拒绝启动。
 //
-// 错误信息只含变量名与原因, 不含变量的值 —— 它会进日志, 而盐与凭证不能。
+// 盐与凭证的值不会出现在错误信息里 —— 它会进日志。(这几项是字符串, 解析不会
+// 失败; 时长这类写错时, 解析错误会带上写错的原值, 那些不是秘密。)
 func LoadConfig() (*Config, error) {
 	return loadConfigFrom(env.ToMap(os.Environ()))
 }
@@ -96,7 +98,8 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 	if err := env.ParseWithOptions(cfg, env.Options{Environment: environ}); err != nil {
 		return nil, err
 	}
-	// errors.Join 一次报出全部不合格的项, 免得改一项、重启、再撞下一项
+	// 盐与 issuer 两项一起报, 免得改一项、重启、再撞下一项
+	// (缺失或为空在上面的解析阶段就已返回, 到不了这里)
 	if err := errors.Join(
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
@@ -127,9 +130,14 @@ func validatePairwiseSalt(salt string) error {
 //
 //   - https; 本机开发放行 http://localhost 与 http://127.0.0.1 (端口任意)
 //   - scheme 小写且带 "//" —— 下游逐字比对 iss, 大小写不同就是另一个 issuer
-//   - 有主机, 无用户名部分, 无 query, 无 fragment (OIDC Discovery §3 的要求)
+//   - 不含空白字符; 有主机, 端口不为空, 无用户名部分, 无 query, 无 fragment
+//     (OIDC Discovery §3 的要求)
 //   - 结尾不带 "/" —— 端点地址由 issuer 直接拼接, 多一个斜杠就变成 "//token"
 func validateIssuer(raw string) error {
+	if strings.ContainsFunc(raw, unicode.IsSpace) {
+		// 结尾多敲的一个空格 url.Parse 不拦, 上线后却改不回来
+		return fmt.Errorf("%w: 不得含空白字符", errInvalidIssuer)
+	}
 	https := strings.HasPrefix(raw, "https://")
 	if !https && !strings.HasPrefix(raw, "http://") {
 		return fmt.Errorf("%w: 必须以 https:// 开头 (本机开发可用 http://localhost 或 http://127.0.0.1)", errInvalidIssuer)
@@ -142,6 +150,8 @@ func validateIssuer(raw string) error {
 	switch {
 	case u.Host == "":
 		return fmt.Errorf("%w: 缺少主机", errInvalidIssuer)
+	case strings.HasSuffix(u.Host, ":"):
+		return fmt.Errorf("%w: 端口不得为空", errInvalidIssuer)
 	case u.User != nil:
 		return fmt.Errorf("%w: 不得带用户名部分", errInvalidIssuer)
 	case u.RawQuery != "" || u.ForceQuery:
