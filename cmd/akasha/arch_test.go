@@ -42,7 +42,7 @@ var declaredDeps = map[string][]string{
 	"storage":  {},
 
 	// 协议层调所有下层
-	"op": {"account", "client", "keys"},
+	"op": {"account", "client", "keys", "resource"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入

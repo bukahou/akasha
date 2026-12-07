@@ -27,6 +27,9 @@ type AuthCode struct {
 	// AuthTime 用户完成认证的时刻 (OIDC Core §2 auth_time)。
 	// nil = 这一列出现之前签发的授权码, 时刻未知。
 	AuthTime *time.Time `gorm:"column:auth_time"`
+	// Resource 给哪个资源的授权 (RFC 8707)。空 = 普通登录;
+	// 这一列出现之前签发的 (库里是 NULL) 读出来也是空串。
+	Resource string `gorm:"column:resource"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -51,6 +54,8 @@ type RefreshToken struct {
 	// FamilyStartedAt 这条链第一次签发的时刻, 滚动刷新时原样继承; 总寿命从它算起。
 	// nil = 这一列出现之前签发的, 起始时间未知。
 	FamilyStartedAt *time.Time `gorm:"column:family_started_at"`
+	// Resource 这条链给哪个资源 (RFC 8707), 滚动刷新时原样继承。空 = 普通登录 (含库里的 NULL)。
+	Resource string `gorm:"column:resource"`
 }
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }

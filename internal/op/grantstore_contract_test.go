@@ -447,6 +447,51 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 			t.Errorf("查不到时得到 (%d, %v), 期望 (0, nil)", got, err)
 		}
 	})
+
+	t.Run("资源: 授权码与 refresh 记下的资源原样取回", func(t *testing.T) {
+		e := newEnv(t)
+		const res = "https://api.example.test/mcp"
+		code := e.tag + "-code-res"
+		if err := e.store.InsertCode(ctx, &AuthCode{
+			CodeHash: hashOpaque(code), ClientID: e.tag, UserID: 7, RedirectURI: "https://app.example.test/cb",
+			Scope: "api.read", PKCEChallenge: "c", ExpiresAt: later(), Resource: res,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ac, err := e.store.ConsumeCode(ctx, code, func(ac *AuthCode) error {
+			if ac.Resource != res {
+				return fmt.Errorf("核对拿到的资源 = %q", ac.Resource)
+			}
+			return nil
+		})
+		if err != nil || ac.Resource != res {
+			t.Fatalf("消费授权码: %v, 资源 = %q", err, resourceOf(ac))
+		}
+		token := e.tag + "-refresh-res"
+		started := contractAuthTime
+		if err := e.store.InsertRefresh(ctx, &RefreshToken{
+			TokenHash: hashOpaque(token), FamilyID: "f-res", UserID: 7, ClientID: e.tag,
+			Scope: "api.read", ExpiresAt: later(), FamilyStartedAt: &started, Resource: res,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rt, err := e.store.ConsumeRefresh(ctx, token, acceptRefresh)
+		if err != nil || rt.Resource != res {
+			t.Fatalf("消费 refresh: %v, 资源 = %+v", err, rt)
+		}
+		// 对照: 不带资源的记录取回空串
+		plain, err := e.store.ConsumeCode(ctx, e.insertCode(t, "plain", later()), acceptCode)
+		if err != nil || plain.Resource != "" {
+			t.Errorf("普通登录的授权码: %v, 资源 = %q", err, resourceOf(plain))
+		}
+	})
+}
+
+func resourceOf(ac *AuthCode) string {
+	if ac == nil {
+		return "<nil>"
+	}
+	return ac.Resource
 }
 
 // countSuccesses 让 n 个 goroutine 同时调用 call, 返回成功 (nil) 的次数。

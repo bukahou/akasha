@@ -23,6 +23,12 @@ type AuthorizeRequest struct {
 	LoginHint string
 	// UILocales 应用希望的界面语言, 空格分隔、按偏好排序 (OIDC Core §3.1.2.1)
 	UILocales string
+	// Resource 要访问的资源 (RFC 8707), 空 = 普通登录。
+	//
+	// 带它的请求是「外部程序代用户调某个应用的接口」: 不要求 openid、不签 id_token,
+	// 访问令牌的 aud 是这个资源。Scope 经资源登记换算成实际授予的范围
+	// (见 Handler.validateAuthorizeRequest)。
+	Resource string
 }
 
 // AuthorizeError 可回投给 RP 的 authorize 错误 (RFC 6749 §4.1.2.1)。
@@ -48,9 +54,11 @@ const (
 	ErrCodeAccessDenied        = "access_denied"
 	ErrCodeRequestNotSupported = "request_not_supported"
 	ErrCodeRequestURINotSupp   = "request_uri_not_supported"
-	promptNone                 = "none"
-	promptLogin                = "login"
-	promptSelectAccount        = "select_account"
+	// ErrCodeInvalidTarget 资源没登记、一次要了不止一个资源, 或兑换与刷新时与授权时不一致 (RFC 8707 §2)
+	ErrCodeInvalidTarget = "invalid_target"
+	promptNone           = "none"
+	promptLogin          = "login"
+	promptSelectAccount  = "select_account"
 )
 
 func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc: desc} }
@@ -99,6 +107,11 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	if name, repeated := repeatedParam(q, authorizeParams); repeated {
 		return nil, authErr(ErrCodeInvalidRequest, "parameter "+name+" must not be repeated")
 	}
+	// RFC 8707 允许一次要多个资源; 本服务一次授权只给一个 (签出的令牌只能用在一个应用),
+	// 多个时回 invalid_target 而不是 invalid_request: 请求本身合规, 只是这个目标给不了
+	if len(q["resource"]) > 1 {
+		return nil, authErr(ErrCodeInvalidTarget, "only one resource may be requested per authorization")
+	}
 	// 不支持请求对象 (OIDC Core §6.1 / §6.2): 用了就明确拒绝, 不能静默忽略 ——
 	// 忽略的话, RP 以为放在请求对象里的参数生效了。空值等同未提供 (RFC 6749 §3.1)。
 	if q.Get("request") != "" {
@@ -127,9 +140,14 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		Prompt:        q.Get("prompt"),
 		LoginHint:     q.Get("login_hint"),
 		UILocales:     q.Get("ui_locales"),
+		Resource:      q.Get("resource"),
 	}
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
+	}
+	// 带资源的请求不是 OIDC 登录: 不要求 openid, 范围由资源登记换算 (那需要查登记, 不在这里)
+	if req.Resource != "" {
+		return req, nil
 	}
 	if req.Scope == "" {
 		req.Scope = "openid email profile"

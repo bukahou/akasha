@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 // TTLConfig token 生命周期配置 (config 注入)。
@@ -34,12 +35,16 @@ const scopeOfflineAccess = "offline_access"
 
 // TokenSet /token 响应体。
 type TokenSet struct {
-	IDToken     string `json:"id_token"`
+	// IDToken 只在登录 (不带资源) 时签发
+	IDToken     string `json:"id_token,omitempty"`
 	AccessToken string `json:"access_token"`
-	// RefreshToken 只在授权含 offline_access 时签发; 没有就不出现这个字段
+	// RefreshToken 登录时只在授权含 offline_access 时签发; 给资源的授权一律签。没有就不出现这个字段
 	RefreshToken string `json:"refresh_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
+	// Scope 给资源的授权实际给了哪些范围 (RFC 6749 §5.1: 与请求的不同时必须回)。
+	// 登录响应不带这个字段 (范围就是请求的)。
+	Scope string `json:"scope,omitempty"`
 }
 
 // RFC 7636 §4.1: code_verifier 是 43-128 个字符的高熵随机串。
@@ -57,6 +62,7 @@ var (
 	ErrRedirectURIMismatch = errors.New("redirect_uri 与授权请求时的不一致")
 	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
 	ErrRefreshExpired      = errors.New("refresh 令牌链已超过总寿命")
+	ErrResourceMismatch    = errors.New("请求的资源与授权时的不一致")
 )
 
 // MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。
@@ -129,6 +135,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 		Nonce:         req.Nonce,
 		PKCEChallenge: req.CodeChallenge,
 		ExpiresAt:     time.Now().Add(s.ttl.AuthCode),
+		Resource:      req.Resource,
 	}
 	if err := s.grants.InsertCode(ctx, ac); err != nil {
 		return "", err
@@ -138,7 +145,10 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 
 // ExchangeCode 后信道兑换: code + PKCE verifier + redirect_uri 三重校验 → 三 token。
 // client 认证由 handler 先行完成 (clientID 已可信)。
-func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string) (*TokenSet, error) {
+//
+// res 是这次请求带的资源 (handler 已确认登记过), 没带为 nil。它必须与授权时的一致:
+// 授权时带了而兑换时没带、或反过来, 都是 ErrResourceMismatch (RFC 8707 §2.2)。
+func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string, res *resource.Resource) (*TokenSet, error) {
 	// 必填参数与 verifier 的形状先于一切: 不合规的请求不碰存储 (RFC 6749 §4.1.3, RFC 7636 §4.5)。
 	// 授权请求一律带 redirect_uri 与 PKCE, 所以兑换时这两项都必填。
 	for _, p := range []struct{ name, value string }{
@@ -169,16 +179,28 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 		if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
 			return ErrPKCEMismatch
 		}
+		if ac.Resource != resourceURI(res) {
+			return ErrResourceMismatch
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)))
+	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), res)
+}
+
+// resourceURI 资源的地址; 没有资源 (普通登录) 为空串, 与库里不带资源的记录一致。
+func resourceURI(res *resource.Resource) string {
+	if res == nil {
+		return ""
+	}
+	return res.URI
 }
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
-func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string) (*TokenSet, error) {
+// res 与 ExchangeCode 同理: 必须与这条链授权时的资源一致。
+func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string, res *resource.Resource) (*TokenSet, error) {
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
 	}
@@ -193,12 +215,15 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 		if rt.FamilyStartedAt == nil || !now.Before(rt.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime)) {
 			return ErrRefreshExpired
 		}
+		if rt.Resource != resourceURI(res) {
+			return ErrResourceMismatch
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, grantFromRefresh(rt))
+	return s.issueTokens(ctx, grantFromRefresh(rt), res)
 }
 
 // grantFromCode / grantFromRefresh 把持久化的授权记录翻译成一次签发的依据。
@@ -217,6 +242,7 @@ func grantFromCode(ac *AuthCode, now time.Time) tokenGrant {
 		FamilyStartedAt: &now,
 		Scope:           ac.Scope,
 		AuthTime:        ac.AuthTime,
+		Resource:        ac.Resource,
 	}
 }
 
@@ -237,6 +263,8 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 		// auth_time 继承: 刷新签出的 id_token 里, 它仍是最初那次认证的时刻
 		// (OIDC Core §12.2), 不是刷新的时刻 —— 否则下游据它判断"多久前认证过"会被误导
 		AuthTime: rt.AuthTime,
+		// 资源继承: 一条链始终只给同一个资源
+		Resource: rt.Resource,
 	}
 }
 
@@ -253,10 +281,15 @@ type tokenGrant struct {
 	AuthTime *time.Time // 用户完成认证的时刻; nil = 未知, id_token 不带 auth_time
 	// FamilyStartedAt refresh 链第一次签发的时刻, 总寿命从它算起
 	FamilyStartedAt *time.Time
+	// Resource 给哪个资源的授权 (RFC 8707); 空 = 普通登录
+	Resource string
 }
 
-// issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发面向该 client 的三 token。
-func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, error) {
+// issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发令牌。
+//
+// 普通登录签给 client 的三 token; 带资源的授权 (res 非 nil, 已核对与 g.Resource 一致)
+// 只签给那个资源用的访问令牌与 refresh (见 issueResourceTokens)。
+func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.Resource) (*TokenSet, error) {
 	userID, clientID, familyID := g.UserID, g.ClientID, g.FamilyID
 	u, err := s.users.GetUserByID(ctx, userID)
 	if err != nil {
@@ -273,8 +306,16 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	if u.InternalID == "" {
 		return nil, fmt.Errorf("用户缺少 internal_id, 无法计算 pairwise sub: user_id=%d", u.ID)
 	}
+	if g.Resource != resourceURI(res) {
+		// 调用方漏了核对; 签错 aud 比不签更糟
+		return nil, errors.New("签发依据的资源与传入的资源不一致")
+	}
+	if res != nil {
+		return s.issueResourceTokens(ctx, g, u, res)
+	}
 
 	now := time.Now()
+	// 登录时 sector 就是这个 client
 	sub := PairwiseSub(clientID, u.InternalID, s.pairwiseSalt)
 	// 登记反查映射: sub 是单向哈希, /userinfo 拿到它无法反推用户。
 	// 失败不阻断签发 —— 登录比 userinfo 重要, 下次签发会再补一次。
@@ -331,6 +372,42 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	return ts, nil
 }
 
+// issueResourceTokens 给资源的授权: 访问令牌 + refresh, 不签 id_token。
+//
+//   - sub 按资源登记的 sector 算 (= 那个应用登录客户端的 client_id), 与这个人登录
+//     该应用时拿到的 sub 相同; 不写 pairwise_subs —— /userinfo 不认这种令牌 (aud 不是 issuer)
+//   - aud 是资源地址, 时长按资源登记; 令牌里没有任何用户资料
+//   - 范围按资源现在的登记收窄一次 (登记里删掉的范围不再签进去), 响应里回实际给的范围
+//   - refresh 一律签, 不要求 offline_access: 外部程序代用户长期调接口, 本来就要续期
+func (s *Service) issueResourceTokens(ctx context.Context, g tokenGrant, u *account.User, res *resource.Resource) (*TokenSet, error) {
+	now := time.Now()
+	g.Scope = res.RetainScope(g.Scope)
+	base := jwt.MapClaims{
+		"iss": s.issuer,
+		"sub": PairwiseSub(res.Sector, u.InternalID, s.pairwiseSalt),
+		"iat": now.Unix(),
+	}
+	jti, err := randomOpaque()
+	if err != nil {
+		return nil, err
+	}
+	accessToken, err := s.signer.SignClaims(typAccessToken,
+		accessTokenClaims(base, g, res.URI, jti, now.Add(res.AccessTokenTTL)))
+	if err != nil {
+		return nil, err
+	}
+	ts := &TokenSet{
+		AccessToken: accessToken,
+		TokenType:   "Bearer",
+		ExpiresIn:   int64(res.AccessTokenTTL.Seconds()),
+		Scope:       g.Scope,
+	}
+	if ts.RefreshToken, err = s.issueRefresh(ctx, g, u.ID, g.FamilyID, now); err != nil {
+		return nil, err
+	}
+	return ts, nil
+}
+
 // issueRefresh 签一张 refresh 并落库, 返回明文。
 func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, familyID string, now time.Time) (string, error) {
 	if g.FamilyStartedAt == nil {
@@ -358,6 +435,7 @@ func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, 
 		AuthTime:        g.AuthTime,
 		FamilyStartedAt: g.FamilyStartedAt,
 		ExpiresAt:       expiresAt,
+		Resource:        g.Resource,
 	}); err != nil {
 		return "", err
 	}
@@ -437,8 +515,8 @@ const (
 // 两个问题, 两个 claim。此前两者都填 client_id, 等于把"用在哪"这个问题答成了
 // "谁拿着", 校验方就无从判断一张票是不是给自己的。
 //
-// akasha 当前唯一的资源服务器就是它自己 (/userinfo), 所以 aud = issuer。
-// 将来若有独立资源服务器, 这里改成按请求的 resource 参数填, 校验方各认各的 aud。
+// 登录时 akasha 自己就是资源服务器 (/userinfo), aud = issuer; 给资源的授权
+// aud 是资源地址 (RFC 8707), 校验方各认各的 aud。
 //
 // ⚠️ id_token 的 aud 【不能】这样改 —— OIDC Core §2 明确 REQUIRED 它等于 client_id。
 // 两张票的 aud 从此不同, 这是对的, 不是不一致。
@@ -456,7 +534,10 @@ func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud, jti string
 	c["azp"] = g.ClientID
 	c["jti"] = jti
 	c["exp"] = exp.Unix()
-	c["scope"] = g.Scope
+	// 没有范围 (资源没登记任何范围) 时不带这个 claim, 不给空串 (RFC 9068 §2.2.3)
+	if g.Scope != "" {
+		c["scope"] = g.Scope
+	}
 	return c
 }
 

@@ -539,7 +539,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	const known = 7 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt
+	const known = 8 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt / Resource
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+
@@ -560,5 +560,16 @@ func TestPromptFromNext(t *testing.T) {
 		if got := PromptFromNext(next); got != want {
 			t.Errorf("PromptFromNext(%q) = %q, 期望 %q", next, got, want)
 		}
+	}
+}
+
+// TestGrantMapping_资源随授权码与refresh传递 资源丢了, 刷新出的令牌 aud 就变了 (或干脆签成登录令牌)。
+func TestGrantMapping_资源随授权码与refresh传递(t *testing.T) {
+	const res = "https://api.example.test/mcp"
+	if g := grantFromCode(&AuthCode{Resource: res}, time.Unix(1700000000, 0)); g.Resource != res {
+		t.Errorf("grantFromCode 丢了资源: %+v", g)
+	}
+	if g := grantFromRefresh(&RefreshToken{Resource: res}); g.Resource != res {
+		t.Errorf("grantFromRefresh 丢了资源: %+v", g)
 	}
 }

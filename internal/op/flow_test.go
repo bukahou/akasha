@@ -138,7 +138,7 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
 	})
 	// 签名密钥管理器传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
-	h := NewHandler(svc, flowRegistry(t), nil, testVerifier{}, testIssuer)
+	h := NewHandler(HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}

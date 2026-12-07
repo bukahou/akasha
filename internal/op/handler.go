@@ -11,19 +11,42 @@ import (
 
 	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/internal/resource"
 )
+
+// HandlerDeps 协议端点的全部依赖, 由装配方注入。
+type HandlerDeps struct {
+	Service *Service
+	// Clients 客户端登记 (谁能来要令牌、能回跳到哪)
+	Clients client.Directory
+	// Resources 资源登记 (能给哪些应用接口签访问令牌); nil = 一个都没有
+	Resources ResourceDirectory
+	// JWKS 只用于 /jwks
+	JWKS *keys.Manager
+	// Verifier /userinfo 与登出验本服务签的令牌
+	Verifier TokenVerifier
+	Issuer   string
+}
 
 // Handler OIDC 协议端点的 HTTP 层。
 type Handler struct {
-	svc      *Service
-	clients  client.Directory
-	km       *keys.Manager // 只用于 /jwks
-	verifier TokenVerifier // /userinfo 与登出验本服务签的令牌
-	issuer   string
+	svc       *Service
+	clients   client.Directory
+	resources ResourceDirectory
+	km        *keys.Manager
+	verifier  TokenVerifier
+	issuer    string
 }
 
-func NewHandler(svc *Service, clients client.Directory, km *keys.Manager, verifier TokenVerifier, issuer string) *Handler {
-	return &Handler{svc: svc, clients: clients, km: km, verifier: verifier, issuer: issuer}
+func NewHandler(d HandlerDeps) *Handler {
+	resources := d.Resources
+	if resources == nil {
+		resources = resource.NewEmptyRegistry()
+	}
+	return &Handler{
+		svc: d.Service, clients: d.Clients, resources: resources,
+		km: d.JWKS, verifier: d.Verifier, issuer: d.Issuer,
+	}
 }
 
 // Register 挂载协议端点。
@@ -281,10 +304,20 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 	if err := c.ValidateRedirectURI(req.RedirectURI); err != nil {
 		return nil, authErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
 	}
+	// 资源要登记过; 实际授予的范围按登记换算 (身份类与不认得的范围忽略, 不带时给全部)。
+	// 停车之后回来时再算一遍, 用的是那时的登记 —— 期间资源被删, 这次授权就不成立
+	if req.Resource != "" {
+		res, err := h.resources.FindResource(req.Resource)
+		if err != nil {
+			return nil, authErr(ErrCodeInvalidTarget, "the requested resource is not registered")
+		}
+		req.Scope = res.GrantScope(req.Scope)
+	}
 	return req, nil
 }
 
 // tokenParams /token 读取的参数。每个最多出现一次 (RFC 6749 §3.2)。
+// resource 另算: 出现多次时是 invalid_target (见 tokenResource)。
 var tokenParams = []string{
 	"grant_type", "code", "redirect_uri", "code_verifier", "refresh_token", "client_id", "client_secret",
 }
@@ -318,6 +351,12 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		writeInvalidClient(w)
 		return
 	}
+	res, desc := h.tokenResource(r.PostForm)
+	if desc != "" {
+		slog.Info("token 请求的资源被拒", "client_id", c.ClientID, "reason", desc)
+		writeTokenError(w, http.StatusBadRequest, ErrCodeInvalidTarget, desc)
+		return
+	}
 
 	var ts *TokenSet
 	switch grantType := r.PostFormValue("grant_type"); grantType {
@@ -327,9 +366,10 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 			r.PostFormValue("code"),
 			r.PostFormValue("code_verifier"),
 			r.PostFormValue("redirect_uri"),
+			res,
 		)
 	case "refresh_token":
-		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"))
+		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"), res)
 	case "":
 		writeTokenError(w, http.StatusBadRequest, "invalid_request", "missing required parameter: grant_type")
 		return
@@ -356,6 +396,26 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ts)
 }
 
+// tokenResource /token 请求里的 resource (RFC 8707 §2.2): 没带返回 nil。
+// desc 非空表示要回 invalid_target, 内容进 error_description。
+//
+// 带了的必须登记过。与授权时是否一致由 Service 在消费凭证之前核对 ——
+// 授权时带了资源、换令牌时没带, 同样不一致。
+func (h *Handler) tokenResource(form url.Values) (res *resource.Resource, desc string) {
+	if len(form["resource"]) > 1 {
+		return nil, "only one resource may be requested"
+	}
+	uri := form.Get("resource")
+	if uri == "" {
+		return nil, ""
+	}
+	res, err := h.resources.FindResource(uri)
+	if err != nil {
+		return nil, "the requested resource is not registered"
+	}
+	return res, ""
+}
+
 // grantErrors 兑换与刷新中"请求方的错" → RFC 6749 §5.2 的错误码与说明。
 // 表外的错误一律当服务端故障 (500)。
 //
@@ -376,6 +436,7 @@ var grantErrors = []struct {
 	{ErrRefreshReplayed, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrUserUnavailable, "invalid_grant", "the user account is not available"},
 	{ErrRefreshExpired, "invalid_grant", "refresh token has reached its maximum lifetime; sign in again"},
+	{ErrResourceMismatch, ErrCodeInvalidTarget, "resource does not match the authorization grant"},
 }
 
 // grantErrorResponse 把兑换与刷新返回的错误映射成协议错误; ok=false 表示服务端故障。

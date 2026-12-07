@@ -7,6 +7,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
@@ -60,6 +61,12 @@ type PairwiseSubStore interface {
 	LookupPairwiseSub(ctx context.Context, clientID, sub string) (int64, error)
 }
 
+// ResourceDirectory 资源登记: 可以给哪些应用接口签访问令牌 (RFC 8707)。
+// 查不到返回 resource.ErrNotRegistered。
+type ResourceDirectory interface {
+	FindResource(uri string) (*resource.Resource, error)
+}
+
 // UserReader 按表内主键读用户。查不到返回 nil 与 nil。
 type UserReader interface {
 	GetUserByID(ctx context.Context, id int64) (*account.User, error)
@@ -68,9 +75,10 @@ type UserReader interface {
 // 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,
 // 而不是等到 main 装配时。
 var (
-	_ ClaimsSigner     = (*keys.Manager)(nil)
-	_ TokenVerifier    = (*keys.Manager)(nil)
-	_ GrantStore       = (*Repository)(nil)
-	_ PairwiseSubStore = (*Repository)(nil)
-	_ UserReader       = (*account.Repository)(nil)
+	_ ClaimsSigner      = (*keys.Manager)(nil)
+	_ TokenVerifier     = (*keys.Manager)(nil)
+	_ GrantStore        = (*Repository)(nil)
+	_ PairwiseSubStore  = (*Repository)(nil)
+	_ UserReader        = (*account.Repository)(nil)
+	_ ResourceDirectory = (*resource.Registry)(nil)
 )

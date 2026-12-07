@@ -125,3 +125,37 @@ func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
 		t.Errorf("空 family_id 波及了正常家族: %d 条", got)
 	}
 }
+
+// TestRepository_旧版本写的行没有资源 旧版本程序不写 resource 列 (库里是 NULL);
+// 新版本读出来是空串, 当作普通登录, 不报错。回退镜像再升回来时就会遇到这种行。
+func TestRepository_旧版本写的行没有资源(t *testing.T) {
+	db := storagetest.Open(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-null")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+
+	code := tag + "-code"
+	if err := db.Exec("INSERT INTO auth_codes (code_hash, client_id, user_id, redirect_uri, pkce_challenge, expires_at) VALUES (?, ?, 7, 'https://app.example.test/cb', 'c', ?)",
+		hashOpaque(code), tag, time.Now().Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ac, err := repo.ConsumeCode(ctx, code, acceptCode)
+	if err != nil || ac.Resource != "" {
+		t.Fatalf("NULL 资源的授权码: %v, 资源 = %q", err, resourceOf(ac))
+	}
+	token := tag + "-refresh"
+	if err := db.Exec("INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, expires_at, family_started_at) VALUES (?, 'f', 7, ?, ?, ?)",
+		hashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	rt, err := repo.ConsumeRefresh(ctx, token, acceptRefresh)
+	if err != nil || rt.Resource != "" {
+		t.Fatalf("NULL 资源的 refresh: %v, %+v", err, rt)
+	}
+	// 对照: 这两行确实是 NULL (不是空串) —— 测的是读 NULL 的路径
+	var nulls int64
+	if err := db.Raw("SELECT COUNT(*) FROM auth_codes WHERE client_id = ? AND resource IS NULL", tag).Scan(&nulls).Error; err != nil || nulls != 1 {
+		t.Errorf("装置不对: resource 为 NULL 的授权码 %d 行 (%v)", nulls, err)
+	}
+}

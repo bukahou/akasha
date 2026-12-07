@@ -29,11 +29,12 @@
 //
 // # 依赖方向 (架构红线, 不允许反向)
 //
-//	op         → keys / client / account   (协议层调所有下层)
+//	op         → keys / client / account / resource   (协议层调所有下层)
 //	federation → account                   (上游 broker)
 //	login      → i18n                      (纯渲染器; op 的判据经注入送达)
 //	account    → 无                        (身份权威在最底层, 不知道任何人)
 //	i18n       → 无                        (界面文案与语言协商)
+//	resource   → 无                        (资源登记: 能给哪些应用接口签访问令牌)
 //
 // op 与 federation 是同一套 OIDC 概念的镜像两侧: op 发 code 给下游 (akasha 当
 // Provider), federation 拿 code 找上游换 (akasha 当 Relying Party), 中间同为
@@ -221,7 +222,14 @@ func main() {
 	}
 
 	// handler 层: 只做 HTTP 编解码 + 调 service, 不含业务判断
-	opHandler := op.NewHandler(opSvc, clientReg, km, km, cfg.Issuer)
+	opHandler := op.NewHandler(op.HandlerDeps{
+		Service:   opSvc,
+		Clients:   clientReg,
+		Resources: resourceReg,
+		JWKS:      km,
+		Verifier:  km,
+		Issuer:    cfg.Issuer,
+	})
 	// login 的构造会解析 embed 模板 — 模板语法错误在启动时暴露, 而不是等用户点登录才 500。
 	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
 	// 都不该为一个谓词去 import 整个协议核心。

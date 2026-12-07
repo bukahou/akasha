@@ -83,7 +83,9 @@ func newInteropEnv(t *testing.T) *interopEnv {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
-	env.handler = op.NewHandler(svc, interopRegistry(t, env.clientID, env.redirect), km, km, issuer)
+	env.handler = op.NewHandler(op.HandlerDeps{
+		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: km, Verifier: km, Issuer: issuer,
+	})
 	mux := http.NewServeMux()
 	env.handler.Register(mux)
 	srv.Config.Handler = mux
