@@ -388,6 +388,23 @@ func TestFlow_PKCE不匹配(t *testing.T) {
 	mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
 }
 
+// TestFlow_PKCE长度不合规 RFC 7636 §4.1: verifier 43-128 个字符。
+// 这里 challenge 与 verifier 是对得上的, 被拒只能是因为长度。
+func TestFlow_PKCE长度不合规(t *testing.T) {
+	f := newFlowFixture(t)
+	exchangeWith := func(verifier string) *httptest.ResponseRecorder {
+		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifier), f.user.ID)
+		return f.token(exchangeForm(code, verifier, appA.redirect()), &appA)
+	}
+
+	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 42)), "42 个字符的 verifier")
+	mustInvalidGrant(t, exchangeWith(strings.Repeat("v", 129)), "129 个字符的 verifier")
+
+	// 对照: 两端的边界值都能兑换
+	mustTokenSet(t, exchangeWith(strings.Repeat("v", 43)))
+	mustTokenSet(t, exchangeWith(strings.Repeat("v", 128)))
+}
+
 // TestFlow_client不匹配 授权码只能由它签发给的那个 client 兑换。
 func TestFlow_client不匹配(t *testing.T) {
 	f := newFlowFixture(t)
