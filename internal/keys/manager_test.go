@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"math/big"
 	"strings"
 	"sync"
 	"testing"
@@ -222,6 +223,23 @@ func TestFingerprint_Deterministic(t *testing.T) {
 	}
 	if otherKid == kid1 {
 		t.Error("不同公钥算出了相同的 kid")
+	}
+}
+
+// TestFingerprint_FixedVector 固定公钥 → 固定 kid, 期望值写成字面量。
+//
+// 上面那条只比较两次计算是否相同, 算法整体换掉也照样通过。kid 的算法变了,
+// 同一把私钥重启后就是一个新 kid —— 等于做了一次没人计划过的轮换。
+// 模数是编造的 (2^2047+1, 不对应任何私钥), 只为固定 DER 编码的输入;
+// 期望值另用 openssl 按同一结构编码后取 SHA-256 前 8 字节核对过。
+func TestFingerprint_FixedVector(t *testing.T) {
+	n := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 2047), big.NewInt(1))
+	kid, _, err := fingerprint(&rsa.PublicKey{N: n, E: 65537})
+	if err != nil {
+		t.Fatalf("fingerprint 失败: %v", err)
+	}
+	if kid != "e69d5956f0a1ff8d" {
+		t.Errorf("kid = %s, 期望 e69d5956f0a1ff8d", kid)
 	}
 }
 
