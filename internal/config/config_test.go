@@ -99,20 +99,41 @@ func TestLoadConfig_必填项只有空白被拒(t *testing.T) {
 
 // TestLoadConfig_首尾带空白的值照原样使用 对照: 去掉空白后不为空就不拒绝,
 // 而且值一个字节都不改 —— 改了盐就等于换了盐, 所有下游的 sub 都会变。
+// issuer 不在此列: 它另有格式校验, 带空白本身就不合法。
 func TestLoadConfig_首尾带空白的值照原样使用(t *testing.T) {
-	for _, key := range []string{"AKASHA_PAIRWISE_SALT", "AKASHA_GOOGLE_CLIENT_ID"} {
+	loaded := map[string]func(*Config) string{
+		"AKASHA_DB_DSN":               func(c *Config) string { return c.DBDSN },
+		"AKASHA_CLIENTS_FILE":         func(c *Config) string { return c.ClientsFile },
+		"AKASHA_PAIRWISE_SALT":        func(c *Config) string { return c.PairwiseSalt },
+		"AKASHA_GOOGLE_CLIENT_ID":     func(c *Config) string { return c.GoogleClientID },
+		"AKASHA_GOOGLE_CLIENT_SECRET": func(c *Config) string { return c.GoogleClientSecret },
+	}
+	for key, value := range loaded {
 		padded := " " + validEnv()[key] + "\n"
 		cfg, err := loadConfigFrom(withEnv(key, padded))
 		if err != nil {
 			t.Fatalf("%s 首尾带空白但有内容, 却被拒: %v", key, err)
 		}
-		got := map[string]string{
-			"AKASHA_PAIRWISE_SALT":    cfg.PairwiseSalt,
-			"AKASHA_GOOGLE_CLIENT_ID": cfg.GoogleClientID,
-		}[key]
-		if got != padded {
+		if got := value(cfg); got != padded {
 			t.Errorf("%s 的值被改动了: 得到 %q, 期望原样 %q", key, got, padded)
 		}
+	}
+}
+
+// TestLoadConfig_非必填项只有空白不归这条检查 对照: 空白检查只管必填项。
+// 哪些是必填项由结构体的 env 标签决定; 有默认值的项不在其中。
+func TestLoadConfig_非必填项只有空白不归这条检查(t *testing.T) {
+	const optionalKey = "AKASHA_SIGNING_KEY_PATH"
+	cfg, err := loadConfigFrom(withEnv(optionalKey, " "))
+	var blankErr blankValueError
+	if errors.As(err, &blankErr) {
+		t.Fatalf("%s 不是必填项, 却被空白检查拒绝: %v", optionalKey, err)
+	}
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.SigningKeyPath != " " {
+		t.Errorf("%s 的值被改动了: 得到 %q", optionalKey, cfg.SigningKeyPath)
 	}
 }
 

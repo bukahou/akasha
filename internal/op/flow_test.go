@@ -32,7 +32,7 @@ import (
 // 每个"必须被拒"的用例都配一个"必须通过"的对照: 对照通过, 才说明被拒的原因
 // 确实是用例改动的那一项, 而不是装置本身坏了。
 //
-// 内存存储与 Repository 的语义一致由契约测试保证 (grantstore_contract_test.go)。
+// 内存存储与 Repository 跑同一组契约测试 (grantstore_contract_test.go)。
 
 // flowSalt 测试用的 pairwise 盐, 一眼即假。
 const flowSalt = "flow-test-salt-not-a-secret-0000000000000000"
@@ -417,6 +417,19 @@ func TestFlow_client不匹配(t *testing.T) {
 	// 对照: 授权码的主人来兑换
 	code = f.login(t, q, f.user.ID)
 	mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+}
+
+// TestFlow_refresh的client不匹配 refresh 只能由它签发给的那个 client 使用。
+func TestFlow_refresh的client不匹配(t *testing.T) {
+	f := newFlowFixture(t)
+	issued := f.loginAndExchange(t, appA, f.user.ID)
+	other := f.loginAndExchange(t, appA, f.user.ID)
+
+	// appB 自己的认证是合法的, 但这张 refresh 不是发给它的
+	mustInvalidGrant(t, f.token(refreshForm(issued.RefreshToken), &appB), "别的 client 拿来刷新")
+
+	// 对照: 另一次登录换出的 refresh, 由它的主人来刷新
+	mustTokenSet(t, f.token(refreshForm(other.RefreshToken), &appA))
 }
 
 // TestFlow_回调地址不匹配 兑换时的 redirect_uri 必须与签发时一致 (RFC 6749 §4.1.3)。
