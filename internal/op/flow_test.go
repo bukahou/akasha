@@ -687,3 +687,50 @@ func TestFlow_核对不通过不消费凭证(t *testing.T) {
 		mustTokenSet(t, f.token(refreshForm(next.RefreshToken), &appA))
 	})
 }
+
+// TestFlow_auth_time 是最初那次认证的时刻, 刷新时沿用 (OIDC Core §2、§12.2)。
+//
+// 把登记的认证时刻改到两小时前: 兑换与刷新签出的 id_token 都必须带它,
+// 而不是签发的时刻 —— 否则一条滚动了很久的链每次刷新都声称"刚刚认证过"。
+func TestFlow_auth_time(t *testing.T) {
+	store := newMemGrantStore()
+	f := newFlowFixtureWith(t, store)
+
+	before := time.Now().Truncate(time.Second)
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	recorded := store.codes[hashOpaque(code)].AuthTime
+	if recorded == nil || recorded.Before(before) || recorded.After(time.Now()) {
+		t.Fatalf("签发授权码时记下的认证时刻 = %v, 期望在登录前后之间", recorded)
+	}
+
+	authTime := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	store.codes[hashOpaque(code)].AuthTime = &authTime
+	ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+	if got := verifiedClaims(t, ts.IDToken)["auth_time"]; got != float64(authTime.Unix()) {
+		t.Errorf("兑换签出的 auth_time = %v, 期望登记的 %d", got, authTime.Unix())
+	}
+
+	refreshed := mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
+	c := verifiedClaims(t, refreshed.IDToken)
+	if c["auth_time"] != float64(authTime.Unix()) {
+		t.Errorf("刷新签出的 auth_time = %v, 期望沿用最初的 %d (iat = %v)", c["auth_time"], authTime.Unix(), c["iat"])
+	}
+}
+
+// TestFlow_认证时刻未知时不下发auth_time 没有登记认证时刻的记录 (这项出现之前签发的):
+// 不编一个时间, id_token 不带 auth_time。
+func TestFlow_认证时刻未知时不下发auth_time(t *testing.T) {
+	store := newMemGrantStore()
+	f := newFlowFixtureWith(t, store)
+	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+	store.codes[hashOpaque(code)].AuthTime = nil
+
+	ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
+	if v, ok := verifiedClaims(t, ts.IDToken)["auth_time"]; ok {
+		t.Errorf("兑换签出的 id_token 带了 auth_time = %v, 期望不带", v)
+	}
+	// 对照: 同一个 id_token 里别的 claim 照常
+	if verifiedClaims(t, ts.IDToken)["sub"] == nil {
+		t.Error("id_token 缺 sub, 装置不对")
+	}
+}

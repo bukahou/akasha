@@ -90,6 +90,8 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   expires_at     DATETIME     NOT NULL,
   consumed       TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '原子消费, 一次性',
   created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- 允许为空: 加列之前签发的授权码没有这个值 (迁移 00002)
+  auth_time      DATETIME     NULL     COMMENT '用户完成认证的时刻 (auth_time)',
   UNIQUE KEY uk_code_hash (code_hash)
 ) COMMENT '事务①的断点快照 (停车场)';
 
@@ -109,6 +111,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   expires_at DATETIME    NOT NULL,
   revoked    TINYINT(1)  NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- 允许为空: 加列之前签发的 refresh 没有这个值 (迁移 00003)
+  auth_time  DATETIME    NULL     COMMENT '这条链最初那次认证的时刻, 刷新时沿用',
   UNIQUE KEY uk_token_hash (token_hash),
   KEY idx_family (family_id),
   KEY idx_user_client (user_id, client_id)

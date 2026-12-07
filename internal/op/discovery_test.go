@@ -266,11 +266,11 @@ func issuableClaims() map[string]bool {
 		Email: "someone@example.com", EmailVerified: true,
 		Name: "Some One", Username: "someone", AvatarURL: "https://example.com/a.png",
 	}
-	g := tokenGrant{ClientID: "some-client", Nonce: "n0nce", Scope: "openid email profile"}
 	now := time.Unix(1700000000, 0)
+	g := tokenGrant{ClientID: "some-client", Nonce: "n0nce", Scope: "openid email profile", AuthTime: &now}
 
 	out := map[string]bool{}
-	for k := range idTokenClaims(base, u, g, now, now) {
+	for k := range idTokenClaims(base, u, g, now) {
 		out[k] = true
 	}
 	for k := range accessTokenClaims(base, g, testIssuer, "test-jti", now) {
@@ -422,7 +422,7 @@ func TestTokenAudiences(t *testing.T) {
 
 	// id_token 的 aud 【必须】是 client_id: OIDC Core §2 的 REQUIRED 规定。
 	// 跟着 access_token 一起改会让所有守规范的 RP 拒绝验证。
-	it := idTokenClaims(testBase(), &account.User{}, g, now, now)
+	it := idTokenClaims(testBase(), &account.User{}, g, now)
 	if it["aud"] != g.ClientID {
 		t.Errorf("id_token 的 aud = %v, 期望 client_id %q (OIDC Core §2 REQUIRED)",
 			it["aud"], g.ClientID)
@@ -453,13 +453,13 @@ func TestIDTokenClaims_NonceOnlyOnAuthentication(t *testing.T) {
 	u := &account.User{Name: "n", Username: "un"}
 	now := time.Unix(1700000000, 0)
 
-	withNonce := idTokenClaims(base, u, tokenGrant{ClientID: "c", Nonce: "n0nce", Scope: "openid"}, now, now)
+	withNonce := idTokenClaims(base, u, tokenGrant{ClientID: "c", Nonce: "n0nce", Scope: "openid"}, now)
 	if withNonce["nonce"] != "n0nce" {
 		t.Errorf("code 兑换时 nonce 未回显, 得到 %v —— RP 的重放校验会失败", withNonce["nonce"])
 	}
 
 	// 刷新签发: grantFromRefresh 不带 nonce, 此时该 claim 不应存在
-	refreshed := idTokenClaims(base, u, tokenGrant{ClientID: "c", Scope: "openid"}, now, now)
+	refreshed := idTokenClaims(base, u, tokenGrant{ClientID: "c", Scope: "openid"}, now)
 	if _, ok := refreshed["nonce"]; ok {
 		t.Error("刷新签发的 id_token 带了 nonce —— 刷新不是新的认证事件, 严格的 RP 会因对不上而拒绝")
 	}
@@ -470,20 +470,21 @@ func TestIDTokenClaims_NonceOnlyOnAuthentication(t *testing.T) {
 // 少写一行 Scope 编译得过、跑得通, 只是刷新之后 claims 悄悄变样 ——
 // 这类"静默降级"正是变异测试第一轮漏掉的 (⑤)。
 func TestGrantMapping_NoFieldDropped(t *testing.T) {
+	authTime := time.Unix(1700000000, 0)
 	ac := &AuthCode{
 		UserID: 42, ClientID: "geass", Nonce: "n1",
-		CodeHash: "codehash", Scope: "openid email",
+		CodeHash: "codehash", Scope: "openid email", AuthTime: &authTime,
 	}
 	got := grantFromCode(ac)
-	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email"}
+	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	if got != want {
 		t.Errorf("grantFromCode 结果不符\n  得到: %+v\n  期望: %+v", got, want)
 	}
 
-	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email"}
+	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	gotR := grantFromRefresh(rt)
-	// Nonce 刻意不继承, 其余必须原样传递
-	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email"}
+	// Nonce 刻意不继承, 其余必须原样传递 (含最初那次认证的时刻)
+	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	if gotR != wantR {
 		t.Errorf("grantFromRefresh 结果不符 (scope 丢失会让刷新后的 claims 变样)\n  得到: %+v\n  期望: %+v", gotR, wantR)
 	}
@@ -494,7 +495,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	const known = 5 // UserID / ClientID / Nonce / FamilyID / Scope
+	const known = 6 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+

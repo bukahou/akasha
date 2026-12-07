@@ -36,6 +36,9 @@ type contractEnv struct {
 	tag   string
 }
 
+// contractAuthTime 契约用例登记的认证时刻 (整秒, 库里的列只存到秒)。
+var contractAuthTime = time.Unix(1700000000, 0)
+
 // newContractEnv 为一个子测试造一套干净的环境。
 type newContractEnv func(t *testing.T) contractEnv
 
@@ -85,8 +88,10 @@ func (e contractEnv) insertCode(t *testing.T, name string, expiresAt time.Time) 
 func (e contractEnv) insertCodeWith(t *testing.T, name string, expiresAt time.Time, consumed bool) (code string) {
 	t.Helper()
 	code = e.tag + "-code-" + name
+	authTime := contractAuthTime
 	if err := e.store.InsertCode(context.Background(), &AuthCode{
 		Consumed:      consumed,
+		AuthTime:      &authTime,
 		CodeHash:      hashOpaque(code),
 		ClientID:      e.tag,
 		UserID:        7,
@@ -110,8 +115,10 @@ func (e contractEnv) insertRefresh(t *testing.T, name, familyID string, expiresA
 func (e contractEnv) insertRefreshWith(t *testing.T, name, familyID string, expiresAt time.Time, revoked bool) (token string) {
 	t.Helper()
 	token = e.tag + "-refresh-" + name
+	authTime := contractAuthTime
 	if err := e.store.InsertRefresh(context.Background(), &RefreshToken{
 		Revoked:   revoked,
+		AuthTime:  &authTime,
 		TokenHash: hashOpaque(token),
 		FamilyID:  familyID,
 		UserID:    7,
@@ -172,6 +179,9 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		}
 		if got != want {
 			t.Errorf("取回的记录与签发时不同\n  得到: %+v\n  期望: %+v", got, want)
+		}
+		if ac.AuthTime == nil || !ac.AuthTime.Equal(contractAuthTime) {
+			t.Errorf("取回的认证时刻 = %v, 期望 %v", ac.AuthTime, contractAuthTime)
 		}
 	})
 
@@ -311,6 +321,9 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		got := RefreshToken{TokenHash: rt.TokenHash, FamilyID: rt.FamilyID, UserID: rt.UserID, ClientID: rt.ClientID, Scope: rt.Scope}
 		if got != want {
 			t.Errorf("取回的记录不符\n  得到: %+v\n  期望: %+v", got, want)
+		}
+		if rt.AuthTime == nil || !rt.AuthTime.Equal(contractAuthTime) {
+			t.Errorf("取回的认证时刻 = %v, 期望 %v", rt.AuthTime, contractAuthTime)
 		}
 		e.mustConsumeRefresh(t, r2, "同家族的另一张 (正常滚动不连坐)")
 	})

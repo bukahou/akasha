@@ -24,6 +24,9 @@ type AuthCode struct {
 	PKCEChallenge string    `gorm:"column:pkce_challenge"`
 	ExpiresAt     time.Time `gorm:"column:expires_at"`
 	Consumed      bool      `gorm:"column:consumed"`
+	// AuthTime 用户完成认证的时刻 (OIDC Core §2 auth_time)。
+	// nil = 这一列出现之前签发的授权码, 时刻未知。
+	AuthTime *time.Time `gorm:"column:auth_time"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -42,6 +45,9 @@ type RefreshToken struct {
 	Scope     string    `gorm:"column:scope"`
 	ExpiresAt time.Time `gorm:"column:expires_at"`
 	Revoked   bool      `gorm:"column:revoked"`
+	// AuthTime 这条链最初那次认证的时刻, 滚动刷新时原样继承 (OIDC Core §12.2)。
+	// nil = 时刻未知。
+	AuthTime *time.Time `gorm:"column:auth_time"`
 }
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }

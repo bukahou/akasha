@@ -102,13 +102,17 @@ func NewService(grants GrantStore, subs PairwiseSubStore, signer ClaimsSigner, u
 	}
 }
 
-// IssueCode 签发一次性授权码 (会话已确认后由 /authorize 调用)。
+// IssueCode 签发一次性授权码。由 CompleteAuthorize 在上游认证成功后立即调用,
+// 所以"现在"就是用户完成认证的时刻 (auth_time)。
 func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID int64) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
 		return "", err
 	}
+	// 截到秒: auth_time 以秒计 (OIDC Core §2), 库里的列也只存到秒
+	authTime := time.Now().Truncate(time.Second)
 	ac := &AuthCode{
+		AuthTime:      &authTime,
 		CodeHash:      hashOpaque(code),
 		ClientID:      req.ClientID,
 		UserID:        userID,
@@ -195,6 +199,7 @@ func grantFromCode(ac *AuthCode) tokenGrant {
 		// 家族起点: 这张 code 的 hash。之后每次滚动都继承它, 使整条链可被连坐撤销
 		FamilyID: ac.CodeHash,
 		Scope:    ac.Scope,
+		AuthTime: ac.AuthTime,
 	}
 }
 
@@ -209,6 +214,10 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 		Scope: rt.Scope,
 		// Nonce 【刻意不继承】: 它绑定的是那一次登录交互的防重放,
 		// 刷新不是新的认证事件, 带上旧 nonce 反而会让 RP 误判
+		//
+		// auth_time 继承: 刷新签出的 id_token 里, 它仍是最初那次认证的时刻
+		// (OIDC Core §12.2), 不是刷新的时刻 —— 否则下游据它判断"多久前认证过"会被误导
+		AuthTime: rt.AuthTime,
 	}
 }
 
@@ -219,9 +228,10 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 type tokenGrant struct {
 	UserID   int64
 	ClientID string
-	Nonce    string // 仅 code 兑换时有值; 刷新不是新的认证事件
-	FamilyID string // refresh 链归属, 重放时按它连坐撤销
-	Scope    string // 决定发哪些身份 claims (OIDC Core §5.4)
+	Nonce    string     // 仅 code 兑换时有值; 刷新不是新的认证事件
+	FamilyID string     // refresh 链归属, 重放时按它连坐撤销
+	Scope    string     // 决定发哪些身份 claims (OIDC Core §5.4)
+	AuthTime *time.Time // 用户完成认证的时刻; nil = 未知, id_token 不带 auth_time
 }
 
 // issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发面向该 client 的三 token。
@@ -272,7 +282,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 		return nil, err
 	}
 
-	idClaims := idTokenClaims(base, u, g, now, now.Add(s.ttl.IDToken))
+	idClaims := idTokenClaims(base, u, g, now.Add(s.ttl.IDToken))
 	// at_hash 是唯一无法在纯函数里算出的 claim —— 它依赖已签好的 access_token 字符串,
 	// 所以只能留在这里。其余 id_token claims 全在 idTokenClaims 内。
 	// 作用: 让 RP 验证"这两张票是同一次签发的"; 缺它时 AppAuth-iOS / Nimbus
@@ -297,6 +307,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 		// 不存的话, 滚动刷新时就不知道原始授权范围了 —— 结果是首次登录按 scope
 		// 分发、刷新一次退化成全发, 比不做分发更糟 (行为不一致且无人察觉)
 		Scope:     g.Scope,
+		AuthTime:  g.AuthTime,
 		ExpiresAt: now.Add(s.ttl.Refresh),
 	}); err != nil {
 		return nil, err
@@ -402,7 +413,7 @@ func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud, jti string
 
 // idTokenClaims 组装 id_token 的 claims (at_hash 除外 —— 它依赖已签好的
 // access_token 字符串, 只能由调用方补上)。
-func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, now, exp time.Time) jwt.MapClaims {
+func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, exp time.Time) jwt.MapClaims {
 	c := cloneClaims(base)
 	// aud = client_id: OIDC Core §2 对 id_token 的 REQUIRED 规定, 不可更改。
 	// (access_token 的 aud 指资源服务器, 两者不同是刻意的 —— 见 accessTokenClaims)
@@ -413,9 +424,11 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, now, exp t
 	for k, v := range identityClaims(u, g.Scope) {
 		c[k] = v
 	}
-	// auth_time: 本次认证发生的时刻。akasha 无会话, 每次签发都紧跟一次真实的上游
-	// 认证, 因此它恒等于"刚刚" —— 带 max_age 的请求 REQUIRED 此 claim。
-	c["auth_time"] = now.Unix()
+	// auth_time: 用户完成认证的时刻 (OIDC Core §2), 刷新签发时沿用最初那次的
+	// (§12.2)。时刻未知 (该记录出现在记录这项之前) 就不下发, 不编一个。
+	if g.AuthTime != nil {
+		c["auth_time"] = g.AuthTime.Unix()
+	}
 	// azp (authorized party): 拿到这张票的是谁。aud 单值且等于 client_id 时规范上
 	// 可省, 但主流 OP 一律发送, 严格的 RP 也会读它做交叉校验。
 	c["azp"] = g.ClientID

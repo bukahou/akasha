@@ -49,7 +49,7 @@ func TestAccessTokenSubject(t *testing.T) {
 		"缺 client_id": func(tok *jwt.Token) { delete(tok.Claims.(jwt.MapClaims), "client_id") },
 		"拿 id_token 冒充": func(tok *jwt.Token) {
 			tok.Header["typ"] = "JWT"
-			tok.Claims = idTokenClaims(testBase(), &testUser, testGrant(), time.Unix(1700000000, 0), time.Unix(1700000600, 0))
+			tok.Claims = idTokenClaims(testBase(), &testUser, testGrant(), time.Unix(1700000600, 0))
 		},
 	} {
 		t.Run(name+"必须拒", func(t *testing.T) {
