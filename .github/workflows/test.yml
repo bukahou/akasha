@@ -59,8 +59,11 @@ jobs:
         # 容器启动不等于能接受连接。等待有上限: 超时即失败, 不无限挂着
         run: |
           command -v mysql >/dev/null || { echo "运行环境缺少 mysql 客户端"; exit 1; }
-          timeout 180 bash -c 'until mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done' \
-            || { echo "测试数据库 180 秒内未就绪"; exit 1; }
+          timeout 180 bash -c 'until mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done' || {
+            echo "测试数据库 180 秒内未就绪, 最后一次连接的报错:"
+            mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" || true
+            exit 1
+          }
           mysql -h 127.0.0.1 -P 4000 -u root < scripts/schema.sql
 
       - name: 测试
@@ -105,7 +108,9 @@ jobs:
           fetch-depth: 0   # 要看全部历史, 不只是最新一次提交
 
       # 三个步骤都先对一个必然命中的样本跑同一个表达式 (阳性对照):
-      # 表达式写坏了, 扫描会一直报"干净"; 对照扫不到就失败, 坏掉的装置不会被当成通过。
+      # 表达式写坏了, 扫描会一直报"干净"; 对照扫不到就失败。
+      # 对照只管表达式; 扫描命令自己出错 (grep 的退出码大于 1, 或 git 失败)
+      # 由各步骤单独判断, 同样算失败, 不当成"没扫到"。
       # 样本在运行时拼出来, 免得本文件自己命中规则。
 
       - name: 密钥材料不得入库
@@ -114,7 +119,12 @@ jobs:
           if ! printf '%s\n' "sample.$(echo pem)" | grep -qiE "$key_files"; then
             echo "阳性对照未命中: 规则失效"; exit 1
           fi
-          tracked=$(git ls-files | grep -iE "$key_files" || true)
+          files=$(git ls-files)
+          status=0
+          tracked=$(printf '%s\n' "$files" | grep -iE "$key_files") || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
           if [ -n "$tracked" ]; then
             echo "以下密钥材料被 git 跟踪:"; echo "$tracked"; exit 1
           fi
@@ -132,10 +142,16 @@ jobs:
           if ! printf '%s\n' "${dashes}BEGIN RSA PRIVATE KEY${dashes}" | grep -qE -- "$private_key"; then
             echo "阳性对照未命中: 规则失效"; exit 1
           fi
-          if git log -p --all -- ':(exclude).github/workflows' \
-             | grep -qE -- "$private_key"; then
+          history=$(mktemp)
+          git log -p --all -- ':(exclude).github/workflows' > "$history"
+          status=0
+          grep -qE -- "$private_key" "$history" || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "git 历史中发现私钥内容 —— 需轮换该密钥并重写历史"
             exit 1
+          fi
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
           fi
           echo "✅ 历史中无私钥"
 
@@ -147,13 +163,21 @@ jobs:
           sample_dir=$(mktemp -d)
           printf '%s.%s.%s.%s\n' 192 168 0 1 > "$sample_dir/a.txt"
           printf '%s.%s.%s.%s\n' 10 0 0 1 > "$sample_dir/b.txt"
-          sample_hits=$(cd "$sample_dir" && git grep --no-index -nE "$private_net" -- . ':!*_test.go' || true)
+          status=0
+          sample_hits=$(cd "$sample_dir" && git grep --no-index -nE "$private_net" -- . ':!*_test.go') || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
           for f in a.txt b.txt; do
             if ! printf '%s\n' "$sample_hits" | grep -q "^$f:"; then
               echo "阳性对照未命中 ($f): 规则失效"; exit 1
             fi
           done
-          hits=$(git grep -nE "$private_net" -- . ':!*_test.go' || true)
+          status=0
+          hits=$(git grep -nE "$private_net" -- . ':!*_test.go') || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "扫描命令出错 (退出码 $status)"; exit 1
+          fi
           if [ -n "$hits" ]; then
             echo "发现内网地址:"; echo "$hits"; exit 1
           fi
