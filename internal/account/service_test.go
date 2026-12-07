@@ -31,6 +31,26 @@ func TestDeriveInternalID(t *testing.T) {
 	}
 }
 
+// TestDeriveInternalID_FixedVectors 固定输入 → 固定输出, 期望值写成字面量。
+//
+// 上面那条拿独立实现比对, 两边若被同时改动会一起变、照样通过;
+// 这里的字面量不会跟着变。internal_id 是 pairwise sub 的输入, 算法或输入拼法
+// 变了一个字节, 所有下游的用户关联都会失效 —— 这条红了就不能合并。
+// 输入是虚构的。
+func TestDeriveInternalID_FixedVectors(t *testing.T) {
+	cases := []struct {
+		provider, subject, want string
+	}{
+		{"example-provider", "000000000000000000001", "29a04b056afdf1d511d090e188e4537f9822e2afd04261167159e4f8391206a9"},
+		{"google", "123456789012345678901", "90c8c83b6391b8f49c37bac21afdba8c7e1ccfb82c58d55610ac87fe14f37905"},
+	}
+	for _, c := range cases {
+		if got := DeriveInternalID(c.provider, c.subject); got != c.want {
+			t.Errorf("DeriveInternalID(%q, %q) = %s, 期望 %s", c.provider, c.subject, got, c.want)
+		}
+	}
+}
+
 func TestDeriveInternalID_Deterministic(t *testing.T) {
 	first := DeriveInternalID("google", "12345")
 	for i := 0; i < 3; i++ {

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"github.com/bukahou/akasha/internal/account"
 )
 
 // TestPairwiseSub_IsolatesClients pairwise 的全部价值: 同一个人在不同应用拿到
@@ -31,6 +33,32 @@ func TestPairwiseSub_IsolatesClients(t *testing.T) {
 	}
 	if len(geass) != 64 {
 		t.Errorf("sub 长度 = %d, 期望 64 (HMAC-SHA256 的 hex)", len(geass))
+	}
+}
+
+// TestPairwiseSub_FixedVectors 固定输入 → 固定输出, 期望值写成字面量。
+//
+// 其余几条只比较两次计算的结果 (相等或不等), 算法整体换掉也照样通过;
+// 这条不会。sub 是各下游认人的依据, 算法、输入拼法或输出编码变了一个字节,
+// 所有下游的用户关联都会失效 —— 这条红了就不能合并。
+// 输入是虚构的; internal_id 取自 account.DeriveInternalID 的固定向量,
+// 连起来就是从上游身份到 sub 的整条推导。
+func TestPairwiseSub_FixedVectors(t *testing.T) {
+	const salt = "0000000000000000000000000000000000000000000000000000000000000000"
+	internalID := account.DeriveInternalID("example-provider", "000000000000000000001")
+	if internalID != "29a04b056afdf1d511d090e188e4537f9822e2afd04261167159e4f8391206a9" {
+		t.Fatalf("internal_id 的推导变了: %s", internalID)
+	}
+	cases := []struct {
+		clientID, want string
+	}{
+		{"example-client-a", "5e0e761387a29a69a3232dad670294eab779ba441306461e34d9b782d00c397b"},
+		{"example-client-b", "3c7d9300119f125f9a8e6eb4b29743a661b8f8a24a354c5fe86507de3fa41187"},
+	}
+	for _, c := range cases {
+		if got := PairwiseSub(c.clientID, internalID, salt); got != c.want {
+			t.Errorf("PairwiseSub(%q, …) = %s, 期望 %s", c.clientID, got, c.want)
+		}
 	}
 }
 
