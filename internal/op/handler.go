@@ -73,7 +73,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"claims_supported": []string{
 			"iss", "sub", "aud", "exp", "iat", "auth_time", "azp", "at_hash", "nonce",
 			"email", "email_verified", // scope=email
-			"name", "preferred_username", "picture", // scope=profile
+			"name", "picture", // scope=profile
 		},
 	})
 }

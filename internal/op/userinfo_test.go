@@ -113,6 +113,9 @@ func TestUserinfo_正常(t *testing.T) {
 	if body["sub"] != PairwiseSub(appA.id, f.user.InternalID, flowSalt) || body["email"] != f.user.Email {
 		t.Errorf("响应 = %v, 期望 pairwise sub 与该用户的邮箱", body)
 	}
+	if _, ok := body["preferred_username"]; ok {
+		t.Error("响应带了 preferred_username —— 全库唯一的用户名会让应用之间认出同一个人")
+	}
 	if got := w.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, 期望 no-store", got)
 	}

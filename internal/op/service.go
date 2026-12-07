@@ -498,16 +498,30 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, exp time.T
 // 就已经拒了 (没有 openid 就不是一个 OIDC 请求)。
 //
 // 同一份映射也供 /userinfo 使用, 保证两个出口给出的字段集完全一致。
+//
+// # 没有值的字段不下发
+//
+// OIDC Core §5.3.2: 没有值的 claim 应当省略, 而不是给空串 —— 空串会被 RP 当成
+// "值就是空", 例如拿 "" 去覆盖自己库里的邮箱。email_verified 只描述 email,
+// 没有 email 时一并省略。
+//
+// # 不下发 preferred_username
+//
+// 用户名全库唯一, 每个应用拿到的都是同一个值: 应用之间凭它就能认出同一个人,
+// 抵消了 pairwise sub 的隔离。展示名用 name。
 func identityClaims(u *account.User, scope string) map[string]any {
 	claims := map[string]any{}
-	if hasScope(scope, "email") {
+	if hasScope(scope, "email") && u.Email != "" {
 		claims["email"] = u.Email
 		claims["email_verified"] = u.EmailVerified
 	}
 	if hasScope(scope, "profile") {
-		claims["name"] = u.Name
-		claims["preferred_username"] = u.Username
-		claims["picture"] = u.AvatarURL
+		if u.Name != "" {
+			claims["name"] = u.Name
+		}
+		if u.AvatarURL != "" {
+			claims["picture"] = u.AvatarURL
+		}
 	}
 	return claims
 }

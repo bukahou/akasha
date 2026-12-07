@@ -113,7 +113,8 @@ func TestPrivacyPage_Served(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d, 期望 200", w.Code)
 	}
-	for _, want := range []string{"隐私政策", "openid", "bukahou@gmail.com"} {
+	// "按邮箱": 页面须说明申请了邮箱的应用之间仍可比对 —— 只说"标识互不相同"会让人以为完全无法关联
+	for _, want := range []string{"隐私政策", "openid", "bukahou@gmail.com", "按邮箱"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("隐私政策页缺少 %q", want)
 		}

@@ -322,8 +322,8 @@ func TestIdentityClaims_ScopeDispatch(t *testing.T) {
 	}{
 		{"openid", nil},
 		{"openid email", []string{"email", "email_verified"}},
-		{"openid profile", []string{"name", "preferred_username", "picture"}},
-		{"openid email profile", []string{"email", "email_verified", "name", "preferred_username", "picture"}},
+		{"openid profile", []string{"name", "picture"}},
+		{"openid email profile", []string{"email", "email_verified", "name", "picture"}},
 		// 无法识别的 scope 忽略即可 (RFC 6749 §3.3 允许), 不得因此少发或报错
 		{"openid email address phone", []string{"email", "email_verified"}},
 		// 子串不算命中: "emailx" 不是 email
@@ -341,6 +341,32 @@ func TestIdentityClaims_ScopeDispatch(t *testing.T) {
 			if _, ok := got[w]; !ok {
 				t.Errorf("scope=%q: 缺少 claim %q", c.scope, w)
 			}
+		}
+	}
+}
+
+// TestIdentityClaims_空值不下发 OIDC Core §5.3.2: 没有值的 claim 省略, 不给空串。
+func TestIdentityClaims_空值不下发(t *testing.T) {
+	empty := &account.User{EmailVerified: true} // 邮箱、名称、头像都没有
+	if got := identityClaims(empty, "openid email profile"); len(got) != 0 {
+		t.Errorf("资料全空的用户拿到 %v, 期望一个都不下发 (email_verified 只描述 email, 随它省略)", got)
+	}
+	// 对照: 有值的照发
+	full := identityClaims(&testUser, "openid email profile")
+	for _, k := range []string{"email", "email_verified", "name", "picture"} {
+		if _, ok := full[k]; !ok {
+			t.Errorf("资料齐全的用户缺 %s", k)
+		}
+	}
+}
+
+// TestIdentityClaims_不下发用户名 用户名全库唯一, 各应用拿到同一个值就能互相认出同一个人。
+func TestIdentityClaims_不下发用户名(t *testing.T) {
+	u := testUser
+	u.Username = "unique-username"
+	for k, v := range identityClaims(&u, "openid email profile") {
+		if k == "preferred_username" || v == u.Username {
+			t.Errorf("下发了用户名: %s = %v", k, v)
 		}
 	}
 }
