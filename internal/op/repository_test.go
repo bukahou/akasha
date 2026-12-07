@@ -185,3 +185,34 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 		t.Errorf("作废后再用: %v", err)
 	}
 }
+
+// TestRepository_撤销后的行由清理任务删掉 撤销 (让它立即过期) 的行照常在保留期后被清理。
+func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
+	db := storagetest.Open(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-purge")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+	started := time.Now()
+	for _, name := range []string{"revoked", "kept"} {
+		if err := repo.InsertRefresh(ctx, &RefreshToken{
+			TokenHash: hashOpaque(tag + name), FamilyID: tag + name, UserID: 7, ClientID: tag,
+			ExpiresAt: time.Now().Add(30 * 24 * time.Hour), FamilyStartedAt: &started, Resource: map[string]string{"revoked": "https://api.example.test/mcp", "kept": ""}[name],
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 撤销的时刻放在保留期之前, 清理用真实的「现在」: 库是共用的, 清理只能删掉线上清理任务
+	// 本来也会删的行 (把「现在」往后拨会删掉别人仍在保留期里的行)
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now().Add(-refreshRetention-time.Hour)); err != nil || n != 1 {
+		t.Fatalf("撤销: %d (%v)", n, err)
+	}
+	if _, _, err := repo.PurgeExpired(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	db.Model(&RefreshToken{}).Where("client_id = ?", tag).Pluck("family_id", &left)
+	if len(left) != 1 || left[0] != tag+"kept" {
+		t.Errorf("清理后剩下 %v, 期望只剩没撤销的那条", left)
+	}
+}

@@ -461,3 +461,19 @@ func TestUserinfo_不认资源令牌(t *testing.T) {
 		t.Errorf("登录的 access_token 调 /userinfo 返回 %d", code)
 	}
 }
+
+// TestResourceFlow_refresh总寿命 给资源的 refresh 链同样受总寿命约束 (与登录的同一个配置)。
+func TestResourceFlow_refresh总寿命(t *testing.T) {
+	f := newResourceFixture(t)
+	code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierA, resAPI, ""), f.user.ID)
+	ts := mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierA, mcpClient.redirect(), resAPI), nil))
+	old := time.Now().Add(-flowRefreshMaxLifetime - time.Minute)
+	f.store.refreshes[hashOpaque(ts.RefreshToken)].FamilyStartedAt = &old
+	mustInvalidGrant(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil), "超过总寿命的资源 refresh")
+	// 对照: 差一小时到期的照常刷新
+	code = f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierB, resAPI, ""), f.user.ID)
+	ts = mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierB, mcpClient.redirect(), resAPI), nil))
+	recent := time.Now().Add(-flowRefreshMaxLifetime + time.Hour)
+	f.store.refreshes[hashOpaque(ts.RefreshToken)].FamilyStartedAt = &recent
+	mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil))
+}
