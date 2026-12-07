@@ -157,8 +157,10 @@ func main() {
 
 	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
 	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
+	// 它依赖的能力都是接口: opRepo 同时充当授权记录与 pairwise 映射两种存储,
+	// km 负责签名, accountRepo 负责读用户。
 	opRepo := op.NewRepository(db)
-	opSvc := op.NewService(opRepo, km, accountRepo, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
+	opSvc := op.NewService(opRepo, opRepo, km, accountRepo, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
 		IDToken:     cfg.IDTokenTTL,
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,

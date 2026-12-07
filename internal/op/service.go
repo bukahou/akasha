@@ -16,7 +16,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/keys"
 )
 
 // TTLConfig token 生命周期配置 (config 注入)。
@@ -52,17 +51,23 @@ var (
 )
 
 // Service OIDC 协议核心业务: code 签发/兑换 + 三 token 组装。
+//
+// 依赖的四项能力都是接口 (见 ports.go), 由调用方注入。
 type Service struct {
-	repo         *Repository
-	keys         *keys.Manager
-	account      *account.Repository
+	grants       GrantStore
+	subs         PairwiseSubStore
+	signer       ClaimsSigner
+	users        UserReader
 	issuer       string
 	pairwiseSalt string // 只进 PairwiseSub, 永不出现在任何 token/日志里
 	ttl          TTLConfig
 }
 
-func NewService(repo *Repository, km *keys.Manager, accountRepo *account.Repository, issuer, pairwiseSalt string, ttl TTLConfig) *Service {
-	return &Service{repo: repo, keys: km, account: accountRepo, issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl}
+func NewService(grants GrantStore, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig) *Service {
+	return &Service{
+		grants: grants, subs: subs, signer: signer, users: users,
+		issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl,
+	}
 }
 
 // IssueCode 签发一次性授权码 (会话已确认后由 /authorize 调用)。
@@ -81,7 +86,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 		PKCEChallenge: req.CodeChallenge,
 		ExpiresAt:     time.Now().Add(s.ttl.AuthCode),
 	}
-	if err := s.repo.InsertCode(ctx, ac); err != nil {
+	if err := s.grants.InsertCode(ctx, ac); err != nil {
 		return "", err
 	}
 	return code, nil
@@ -90,7 +95,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 // ExchangeCode 后信道兑换: code + PKCE verifier + redirect_uri 三重校验 → 三 token。
 // client 认证由 handler 先行完成 (clientID 已可信)。
 func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string) (*TokenSet, error) {
-	ac, err := s.repo.ConsumeCode(ctx, code)
+	ac, err := s.grants.ConsumeCode(ctx, code)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +121,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
 func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string) (*TokenSet, error) {
-	rt, err := s.repo.ConsumeRefresh(ctx, refreshToken)
+	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +175,7 @@ type tokenGrant struct {
 // issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发面向该 client 的三 token。
 func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, error) {
 	userID, clientID, familyID := g.UserID, g.ClientID, g.FamilyID
-	u, err := s.account.GetUserByID(ctx, userID)
+	u, err := s.users.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +195,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	sub := PairwiseSub(clientID, u.InternalID, s.pairwiseSalt)
 	// 登记反查映射: sub 是单向哈希, /userinfo 拿到它无法反推用户。
 	// 失败不阻断签发 —— 登录比 userinfo 重要, 下次签发会再补一次。
-	if err := s.repo.RecordPairwiseSub(ctx, clientID, sub, u.ID); err != nil {
+	if err := s.subs.RecordPairwiseSub(ctx, clientID, sub, u.ID); err != nil {
 		slog.Error("登记 pairwise 映射失败, userinfo 将无法反查", "err", err, "client_id", clientID)
 	}
 
@@ -205,7 +210,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	}
 
 	// access_token 先签 —— id_token 的 at_hash 要拿它的字符串来算, 顺序不能反
-	accessToken, err := s.keys.SignClaims(
+	accessToken, err := s.signer.SignClaims(
 		accessTokenClaims(base, g, s.issuer, now.Add(s.ttl.AccessToken)))
 	if err != nil {
 		return nil, err
@@ -218,7 +223,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	// 等严格实现会直接判 id_token 非法。
 	idClaims["at_hash"] = accessTokenHash(accessToken)
 
-	idToken, err := s.keys.SignClaims(idClaims)
+	idToken, err := s.signer.SignClaims(idClaims)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +232,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	if err != nil {
 		return nil, err
 	}
-	if err := s.repo.InsertRefresh(ctx, &RefreshToken{
+	if err := s.grants.InsertRefresh(ctx, &RefreshToken{
 		TokenHash: hashOpaque(refresh),
 		FamilyID:  familyID,
 		UserID:    u.ID,
@@ -252,13 +257,13 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 
 // LookupUserBySub 由 (client_id, pairwise sub) 反查用户 id; 查不到返回 0。
 func (s *Service) LookupUserBySub(ctx context.Context, clientID, sub string) (int64, error) {
-	return s.repo.LookupPairwiseSub(ctx, clientID, sub)
+	return s.subs.LookupPairwiseSub(ctx, clientID, sub)
 }
 
 // UserClaims 取用户当前属性 (userinfo 用)。
 // 与 id_token 不同, 这里读的是【实时】状态 —— 封禁与资料变更都会立即反映。
 func (s *Service) UserClaims(ctx context.Context, userID int64) (*account.User, error) {
-	return s.account.GetUserByID(ctx, userID)
+	return s.users.GetUserByID(ctx, userID)
 }
 
 // PairwiseSub 计算面向某个 client 的 sub (OIDC Core §8 pairwise)。

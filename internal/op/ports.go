@@ -1,0 +1,59 @@
+package op
+
+import (
+	"context"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/keys"
+)
+
+// 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
+//
+// Service 只认这几个接口, 具体实现由 main 注入: 签名是 keys.Manager,
+// 两种存储是本包的 Repository, 读用户是 account.Repository。
+// 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
+// 存储的内存实现与 Repository 跑同一组契约测试 (grantstore_contract_test.go),
+// 保证换掉的只是存放位置, 不是语义。
+
+// ClaimsSigner 把组装好的 claims 签成 JWT。私钥只在实现方手里, 协议核心拿不到。
+type ClaimsSigner interface {
+	SignClaims(claims jwt.MapClaims) (string, error)
+}
+
+// GrantStore 授权记录: 一次性授权码与 refresh 令牌家族。
+//
+// 两个 Consume 是原子的一次性消费: 并发时恰好一个成功。
+// 已消费的凭证再次出现视为重放, 返回 ErrCodeReplayed / ErrRefreshReplayed,
+// 并撤销同一家族里所有仍有效的 refresh; 不存在或已过期返回
+// ErrCodeInvalid / ErrRefreshInvalid, 不撤销任何东西。
+// 入参是凭证明文, 实现方只存它的哈希。
+type GrantStore interface {
+	InsertCode(ctx context.Context, ac *AuthCode) error
+	ConsumeCode(ctx context.Context, code string) (*AuthCode, error)
+	InsertRefresh(ctx context.Context, rt *RefreshToken) error
+	ConsumeRefresh(ctx context.Context, token string) (*RefreshToken, error)
+}
+
+// PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
+//
+// 同一映射重复登记不报错; 查不到返回 0 与 nil。
+type PairwiseSubStore interface {
+	RecordPairwiseSub(ctx context.Context, clientID, sub string, userID int64) error
+	LookupPairwiseSub(ctx context.Context, clientID, sub string) (int64, error)
+}
+
+// UserReader 按表内主键读用户。查不到返回 nil 与 nil。
+type UserReader interface {
+	GetUserByID(ctx context.Context, id int64) (*account.User, error)
+}
+
+// 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,
+// 而不是等到 main 装配时。
+var (
+	_ ClaimsSigner     = (*keys.Manager)(nil)
+	_ GrantStore       = (*Repository)(nil)
+	_ PairwiseSubStore = (*Repository)(nil)
+	_ UserReader       = (*account.Repository)(nil)
+)
