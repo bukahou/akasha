@@ -251,3 +251,36 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestVerifyToken_ctx传到公钥集 验签遇到没见过的 kid 时, 那次重新载入受调用方的 ctx 约束
+// (两条验签路径都是)。
+func TestVerifyToken_ctx传到公钥集(t *testing.T) {
+	m := newTestManager(t)
+	source := &scriptedSource{}
+	clock := newFakeClock()
+	m.keySet = newClockedKeySet(t, source, clock)
+	m.keySet.loadTimeout = time.Hour
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	source.block = block
+	token := signWith(t, secondKey(), "not-yet-known", validClaims())
+
+	verifiers := map[string]func(context.Context) error{
+		"VerifyToken": func(ctx context.Context) error {
+			_, err := m.VerifyToken(ctx, token)
+			return err
+		},
+		"VerifyTokenIgnoringExpiry": func(ctx context.Context) error {
+			_, err := m.VerifyTokenIgnoringExpiry(ctx, token)
+			return err
+		},
+	}
+	for name, verify := range verifiers {
+		t.Run(name, func(t *testing.T) {
+			clock.advance(unknownKidMinAge) // 每次都够旧, 都会去重新载入
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			assertReturnsWithin(t, 5*time.Second, func() error { return verify(ctx) }, context.DeadlineExceeded)
+		})
+	}
+}
