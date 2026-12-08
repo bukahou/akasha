@@ -110,11 +110,10 @@ import (
 )
 
 func main() {
-	// 子命令 (见 subcommands): 各自读需要的那几项配置, 不走下面的启动流程
-	if len(os.Args) > 1 {
-		if run, ok := subcommands[os.Args[1]]; ok {
-			os.Exit(run(os.Args[2:], os.Stdout, os.Stderr))
-		}
+	// 子命令 (见 subcommandList): 各自读需要的那几项配置, 不走下面的启动流程。
+	// 不带参数才启动服务; 不认识的第一个参数打印用法并退出
+	if code, serve := dispatch(os.Args[1:], os.Stdout, os.Stderr); !serve {
+		os.Exit(code)
 	}
 
 	// ① 结构化日志。请求里的日志 (用带 ctx 的写法) 由 NewContextLogHandler 补上请求编号与来源地址

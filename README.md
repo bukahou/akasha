@@ -107,7 +107,8 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 
 | 子命令 | 说明 |
 |---|---|
-| `akasha` | 启动服务 |
+| `akasha` | 启动服务（只有不带任何参数时才启动） |
+| `akasha help` | 列出全部子命令（`-h`、`--help` 同） |
 | `akasha version` | 打印版本号（构建时由 `-ldflags "-X main.version=…"` 注入，没注入时是 `dev`） |
 | `akasha validate-config` | 用与启动相同的校验检查当前环境里的配置（不连库、不访问上游） |
 | `akasha validate-clients <clients.yaml>` | 校验客户端名单 |
@@ -116,7 +117,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `akasha public-keys diff` | 对比挂载的公钥集与数据库里在用的公钥（只读） |
 | `akasha account <find\|delete>` | 按邮箱找账号（只读）；删除一个账号的全部数据（默认只预览，加 `--confirm` 才删） |
 
-参数个数不对时退出码 2 并打印用法。
+第一个参数不是上表里的子命令、或子命令的参数个数不对时，打印用法并以退出码 2 退出，不启动服务。
 
 ## 端点
 
