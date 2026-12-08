@@ -314,6 +314,17 @@ func TestMetadataClientE2E(t *testing.T) {
 	if env.docs.Hits() != hitsBeforeToken {
 		t.Errorf("换令牌或刷新时去取了文档 (%d → %d)", hitsBeforeToken, env.docs.Hits())
 	}
+	// 登录页上的名字与登出: 同样不取文档; 按网址认的客户端没有登出回跳地址, 不跳
+	if name := bodyOf(t, env.get(t, "/test/login-name?next="+url.QueryEscape(login.Query().Get("next")))); name != "client.example.test" {
+		t.Errorf("重启之后登录页上的客户端名 = %q", name)
+	}
+	logout := env.get(t, "/end_session?"+url.Values{"client_id": {env.clientID}, "post_logout_redirect_uri": {"http://localhost/callback"}}.Encode())
+	if logout.StatusCode != http.StatusOK || logout.Header.Get("Location") != "" {
+		t.Errorf("按网址认的客户端的登出: %d %q", logout.StatusCode, logout.Header.Get("Location"))
+	}
+	if env.docs.Hits() != hitsBeforeToken {
+		t.Errorf("登录页的名字或登出去取了文档 (%d → %d)", hitsBeforeToken, env.docs.Hits())
+	}
 	// 按 client_id 的限流表里没有按网址认的客户端
 	if n := env.limiter.count(env.clientID); n != 0 {
 		t.Errorf("按网址认的客户端进了按 client_id 的限流表 (%d 次)", n)

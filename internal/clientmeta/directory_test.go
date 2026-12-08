@@ -218,6 +218,12 @@ func TestDirectory_失败(t *testing.T) {
 		if me := asMetadataError(t, err); me.Reason != reasonMismatch {
 			t.Errorf("client_id 对不上: %+v", me)
 		}
+		// 改坏之后对方又暂时出错: 改坏之前的那份不再拿来用
+		clock.advance(failureFor + time.Second)
+		srv.Handle(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+		if _, err := d.FindByClientID(ctx, gone); err == nil {
+			t.Error("文档改坏之后, 暂时出错时又用上了改坏之前的那份")
+		}
 		// 失败的记忆期过后对方恢复了: 重新取到
 		clock.advance(failureFor + time.Second)
 		srv.ServeJSON(strings.Replace(validDoc, testDocURL, gone, 1), "")
