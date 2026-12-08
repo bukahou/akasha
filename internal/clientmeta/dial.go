@@ -28,23 +28,21 @@ var errBlockedAddress = errors.New("对端不是公网地址")
 // errBlockedNetwork 不是 TCP。
 var errBlockedNetwork = errors.New("只允许 TCP 连接")
 
-// blockedPrefixes 不许连的地址段 (除 netip 自带判断的本机、私有、链路本地、组播、未指定之外)。
+// blockedPrefixes 不许连的地址段, 只列 netip 自带判断覆盖不到的。
+//
+// 本机 (IsLoopback)、私有 (IsPrivate: RFC 1918 三段与 IPv6 唯一本地)、链路本地
+// (IsLinkLocalUnicast)、组播 (IsMulticast)、未指定 (IsUnspecified) 由 checkPeerAddress
+// 先用标准库判断, 这里不再重复列。
 var blockedPrefixes = mustParsePrefixes(
 	// IPv4
 	"0.0.0.0/8",       // 本网络 (RFC 791)
-	"10.0.0.0/8",      // 私有 (RFC 1918)
 	"100.64.0.0/10",   // 运营商级 NAT (RFC 6598)
-	"127.0.0.0/8",     // 本机
-	"169.254.0.0/16",  // 链路本地
-	"172.16.0.0/12",   // 私有
 	"192.0.0.0/24",    // IETF 协议分配 (RFC 6890)
 	"192.0.2.0/24",    // 文档用 TEST-NET-1 (RFC 5737)
 	"192.88.99.0/24",  // 6to4 中继 (已废弃, RFC 7526)
-	"192.168.0.0/16",  // 私有
 	"198.18.0.0/15",   // 基准测试 (RFC 2544)
 	"198.51.100.0/24", // 文档用 TEST-NET-2
 	"203.0.113.0/24",  // 文档用 TEST-NET-3
-	"224.0.0.0/4",     // 组播
 	"240.0.0.0/4",     // 保留, 含广播 255.255.255.255
 	// IPv6
 	"::/96",          // 未指定与 IPv4 兼容地址 (已废弃, 内嵌 IPv4)
@@ -57,10 +55,7 @@ var blockedPrefixes = mustParsePrefixes(
 	"2002::/16",      // 6to4 (内嵌 IPv4, RFC 3056)
 	"3fff::/20",      // 文档用 (RFC 9637)
 	"5f00::/16",      // SRv6 (RFC 9602)
-	"fc00::/7",       // 唯一本地 (RFC 4193)
-	"fe80::/10",      // 链路本地
 	"fec0::/10",      // 站点本地 (已废弃)
-	"ff00::/8",       // 组播
 )
 
 func mustParsePrefixes(list ...string) []netip.Prefix {
