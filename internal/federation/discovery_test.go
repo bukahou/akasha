@@ -3,8 +3,11 @@ package federation
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,5 +177,60 @@ func TestDiscovery_等待重试期间可取消(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("退避等待中 ctx 取消, RunDiscovery 没有停下")
+	}
+}
+
+// retryDelayRecorder 收下 RunDiscovery 每次失败时记的 retry_in (下一次重试前等多久)。
+type retryDelayRecorder struct {
+	mu     sync.Mutex
+	delays []string
+}
+
+func (r *retryDelayRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *retryDelayRecorder) Handle(_ context.Context, rec slog.Record) error {
+	rec.Attrs(func(a slog.Attr) bool {
+		if a.Key == "retry_in" {
+			r.mu.Lock()
+			r.delays = append(r.delays, a.Value.String())
+			r.mu.Unlock()
+		}
+		return true
+	})
+	return nil
+}
+
+func (r *retryDelayRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *retryDelayRecorder) WithGroup(string) slog.Handler      { return r }
+
+func (r *retryDelayRecorder) recorded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.delays)
+}
+
+// TestDiscovery_重试间隔翻倍到上限为止 上游一直不可达: 间隔从 initial 起每次翻倍, 到 max 之后
+// 不再增长。不封顶的话, 上游中断一阵之后要隔很久才再试一次, 它恢复了这边也迟迟用不上。
+func TestDiscovery_重试间隔翻倍到上限为止(t *testing.T) {
+	f := newFedHandler(t, nil)
+	f.upstream.setDiscoveryDown(true)
+	f.provider.retry = retryPolicy{initial: time.Millisecond, max: 4 * time.Millisecond}
+	rec := &retryDelayRecorder{}
+	f.provider.log = slog.New(rec)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		f.provider.RunDiscovery(ctx)
+		close(done)
+	}()
+	waitFor(t, 5*time.Second, "失败了 6 次", func() bool { return len(rec.recorded()) >= 6 })
+	cancel()
+	<-done
+
+	want := []string{"1ms", "2ms", "4ms", "4ms", "4ms", "4ms"}
+	if got := rec.recorded()[:6]; !slices.Equal(got, want) {
+		t.Errorf("重试间隔 = %v, 期望 %v", got, want)
 	}
 }
