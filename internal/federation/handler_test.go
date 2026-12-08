@@ -56,7 +56,7 @@ func TestRegistryNames_Sorted(t *testing.T) {
 type stubProvider string
 
 func (s stubProvider) Name() string { return string(s) }
-func (s stubProvider) Begin(http.ResponseWriter, string, bool) (string, error) {
+func (s stubProvider) Begin(http.ResponseWriter, string) (string, error) {
 	return "", nil
 }
 func (s stubProvider) Complete(http.ResponseWriter, *http.Request) (account.UpstreamIdentity, string, error) {

@@ -125,20 +125,20 @@ func TestParseAuthorizeRequest_Rejects(t *testing.T) {
 
 // TestPromptParsing prompt 是【空格分隔的多值】(OIDC Core §3.1.2.1)。
 // 按单值处理会漏掉 "none login" 这类组合 —— 而含 none 时必须按 none 处理。
+// 发现文档没声明的 login 照常受理 (解析不报错)。
 func TestPromptParsing(t *testing.T) {
 	tests := []struct {
-		prompt       string
-		wantSilent   bool
-		wantReselect bool
+		prompt     string
+		wantSilent bool
 	}{
-		{"", false, false},
-		{"none", true, false},
-		{"login", false, true},
-		{"select_account", false, true},
-		{"none login", true, true}, // 多值: 两者都命中
-		{"consent", false, false},  // 未支持的值不误判
-		{"nonexistent", false, false},
-		{"NONE", false, false}, // 区分大小写, 规范定义的是小写
+		{"", false},
+		{"none", true},
+		{"login", false},
+		{"select_account", false},
+		{"none login", true}, // 多值: 含 none 就按 none
+		{"login consent", false},
+		{"nonexistent", false},
+		{"NONE", false}, // 区分大小写, 规范定义的是小写
 	}
 
 	for _, tt := range tests {
@@ -151,9 +151,6 @@ func TestPromptParsing(t *testing.T) {
 			}
 			if got := req.RequiresSilentAuth(); got != tt.wantSilent {
 				t.Errorf("RequiresSilentAuth() = %v, 期望 %v", got, tt.wantSilent)
-			}
-			if got := req.ForcesAccountSelection(); got != tt.wantReselect {
-				t.Errorf("ForcesAccountSelection() = %v, 期望 %v", got, tt.wantReselect)
 			}
 		})
 	}

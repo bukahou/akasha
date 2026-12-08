@@ -50,7 +50,7 @@
 //
 //	下游 → /authorize (校验后停车, 原请求塞进 next)
 //	     → /login?next=... (选上游)
-//	     → /federation/{p}/start (state/nonce/next 进签名 cookie; 要不要重新验证告诉上游) → 上游
+//	     → /federation/{p}/start (state/nonce/next 进签名 cookie) → 上游
 //	     → /federation/{p}/callback (验 state → 换身份 → 裁决账号)
 //	     → op.CompleteAuthorize (就地签 code, 不回跳 /authorize —— 无会话下会死循环)
 //	       (没标 skip_consent 的客户端先去 /consent 让用户点允许, 再由同意页续跑)
@@ -312,10 +312,9 @@ func main() {
 	// 各自认自己的 next; 登录页与联邦流程用合成后的判据
 	afterSignIn := federation.CombineBridges(
 		federation.OPBridge{
-			Complete:       opHandler.CompleteAuthorize,
-			Deny:           opHandler.DenyAuthorize,
-			SafeNext:       op.SafeLocalNext,
-			Reauthenticate: op.ReauthenticationRequested,
+			Complete: opHandler.CompleteAuthorize,
+			Deny:     opHandler.DenyAuthorize,
+			SafeNext: op.SafeLocalNext,
 		},
 		federation.OPBridge{
 			Complete: consentHandler.CompleteSignIn,

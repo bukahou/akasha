@@ -29,8 +29,6 @@ type spyBridge struct {
 	denied     []string // Deny 拿到的 errCode
 	deniedDesc []string // Deny 拿到的说明 (会进协议字段 error_description)
 	lastNext   string
-	// reauth Reauthenticate 的回答
-	reauth bool
 }
 
 func spySafeNext(n string) bool { return strings.HasPrefix(n, "/authorize?") }
@@ -46,8 +44,7 @@ func (s *spyBridge) bridge() OPBridge {
 			s.deniedDesc = append(s.deniedDesc, desc)
 			s.lastNext = next
 		},
-		SafeNext:       spySafeNext,
-		Reauthenticate: func(string) bool { return s.reauth },
+		SafeNext: spySafeNext,
 	}
 }
 

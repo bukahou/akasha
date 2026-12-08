@@ -10,38 +10,25 @@ import (
 	"time"
 )
 
-// TestGooglePrompt 发给 Google 的 prompt。
+// TestStart_PromptReachesUpstream ⭐ 发给上游授权页的 prompt 总是 select_account,
+// 不论停车的请求带不带 prompt=login。
 //
-// 这个函数的行为直接决定用户【能不能换 Google 账号】——
-// 返回空串或不带 prompt 时, 浏览器里登着单个 Google 账号会被静默返回,
-// 用户连选择器都看不到。无会话定案宣称的"随时能换上游账号"就落不了地。
-func TestGooglePrompt(t *testing.T) {
-	if got := googlePrompt(false); got != "select_account" {
-		t.Errorf("默认 prompt = %q, 期望 select_account —— 下游没要求时也要给选择器", got)
-	}
-	if got := googlePrompt(true); got != "login" {
-		t.Errorf("要求重新验证时 prompt = %q, 期望 login (比选账号更强)", got)
-	}
-}
-
-// TestStart_PromptReachesUpstream ⭐ 发给上游授权页的 prompt 取决于停车的请求要不要重新验证。
-//
-// 中间函数算得再对, 值没传到上游授权页地址里就等于没做 —— 所以从 start 一路测到
-// 授权页地址。同一趟必须带上的 state、nonce、PKCE 一并核对。
+// 不带 prompt 时, 浏览器里登着单个 Google 账号会被静默返回, 用户连选择器都看不到 ——
+// 无会话设计的"随时能换上游账号"就落不了地。值没传到上游授权页地址里就等于没做,
+// 所以从 start 一路测到授权页地址; 同一趟必须带上的 state、nonce、PKCE 一并核对。
 func TestStart_PromptReachesUpstream(t *testing.T) {
-	for _, c := range []struct {
-		reauth bool
-		want   string
-	}{{false, "select_account"}, {true, "login"}} {
+	for _, next := range []string{fixtureNext, fixtureNext + "&prompt=login", fixtureNext + "&prompt=login+consent"} {
 		f := newFedHandler(t, nil)
 		if err := f.provider.Discover(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		f.spy.reauth = c.reauth
-		f.start(t, fixtureNext)
+		f.start(t, next)
 		q := f.authURL
-		if q.Get("prompt") != c.want {
-			t.Errorf("reauthenticate=%v: prompt = %q, 期望 %q", c.reauth, q.Get("prompt"), c.want)
+		if q.Get("prompt") != "select_account" {
+			t.Errorf("next=%q: prompt = %q, 期望 select_account", next, q.Get("prompt"))
+		}
+		if q.Has("max_age") {
+			t.Errorf("next=%q: 不该带 max_age", next)
 		}
 		for _, name := range []string{"state", "nonce", "code_challenge"} {
 			if q.Get(name) == "" {
@@ -54,12 +41,12 @@ func TestStart_PromptReachesUpstream(t *testing.T) {
 	}
 }
 
-// TestCombinedBridge_ReauthenticateReachesUpstream 合成的 bridge: 停车的授权请求要求重新验证
-// 时发 login; 「已授权的应用」页那一类没有 Reauthenticate, 发默认的 select_account。
-func TestCombinedBridge_ReauthenticateReachesUpstream(t *testing.T) {
+// TestCombinedBridge_PromptReachesUpstream 合成的 bridge: 两类停车事务 (授权请求、
+// 「已授权的应用」页) 发给上游的都是 select_account。
+func TestCombinedBridge_PromptReachesUpstream(t *testing.T) {
 	up := newFakeUpstream(t)
 	bridge := CombineBridges(
-		OPBridge{SafeNext: spySafeNext, Reauthenticate: func(next string) bool { return strings.Contains(next, "prompt=login") }},
+		OPBridge{SafeNext: spySafeNext},
 		OPBridge{SafeNext: func(n string) bool { return n == "/account/x" }},
 	)
 	p := newTestProvider(t, up, bridge.SafeNext, false)
@@ -68,16 +55,12 @@ func TestCombinedBridge_ReauthenticateReachesUpstream(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	NewHandler(NewRegistry(p), nil, bridge).Register(mux)
-	for next, want := range map[string]string{
-		"/authorize?prompt=login": "login",
-		"/authorize?x=1":          "select_account",
-		"/account/x":              "select_account",
-	} {
+	for _, next := range []string{"/authorize?prompt=login", "/authorize?x=1", "/account/x"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/federation/fake/start?next="+url.QueryEscape(next), nil))
 		loc, _ := url.Parse(w.Header().Get("Location"))
-		if got := loc.Query().Get("prompt"); got != want {
-			t.Errorf("next=%q: prompt = %q, 期望 %q", next, got, want)
+		if got := loc.Query().Get("prompt"); got != "select_account" {
+			t.Errorf("next=%q: prompt = %q, 期望 select_account", next, got)
 		}
 	}
 }
@@ -91,7 +74,7 @@ func TestStart_StateCookie(t *testing.T) {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
-		if _, err := p.Begin(w, fixtureNext, false); err != nil {
+		if _, err := p.Begin(w, fixtureNext); err != nil {
 			t.Fatal(err)
 		}
 		c := w.Result().Cookies()[0]
@@ -141,7 +124,7 @@ func TestNewGoogleProvider(t *testing.T) {
 	if !errors.Is(p.Ready(), ErrUpstreamUnavailable) {
 		t.Errorf("没取发现文档时 Ready = %v", p.Ready())
 	}
-	if _, err := p.Begin(httptest.NewRecorder(), fixtureNext, false); !errors.Is(err, ErrUpstreamUnavailable) {
+	if _, err := p.Begin(httptest.NewRecorder(), fixtureNext); !errors.Is(err, ErrUpstreamUnavailable) {
 		t.Errorf("没取发现文档时 Begin = %v", err)
 	}
 

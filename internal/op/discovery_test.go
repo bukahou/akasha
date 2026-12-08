@@ -549,28 +549,6 @@ func TestTokenGrant_AllFieldsMapped(t *testing.T) {
 	}
 }
 
-// TestReauthenticationRequested 停车的 authorize 请求要不要用户重新验证身份
-// (federation 据此决定让上游怎么对待用户)。
-func TestReauthenticationRequested(t *testing.T) {
-	cases := map[string]bool{
-		"/authorize?client_id=geass&prompt=login":        true,
-		"/authorize?prompt=login+select_account":         true, // 多值时只要含 login
-		"/authorize?prompt=select_account+login+consent": true,
-		"/authorize?prompt=select_account":               false,
-		"/authorize?prompt=consent":                      false,
-		"/authorize?prompt=none":                         false,
-		"/authorize?prompt=logins":                       false, // 整词比对, 不是前缀
-		"/authorize?client_id=geass":                     false,
-		"":                                               false,
-		"://malformed":                                   false, // 解析失败当没提供, 不该让登录失败
-	}
-	for next, want := range cases {
-		if got := ReauthenticationRequested(next); got != want {
-			t.Errorf("ReauthenticationRequested(%q) = %v, 期望 %v", next, got, want)
-		}
-	}
-}
-
 // TestGrantMapping_资源随授权码与refresh传递 资源丢了, 刷新出的令牌 aud 就变了 (或干脆签成登录令牌)。
 func TestGrantMapping_资源随授权码与refresh传递(t *testing.T) {
 	const res = "https://api.example.test/mcp"

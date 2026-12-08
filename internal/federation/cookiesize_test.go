@@ -35,7 +35,7 @@ func TestParkedRequestFitsInStateCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	if _, err := p.Begin(w, next, false); err != nil {
+	if _, err := p.Begin(w, next); err != nil {
 		t.Fatal(err)
 	}
 	cookies := w.Result().Cookies()

@@ -40,10 +40,8 @@ type Provider interface {
 
 	// Begin 写入这次往返的状态 cookie, 返回上游授权页的地址。
 	//
-	// next 已由调用方校验过。reauthenticate 为真表示下游要求用户重新证明身份,
-	// 否则让用户选账号 —— 各上游自行翻译成自己的参数。
-	// 上游暂不可用时返回 ErrUpstreamUnavailable, 什么都不写。
-	Begin(w http.ResponseWriter, next string, reauthenticate bool) (string, error)
+	// next 已由调用方校验过。上游暂不可用时返回 ErrUpstreamUnavailable, 什么都不写。
+	Begin(w http.ResponseWriter, next string) (string, error)
 
 	// Complete 处理上游回调: 校验状态、换取身份断言, 并交回发起时的 next。
 	// 失败一律返回 *CallbackFailure。

@@ -54,9 +54,6 @@ type OPBridge struct {
 	Deny func(w http.ResponseWriter, r *http.Request, next, errCode, desc string)
 	// SafeNext 校验回跳目标是否为本站合法断点 (防开放重定向)
 	SafeNext func(next string) bool
-	// Reauthenticate 停车的请求是否要求用户重新验证身份 (下游的 prompt 由 op 解读)。
-	// 可以为 nil: 视为不要求
-	Reauthenticate func(next string) bool
 }
 
 // Handler 联邦端点: 送用户去上游, 把回来的人交给 op 换成授权码。
@@ -97,8 +94,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	reauthenticate := h.op.Reauthenticate != nil && h.op.Reauthenticate(next)
-	authURL, err := provider.Begin(w, next, reauthenticate)
+	authURL, err := provider.Begin(w, next)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
 		slog.WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
@@ -110,7 +106,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		return
 	}
-	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name, "reauthenticate", reauthenticate)
+	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name)
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -199,7 +195,7 @@ func failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
 //
 // 上游认证之后要去的地方不止一种 (停车的授权请求、「已授权的应用」页), 各自认自己的
 // next。合成后的 SafeNext 是「有人认领」; 都不认领的 next 在 start 时就被清掉, 其余
-// 三个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
+// 两个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
 func CombineBridges(bridges ...OPBridge) OPBridge {
 	owner := func(next string) *OPBridge {
 		for i := range bridges {
@@ -224,10 +220,6 @@ func CombineBridges(bridges ...OPBridge) OPBridge {
 				return
 			}
 			failBack(w, r, reasonInternal, "")
-		},
-		Reauthenticate: func(next string) bool {
-			b := owner(next)
-			return b != nil && b.Reauthenticate != nil && b.Reauthenticate(next)
 		},
 	}
 }

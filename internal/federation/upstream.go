@@ -25,8 +25,8 @@ import (
 type OIDCProvider struct {
 	name string
 	cfg  oidcrp.Config
-	// promptFor 下游要不要重新验证 → 这个上游的 prompt 取值
-	promptFor func(reauthenticate bool) string
+	// prompt 发给这个上游授权页的 prompt (空 = 不带)
+	prompt string
 
 	client atomic.Pointer[oidcrp.Client]
 	retry  retryPolicy
@@ -60,7 +60,8 @@ type oidcSettings struct {
 	clientID     string
 	clientSecret string
 	scopes       []string
-	promptFor    func(reauthenticate bool) string
+	// prompt 发给上游授权页的 prompt (空 = 不带)
+	prompt string
 
 	cookieSecret string
 	cookieSecure bool
@@ -77,8 +78,8 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 	if s.cookieSecret == "" {
 		return nil, errors.New("联邦状态 cookie 的签名密钥为空")
 	}
-	if s.safeNext == nil || s.promptFor == nil {
-		return nil, errors.New("缺少回跳目标判据或 prompt 翻译")
+	if s.safeNext == nil {
+		return nil, errors.New("缺少回跳目标判据")
 	}
 	log := slog.Default().With("provider", s.name)
 	return &OIDCProvider{
@@ -99,9 +100,9 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 			SafeNext: s.safeNext,
 			Logger:   log,
 		},
-		promptFor: s.promptFor,
-		retry:     discoveryRetry,
-		log:       log,
+		prompt: s.prompt,
+		retry:  discoveryRetry,
+		log:    log,
 	}, nil
 }
 
@@ -153,12 +154,12 @@ func (p *OIDCProvider) RunDiscovery(ctx context.Context) {
 }
 
 // Begin 见 Provider。
-func (p *OIDCProvider) Begin(w http.ResponseWriter, next string, reauthenticate bool) (string, error) {
+func (p *OIDCProvider) Begin(w http.ResponseWriter, next string) (string, error) {
 	c := p.client.Load()
 	if c == nil {
 		return "", ErrUpstreamUnavailable
 	}
-	return c.Begin(w, next, oidcrp.AuthOptions{Prompt: p.promptFor(reauthenticate)})
+	return c.Begin(w, next, oidcrp.AuthOptions{Prompt: p.prompt})
 }
 
 // reasonFromRP oidcrp 的原因码 → 本包的原因码 (登录页的文案按后者映射)。
