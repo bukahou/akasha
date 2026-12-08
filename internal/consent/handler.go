@@ -225,7 +225,9 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
 		return
 	}
-	// 凭证只用一次: 先清掉, 重复提交 (双击、后退再交) 拿不到它
+	// 让浏览器删掉这张凭证: 正常的重复提交 (双击、后退再交) 带不上它。服务端不记用过的编号,
+	// 有效期 (consentTTL) 内原样重放同一张 cookie 仍会被接受 —— 只有 cookie 的持有者自己做得到,
+	// 结果是多记一行同意、多签一张授权码
 	h.consents.clear(w, consentCookiePrefix+id)
 
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
