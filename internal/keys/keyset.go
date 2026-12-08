@@ -192,6 +192,9 @@ func (s *ActiveKeySet) PublishedKeySet() *JWKSet {
 	return s.snapshot.jwks
 }
 
+// Publishes kid 是否在在用公钥集里 (就绪检查用: 当前签名用的公钥要在里面, 下游才验得过)。
+func (s *ActiveKeySet) Publishes(kid string) bool { return s.lookup(kid) != nil }
+
 // PublishedKids 在用公钥集里的 kid, 按 /jwks 的顺序 (启动日志用)。
 func (s *ActiveKeySet) PublishedKids() []string {
 	s.mu.RLock()

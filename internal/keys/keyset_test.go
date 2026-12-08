@@ -284,3 +284,20 @@ func TestVerifyToken_ctx传到公钥集(t *testing.T) {
 		})
 	}
 }
+
+// TestActiveKeySet_Publishes 在用公钥集里有的 kid 才算公布了。
+func TestActiveKeySet_Publishes(t *testing.T) {
+	set := newActiveKeySet(nil, nil)
+	pub := mustPublicKey(t, &testKey().PublicKey)
+	snap, err := newKeySnapshot([]PublicKey{pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.snapshot = snap
+	if !set.Publishes(pub.Kid) {
+		t.Errorf("公钥集里的 kid 应算公布了")
+	}
+	if set.Publishes("not-" + pub.Kid) {
+		t.Errorf("不在公钥集里的 kid 不算")
+	}
+}

@@ -67,7 +67,7 @@
 //	  POST /revoke                            客户端作废自己的 refresh (RFC 7009)
 //	server 包 (探针, K8s 读):
 //	  GET  /healthz                           存活: 不查任何依赖 (查了会导致误重启)
-//	  GET  /readyz                            就绪: DB 可达 + 密钥已加载
+//	  GET  /readyz                            就绪: DB 可达 + 当前签名公钥在公布的公钥集里
 //	  GET  /health                            /healthz 的别名 (旧配置兼容)
 //	login 包 (柜台, 人读):
 //	  GET  /       说明页 (这是中枢, 请从应用发起登录)
@@ -84,7 +84,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -338,20 +337,13 @@ func main() {
 	fedHandler := federation.NewHandler(providerRegistry, accountSvc, afterSignIn)
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
-	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥。
+	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥 (两项见 health.go)。
 	// 上游 (Google) 是非必需项: 没就绪只在结果里标明, 不让实例被摘掉 ——
 	// 摘掉的话 /token、/jwks、/userinfo 也跟着没了, 而它们不依赖上游。
 	// 检查项以函数注入, server 包因此不认识数据库也不认识密钥。
 	healthHandler := server.NewHealth(
-		server.Check{Name: "database", Probe: func(ctx context.Context) error {
-			return storage.PingContext(ctx, db)
-		}},
-		server.Check{Name: "signing-key", Probe: func(context.Context) error {
-			if signer.Kid() == "" {
-				return errors.New("签名密钥未加载")
-			}
-			return nil
-		}},
+		databaseCheck(db),
+		signingKeyCheck(signer.Kid(), keySet),
 		server.Check{Name: "upstream-" + googleProvider.Name(), Optional: true, Probe: func(context.Context) error {
 			return googleProvider.Ready()
 		}},
