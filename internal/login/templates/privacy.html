@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{t "privacy.title"}}</title>
-  {{template "style-privacy"}}
+  {{template "style"}}
 </head>
 <body>
-  <div class="card">
+  <div class="card doc">
     <h1>{{t "privacy.title"}}</h1>
-    <div class="sub">{{t "privacy.updated"}}</div>
+    <p class="muted">{{t "privacy.updated"}}</p>
 
     <p>
       {{with operatorName}}{{tf "privacy.intro_1_named" .}}{{else}}{{t "privacy.intro_1"}}{{end}}

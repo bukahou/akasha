@@ -30,11 +30,12 @@
     code { font-size: 12px; color: #a1a1aa; background: rgba(255,255,255,0.06); padding: 1px 6px; border-radius: 6px; }
     ul.scopes { list-style: none; }
     ul.scopes li { font-size: 14px; line-height: 1.8; }
-    .warn, .ok {
+    .warn, .ok, .error {
       margin-top: 14px; padding: 10px 14px; font-size: 13px; line-height: 1.7; border-radius: 10px;
     }
     .warn { color: #fde68a; background: rgba(234,179,8,0.12); border: 1px solid rgba(234,179,8,0.35); }
     .ok { color: #86efac; background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.3); }
+    .error { color: #fca5a5; background: rgba(220,38,38,0.12); border: 1px solid rgba(220,38,38,0.35); }
     .actions { display: flex; gap: 10px; margin-top: 22px; }
     button {
       flex: 1; height: 44px; font-size: 15px; font-weight: 600; color: #fff;
@@ -51,6 +52,23 @@
     .message { margin-top: 6px; }
     .hint { margin-top: 20px; font-size: 12px; line-height: 1.7; color: #8b87a3; text-align: center; }
     .hint a { color: #a78bfa; }
+    .brand p { font-size: 12px; color: #8b8b96; margin-top: 6px; }
+    .brand .destination { margin-top: 12px; font-size: 13px; color: #a1a1aa; }
+    .federated {
+      display: flex; align-items: center; justify-content: center; height: 44px; margin-top: 12px;
+      font-size: 15px; font-weight: 600; color: #e9e6f5; text-decoration: none;
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px;
+    }
+    .federated:hover { background: rgba(255,255,255,0.1); }
+    .card.doc { width: min(92vw, 680px); }
+    .doc h1 { font-size: 20px; letter-spacing: 1px; color: #ede9fe; }
+    .doc .muted { margin-bottom: 18px; }
+    .doc h2 { font-size: 15px; margin: 24px 0 8px; color: #ede9fe; }
+    .doc p, .doc li { line-height: 1.85; color: #d4d4d8; }
+    .doc p { margin-bottom: 8px; }
+    .doc ul { margin-bottom: 8px; padding-left: 20px; }
+    .doc a { color: #c4b5fd; }
+    .doc .en { margin-top: 28px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.1); }
   </style>
 </head>
 <body>
