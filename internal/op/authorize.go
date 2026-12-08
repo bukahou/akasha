@@ -55,7 +55,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 
 	// 停车: 原始请求整体作为 next 穿过登录页与上游往返, 认证完成后由
 	// CompleteAuthorize 就地续跑 (不再回跳本端点 —— 无会话下那会死循环)
-	next := url.QueryEscape("/authorize?" + r.URL.RawQuery)
+	next := url.QueryEscape(authorizePath + "?" + r.URL.RawQuery)
 	http.Redirect(w, r, "/login?next="+next, http.StatusFound)
 }
 

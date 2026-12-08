@@ -193,6 +193,8 @@ func TestSafeLocalNext(t *testing.T) {
 	allowed := []string{
 		"/authorize?response_type=code&client_id=geass",
 		"/authorize?a=1",
+		// 停车时的真实形态: 查询串里的特殊字符都已编码
+		"/authorize?response_type=code&client_id=geass&redirect_uri=https%3A%2F%2Fgeass.test%2Fcb&state=a%5Cb%23c&scope=openid+email",
 	}
 	for _, s := range allowed {
 		if !SafeLocalNext(s) {
@@ -210,6 +212,20 @@ func TestSafeLocalNext(t *testing.T) {
 		"javascript:alert(1)",
 		"/authorize",      // 无 query 说明不是一个真实断点
 		" /authorize?x=1", // 前导空格
+		// 解析之后才看得出来的: 原样的路径不是 /authorize, 或带了停车断点不会有的东西
+		"/authorize?",         // 查询串为空
+		"/authorize?x=1#frag", // 片段 (浏览器不会把它发给服务端)
+		"/authorize?x=1#",     // 空片段
+		"/authoriz%65?x=1",    // 编码过的路径, 解码后才是 /authorize
+		"/authorize/?x=1",     // 多一个斜杠
+		"/./authorize?x=1",    // 路径里有 . 段
+		"/%2F/authorize?x=1",  // 编码过的斜杠
+		"/authorize\\?x=1",    // 反斜杠在路径里
+		// DefaultSafeNext 的判据: 控制字符与反斜杠不论在哪都拒绝
+		"/authorize?x=1\t",
+		"/authorize?x=1\n/evil",
+		"/authorize?x=1\x7f",
+		"/authorize?redirect_uri=a\\b", // 查询串里没编码的反斜杠 (RFC 3986 要求编码)
 	}
 	for _, s := range denied {
 		if SafeLocalNext(s) {
