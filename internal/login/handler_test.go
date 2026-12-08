@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/i18n"
 )
 
@@ -22,6 +24,10 @@ func newTestHandler(t *testing.T, deps Deps) *Handler {
 	}
 	if deps.SafeNext == nil {
 		deps.SafeNext = func(n string) bool { return strings.HasPrefix(n, "/authorize?") }
+	}
+	if deps.StartURL == nil {
+		// 与装配处相同: 上游登录入口的地址由联邦流程生成
+		deps.StartURL = federation.StartURL
 	}
 	h, err := NewHandler(deps)
 	if err != nil {
@@ -123,8 +129,9 @@ func TestPrivacyPage_Served(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d, 期望 200", w.Code)
 	}
-	// "按邮箱": 页面须说明申请了邮箱的应用之间仍可比对 —— 只说"标识互不相同"会让人以为完全无法关联
-	for _, want := range []string{"隐私政策", "openid", "bukahou@gmail.com", "按邮箱"} {
+	// "按邮箱": 页面须说明申请了邮箱的应用之间仍可比对 —— 只说"标识互不相同"会让人以为完全无法关联。
+	// 联系邮箱由部署者配置, 见 TestPages_部署者信息
+	for _, want := range []string{"隐私政策", "openid", "按邮箱"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("隐私政策页缺少 %q", want)
 		}
@@ -138,5 +145,44 @@ func TestPrivacyPage_LinkedFromPages(t *testing.T) {
 		if body := render(h, target).Body.String(); !strings.Contains(body, `href="/privacy"`) {
 			t.Errorf("%s 页面没有隐私政策链接", target)
 		}
+	}
+}
+
+// TestLoginPage_上游入口与说明页的地址来自注入 上游登录入口的路径属于联邦流程, 由装配方注入;
+// 说明页的地址 (认证完没有应用在等时去的) 由本包生成, 联邦流程经注入拿到。
+func TestLoginPage_上游入口与说明页的地址来自注入(t *testing.T) {
+	h := newTestHandler(t, Deps{Providers: []string{"google"},
+		StartURL: func(provider, next string) string { return "/elsewhere/" + provider + "?n=" + next }})
+	body := render(h, "/login?next=%2Fauthorize%3Fx%3D1").Body.String()
+	if !strings.Contains(body, `href="/elsewhere/google?n=/authorize?x=1"`) {
+		t.Errorf("按钮的地址不是注入的那个:\n%s", body)
+	}
+	if _, err := NewHandler(Deps{Bundle: h.deps.Bundle, SafeNext: h.deps.SafeNext}); err == nil {
+		t.Error("没给上游入口的地址也建成了")
+	}
+
+	// 说明页的地址: 带上它, 说明页显示「已验证但没有应用在等」
+	u, err := url.Parse(AuthenticatedURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := render(h, u.String()).Body.String(); !strings.Contains(got, `<div class="ok">`) {
+		t.Errorf("AuthenticatedURL (%s) 打开的说明页没有那句提示", u)
+	}
+}
+
+// 说明页底部链到「已授权的应用」页: 地址由装配方注入, 没注入时不显示这个链接。
+func TestNotice_已授权的应用入口(t *testing.T) {
+	const appsURL = "/account/authorized-apps"
+	withLink := render(newTestHandler(t, Deps{AuthorizedAppsURL: appsURL}), "/").Body.String()
+	if !strings.Contains(withLink, `<a href="`+appsURL+`">已授权的应用</a>`) {
+		t.Errorf("注入了地址, 说明页应当有通往已授权的应用页的链接:\n%s", withLink)
+	}
+	without := render(newTestHandler(t, Deps{}), "/").Body.String()
+	if strings.Contains(without, appsURL) || strings.Contains(without, "已授权的应用") {
+		t.Errorf("没注入地址, 说明页不应出现这个链接:\n%s", without)
+	}
+	if !strings.Contains(without, `href="/privacy"`) {
+		t.Errorf("隐私政策的链接应当还在:\n%s", without)
 	}
 }

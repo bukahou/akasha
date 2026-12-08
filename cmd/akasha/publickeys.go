@@ -16,15 +16,15 @@ import (
 const publicKeysTimeout = 30 * time.Second
 
 const publicKeysUsage = `用法: akasha public-keys diff
-  对比挂载的公钥集 (当前私钥推出的公钥 + 上一把公钥文件) 与 signing_keys 里在用的公钥。
+  对比挂载的公钥集 (当前私钥推出的公钥 + 附加公钥文件) 与 signing_keys 里在用的公钥。
   只读: 不登记当前公钥, 不改库。
-  读取 AKASHA_DB_DSN、AKASHA_SIGNING_KEY_PATH、AKASHA_PREVIOUS_PUBLIC_KEYS_FILE
+  读取 AKASHA_DB_DSN、AKASHA_SIGNING_KEY_PATH、AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE
   (与可选的 AKASHA_DB_LOG_LEVEL), 不要求其余配置。
   退出码: 0 两边是同一组公钥; 1 不一致或出错; 2 用法不对。`
 
 // runPublicKeys akasha public-keys diff。返回进程退出码。
 //
-// 给从"数据库为准"切到"挂载为准"用: 切换前看两边差在哪, 上一把公钥文件该放什么。
+// 给从"数据库为准"切到"挂载为准"用: 切换前看两边差在哪, 附加公钥文件该放什么。
 // 判据与比对模式的告警是同一个函数 (keys.DiffKeySets)。
 func runPublicKeys(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || args[0] != "diff" {
@@ -52,17 +52,17 @@ func runPublicKeys(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "✗ %v\n", err)
 		return 1
 	}
-	var previousCount int
+	var additionalCount int
 	mounted, err := func() ([]keys.PublicKey, error) {
-		if signingCfg.PreviousPublicKeysFile == "" {
+		if signingCfg.AdditionalPublicKeysFile == "" {
 			return keys.MountedKeySet(&private.PublicKey, nil)
 		}
-		previous, err := keys.LoadPublicKeysFile(signingCfg.PreviousPublicKeysFile)
+		additional, err := keys.LoadPublicKeysFile(signingCfg.AdditionalPublicKeysFile)
 		if err != nil {
 			return nil, err
 		}
-		previousCount = len(previous)
-		return keys.MountedKeySet(&private.PublicKey, previous)
+		additionalCount = len(additional)
+		return keys.MountedKeySet(&private.PublicKey, additional)
 	}()
 	if err != nil {
 		fmt.Fprintf(stderr, "✗ %v\n", err)
@@ -88,7 +88,7 @@ func runPublicKeys(args []string, stdout, stderr io.Writer) int {
 	}
 
 	diff := keys.DiffKeySets(mounted, database)
-	writeKeySetDiff(stdout, diff, previousCount, invalid)
+	writeKeySetDiff(stdout, diff, additionalCount, invalid)
 	if !diff.Consistent() {
 		return 1
 	}
@@ -96,13 +96,13 @@ func runPublicKeys(args []string, stdout, stderr io.Writer) int {
 }
 
 // writeKeySetDiff 打印对比结果。只有 kid 与说明, 没有公钥或私钥的内容。
-// previousCount 是上一把公钥文件里的公钥数 (挂载的公钥集前面这几把来自文件, 最后一把是当前私钥的)。
-func writeKeySetDiff(w io.Writer, d keys.KeySetDiff, previousCount int, invalid []keys.InvalidKeyRow) {
+// additionalCount 是附加公钥文件里的公钥数 (挂载的公钥集前面这几把来自文件, 最后一把是当前私钥的)。
+func writeKeySetDiff(w io.Writer, d keys.KeySetDiff, additionalCount int, invalid []keys.InvalidKeyRow) {
 	fmt.Fprintln(w, "挂载的公钥集 (/jwks 的顺序):")
 	for i, kid := range d.MountedKids {
 		origin := "当前私钥"
-		if i < previousCount {
-			origin = fmt.Sprintf("上一把公钥文件第 %d 把", i+1)
+		if i < additionalCount {
+			origin = fmt.Sprintf("附加公钥文件第 %d 把", i+1)
 		}
 		fmt.Fprintf(w, "  %s  %s\n", kid, origin)
 	}
@@ -124,12 +124,12 @@ func writeKeySetDiff(w io.Writer, d keys.KeySetDiff, previousCount int, invalid 
 		fmt.Fprintln(w, "✓ 一致, 顺序也相同: 切到 mounted 前后 /jwks 逐字节相同")
 	case d.Consistent():
 		fmt.Fprintln(w, "✓ 一致, 但顺序不同: 切到 mounted 后 /jwks 里公钥的先后会变 (公钥相同, 下游验签不受影响);")
-		fmt.Fprintln(w, "  要逐字节相同, 把上一把公钥文件里的公钥按登记先后 (从旧到新) 排列")
+		fmt.Fprintln(w, "  要逐字节相同, 把附加公钥文件里的公钥按登记先后 (从旧到新) 排列")
 	default:
 		fmt.Fprintln(w, "✗ 不一致")
 		if len(d.OnlyInDatabase) > 0 {
 			fmt.Fprintln(w, "  只在数据库里的: 切到 mounted 后 /jwks 不再公布, 它们签的令牌验不过。")
-			fmt.Fprintln(w, "  是自己的旧密钥、且它签的令牌还没过期时, 把它的公钥放进上一把公钥文件")
+			fmt.Fprintln(w, "  是自己的旧密钥、且它签的令牌还没过期时, 把它的公钥放进附加公钥文件")
 			fmt.Fprintln(w, "  (由旧私钥导出: openssl pkey -in <旧私钥> -pubout); 不认得的不要放。")
 		}
 		if len(d.OnlyInMounted) > 0 {

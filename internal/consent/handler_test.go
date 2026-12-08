@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/internal/login"
 )
 
 const testSalt = "consent-test-salt-not-a-secret-000000000000"
@@ -101,6 +102,11 @@ func newFixture(t *testing.T) *fixture {
 	f.h, err = NewHandler(Deps{
 		Gate: gate, Bundle: bundle, OP: f.op.bridge(), Lookup: fakeLookup{}, Grants: f.grants,
 		PairwiseSalt: testSalt, CookieSecure: true,
+		Login: LoginLinks{
+			Resume:        func(next string) string { return login.PageURL(next, "") },
+			InternalError: login.PageURL("", login.ReasonInternal),
+			Banned:        login.PageURL("", login.ReasonBanned),
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -457,5 +463,25 @@ func assertNoKeyLeak(t *testing.T, what, body string) {
 	t.Helper()
 	if m := keyLike.FindString(body); m != "" {
 		t.Errorf("%s: 页面露出了文案键 %q", what, m)
+	}
+}
+
+// TestNewHandler_登录页地址必填 没给登录页地址的同意页建不起来。
+func TestNewHandler_登录页地址必填(t *testing.T) {
+	f := newFixture(t)
+	full := f.h.deps
+	for name, mutate := range map[string]func(*LoginLinks){
+		"缺 Resume":        func(l *LoginLinks) { l.Resume = nil },
+		"缺 InternalError": func(l *LoginLinks) { l.InternalError = "" },
+		"缺 Banned":        func(l *LoginLinks) { l.Banned = "" },
+	} {
+		d := full
+		mutate(&d.Login)
+		if _, err := NewHandler(d); err == nil {
+			t.Errorf("%s: 建成了", name)
+		}
+	}
+	if _, err := NewHandler(full); err != nil {
+		t.Errorf("给全了却建不起来: %v", err)
 	}
 }

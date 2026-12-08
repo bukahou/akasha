@@ -28,3 +28,13 @@ func CreateTablesWithoutVersioning(ctx context.Context, db *gorm.DB, upTo int64)
 	_, err = p.Up(ctx)
 	return err
 }
+
+// MigrateUpTo 依次执行到 version 为止 (含) 的迁移, 并登记版本。
+func MigrateUpTo(ctx context.Context, db *gorm.DB, version int64) error {
+	p, err := newMigrationProvider(db)
+	if err != nil {
+		return err
+	}
+	_, err = p.UpTo(ctx, version)
+	return err
+}

@@ -1,6 +1,6 @@
 // account 身份权威的业务规则: 上游身份裁决 / 建号 / username 生成。
 //
-// 本包【没有】密码验证 —— akasha 不做本地密码认证 (2026-08-09 定案),
+// 本包【没有】密码验证 —— akasha 不做本地密码认证,
 // 认证入口只有上游联邦。接入的应用各自保留自己的本地账号体系,
 // akasha 是它们登录页上的一个额外按钮, 不是唯一入口。
 package account
@@ -42,9 +42,9 @@ func NewService(repo *Repository) *Service {
 // ResolveUpstreamIdentity 上游身份 → akasha 账号 (所有 provider 无分支):
 // ①查 (provider,subject) 命中即取用户 → ②未命中直接建号 → ③建 identity 行。
 //
-// # 为什么不做邮箱认亲 (2026-08-15 定案)
+// # 为什么不做邮箱认亲
 //
-// 曾有一步"未命中但邮箱已验证 → 认亲到已有账号"。已删除, 因为它把安全责任
+// 不做"未命中但邮箱已验证 → 认亲到已有账号"这一步, 因为它把安全责任
 // 委托给了上游: 接 N 个 provider 时, 只要【其中一个】的邮箱验证有漏洞,
 // 攻击者就能在那儿注册并填入受害者邮箱, 一登录即接管受害者账号
 // (Sign-in-with-X 账号接管)。
@@ -100,13 +100,12 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
 		// 同一套补偿逻辑照样成立。
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
-			slog.Info("并发首登, 复用另一请求建好的账号",
-				"provider", id.Provider, "user_id", existing.UserID)
+			slog.InfoContext(ctx, "并发首登, 复用另一请求建好的账号", "provider", id.Provider)
 			return s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 		}
 		return nil, fmt.Errorf("联邦建号失败: %w", err)
 	}
-	slog.Info("联邦建号", "provider", id.Provider, "user_id", user.ID, "username", username)
+	slog.InfoContext(ctx, "联邦建号", "provider", id.Provider)
 	return user, nil
 }
 
@@ -161,10 +160,10 @@ func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID int64, i
 		return u, nil
 	}
 	if err := s.repo.UpdateProfile(ctx, u.ID, p); err != nil {
-		slog.Error("刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
+		slog.ErrorContext(ctx, "刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
 		return u, nil
 	}
-	slog.Info("上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
+	slog.InfoContext(ctx, "上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
 	u.Email, u.EmailVerified, u.Name, u.AvatarURL = p.Email, p.EmailVerified, p.Name, p.AvatarURL
 	return u, nil
 }
@@ -182,7 +181,7 @@ func (s *Service) loadActiveUser(ctx context.Context, userID int64) (*User, erro
 		return nil, err
 	}
 	if u == nil {
-		return nil, fmt.Errorf("身份关联指向的用户不存在: user_id=%d", userID)
+		return nil, errors.New("身份关联指向的用户不存在")
 	}
 	if !u.Usable() {
 		return nil, ErrUserBanned

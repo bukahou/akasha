@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // devBcrypt 测试用哈希 (bcrypt("x"), cost 10) —— 只求格式合法, 无真实意义。
@@ -100,7 +100,7 @@ clients:
     client_type: confidential
     name: x
     secret_hash: "my-plaintext-secret-oops"
-    redirect_uris: ["https://a.example/cb"]`, errSecretNotBcrypt},
+    redirect_uris: ["https://a.example/cb"]`, errSecretHashFormat},
 		{"public 带了 secret_hash", `
 clients:
   - client_id: a
@@ -142,6 +142,19 @@ clients:
     client_type: public
     name: x
     redirect_uri: ["https://a.example/cb"]`, nil}, // 未知字段: 由 yaml 库报 *yaml.TypeError, 见下
+		{"同一个字段写了两次", `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: ["https://a.example/cb"]
+    redirect_uris: ["https://evil.example/cb"]`, nil}, // 后一个不能悄悄盖掉前一个
+		{"字段类型不对", `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: "https://a.example/cb"`, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -281,13 +294,20 @@ func TestLoadFile_公开客户端认证语义(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Authenticate(t.Context(), r, "cli1", ""); err != nil {
+	find := func(id string) *Client {
+		c, err := r.FindByClientID(t.Context(), id)
+		if err != nil {
+			t.Fatalf("%s 应当已登记: %v", id, err)
+		}
+		return c
+	}
+	if err := find("cli1").VerifySecret(""); err != nil {
 		t.Errorf("public 无 secret 应通过: %v", err)
 	}
-	if _, err := Authenticate(t.Context(), r, "cli1", "sneaky"); err == nil {
+	if err := find("cli1").VerifySecret("sneaky"); err == nil {
 		t.Error("public 带 secret 应被拒")
 	}
-	if _, err := Authenticate(t.Context(), r, "app1", "wrong"); err == nil {
+	if err := find("app1").VerifySecret("wrong"); err == nil {
 		t.Error("confidential 错 secret 应被拒")
 	}
 }

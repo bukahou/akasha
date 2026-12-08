@@ -4,87 +4,84 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/internal/i18n/i18ntest"
 )
 
-// zhGoldenCases 切换到按键取文案之前, 中文页面在这些请求下的完整输出存在
-// testdata/zh-golden/ (用切换前的模板生成)。
-var zhGoldenCases = []struct {
-	file, target string
-	deps         Deps
-}{
-	{"login.html", "/login", Deps{Providers: []string{"google"}}},
-	{"login-full.html", "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b",
-		Deps{Providers: []string{"google", "github", "example"}, ClientName: func(context.Context, string) string {
-			return "示例应用 <Example & \"Co\">"
-		}}},
-	{"login-banned.html", "/login?error=banned", Deps{Providers: []string{"google"}}},
-	{"login-error-state.html", "/login?error=state", Deps{Providers: []string{"google"}}},
-	{"login-error-upstream.html", "/login?error=upstream", Deps{Providers: []string{"google"}}},
-	{"login-error-internal.html", "/login?error=internal", Deps{Providers: []string{"google"}}},
-	{"notice.html", "/", Deps{}},
-	{"notice-authed.html", "/?authenticated=1", Deps{}},
-	{"privacy.html", "/privacy", Deps{}},
+// goldenCases 页面基准: 这些请求下的完整输出存在 testdata/golden/<名字>.<语言>.html
+// (比对与改写见 i18ntest)。
+type goldenCase struct {
+	name, lang, target string
+	deps               Deps
 }
 
-// htmlLangAttr <html lang="…"> —— 切换后它跟着语言标签走, 是唯一允许与基准不同的地方。
-var htmlLangAttr = regexp.MustCompile(`<html lang="[^"]*">`)
+// goldenCases 部署者没配名称与联系邮箱时; operatorGoldenCases 配了时 (testOperator)。
+var goldenCases = []goldenCase{
+	{"login", "zh-CN", "/login", Deps{Providers: []string{"google"}}},
+	{"login-full", "zh-CN", loginFullTarget, loginFullDeps},
+	{"login-full", "ja", loginFullTarget, loginFullDeps},
+	{"login-full", "en", loginFullTarget, loginFullDeps},
+	{"login-banned", "zh-CN", "/login?error=banned", Deps{Providers: []string{"google"}}},
+	{"login-error-state", "zh-CN", "/login?error=state", Deps{Providers: []string{"google"}}},
+	{"login-error-upstream", "zh-CN", "/login?error=upstream", Deps{Providers: []string{"google"}}},
+	{"login-error-internal", "zh-CN", "/login?error=internal", Deps{Providers: []string{"google"}}},
+	{"notice", "zh-CN", "/", Deps{}},
+	{"notice-authed", "zh-CN", "/?authenticated=1", Deps{}},
+	{"privacy", "zh-CN", "/privacy", Deps{}},
+	{"privacy", "ja", "/privacy", Deps{}},
+	{"privacy", "en", "/privacy", Deps{}},
+}
 
-// TestZhPages_与切换前逐字相同 ⭐ 中文页面改成按键取文案后, 输出与切换前逐字节相同
-// (只有 <html lang> 的值换成了语言标签)。这三页在每一次登录的路径上。
-func TestZhPages_与切换前逐字相同(t *testing.T) {
-	for _, c := range zhGoldenCases {
-		t.Run(c.file, func(t *testing.T) {
-			want, err := os.ReadFile("testdata/zh-golden/" + c.file)
-			if err != nil {
-				t.Fatalf("读基准失败: %v", err)
+var operatorGoldenCases = []goldenCase{
+	{"login-operator", "zh-CN", "/login", Deps{Providers: []string{"google"}}},
+	{"notice-operator", "zh-CN", "/", Deps{}},
+	{"privacy-operator", "zh-CN", "/privacy", Deps{}},
+	{"privacy-operator", "ja", "/privacy", Deps{}},
+	{"privacy-operator", "en", "/privacy", Deps{}},
+}
+
+// testOperator 配了部署者名称与联系邮箱时 (占位值)。
+var testOperator = i18n.Operator{Name: "Example Org", ContactEmail: "contact@example.test"}
+
+// withOperator 用带部署者信息的文案。
+func withOperator(t *testing.T, d Deps, op i18n.Operator) Deps {
+	t.Helper()
+	bundle, err := i18n.NewBundle("zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Bundle = bundle.WithOperator(op)
+	return d
+}
+
+// 登录页上能出现的东西都出现一次: 错误提示、目标应用名 (带要转义的字符)、几个上游按钮。
+const loginFullTarget = "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b"
+
+var loginFullDeps = Deps{Providers: []string{"google", "github", "example"}, ClientName: func(context.Context, string) string {
+	return "示例应用 <Example & \"Co\">"
+}}
+
+// TestPages_基准 ⭐ 页面输出与基准逐字节相同。
+func TestPages_基准(t *testing.T) {
+	run := func(c goldenCase, deps Deps) {
+		t.Run(c.name+"."+c.lang, func(t *testing.T) {
+			w := renderWith(newTestHandler(t, deps), c.target, c.lang)
+			if got := w.Header().Get("Content-Language"); got != c.lang {
+				t.Errorf("Content-Language = %q, 期望 %s", got, c.lang)
 			}
-			w := renderWith(newTestHandler(t, c.deps), c.target, "zh-CN,zh;q=0.9")
-			got := w.Body.String()
-			if lang := htmlLangAttr.FindString(got); lang != `<html lang="zh-CN">` {
-				t.Errorf("html 的 lang = %s, 期望 zh-CN", lang)
-			}
-			got = htmlLangAttr.ReplaceAllString(got, "<html>")
-			wantS := htmlLangAttr.ReplaceAllString(string(want), "<html>")
-			if got != wantS {
-				t.Errorf("中文输出与切换前不同:\n%s", firstDiff(wantS, got))
-			}
+			i18ntest.AssertGolden(t, "testdata/golden/"+c.name+"."+c.lang+".html", w.Body.Bytes())
 		})
 	}
-}
-
-// firstDiff 指出第一处不同的行, 便于定位。
-func firstDiff(want, got string) string {
-	wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
-	for i := 0; i < len(wl) || i < len(gl); i++ {
-		var w, g string
-		if i < len(wl) {
-			w = wl[i]
-		}
-		if i < len(gl) {
-			g = gl[i]
-		}
-		if w != g {
-			return "第 " + itoa(i+1) + " 行\n  期望: " + w + "\n  实际: " + g
-		}
+	for _, c := range goldenCases {
+		run(c, c.deps)
 	}
-	return "(逐行相同, 差在结尾)"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
+	for _, c := range operatorGoldenCases {
+		run(c, withOperator(t, c.deps, testOperator))
 	}
-	var b []byte
-	for ; n > 0; n /= 10 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-	}
-	return string(b)
 }
 
 func renderWith(h *Handler, target, acceptLanguage string) *httptest.ResponseRecorder {
@@ -246,5 +243,41 @@ func TestLoginPage_上游暂不可用(t *testing.T) {
 	}
 	if body := renderWith(h, "/login?error=no-such-reason", "en").Body.String(); strings.Contains(body, `<div class="error">`) {
 		t.Error("不认识的原因码也显示了错误块")
+	}
+}
+
+// TestPages_部署者信息 ⭐ 部署者名称与联系邮箱来自配置: 配了才出现; 没配时用不指名的说法,
+// 「发邮件至…」整句不显示。值一律经 html/template 转义 (名称里的尖括号、引号不会变成标记)。
+func TestPages_部署者信息(t *testing.T) {
+	tricky := i18n.Operator{Name: `Ex<b>"am"&ple</b>`, ContactEmail: "contact@example.test"}
+	contact := map[string]string{
+		"zh-CN": "请发邮件至",
+		"ja":    "メールでご連絡ください",
+		"en":    "or with any question about this policy, email",
+	}
+	for _, lang := range []string{"zh-CN", "ja", "en"} {
+		configured := newTestHandler(t, withOperator(t, Deps{Providers: []string{"google"}}, tricky))
+		privacy := renderWith(configured, "/privacy", lang).Body.String()
+		if !strings.Contains(privacy, `<a href="mailto:contact@example.test">contact@example.test</a>`) ||
+			!strings.Contains(privacy, contact[lang]) {
+			t.Errorf("%s: 配了邮箱, 隐私页却没有联系方式", lang)
+		}
+		for _, page := range []string{privacy, renderWith(configured, "/login", lang).Body.String(), renderWith(configured, "/", lang).Body.String()} {
+			if strings.Contains(page, "<b>") || !strings.Contains(page, "Ex&lt;b&gt;&#34;am&#34;&amp;ple&lt;/b&gt;") {
+				t.Errorf("%s: 部署者名称没出现, 或没有转义", lang)
+			}
+		}
+
+		bare := newTestHandler(t, Deps{Providers: []string{"google"}})
+		privacy = renderWith(bare, "/privacy", lang).Body.String()
+		if strings.Contains(privacy, "mailto:") || strings.Contains(privacy, contact[lang]) {
+			t.Errorf("%s: 没配邮箱, 隐私页仍有「发邮件至」那一句", lang)
+		}
+		for _, page := range []string{privacy, renderWith(bare, "/login", lang).Body.String(), renderWith(bare, "/", lang).Body.String()} {
+			assertNoKeyLeak(t, lang+" 没配部署者信息", page)
+			if strings.Contains(page, "%!") {
+				t.Errorf("%s: 文案的占位没填上", lang)
+			}
+		}
 	}
 }

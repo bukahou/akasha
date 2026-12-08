@@ -73,11 +73,11 @@ func (d *databaseKeySource) LoadActivePublicKeys(ctx context.Context) ([]PublicK
 	if err != nil {
 		return nil, err
 	}
-	d.reportInvalid(invalid)
+	d.reportInvalid(ctx, invalid)
 	return valid, nil
 }
 
-func (d *databaseKeySource) reportInvalid(invalid []InvalidKeyRow) {
+func (d *databaseKeySource) reportInvalid(ctx context.Context, invalid []InvalidKeyRow) {
 	var content strings.Builder
 	for _, row := range invalid {
 		content.WriteString(row.Kid + "\x00" + row.Reason.Error() + "\x00")
@@ -92,7 +92,7 @@ func (d *databaseKeySource) reportInvalid(invalid []InvalidKeyRow) {
 		return
 	}
 	for _, row := range invalid {
-		d.logger.Error("signing_keys 里有在用的行用不了, 已跳过", "event", eventKeySetInvalidRow,
+		d.logger.ErrorContext(ctx, "signing_keys 里有在用的行用不了, 已跳过", "event", eventKeySetInvalidRow,
 			"kid", row.Kid, "reason", row.Reason.Error())
 	}
 }
@@ -125,18 +125,18 @@ func (c *comparingKeySource) LoadActivePublicKeys(ctx context.Context) ([]Public
 	if err != nil {
 		return nil, err
 	}
-	c.report(DiffKeySets(c.mounted, list))
+	c.report(ctx, DiffKeySets(c.mounted, list))
 	return list, nil
 }
 
 // report 一致: 第一次比对与从不一致恢复时记一条 Info。不一致: 每次内容变化记一条 Warn,
 // 内容不变时按 repeatedLogReminder 重复提醒。
-func (c *comparingKeySource) report(d KeySetDiff) {
+func (c *comparingKeySource) report(ctx context.Context, d KeySetDiff) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if d.Consistent() {
 		if !c.compared || !c.matched {
-			c.logger.Info("挂载的公钥集与数据库里在用的一致", "event", eventKeySetMatch,
+			c.logger.InfoContext(ctx, "挂载的公钥集与数据库里在用的一致", "event", eventKeySetMatch,
 				"kids", d.DatabaseKids, "same_order", d.SameOrder)
 		}
 		c.compared, c.matched = true, true
@@ -148,7 +148,7 @@ func (c *comparingKeySource) report(d KeySetDiff) {
 	if !c.mismatch.due(content, c.now()) {
 		return
 	}
-	c.logger.Warn("挂载的公钥集与数据库里在用的不一致 (仍以数据库为准)", "event", eventKeySetMismatch,
+	c.logger.WarnContext(ctx, "挂载的公钥集与数据库里在用的不一致 (仍以数据库为准)", "event", eventKeySetMismatch,
 		"only_in_database", d.OnlyInDatabase, "only_in_mounted", d.OnlyInMounted,
 		"mounted_kids", d.MountedKids, "database_kids", d.DatabaseKids)
 }

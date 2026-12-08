@@ -1,6 +1,6 @@
-// bcryptgen 运维小工具: 明文 → bcrypt 哈希, 用于往 clients.secret_hash 里填注册 RP 的凭证。
+// bcryptgen 运维小工具: 明文 → bcrypt 哈希, 用于往客户端名单 (clients.yaml) 的 secret_hash 里填注册 RP 的凭证。
 //
-// ⚠️ 它与"用户密码"无关 —— akasha 不做本地密码认证 (2026-08-09 定案),
+// ⚠️ 它与"用户密码"无关 —— akasha 不做本地密码认证,
 // users 表已无 password 列。这里的 bcrypt 只服务于 client_secret。
 //
 // 用法: go run ./scripts/bcryptgen <明文>

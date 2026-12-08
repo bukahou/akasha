@@ -40,21 +40,21 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	// 或签给别的资源服务器的票。
 	tok, err := h.verifier.VerifyToken(r.Context(), token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
 	if err != nil {
-		slog.Info("userinfo 的 access_token 验证失败", "err", err)
+		slog.InfoContext(r.Context(), "userinfo 的 access_token 验证失败", "err", err)
 		writeInvalidToken(w)
 		return
 	}
 
 	clientID, sub, reason := accessTokenSubject(tok)
 	if reason != "" {
-		slog.Info("userinfo 拒绝 access_token", "reason", reason)
+		slog.InfoContext(r.Context(), "userinfo 拒绝 access_token", "reason", reason)
 		writeInvalidToken(w)
 		return
 	}
 
 	userID, err := h.svc.LookupUserBySub(r.Context(), clientID, sub)
 	if err != nil {
-		slog.Error("userinfo 反查失败", "err", err, "client_id", clientID)
+		slog.ErrorContext(r.Context(), "userinfo 反查失败", "err", err, "client_id", clientID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
@@ -66,7 +66,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 
 	u, err := h.svc.UserClaims(r.Context(), userID)
 	if err != nil {
-		slog.Error("userinfo 取用户失败", "err", err, "user_id", userID)
+		slog.ErrorContext(r.Context(), "userinfo 取用户失败", "err", err, "client_id", clientID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}

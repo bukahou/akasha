@@ -34,10 +34,18 @@ func TestLiveness_IgnoresDependencies(t *testing.T) {
 		return errors.New("数据库已挂")
 	}})
 
-	for _, path := range []string{"/healthz", "/health"} {
-		if code := get(mux, path).Code; code != http.StatusOK {
-			t.Errorf("%s 返回 %d, 期望 200\n"+
-				"  liveness 查了依赖 = 数据库故障时所有 Pod 被重启一遍", path, code)
+	if code := get(mux, "/healthz").Code; code != http.StatusOK {
+		t.Errorf("/healthz 返回 %d, 期望 200\n"+
+			"  liveness 查了依赖 = 数据库故障时所有 Pod 被重启一遍", code)
+	}
+}
+
+// TestHealth_只有两个探针路径 探针只有 /healthz 与 /readyz; 别的路径 (含旧的 /health) 不是探针。
+func TestHealth_只有两个探针路径(t *testing.T) {
+	mux := healthMux()
+	for path, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusOK, "/health": http.StatusNotFound} {
+		if code := get(mux, path).Code; code != want {
+			t.Errorf("%s 返回 %d, 期望 %d", path, code, want)
 		}
 	}
 }
@@ -89,7 +97,7 @@ func TestReadiness_AllPass(t *testing.T) {
 // TestHealth_NoStore 探针响应不该被任何中间层缓存 —— 缓存住就等于探针失效。
 func TestHealth_NoStore(t *testing.T) {
 	mux := healthMux()
-	for _, path := range []string{"/healthz", "/readyz", "/health"} {
+	for _, path := range []string{"/healthz", "/readyz"} {
 		if cc := get(mux, path).Header().Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("%s 的 Cache-Control = %q, 期望 no-store —— 被缓存的探针等于没有探针", path, cc)
 		}

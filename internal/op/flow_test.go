@@ -18,11 +18,12 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
-	"gopkg.in/yaml.v3"
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 // 完整流程测试: 真实的 Handler 与 Service, 只把存储、读用户、签名换成内存实现。
@@ -120,8 +121,9 @@ func newFlowFixture(t *testing.T) *flowFixture {
 	return newFlowFixtureWith(t, newMemGrantStore())
 }
 
-// newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储)。
-func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
+// newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储);
+// opts 可以再改 Handler 的依赖 (例如装上限流)。
+func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest, opts ...func(*HandlerDeps)) *flowFixture {
 	t.Helper()
 	users := newMemUsers()
 	user := users.add(account.User{
@@ -139,7 +141,11 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
 	})
 	// 公钥集传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
-	h := NewHandler(HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer})
+	deps := HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer, Login: testLoginLinks()}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	h := newTestHandler(t, deps)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}
@@ -634,6 +640,9 @@ func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
 		{"PKCE 方法不是 S256", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 		{"response_type 不是 code", ErrCodeUnsupportedRespType, func(q url.Values) { q.Set("response_type", "token") }},
 		{"scope 不含 openid", ErrCodeInvalidScope, func(q url.Values) { q.Set("scope", "email profile") }},
+		{"scope 超过授权记录的列宽", ErrCodeInvalidScope, func(q url.Values) {
+			q.Set("scope", "openid "+strings.Repeat("x", resource.MaxScopeLength))
+		}},
 		{"要求静默认证", ErrCodeLoginRequired, func(q url.Values) { q.Set("prompt", "none") }},
 		{"code_challenge 不是 43 个字符", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge", q.Get("code_challenge")[:42]) }},
 		{"code_challenge 含 base64url 以外的字符", ErrCodeInvalidRequest, func(q url.Values) {

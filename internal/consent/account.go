@@ -3,7 +3,6 @@ package consent
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -54,8 +53,8 @@ func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next st
 		})
 	}
 	if err != nil {
-		slog.Error("签发已授权应用页的凭证失败", "err", err)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		slog.ErrorContext(r.Context(), "签发已授权应用页的凭证失败", "err", err)
+		http.Redirect(w, r, h.deps.Login.InternalError, http.StatusFound)
 		return
 	}
 	http.Redirect(w, r, accountPagePath, http.StatusFound)
@@ -63,8 +62,12 @@ func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next st
 
 // DenySignIn 上游登录成功但账号不可用 (封禁): 回登录页显示原因。
 func (h *Handler) DenySignIn(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
-	http.Redirect(w, r, "/login?error=banned", http.StatusFound)
+	http.Redirect(w, r, h.deps.Login.Banned, http.StatusFound)
 }
+
+// AccountPageURL 「已授权的应用」页的本站地址。别的页面要链到这里时, 由装配方把它注入过去
+// (它们不依赖本包), 路径只在本包写一次。
+func AccountPageURL() string { return accountPagePath }
 
 // appRow 页面上的一行: 一个 (客户端, 资源) 的全部仍有效的同意合在一起。
 type appRow struct {
@@ -86,13 +89,13 @@ type appsPageData struct {
 func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 	var t accountTicket
 	if err := h.account.read(r, accountCookieName, &t, func() int64 { return t.Exp }); err != nil {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(accountPagePath), http.StatusFound)
+		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusFound)
 		return
 	}
 	recs, err := h.store.ListActive(r.Context(), t.UserID)
 	if err != nil {
-		slog.Error("读取同意记录失败", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		slog.ErrorContext(r.Context(), "读取同意记录失败", "event", eventFailed, "err", err)
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate("", r.Header.Get("Accept-Language"))
@@ -151,12 +154,12 @@ func (h *Handler) appRows(r *http.Request, recs []Record) []appRow {
 func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	var t accountTicket
 	if err := h.account.read(r, accountCookieName, &t, func() int64 { return t.Exp }); err != nil {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(accountPagePath), http.StatusSeeOther)
+		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusSeeOther)
 		return
 	}
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
-		slog.Warn("撤销请求的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
-		h.renderMessage(w, r, http.StatusBadRequest, "apps.expired", "")
+		slog.WarnContext(r.Context(), "撤销请求的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
+		h.renderMessage(w, r, http.StatusBadRequest, "apps.expired")
 		return
 	}
 	clientID, resource := r.PostForm.Get("client_id"), r.PostForm.Get("resource")
@@ -176,11 +179,11 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 		expired += more
 	}
 	if err != nil {
-		slog.Error("撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		slog.ErrorContext(r.Context(), "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
-	slog.Info("用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
+	slog.InfoContext(r.Context(), "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
 		"resource", resource, "tokens_expired", expired)
 	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
 }

@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
-	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"
@@ -83,7 +83,8 @@ func newInteropEnv(t *testing.T) *interopEnv {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
-	env.handler = op.NewHandler(op.HandlerDeps{
+	env.handler = newOPHandler(t, op.HandlerDeps{
+		Login:   loginLinks(),
 		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: keySet, Verifier: verifier, Issuer: issuer,
 	})
 	mux := http.NewServeMux()

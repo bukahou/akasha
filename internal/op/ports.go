@@ -8,6 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/resource"
 )
@@ -91,7 +92,7 @@ type ResourceDirectory interface {
 
 // ConsentGate 同意: 这个人同意过没有、没有就去问。
 //
-// 问不问由协议核心决定 (客户端标了 skip_consent 不问; 回调到本机、prompt=consent
+// 问不问由协议核心决定 (客户端标了 skip_consent 且是登录或访问自己的资源时不问; 回调到本机、prompt=consent
 // 每次都问; 其余看 Granted)。实现方负责同意页本身与同意记录。
 type ConsentGate interface {
 	// Granted 同一人、同一客户端、同一资源有仍有效的同意, 且范围包含 scope。
@@ -99,6 +100,21 @@ type ConsentGate interface {
 	// Ask 把人送去同意页; 用户允许后实现方调 Handler.ApproveAuthorize 续跑。
 	// 返回错误时还没写响应。
 	Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error
+}
+
+// NoticePages 只能在本站显示给人看的页面 (多语言)。uiLocales 是请求里的 ui_locales (可空)。
+// 没注入时协议核心回纯文本。给程序的错误 (JSON、回投的 error_description) 不经这里。
+type NoticePages interface {
+	// ClientMetadataUnavailable 按网址认的客户端取不到说明文档或文档不合格: 这时它的回调地址
+	// 还不可信, 不能回跳 (draft-ietf-oauth-client-id-metadata-document §6.1), 只能告诉用户。
+	ClientMetadataUnavailable(w http.ResponseWriter, r *http.Request, status int, uiLocales string)
+	// AuthorizeInvalid 授权请求不合法且不能回投 (认不出客户端或回调地址), 400。
+	// detail 是协议错误 (英文 ASCII), 给开发者看。
+	AuthorizeInvalid(w http.ResponseWriter, r *http.Request, uiLocales, detail string)
+	// LoggedOut RP 发起的登出没有回跳时, 200。
+	LoggedOut(w http.ResponseWriter, r *http.Request, uiLocales string)
+	// ServerError 服务器出错且没有更合适的去处 (回跳地址都送不出去) 时, 500。
+	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
 // UserReader 按表内主键读用户。查不到返回 nil 与 nil。
@@ -116,4 +132,5 @@ var (
 	_ PairwiseSubStore  = (*Repository)(nil)
 	_ UserReader        = (*account.Repository)(nil)
 	_ ResourceDirectory = (*resource.Registry)(nil)
+	_ NoticePages       = (*consent.NoticePages)(nil)
 )

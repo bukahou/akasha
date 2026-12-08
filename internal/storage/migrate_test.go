@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
@@ -15,11 +16,14 @@ import (
 // 表结构迁移的测试都在临时库里跑 (storagetest.OpenScratchDatabase):
 // 它们要建表、改表, 不能碰共用的库。
 
-// baselineTables 基线迁移建出的全部表。
-var baselineTables = []string{
-	"users", "federated_identities", "clients", "auth_codes",
-	"refresh_tokens", "pairwise_subs", "signing_keys",
+// latestTables 迁移到最新之后的全部表 (不含 goose 的版本表)。
+var latestTables = []string{
+	"users", "federated_identities", "auth_codes",
+	"refresh_tokens", "pairwise_subs", "signing_keys", "consents",
 }
+
+// dropClientsVersion 删掉停用的 clients 表的那个迁移。
+const dropClientsVersion = 12
 
 func requiredVersion(t *testing.T, db *gorm.DB) int64 {
 	t.Helper()
@@ -73,10 +77,13 @@ func TestMigrate_空库从零建到最新(t *testing.T) {
 	if len(applied) != len(statuses) {
 		t.Errorf("up 执行了 %d 个迁移, 期望全部 %d 个", len(applied), len(statuses))
 	}
-	for _, table := range baselineTables {
+	for _, table := range latestTables {
 		if !tableExists(t, db, table) {
 			t.Errorf("up 之后缺表 %s", table)
 		}
+	}
+	if tableExists(t, db, "clients") {
+		t.Error("up 之后停用的 clients 表还在")
 	}
 	if v, err := storage.SchemaVersion(ctx, db); err != nil || v != required {
 		t.Errorf("up 之后的版本 = (%d, %v), 期望 (%d, nil)", v, err, required)
@@ -135,6 +142,51 @@ func TestMigrate_已有表的库只登记基线(t *testing.T) {
 	}
 	if err := storage.CheckSchemaVersion(ctx, db); err != nil {
 		t.Errorf("up 之后的版本核对仍不通过: %v", err)
+	}
+}
+
+// TestMigrate_删掉停用的clients表 迁移到上一版的库 (有 clients 表, 里面可能还有旧行) 执行 up:
+// 只执行删表这一个迁移, 别的表与数据不动。表已经被手动删掉的库上同样能执行。
+func TestMigrate_删掉停用的clients表(t *testing.T) {
+	for _, alreadyDropped := range []bool{false, true} {
+		db := storagetest.OpenScratchDatabase(t)
+		ctx := t.Context()
+		if err := storage.MigrateUpTo(ctx, db, dropClientsVersion-1); err != nil {
+			t.Fatalf("迁移到上一版失败: %v", err)
+		}
+		if !tableExists(t, db, "clients") {
+			t.Fatal("装置不对: 上一版的库应当有 clients 表")
+		}
+		const internalID = "0000000000000000000000000000000000000000000000000000000000000002"
+		if err := db.Exec("INSERT INTO users (internal_id, username) VALUES (?, ?)", internalID, "scratch-keep").Error; err != nil {
+			t.Fatal(err)
+		}
+		if alreadyDropped {
+			if err := db.Exec("DROP TABLE clients").Error; err != nil {
+				t.Fatal(err)
+			}
+		} else if err := db.Exec(`INSERT INTO clients (client_id, name, redirect_uris, post_logout_redirect_uris)
+			VALUES ('old-client', 'old', '[]', '[]')`).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		applied, err := storage.MigrateUp(ctx, db)
+		if err != nil {
+			t.Fatalf("表已手动删过=%v: up 失败: %v", alreadyDropped, err)
+		}
+		if len(applied) != 1 || applied[0].Version != dropClientsVersion {
+			t.Errorf("up 执行了 %+v, 期望只有版本 %d", applied, dropClientsVersion)
+		}
+		if tableExists(t, db, "clients") {
+			t.Error("up 之后 clients 表还在")
+		}
+		var n int64
+		if err := db.Raw("SELECT COUNT(*) FROM users WHERE internal_id = ?", internalID).Scan(&n).Error; err != nil || n != 1 {
+			t.Errorf("别的表的数据在 up 之后剩 (%d 行, %v), 期望 1 行", n, err)
+		}
+		if err := storage.CheckSchemaVersion(ctx, db); err != nil {
+			t.Errorf("up 之后的版本核对不通过: %v", err)
+		}
 	}
 }
 
@@ -249,4 +301,43 @@ func describeSchema(t *testing.T, db *gorm.DB) []string {
 		out = append(out, rows...)
 	}
 	return out
+}
+
+// TestClientIDColumnsFitMaxLength 写 client_id 的各表, 列宽与程序认的上限 (client.MaxClientIDLength)
+// 相同: 程序放进来的 client_id 都写得进库, 写不进库的在查登记时就被拒了。
+func TestClientIDColumnsFitMaxLength(t *testing.T) {
+	db := storagetest.OpenScratchDatabase(t)
+	if _, err := storage.MigrateUp(t.Context(), db); err != nil {
+		t.Fatalf("up 失败: %v", err)
+	}
+	tables := []string{"auth_codes", "refresh_tokens", "pairwise_subs", "consents"}
+	for _, table := range tables {
+		var width int64
+		if err := db.Raw(`SELECT character_maximum_length FROM information_schema.columns
+			WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'client_id'`, table).
+			Scan(&width).Error; err != nil {
+			t.Fatalf("读取 %s.client_id 的列宽失败: %v", table, err)
+		}
+		if width != client.MaxClientIDLength {
+			t.Errorf("%s.client_id 列宽 %d, 程序的上限 %d —— 两边必须一致", table, width, client.MaxClientIDLength)
+		}
+	}
+	var redirectWidth int64
+	if err := db.Raw(`SELECT character_maximum_length FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'auth_codes' AND column_name = 'redirect_uri'`).
+		Scan(&redirectWidth).Error; err != nil {
+		t.Fatalf("读取 auth_codes.redirect_uri 的列宽失败: %v", err)
+	}
+	if redirectWidth != client.MaxRedirectURILength {
+		t.Errorf("auth_codes.redirect_uri 列宽 %d, 程序的上限 %d —— 两边必须一致", redirectWidth, client.MaxRedirectURILength)
+	}
+	// 阳性对照: 写一行正好上限长度的 client_id, 读回来一字不差
+	long := strings.Repeat("c", client.MaxClientIDLength)
+	if err := db.Exec(`INSERT INTO consents (user_id, client_id) VALUES (1, ?)`, long).Error; err != nil {
+		t.Fatalf("写入上限长度的 client_id 失败: %v", err)
+	}
+	var got string
+	if err := db.Raw(`SELECT client_id FROM consents WHERE user_id = 1`).Scan(&got).Error; err != nil || got != long {
+		t.Errorf("读回的 client_id 长度 %d (err=%v), 期望 %d", len(got), err, len(long))
+	}
 }

@@ -27,7 +27,6 @@ func newRenderer(bundle *i18n.Bundle) (*renderer, error) {
 
 // loginPageData 登录页模板数据。
 type loginPageData struct {
-	Next     string // 登录成功后的回跳 (/authorize?...)
 	ErrorMsg string
 	// Providers 已注册的上游与按钮文案
 	Providers []providerButton
@@ -40,7 +39,7 @@ type loginPageData struct {
 
 // providerButton 一个上游的登录按钮。
 type providerButton struct {
-	Name  string // 上游名, 进 URL 路径
+	Href  string // 这个上游的登录入口 (带着 next)
 	Label string // 按钮文案
 }
 
@@ -50,14 +49,14 @@ var providerDisplayName = map[string]string{
 	"github": "GitHub",
 }
 
-func providerButtons(lang *i18n.Language, providers []string) []providerButton {
+func providerButtons(lang *i18n.Language, providers []string, next string, startURL func(provider, next string) string) []providerButton {
 	out := make([]providerButton, 0, len(providers))
 	for _, p := range providers {
 		name, ok := providerDisplayName[p]
 		if !ok {
 			name = p
 		}
-		out = append(out, providerButton{Name: p, Label: lang.Textf("login.provider", name)})
+		out = append(out, providerButton{Href: startURL(p, next), Label: lang.Textf("login.provider", name)})
 	}
 	return out
 }
@@ -71,6 +70,8 @@ type noticePageData struct {
 	// Authenticated 用户刚完成了一次上游认证, 但没有应用在等这个结果
 	// (在登录页没有 next 就点了上游按钮)。需要额外解释一句为什么"没反应"。
 	Authenticated bool
+	// AuthorizedAppsURL 「已授权的应用」页的地址; 空串时不显示链接
+	AuthorizedAppsURL string
 }
 
 func (rd *renderer) renderNotice(w http.ResponseWriter, lang *i18n.Language, data noticePageData) {

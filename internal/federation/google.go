@@ -11,13 +11,21 @@ const GoogleIssuer = "https://accounts.google.com"
 // googleName Google 上游在 URL 路径与 federated_identities.provider 列里的名字。
 const googleName = "google"
 
-// 发给 Google 授权页的 prompt 取值 (Google 授权端点的参数)。
-const (
-	// googlePromptSelectAccount 默认: 显示账号选择器
-	googlePromptSelectAccount = "select_account"
-	// googlePromptLogin 下游要求重新验证身份时发的值
-	googlePromptLogin = "login"
-)
+// googlePrompt 发给 Google 授权页的 prompt: 总是显示账号选择器。
+//
+// # 为什么总是带 select_account
+//
+// 无会话设计的好处之一是"用户随时能换上游账号"(中枢会话会把人静默钉死在
+// 第一次登录的那个账号上)。但 akasha 拆掉【自己的】会话, 拆不掉【上游的】——
+// Google 那边登着一个账号时, 不带 prompt 的跳转会静默返回它, 用户连选的机会
+// 都没有。带上 select_account 才真正把选择权还给用户。代价是多一次点击。
+//
+// # 为什么下游要求重新验证 (prompt=login) 时也发它
+//
+// Google 授权端点的 prompt 只认 none / consent / select_account; 发 login 或
+// max_age=0, 它都只让用户选账号, 不要求重新输入凭据, id_token 里也不带 auth_time。
+// 本服务因此做不到强制重新验证, 发现文档不声明 login, 这里也不假装去要。
+const googlePrompt = "select_account"
 
 // GoogleSettings Google 上游的部署参数。
 type GoogleSettings struct {
@@ -54,30 +62,10 @@ func NewGoogleProvider(s GoogleSettings) (*OIDCProvider, error) {
 		// openid 拿 id_token; email/profile 换取邮箱与展示名。
 		// 不多要 —— 请求越多权限, 用户越可能在同意页放弃。
 		scopes:       []string{"openid", "email", "profile"},
-		promptFor:    googlePrompt,
+		prompt:       googlePrompt,
 		cookieSecret: s.CookieSecret,
 		cookieSecure: s.CookieSecure,
 		flowTTL:      s.FlowTTL,
 		safeNext:     s.SafeNext,
 	})
-}
-
-// googlePrompt 发给 Google 的 prompt。
-//
-// # 为什么默认就带 select_account
-//
-// 无会话定案宣称的好处之一是"用户随时能换上游账号"(中枢会话会把人静默钉死在
-// 第一次登录的那个账号上)。但 akasha 拆掉【自己的】会话, 拆不掉【上游的】——
-// Google 那边登着一个账号时, 不带 prompt 的跳转会静默返回它, 用户连选的机会
-// 都没有。带上 select_account 才真正把选择权还给用户。代价是多一次点击。
-//
-// # 为什么下游要求重新验证时改发 login
-//
-// 下游的 prompt=login 要求用户【重新证明身份】(敏感操作前的 step-up), 比选账号更强。
-// 下游显式要更强的, 就给它更强的。
-func googlePrompt(reauthenticate bool) string {
-	if reauthenticate {
-		return googlePromptLogin
-	}
-	return googlePromptSelectAccount
 }

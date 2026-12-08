@@ -40,10 +40,8 @@ type Provider interface {
 
 	// Begin 写入这次往返的状态 cookie, 返回上游授权页的地址。
 	//
-	// next 已由调用方校验过。reauthenticate 为真表示下游要求用户重新证明身份,
-	// 否则让用户选账号 —— 各上游自行翻译成自己的参数。
-	// 上游暂不可用时返回 ErrUpstreamUnavailable, 什么都不写。
-	Begin(w http.ResponseWriter, next string, reauthenticate bool) (string, error)
+	// next 已由调用方校验过。上游暂不可用时返回 ErrUpstreamUnavailable, 什么都不写。
+	Begin(w http.ResponseWriter, next string) (string, error)
 
 	// Complete 处理上游回调: 校验状态、换取身份断言, 并交回发起时的 next。
 	// 失败一律返回 *CallbackFailure。
@@ -56,7 +54,8 @@ type Provider interface {
 // ErrUpstreamUnavailable 上游暂不可用 (例如还没取到它的发现文档)。
 var ErrUpstreamUnavailable = errors.New("上游暂不可用")
 
-// 回调失败的原因码。它们原样作为 /login?error= 的值, 文案由 login 包按白名单映射。
+// 联邦失败的原因码。它们原样作为登录页 ?error= 的值, 文案由 login 包按白名单映射
+// (两边的取值由 cmd/akasha 的测试核对)。
 const (
 	// ReasonCancelled 上游回调带 error=access_denied: 用户取消, 或上游拒绝了这个用户
 	ReasonCancelled = "cancelled"
@@ -66,6 +65,10 @@ const (
 	ReasonUpstream = "upstream"
 	// ReasonUnavailable 上游暂不可用 (见 ErrUpstreamUnavailable)。稍后可重试
 	ReasonUnavailable = "unavailable"
+	// ReasonBanned 账号被封禁, 且没有下游在等 (有的话按规范回投给下游)
+	ReasonBanned = "banned"
+	// ReasonInternal 本服务内部错误
+	ReasonInternal = "internal"
 )
 
 // CallbackFailure 回调没换到身份。

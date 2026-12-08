@@ -33,19 +33,28 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":   {},
-	"config":   {},
-	"i18n":     {},
-	"keys":     {},
-	"resource": {},
-	"server":   {},
-	"storage":  {},
+	"client":    {},
+	"config":    {},
+	"i18n":      {},
+	"keys":      {},
+	"ratelimit": {},
+	"resource":  {},
+	"storage":   {},
+
+	// 全局中间件里的按来源地址限流用 ratelimit 的接口
+	"server": {"ratelimit"},
+
+	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
+	"telemetry": {"ratelimit", "server"},
+
+	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
+	"clientmeta": {"client", "ratelimit"},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "client", "consent", "keys", "resource"},
+	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},
 
-	// 同意页与同意记录: 页面文案来自 i18n, 页面的 CSP 来自 server
+	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
@@ -53,8 +62,7 @@ var declaredDeps = map[string][]string{
 	"federation": {"account"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
-	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入 ——
-	// 曾经这里直接 import 了 op (计划外偏差), 2026-08-18 拍板改为注入。
+	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
 	"login": {"i18n"},
 }
 

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Akasha 隐私政策</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px;
+      background: radial-gradient(ellipse at top, #1b1030 0%, #0a0a0f 60%);
+      font-family: system-ui, -apple-system, "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", sans-serif;
+      color: #e5e5e5;
+    }
+    .card {
+      width: min(92vw, 420px); padding: 36px 32px;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(167,139,250,0.25);
+      border-radius: 18px; box-shadow: 0 0 40px rgba(124,58,237,0.15);
+    }
+    .card.wide { width: min(92vw, 560px); }
+    .brand { text-align: center; margin-bottom: 18px; }
+    .brand h1 { font-size: 22px; letter-spacing: 4px; color: #c4b5fd; font-weight: 700; }
+    h2 { font-size: 18px; margin-bottom: 10px; color: #ede9fe; }
+    h3 { font-size: 13px; margin: 18px 0 6px; color: #a1a1aa; font-weight: 600; }
+    p { font-size: 14px; line-height: 1.75; }
+    .muted { font-size: 13px; color: #a1a1aa; margin-top: 6px; }
+    .ask { margin-top: 12px; }
+    strong { color: #c4b5fd; font-weight: 600; }
+    code { font-size: 12px; color: #a1a1aa; background: rgba(255,255,255,0.06); padding: 1px 6px; border-radius: 6px; }
+    ul.scopes { list-style: none; }
+    ul.scopes li { font-size: 14px; line-height: 1.8; }
+    .warn, .ok, .error {
+      margin-top: 14px; padding: 10px 14px; font-size: 13px; line-height: 1.7; border-radius: 10px;
+    }
+    .warn { color: #fde68a; background: rgba(234,179,8,0.12); border: 1px solid rgba(234,179,8,0.35); }
+    .ok { color: #86efac; background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.3); }
+    .error { color: #fca5a5; background: rgba(220,38,38,0.12); border: 1px solid rgba(220,38,38,0.35); }
+    .actions { display: flex; gap: 10px; margin-top: 22px; }
+    button {
+      flex: 1; height: 44px; font-size: 15px; font-weight: 600; color: #fff;
+      background: linear-gradient(135deg, #7c3aed, #a855f7); border: none; border-radius: 10px; cursor: pointer;
+    }
+    button.secondary { color: #e9e6f5; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); }
+    button.small { flex: none; height: 32px; padding: 0 14px; font-size: 13px; }
+    .app { margin-top: 16px; padding: 14px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; }
+    .app-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 10px; font-size: 13px; }
+    dt { color: #8b8b96; }
+    dd { color: #d4d4d8; word-break: break-all; }
+    .empty { margin-top: 18px; color: #a1a1aa; }
+    .message { margin-top: 6px; }
+    .hint { margin-top: 20px; font-size: 12px; line-height: 1.7; color: #8b87a3; text-align: center; }
+    .hint a { color: #a78bfa; }
+    .brand p { font-size: 12px; color: #8b8b96; margin-top: 6px; }
+    .brand .destination { margin-top: 12px; font-size: 13px; color: #a1a1aa; }
+    .federated {
+      display: flex; align-items: center; justify-content: center; height: 44px; margin-top: 12px;
+      font-size: 15px; font-weight: 600; color: #e9e6f5; text-decoration: none;
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px;
+    }
+    .federated:hover { background: rgba(255,255,255,0.1); }
+    .card.doc { width: min(92vw, 680px); }
+    .doc h1 { font-size: 20px; letter-spacing: 1px; color: #ede9fe; }
+    .doc .muted { margin-bottom: 18px; }
+    .doc h2 { font-size: 15px; margin: 24px 0 8px; color: #ede9fe; }
+    .doc p, .doc li { line-height: 1.85; color: #d4d4d8; }
+    .doc p { margin-bottom: 8px; }
+    .doc ul { margin-bottom: 8px; padding-left: 20px; }
+    .doc a { color: #c4b5fd; }
+    .doc .en { margin-top: 28px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.1); }
+  </style>
+</head>
+<body>
+  <div class="card doc">
+    <h1>Akasha 隐私政策</h1>
+    <p class="muted">最后更新：2026-12-08</p>
+
+    <p>
+      akasha 是 Example Org 旗下应用共用的登录服务。它只负责确认&#34;你是谁&#34;，
+      不提供任何业务功能。本页说明 akasha 处理哪些个人信息，以及如何处理。
+    </p>
+
+    <h2>我们获取哪些信息</h2>
+    <p>你使用 Google 登录时，akasha 只请求 <code>openid</code>、<code>email</code>、<code>profile</code> 三项基础权限，从 Google 获取：</p>
+    <ul>
+      <li>Google 账号的唯一标识（用于下次识别同一个人）</li>
+      <li>邮箱地址及其是否已验证</li>
+      <li>显示名称与头像链接</li>
+    </ul>
+    <p>akasha 不保存任何密码，也不读取你 Google 账号中的邮件、文件、通讯录等其他数据。</p>
+
+    <h2>信息的用途</h2>
+    <ul>
+      <li>确认你的身份，完成登录</li>
+      <li>把你的账号信息（标识、邮箱、名称、头像）提供给你正在登录的那个应用，且只提供该应用申请的部分</li>
+    </ul>
+    <p>
+      每个应用拿到的用户标识互不相同，应用之间不能凭这个标识认出是同一个人。
+      但邮箱是同一个：如果几个应用都申请了你的邮箱，它们之间仍然可以按邮箱认出是同一个人。
+    </p>
+    <p>我们不出售、不出租你的信息，不用于广告，也不提供给上述应用以外的第三方。</p>
+
+    <h2>授权记录</h2>
+    <p>
+      如果你在授权页面上允许某个程序代你访问某个应用，我们会记录你允许了哪个程序、访问哪个应用、什么范围以及时间；撤销后记录仍保留，并注明撤销时间。
+      你可以在<a href="/account/authorized-apps">已授权的应用</a>页面查看并撤销这些授权。
+    </p>
+
+    <h2>存储与保留</h2>
+    <p>
+      账号信息保存在加密传输的数据库中，保留至你要求删除为止。
+      登录过程中使用的临时 Cookie 只用于防止伪造请求，几分钟后自动失效。
+    </p>
+    <p>
+      为了安全与排查故障，服务器日志会记录每次请求的来源 IP 地址、时间与访问的路径。这些记录不与账号资料关联，不长期归档，存满固定容量后由新记录覆盖。
+    </p>
+
+    <h2>删除与联系</h2>
+    <p>
+      如需查询、更正或删除你的账号信息，或对本政策有任何疑问，请发邮件至
+      <a href="mailto:contact@example.test">contact@example.test</a>。
+      你也可以随时在 Google 账号的「第三方应用和服务」中撤销对 akasha 的授权。
+    </p>
+
+    <h2>政策变更</h2>
+    <p>本政策如有变更，会更新本页并修改顶部的日期。</p>
+
+    <div class="en">
+      <h2>Summary (English)</h2>
+      <p>
+        akasha is a sign-in service shared by several apps. When you sign in with Google, it requests only the
+        <code>openid</code>, <code>email</code> and <code>profile</code> scopes and stores your Google account identifier,
+        email address, display name and profile picture URL. This data is used only to sign you in and is shared only with
+        the app you are signing in to. Each app receives a different user identifier, so apps cannot match you by it;
+        apps that receive your email address can still match you by email. Your data is never sold, used for advertising,
+        or shared with anyone else. akasha stores no passwords.
+        To access or delete your data, contact <a href="mailto:contact@example.test">contact@example.test</a>.
+        Server logs record the source IP address of each request for security and troubleshooting; they are not linked to your account and are overwritten on a rolling basis.
+        If you allow a program to access an app on your behalf, akasha keeps a record of that authorization; you can review and revoke it under <a href="/account/authorized-apps">Authorized apps</a>.
+      </p>
+    </div>
+  </div>
+</body>
+</html>

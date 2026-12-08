@@ -20,6 +20,7 @@ COPY . .
 # -s -w: 去掉符号表与调试信息, 镜像更小 (代价是无法用 gdb 直接调试, 生产不需要)。
 #
 # 登录页模板由 go:embed 打进二进制, 因此运行阶段【不需要】拷任何静态资源。
+# VERSION 由发布流程传入 (tag 名), 注入 main.version: 启动日志与 akasha version 打印它。
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build \
       -trimpath \

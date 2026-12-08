@@ -1,29 +1,37 @@
 package main
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/internal/ratelimit"
 )
 
 // setValidEnv 一份能通过全部校验的环境 (占位值, 一眼即假)。
 func setValidEnv(t *testing.T) {
 	t.Helper()
 	for key, value := range map[string]string{
-		"AKASHA_ISSUER":               "https://akasha.example.test",
-		"AKASHA_DB_DSN":               "user:password@tcp(127.0.0.1:3306)/akasha",
-		"AKASHA_CLIENTS_FILE":         "./clients.yaml",
-		"AKASHA_PAIRWISE_SALT":        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"AKASHA_GOOGLE_CLIENT_ID":     "placeholder-client-id",
-		"AKASHA_GOOGLE_CLIENT_SECRET": "placeholder-client-secret",
-		"AKASHA_PUBLIC_KEY_SOURCE":    "",
+		"AKASHA_ISSUER":                 "https://akasha.example.test",
+		"AKASHA_DB_DSN":                 "user:password@tcp(127.0.0.1:3306)/akasha",
+		"AKASHA_CLIENTS_FILE":           "./clients.yaml",
+		"AKASHA_PAIRWISE_SALT":          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"AKASHA_GOOGLE_CLIENT_ID":       "placeholder-client-id",
+		"AKASHA_GOOGLE_CLIENT_SECRET":   "placeholder-client-secret",
+		"AKASHA_PUBLIC_KEY_SOURCE":      "",
+		"AKASHA_OPERATOR_NAME":          "",
+		"AKASHA_OPERATOR_CONTACT_EMAIL": "",
 	} {
 		t.Setenv(key, value)
 	}
 }
 
-// TestLoadSettings_公钥集来源 不配 = 以数据库为准 (与以前相同); 三种写法都认; 写错拒绝启动
+// TestLoadSettings_公钥集来源 不配 = 以数据库为准 (默认); 三种写法都认; 写错拒绝启动
 // (validate-config 与启动共用同一个函数, 所以 validate-config 也会报)。
 func TestLoadSettings_公钥集来源(t *testing.T) {
 	setValidEnv(t)
@@ -48,5 +56,144 @@ func TestLoadSettings_公钥集来源(t *testing.T) {
 	t.Setenv("AKASHA_PUBLIC_KEY_SOURCE", "file")
 	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_PUBLIC_KEY_SOURCE") {
 		t.Errorf("写错的取值: %v, 期望拒绝并指出变量名", err)
+	}
+}
+
+// TestLoadSettings_限流 默认打开、默认值放宽; 写错的阈值拒绝启动并指出变量名 (关掉时也校验);
+// 关掉后不建任何限流器。
+func TestLoadSettings_限流(t *testing.T) {
+	setValidEnv(t)
+	s, err := loadSettings()
+	if err != nil {
+		t.Fatalf("合法配置被拒: %v", err)
+	}
+	r := s.rateLimits
+	if !r.enabled || r.maxKeys != 10000 || r.token != (ratelimit.Rule{Rate: 20, Burst: 200}) ||
+		r.client != (ratelimit.Rule{Rate: 20, Burst: 200}) || r.browser != (ratelimit.Rule{Rate: 10, Burst: 100}) {
+		t.Errorf("默认值不对: %+v", r)
+	}
+	limits, client, err := r.build()
+	if err != nil || limits.Token.Limiter == nil || limits.Token.Reject == nil || limits.Userinfo.Limiter == nil ||
+		limits.Public.Limiter == nil || limits.Browser.Limiter == nil || client == nil {
+		t.Errorf("打开时每一类都要有限流器, /token 要有 JSON 的超限响应: %+v %v %v", limits, client, err)
+	}
+
+	for key, value := range map[string]string{
+		"AKASHA_RATE_LIMIT_TOKEN_RATE":     "0",
+		"AKASHA_RATE_LIMIT_CLIENT_RATE":    "-1",
+		"AKASHA_RATE_LIMIT_BROWSER_BURST":  "0",
+		"AKASHA_RATE_LIMIT_USERINFO_BURST": "-5",
+		"AKASHA_RATE_LIMIT_PUBLIC_RATE":    "NaN",
+		"AKASHA_RATE_LIMIT_MAX_KEYS":       "0",
+	} {
+		t.Run(key, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv(key, value)
+			for _, enabled := range []string{"true", "false"} {
+				t.Setenv("AKASHA_RATE_LIMIT_ENABLED", enabled)
+				prefix := key[:strings.LastIndex(key, "_")]
+				if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), prefix) {
+					t.Errorf("enabled=%s %s=%s: %v, 期望拒绝并指出变量名", enabled, key, value, err)
+				}
+			}
+		})
+	}
+
+	// 不是数字: 配置库解析时就拒绝 (错误里是字段名, 与其余配置项相同)
+	setValidEnv(t)
+	t.Setenv("AKASHA_RATE_LIMIT_TOKEN_BURST", "many")
+	if _, err := loadSettings(); err == nil {
+		t.Error("不是数字的阈值应当拒绝启动")
+	}
+
+	setValidEnv(t)
+	t.Setenv("AKASHA_RATE_LIMIT_TOKEN_BURST", "200")
+	t.Setenv("AKASHA_RATE_LIMIT_ENABLED", "false")
+	s, err = loadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, client, err = s.rateLimits.build()
+	if err != nil || limits.Token.Limiter != nil || limits.Userinfo.Limiter != nil || limits.Public.Limiter != nil ||
+		limits.Browser.Limiter != nil || client != nil {
+		t.Errorf("关掉时不该建限流器: %+v %v %v", limits, client, err)
+	}
+}
+
+// TestLoadSettings_可信代理 都不配 = 不读请求头; 只配一项、网段写坏拒绝启动。
+func TestLoadSettings_可信代理(t *testing.T) {
+	setValidEnv(t)
+	if s, err := loadSettings(); err != nil || s.proxy != nil {
+		t.Fatalf("都不配: %v %v", s, err)
+	}
+	t.Setenv("AKASHA_TRUSTED_PROXY_HEADER", "X-Forwarded-For")
+	t.Setenv("AKASHA_TRUSTED_PROXY_NETWORKS", "203.0.113.0/24, 2001:db8::/32")
+	if s, err := loadSettings(); err != nil || s.proxy == nil {
+		t.Fatalf("两项都配: %v %v", s, err)
+	}
+	for name, env := range map[string][2]string{
+		"只配头":   {"X-Forwarded-For", ""},
+		"只配网段":  {"", "203.0.113.0/24"},
+		"网段写坏":  {"X-Forwarded-For", "203.0.113.0/24,not-a-cidr"},
+		"信任所有人": {"X-Forwarded-For", "0.0.0.0/0"},
+	} {
+		t.Setenv("AKASHA_TRUSTED_PROXY_HEADER", env[0])
+		t.Setenv("AKASHA_TRUSTED_PROXY_NETWORKS", env[1])
+		if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_TRUSTED_PROXY") {
+			t.Errorf("%s: %v, 期望拒绝并指出变量名", name, err)
+		}
+	}
+}
+
+// TestLoadSettings_追踪 只读标准 OTEL_*: 不配不启用; 配了端点启用; 不支持的导出器或协议拒绝启动
+// (validate-config 同样报)。
+func TestLoadSettings_追踪(t *testing.T) {
+	setValidEnv(t)
+	for _, k := range []string{"OTEL_SDK_DISABLED", "OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"} {
+		t.Setenv(k, "")
+	}
+	if s, err := loadSettings(); err != nil || s.tracing.Enabled() {
+		t.Fatalf("不配: %v %v", s, err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.example.test:4317")
+	if s, err := loadSettings(); err != nil || !s.tracing.Enabled() {
+		t.Fatalf("配了端点: %v %v", s, err)
+	}
+	t.Setenv("OTEL_TRACES_EXPORTER", "zipkin")
+	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "OTEL_TRACES_EXPORTER") {
+		t.Errorf("不支持的导出器: %v, 期望拒绝并指出变量名", err)
+	}
+}
+
+// TestLoadSettings_部署者信息 名称与联系邮箱进页面文案 (登录页与隐私页由同一份文案渲染);
+// 邮箱写错时启动与 validate-config 都拒绝, 并指出变量名。
+func TestLoadSettings_部署者信息(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("AKASHA_OPERATOR_NAME", "Example Org")
+	t.Setenv("AKASHA_OPERATOR_CONTACT_EMAIL", "contact@example.test")
+	s, err := loadSettings()
+	if err != nil {
+		t.Fatalf("合法配置被拒: %v", err)
+	}
+	h, err := login.NewHandler(login.Deps{Bundle: s.bundle, SafeNext: func(string) bool { return false }, StartURL: federation.StartURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/privacy", nil))
+	if body := w.Body.String(); !strings.Contains(body, "Example Org") || !strings.Contains(body, "mailto:contact@example.test") {
+		t.Error("配置的部署者名称或邮箱没有进页面")
+	}
+
+	t.Setenv("AKASHA_OPERATOR_CONTACT_EMAIL", "Example <contact@example.test>")
+	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_OPERATOR_CONTACT_EMAIL") {
+		t.Errorf("写错的邮箱: %v, 期望拒绝并指出变量名", err)
+	}
+	var out, errOut bytes.Buffer
+	if code := runValidateConfig(nil, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "AKASHA_OPERATOR_CONTACT_EMAIL") {
+		t.Errorf("validate-config 对写错的邮箱: 退出码 %d, %q", code, errOut.String())
 	}
 }

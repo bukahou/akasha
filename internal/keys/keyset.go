@@ -20,7 +20,7 @@ const (
 	SourceDatabase KeySetSource = iota
 	// SourceCompare 仍以数据库为准; 另把挂载的公钥集与之比对, 不一致只记告警日志。
 	SourceCompare
-	// SourceMounted 只认挂载的公钥集 (上一把公钥文件 + 当前私钥推出的公钥), 数据库里的行一概不信。
+	// SourceMounted 只认挂载的公钥集 (附加公钥文件 + 当前私钥推出的公钥), 数据库里的行一概不信。
 	SourceMounted
 )
 
@@ -192,6 +192,9 @@ func (s *ActiveKeySet) PublishedKeySet() *JWKSet {
 	return s.snapshot.jwks
 }
 
+// Publishes kid 是否在在用公钥集里 (就绪检查用: 当前签名用的公钥要在里面, 下游才验得过)。
+func (s *ActiveKeySet) Publishes(kid string) bool { return s.lookup(kid) != nil }
+
 // PublishedKids 在用公钥集里的 kid, 按 /jwks 的顺序 (启动日志用)。
 func (s *ActiveKeySet) PublishedKids() []string {
 	s.mu.RLock()
@@ -212,7 +215,7 @@ func (s *ActiveKeySet) RunRefresh(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				s.logRefreshFailure("periodic", err)
+				s.logRefreshFailure(ctx, "periodic", err)
 			}
 		}
 	}
@@ -235,7 +238,7 @@ func (s *ActiveKeySet) publicKeyByKid(ctx context.Context, kid string) (*rsa.Pub
 		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
 	}
 	if err := s.loadLocked(ctx); err != nil {
-		s.logRefreshFailure("unknown_kid", err)
+		s.logRefreshFailure(ctx, "unknown_kid", err)
 		return nil, fmt.Errorf("刷新在用公钥集失败: %w", err)
 	}
 	if pub := s.lookup(kid); pub != nil {
@@ -287,10 +290,10 @@ func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 	return nil
 }
 
-func (s *ActiveKeySet) logRefreshFailure(trigger string, err error) {
+func (s *ActiveKeySet) logRefreshFailure(ctx context.Context, trigger string, err error) {
 	s.mu.RLock()
 	loadedAt := s.loadedAt
 	s.mu.RUnlock()
-	s.logger.Warn("刷新在用公钥集失败, 继续用上一份", "event", eventKeySetRefreshFailed,
+	s.logger.WarnContext(ctx, "刷新在用公钥集失败, 继续用上一份", "event", eventKeySetRefreshFailed,
 		"trigger", trigger, "err", err, "loaded_at", loadedAt.UTC().Format(time.RFC3339))
 }

@@ -20,8 +20,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
-	"gopkg.in/yaml.v3"
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
@@ -102,12 +102,14 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opHandler := op.NewHandler(op.HandlerDeps{
+	opHandler := newOPHandler(t, op.HandlerDeps{
+		Login:   loginLinks(),
 		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: verifier,
 		Consent: gate, Issuer: env.issuer, UILocales: bundle.Supported(),
 	})
 	consentHandler, err := consent.NewHandler(consent.Deps{
-		Gate: gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
+		Login: consentLoginLinks(),
+		Gate:  gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
 		OP: consent.OPBridge{Describe: opHandler.DescribeAuthorize, Approve: opHandler.ApproveAuthorize, Deny: opHandler.DenyAuthorize},
 	})
 	if err != nil {
@@ -123,7 +125,8 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	mux.HandleFunc("GET /test/account-signin", func(w http.ResponseWriter, r *http.Request) {
 		consentHandler.CompleteSignIn(w, r, consent.AccountPageNext, user.ID)
 	})
-	srv.Config.Handler = server.SecurityHeaders(false, server.CORS(server.LimitBody(mux)))
+	// 与生产相同的全局中间件 (限流不开: 这里测的是协议)
+	srv.Config.Handler = server.Wrap(mux, server.Options{})
 	srv.Start()
 	t.Cleanup(srv.Close)
 	env.srv = srv

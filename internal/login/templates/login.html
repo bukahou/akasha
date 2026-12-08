@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{t "login.title"}}</title>
-  {{template "style-login"}}
+  {{template "style"}}
 </head>
 <body>
   <div class="card">
     <div class="brand">
       <h1>AKASHA</h1>
-      <p>{{t "brand.tagline"}}</p>
+      <p>{{template "tagline"}}</p>
       {{if .ClientName}}<p class="destination">{{thf "login.destination_html" .ClientName}}</p>{{end}}
     </div>
     {{if .ErrorMsg}}<div class="error">{{.ErrorMsg}}</div>{{end}}
 
     {{range .Providers}}
-      <a class="federated" href="/federation/{{.Name}}/start?next={{$.Next | urlquery}}">{{.Label}}</a>
+      <a class="federated" href="{{.Href}}">{{.Label}}</a>
     {{end}}
 
     <p class="hint">{{t "login.hint"}}<br><a href="/privacy">{{t "common.privacy"}}</a></p>

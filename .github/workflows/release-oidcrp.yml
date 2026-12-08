@@ -1,8 +1,7 @@
 name: release-oidcrp
 
 # pkg/oidcrp 是嵌套 Go 模块, 它的 tag 形如 pkg/oidcrp/v0.1.0 ——
-# ⚠️ release.yml 的 'v*' 【匹配不到】它 (那个 tag 以 p 开头)。
-# 在本文件出现之前, 推送嵌套模块 tag 不触发任何 workflow: 发布路径上零检查。
+# ⚠️ release.yml 的 'v*' 【匹配不到】它 (那个 tag 以 p 开头), 嵌套模块的发布由本文件检查。
 on:
   push:
     tags: ['pkg/oidcrp/v*']
@@ -27,12 +26,6 @@ jobs:
   consumer:
     runs-on: ubuntu-latest
     steps:
-      # ⛔ 刻意【不】checkout 本仓 —— 一旦 checkout, 就有可能不小心用到工作树,
-      # 那样这个作业就退化成 test-oidcrp 的复制品。
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-
       - name: 解析版本号
         id: ver
         run: |
@@ -45,11 +38,26 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "将以外部消费者身份验证: $v"
 
+      # 只取这个版本的 go.mod (读它声明的 Go 版本), 不取源码: 消费者在仓库之外的
+      # 临时目录里构建, 用不到工作树 —— 用到了, 这个作业就退化成 test-oidcrp 的复制品。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/pkg/oidcrp/${{ steps.ver.outputs.version }}
+          path: released
+          sparse-checkout: pkg/oidcrp/go.mod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # 用模块自己声明的最低 Go 版本构建: 消费者至少要满足它, 不在这里另写一个版本号
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: released/pkg/oidcrp/go.mod
+          cache: false
+
       - name: 以外部消费者身份拉取并编译
         env:
-          # ⚠️ 显式清空这三项。runner 的默认配置若把本仓当私有/免校验,
-          # 就会把这个作业要检的东西恰好遮掉 ——
-          # 那将是又一个"验证工具与被验证者共享盲区"。
+          # ⚠️ 显式清空这几项。runner 的默认配置若把本仓当私有/免校验,
+          # 就会把这个作业要检的东西恰好遮掉。
           GOPRIVATE: ''
           GONOSUMDB: ''
           GONOSUMCHECK: ''
@@ -59,14 +67,10 @@ jobs:
         run: |
           set -euo pipefail
           v='${{ steps.ver.outputs.version }}'
-          # 在仓库之外建一个干净模块, 模拟真实消费者
+          # 在仓库之外建一个干净模块, 模拟真实消费者 (go 版本取当前工具链的)
           work="$(mktemp -d)"
           cd "$work"
-          cat > go.mod <<'GOMOD'
-          module consumercheck
-
-          go 1.26.6
-          GOMOD
+          go mod init consumercheck
           cat > main.go <<'MAIN'
           package main
 

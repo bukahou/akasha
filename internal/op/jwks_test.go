@@ -79,7 +79,7 @@ func readJWKSBaseline(t *testing.T) jwksBaseline {
 // serveJWKS 用真实的 op.Handler 处理一次 GET /jwks。
 func serveJWKS(t *testing.T, publisher op.KeySetPublisher) *httptest.ResponseRecorder {
 	t.Helper()
-	h := op.NewHandler(op.HandlerDeps{JWKS: publisher, Issuer: "https://akasha.example.test"})
+	h := newOPHandler(t, op.HandlerDeps{JWKS: publisher, Issuer: "https://akasha.example.test"})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	rec := httptest.NewRecorder()
@@ -126,13 +126,13 @@ func TestJWKS_三种模式与改动前逐字节相同(t *testing.T) {
 		}
 	}
 
-	// 上一把公钥文件: 经与启动相同的读取与校验
+	// 附加公钥文件: 经与启动相同的读取与校验
 	var file []byte
 	for _, pub := range pubs[:2] {
 		k, _ := keys.NewPublicKey(pub)
 		file = append(file, k.PEM()...)
 	}
-	path := filepath.Join(t.TempDir(), "previous.pem")
+	path := filepath.Join(t.TempDir(), "additional.pem")
 	if err := os.WriteFile(path, file, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestJWKS_请求路径上不查库(t *testing.T) {
 		t.Errorf("101 次 /jwks 载入了 %d 次公钥集, 期望只有打开时那 1 次", source.loads)
 	}
 
-	// 数据库断了: /jwks 不受影响 (以前这里会回 500)
+	// 数据库断了: /jwks 不受影响 (公钥集从进程内的快照取)
 	closeDB(t, db)
 	if _, err := keys.NewPublicKeySource(keys.SourceDatabase, db, nil, discardLogger()).LoadActivePublicKeys(t.Context()); err == nil {
 		t.Fatal("装置不对: 关掉连接之后查库仍然成功")

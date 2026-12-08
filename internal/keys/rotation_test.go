@@ -14,8 +14,7 @@ import (
 // # 为什么这组测试存在
 //
 // keys 包用 26 行注释描述了轮换模型: 新私钥签新票, JWKS 输出全部未 retire 的
-// 公钥, 旧票在自然过期前始终可验。但 2026-08-18 的代码走查发现, parse() 永远
-// 只用【当前】那把公钥 —— 于是:
+// 公钥, 旧票在自然过期前始终可验。若验签只用【当前】那把公钥 —— 于是:
 //
 //	下游  按 kid 从 JWKS 取公钥 → 旧票验得过 ✅
 //	akasha 自己只认当前公钥      → 旧票验不过 ✗
@@ -165,7 +164,7 @@ func TestVerify_AlgConfusionStillBlocked(t *testing.T) {
 	}
 }
 
-// TestRotation_挂载模式 挂载模式下的轮换: 换新私钥, 并把旧公钥放进上一把公钥文件。
+// TestRotation_挂载模式 挂载模式下的轮换: 换新私钥, 并把旧公钥放进附加公钥文件。
 //
 //	轮换前      私钥 A, 文件空          → /jwks [A]
 //	轮换        私钥 B, 文件 [A 的公钥] → /jwks [A, B]; A 签的票 (还没过期的) 仍验得过
@@ -178,7 +177,7 @@ func TestRotation_挂载模式(t *testing.T) {
 		t.Helper()
 		s := Settings{PrivateKeyPath: writePrivateKeyFile(t, priv), Source: SourceMounted, Logger: (&logRecorder{}).logger()}
 		if previous != nil {
-			s.PreviousPublicKeysPath = writePublicKeysFile(t, previous...)
+			s.AdditionalPublicKeysPath = writePublicKeysFile(t, previous...)
 		}
 		signer, verifier, keySet, err := Open(t.Context(), s)
 		m := &testKeys{Signer: signer, Verifier: verifier}

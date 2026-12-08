@@ -29,8 +29,6 @@ type spyBridge struct {
 	denied     []string // Deny 拿到的 errCode
 	deniedDesc []string // Deny 拿到的说明 (会进协议字段 error_description)
 	lastNext   string
-	// reauth Reauthenticate 的回答
-	reauth bool
 }
 
 func spySafeNext(n string) bool { return strings.HasPrefix(n, "/authorize?") }
@@ -46,8 +44,7 @@ func (s *spyBridge) bridge() OPBridge {
 			s.deniedDesc = append(s.deniedDesc, desc)
 			s.lastNext = next
 		},
-		SafeNext:       spySafeNext,
-		Reauthenticate: func(string) bool { return s.reauth },
+		SafeNext: spySafeNext,
 	}
 }
 
@@ -81,7 +78,7 @@ func newFedHandler(t *testing.T, accounts *account.Service) *fedFixture {
 	spy := &spyBridge{}
 	provider := newTestProvider(t, up, spySafeNext, false)
 	mux := http.NewServeMux()
-	NewHandler(NewRegistry(provider), accounts, spy.bridge()).Register(mux)
+	newTestHandler(t, Deps{Registry: NewRegistry(provider), Accounts: accounts, OP: spy.bridge()}).Register(mux)
 	return &fedFixture{mux: mux, upstream: up, provider: provider, spy: spy}
 }
 
@@ -328,6 +325,32 @@ func TestCallback_Success(t *testing.T) {
 	}
 	if !cleared {
 		t.Error("成功之后没有清除状态 cookie")
+	}
+}
+
+// TestCallback_SuccessWithoutNext 认证成功但没有任何应用在等 (在登录页没有 next 就点了上游):
+// 去注入的说明页地址, 不调 Complete。
+func TestCallback_SuccessWithoutNext(t *testing.T) {
+	accounts, db := accountsForTest(t)
+	up := newFakeUpstream(t)
+	spy := &spyBridge{}
+	provider := newTestProvider(t, up, spySafeNext, false)
+	if err := provider.Discover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	newTestHandler(t, Deps{Registry: NewRegistry(provider), Accounts: accounts, OP: spy.bridge(),
+		AuthenticatedURL: "/notice-for-test?verified=1"}).Register(mux)
+	f := &fedFixture{mux: mux, upstream: up, provider: provider, spy: spy}
+	f.start(t, "")
+	uniqueSubject(t, db, f.upstream)
+
+	w := f.callback("code=xyz&state=" + f.state)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/notice-for-test?verified=1" {
+		t.Errorf("没有去注入的说明页: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if len(f.spy.completed) != 0 {
+		t.Error("没有 next 却调用了 Complete")
 	}
 }
 

@@ -168,7 +168,7 @@ func TestOpen_数据库不通(t *testing.T) {
 
 	logs := &logRecorder{}
 	signer, verifier, keySet, err := Open(t.Context(), Settings{
-		PrivateKeyPath: path, PreviousPublicKeysPath: previous, Source: SourceMounted, DB: broken, Logger: logs.logger(),
+		PrivateKeyPath: path, AdditionalPublicKeysPath: previous, Source: SourceMounted, DB: broken, Logger: logs.logger(),
 	})
 	m := &testKeys{Signer: signer, Verifier: verifier}
 	if err != nil {

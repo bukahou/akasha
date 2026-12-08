@@ -46,12 +46,15 @@ type Health struct {
 
 func NewHealth(checks ...Check) *Health { return &Health{checks: checks} }
 
+// 探针的路径。访问日志与限流也认这几个路径 (探针不限流, 成功时不记访问日志)。
+const (
+	pathLive  = "/healthz"
+	pathReady = "/readyz"
+)
+
 func (h *Health) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /healthz", h.live)
-	mux.HandleFunc("GET /readyz", h.ready)
-	// /health 保留为 /healthz 的别名 —— 它在旧文档与部署清单里出现过,
-	// 悄悄消失会让探针配置在某次发版后突然 404
-	mux.HandleFunc("GET /health", h.live)
+	mux.HandleFunc("GET "+pathLive, h.live)
+	mux.HandleFunc("GET "+pathReady, h.ready)
 }
 
 // live 存活: 只要能走到这里, 进程就是活的。刻意不做任何检查。
@@ -71,7 +74,7 @@ func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 	for _, c := range h.checks {
 		if c.Optional {
 			if err := c.Probe(ctx); err != nil {
-				slog.Warn("就绪检查的非必需项未通过", "check", c.Name, "err", err)
+				slog.WarnContext(r.Context(), "就绪检查的非必需项未通过", "check", c.Name, "err", err)
 				degraded = append(degraded, c.Name)
 			}
 			continue
@@ -79,7 +82,7 @@ func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 		if err := c.Probe(ctx); err != nil {
 			// 探针失败是运维要看的事件, 但它可能每秒发生一次 —— 用 Warn 而非 Error,
 			// 且把原因带上: "not ready" 三个字对排查毫无帮助
-			slog.Warn("就绪检查未通过", "check", c.Name, "err", err)
+			slog.WarnContext(r.Context(), "就绪检查未通过", "check", c.Name, "err", err)
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			// 响应体只给检查项名字, 不回显 err —— 错误里可能带 DSN 片段

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // 加载资源文件时各条校验规则的错误。错误信息进启动日志, 人靠它定位;
@@ -26,15 +26,16 @@ var (
 	errDuplicateScope   = errors.New("scope 名字重复")
 	errUnknownLanguage  = errors.New("scope 说明的语言不在支持之列")
 	errEmptyDescription = errors.New("scope 说明不能为空串 (不需要就整条不写)")
-	errScopesTooLong    = fmt.Errorf("全部 scope 名字用空格连起来最长 %d 字节 (授权记录里 scope 列的宽度)", maxScopeLength)
+	errScopesTooLong    = fmt.Errorf("全部 scope 名字用空格连起来最长 %d 字节 (授权记录里 scope 列的宽度)", MaxScopeLength)
 )
 
 // maxURILength 资源地址的长度上限 (库里 resource 列的宽度)。
 const maxURILength = 512
 
-// maxScopeLength 一次授权的范围 (空格分隔) 的长度上限 (库里 scope 列的宽度)。
-// 不带 scope 的请求会拿到全部范围, 所以全部连起来也要放得下。
-const maxScopeLength = 255
+// MaxScopeLength 一次授权的范围 (空格分隔) 的长度上限, 字节: 授权记录 (授权码、refresh、
+// 同意记录) 里 scope 列的宽度。不带 scope 的请求会拿到资源登记的全部范围, 所以全部连起来
+// 也要放得下; 普通登录的 scope 原样落库, 授权请求的解析处按它拒绝超长的。
+const MaxScopeLength = 255
 
 // reservedScopes 身份类范围: 带 resource 的请求里它们被忽略, 登记成资源的范围只会让人误解。
 var reservedScopes = map[string]bool{"openid": true, "email": true, "profile": true, "offline_access": true}
@@ -126,7 +127,7 @@ func validateResource(res *Resource, opts LoadOptions) error {
 			}
 		}
 	}
-	if total-1 > maxScopeLength {
+	if total-1 > MaxScopeLength {
 		return errScopesTooLong
 	}
 	return nil

@@ -16,13 +16,13 @@
 --
 -- id 是【表内主键, 永不对外暴露】。对下游的身份标识是 pairwise sub,
 -- 由 internal_id 现算: HMAC-SHA256(salt, client_id \x00 internal_id)。
--- 曾经直接拿 id 当 sub, 那会在 akasha 重建后 AUTO_INCREMENT 归 1 时【串号】
+-- 不能拿 id 当 sub: akasha 重建后 AUTO_INCREMENT 归 1 时会【串号】
 -- (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 CREATE TABLE IF NOT EXISTS users (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '仅表内主键, 永不对外暴露',
   internal_id    CHAR(64)     NOT NULL COMMENT 'SHA256(provider \\0 upstream_subject); pairwise sub 的输入, 永不外泄',
   username       VARCHAR(64)  NOT NULL COMMENT '展示用登录名, 联邦建号时自动生成',
-  -- 【故意没有 password 列】akasha 不做本地密码认证 (2026-08-09 定案),
+  -- 【故意没有 password 列】akasha 不做本地密码认证,
   -- 认证入口只有上游联邦。各接入应用保留自己的本地账号体系。
   email          VARCHAR(255) NULL     COMMENT '参考信息, 非身份键; 空时 repository Omit 落 NULL',
   email_verified TINYINT(1)   NOT NULL DEFAULT 0,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   UNIQUE KEY uk_username (username),
   UNIQUE KEY uk_internal_id (internal_id),
   KEY idx_email (email)
-  -- email 【故意不设唯一索引】: 不认亲定案后, 同一个人的 Google 账号与 GitHub 账号
+  -- email 【故意不设唯一索引】: 不按邮箱认亲, 同一个人的 Google 账号与 GitHub 账号
   -- 是两个独立账号但邮箱相同, 唯一索引会让第二个上游登录时插入失败。
 ) COMMENT '身份权威; 下游各自的 users 是业务档案, 以本表派生的 pairwise sub 关联';
 
@@ -50,38 +50,14 @@ CREATE TABLE IF NOT EXISTS federated_identities (
   KEY idx_user (user_id)
 ) COMMENT '上游身份 → users 多对一';
 
--- RP 注册表 (谁有资格找我要身份)
---
--- ⚠️ 本表【已停用】: clients 改为随部署挂载的 clients.yaml
---    (AKASHA_CLIENTS_FILE)。理由: 它在运行时没有合法写路径, 本质是配置
---    不是状态; 放回配置后手改生产库这条路被物理拆除。
---    服务不再读写本表; 往里写入不会生效。
---
--- client_type 决定 /token 是否要求 client_secret:
---   confidential  服务端应用 (geass 后端等), 能安全保管 secret
---   public        移动 App / SPA / CLI —— 反编译或看 JS 源码即得 secret,
---                 全球用户共用一份毫无意义。RFC 8252 的方案是不带 secret,
---                 靠 PKCE 保护 (本服务已对所有客户端强制 PKCE, 安全前提齐备)
-CREATE TABLE IF NOT EXISTS clients (
-  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
-  client_id     VARCHAR(64)  NOT NULL COMMENT '如 geass-v3',
-  client_type   ENUM('confidential','public') NOT NULL DEFAULT 'confidential',
-  secret_hash   VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'bcrypt(client_secret); public 客户端为空串',
-  name          VARCHAR(128) NOT NULL COMMENT '展示名(登录页"继续前往 xx")',
-  redirect_uris JSON         NOT NULL COMMENT '回调白名单, 精确匹配(loopback 豁免端口)',
-  -- 登出后可回跳的地址, 与 redirect_uris 分开注册 (规范要求, 语义也不同:
-  -- 一个是接收授权码的回调端点, 一个是登出后给用户看的落地页)。
-  -- 同样是开放重定向面 —— 未注册的地址一律不跳。
-  post_logout_redirect_uris JSON NOT NULL COMMENT '登出回跳白名单, 精确匹配',
-  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uk_client_id (client_id)
-) COMMENT '下游应用注册表';
+-- 客户端名单 (谁有资格找我要身份) 不在库里: 它是随部署挂载的文件 (AKASHA_CLIENTS_FILE)。
 
 -- 授权码 (一次性提货券, 60s)
 CREATE TABLE IF NOT EXISTS auth_codes (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY,
   code_hash      CHAR(64)     NOT NULL COMMENT 'SHA-256(code)',
-  client_id      VARCHAR(64)  NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00008)
+  client_id      VARCHAR(512) NOT NULL,
   user_id        BIGINT       NOT NULL,
   redirect_uri   VARCHAR(500) NOT NULL COMMENT '兑换时必须与签发时一致',
   scope          VARCHAR(255) NOT NULL DEFAULT 'openid email profile',
@@ -108,7 +84,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   token_hash CHAR(64)    NOT NULL,
   family_id  CHAR(64)    NOT NULL COMMENT '令牌家族 = 原始 auth_code 的 code_hash',
   user_id    BIGINT      NOT NULL,
-  client_id  VARCHAR(64) NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00009)
+  client_id  VARCHAR(512) NOT NULL,
   scope      VARCHAR(255) NOT NULL DEFAULT 'openid email profile' COMMENT '原始授权范围, 滚动刷新时继承 (RFC 6749 §6: 不得超过原始授权)',
   expires_at DATETIME    NOT NULL,
   revoked    TINYINT(1)  NOT NULL DEFAULT 0,
@@ -134,7 +111,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 -- 极小; 且它是长期映射不是临时凭证, 无需过期清理。
 CREATE TABLE IF NOT EXISTS pairwise_subs (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-  client_id  VARCHAR(64) NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00010)
+  client_id  VARCHAR(512) NOT NULL,
   sub        CHAR(64)    NOT NULL COMMENT 'HMAC(salt, client_id \\0 internal_id)',
   user_id    BIGINT      NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -159,7 +137,8 @@ CREATE TABLE IF NOT EXISTS signing_keys (
 CREATE TABLE IF NOT EXISTS consents (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id    BIGINT       NOT NULL,
-  client_id  VARCHAR(64)  NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00011)
+  client_id  VARCHAR(512) NOT NULL,
   resource   VARCHAR(512) NOT NULL DEFAULT '' COMMENT '允许访问的资源 (RFC 8707); 空 = 只是登录',
   scope      VARCHAR(255) NOT NULL DEFAULT '' COMMENT '允许的范围, 空格分隔',
   created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同意的时刻',

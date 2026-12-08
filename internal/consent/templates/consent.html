@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{t "consent.title"}}</title>
-  {{template "style-consent"}}
+  {{template "style"}}
 </head>
 <body>
   <div class="card">
@@ -12,7 +12,10 @@
     <h2>{{t "consent.heading"}}</h2>
     {{if .AccountLabel}}<p class="muted">{{thf "common.account_html" .AccountLabel}}</p>{{end}}
 
-    {{if .IsResource}}
+    {{if .ClientByURL}}
+    <p class="ask">{{thf "consent.request_resource_from_host_html" .ClientName .ResourceName}}</p>
+    <p class="muted">{{thf "consent.claimed_name_html" .ClaimedName}}</p>
+    {{else if .IsResource}}
     <p class="ask">{{thf "consent.request_resource_html" .ClientName .ResourceName}}</p>
     {{else}}
     <p class="ask">{{thf "consent.request_login_html" .ClientName}}</p>

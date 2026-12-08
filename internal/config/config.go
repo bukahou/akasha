@@ -12,6 +12,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"strings"
@@ -39,11 +40,21 @@ type Config struct {
 	// ResourcesFile 资源登记 yaml 路径: 可以给哪些应用接口签访问令牌 (RFC 8707)。
 	// 可选: 不配 = 一个资源都没有, 带 resource 的授权请求一律 invalid_target, 登录不受影响。
 	ResourcesFile string `env:"AKASHA_RESOURCES_FILE"`
+	// ClientMetadataPrefixes 按网址认客户端的可信前缀 (逗号分隔): client_id 是落在这些前缀下的
+	// https 网址时, 去那里取客户端的说明文档来认识它。可选: 不配 = 不按网址认 (功能关着)。
+	// 取值由 clientmeta 判定, 写错拒绝启动。
+	ClientMetadataPrefixes []string `env:"AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES" envSeparator:","`
 
 	// ---- 页面 ----
 	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
 	// 用的语言, BCP 47 标签。取值由 i18n 判定 (支持哪些语言它才知道), 写错拒绝启动。
 	DefaultLocale string `env:"AKASHA_DEFAULT_LOCALE" envDefault:"en"`
+	// OperatorName 部署者的名称, 显示在登录页、说明页与隐私页上。可选、无默认值:
+	// 不配 = 页面用不指名的说法。配了就不能只有空白, 也不能含控制字符。
+	OperatorName string `env:"AKASHA_OPERATOR_NAME"`
+	// OperatorContactEmail 隐私页上「查询、更正、删除账号信息请发邮件至」的地址。可选、无默认值:
+	// 不配 = 隐私页不显示这一句。配了就必须正好是一个邮箱地址 (不带显示名), 写错拒绝启动。
+	OperatorContactEmail string `env:"AKASHA_OPERATOR_CONTACT_EMAIL"`
 
 	// ---- 签名 ----
 	Signing
@@ -76,6 +87,48 @@ type Config struct {
 	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
+
+	// ---- 限流与来源地址 ----
+	RateLimit
+	Proxy
+}
+
+// RateLimit 应用内限流的阈值。每一类两项: 每秒平均放行数 (可以是小数) 与突发上限
+// (短时间内一次能用掉的上限)。取值由 ratelimit.Rule 判定, 写错拒绝启动。
+//
+// 每个实例各算各的 (见 ratelimit 包): 整体放行量是这里的数乘以实例数。
+// 默认值放得很宽, 只挡明显的刷量, 不挡正常的刷新与登录; 按自己的流量收紧。
+// 各类端点的划分见 server.SourceLimits。
+type RateLimit struct {
+	// RateLimitEnabled 整体开关。关掉后按来源地址与按 client_id 的限流都不做。
+	RateLimitEnabled bool `env:"AKASHA_RATE_LIMIT_ENABLED" envDefault:"true"`
+	// RateLimitMaxKeys 每一类限流表最多记多少个来源地址 (或 client_id); 满了丢掉最久没用的
+	RateLimitMaxKeys int `env:"AKASHA_RATE_LIMIT_MAX_KEYS" envDefault:"10000"`
+
+	// /token 与 /revoke, 每个来源地址。正常流量来自应用后端: 一个后端替它的全部用户换令牌
+	TokenRate  float64 `env:"AKASHA_RATE_LIMIT_TOKEN_RATE"  envDefault:"20"`
+	TokenBurst int     `env:"AKASHA_RATE_LIMIT_TOKEN_BURST" envDefault:"200"`
+	// /token 与 /revoke, 每个 client_id (所有来源合计), 在核对 client_secret 之前
+	ClientRate  float64 `env:"AKASHA_RATE_LIMIT_CLIENT_RATE"  envDefault:"20"`
+	ClientBurst int     `env:"AKASHA_RATE_LIMIT_CLIENT_BURST" envDefault:"200"`
+	// /userinfo, 每个来源地址
+	UserinfoRate  float64 `env:"AKASHA_RATE_LIMIT_USERINFO_RATE"  envDefault:"20"`
+	UserinfoBurst int     `env:"AKASHA_RATE_LIMIT_USERINFO_BURST" envDefault:"200"`
+	// /jwks 与发现文档, 每个来源地址
+	PublicRate  float64 `env:"AKASHA_RATE_LIMIT_PUBLIC_RATE"  envDefault:"50"`
+	PublicBurst int     `env:"AKASHA_RATE_LIMIT_PUBLIC_BURST" envDefault:"500"`
+	// 其余 (浏览器走的登录、同意、账号页等), 每个来源地址
+	BrowserRate  float64 `env:"AKASHA_RATE_LIMIT_BROWSER_RATE"  envDefault:"10"`
+	BrowserBurst int     `env:"AKASHA_RATE_LIMIT_BROWSER_BURST" envDefault:"100"`
+}
+
+// Proxy 部署在反向代理后面时来源地址怎么取 (规则见 server.TrustedProxy)。
+// 两项都配了才读请求头; 只配一项拒绝启动。都不配 = 来源地址就是连接的对端地址。
+type Proxy struct {
+	// ProxyHeader 代理把来源地址写在哪个请求头 (如 X-Forwarded-For、X-Real-IP)
+	ProxyHeader string `env:"AKASHA_TRUSTED_PROXY_HEADER"`
+	// ProxyNetworks 代理所在的网段 (CIDR, 逗号分隔): 只有对端属于这些网段时才读请求头
+	ProxyNetworks []string `env:"AKASHA_TRUSTED_PROXY_NETWORKS" envSeparator:","`
 }
 
 // Signing 签名私钥与在用公钥集 (/jwks 输出、本服务验签认的) 的配置。
@@ -85,11 +138,12 @@ type Signing struct {
 	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"`
 	// PublicKeySource 在用公钥集以哪里为准: database (signing_keys 表, 默认) / compare
 	// (仍以数据库为准, 另与挂载的公钥集比对, 不一致只记告警) / mounted (只认挂载的:
-	// 当前私钥推出的公钥 + 上一把公钥文件)。取值由 keys.ParseKeySetSource 判定, 写错拒绝启动。
+	// 当前私钥推出的公钥 + 附加公钥文件)。取值由 keys.ParseKeySetSource 判定, 写错拒绝启动。
 	PublicKeySource string `env:"AKASHA_PUBLIC_KEY_SOURCE" envDefault:"database"`
-	// PreviousPublicKeysFile 上一把公钥文件: 零到多个 PEM 公钥 (PUBLIC KEY), 按时间从旧到新。
-	// 可选: 不配 = 没有上一把。配了就读并校验 (任何模式), 文件不合规拒绝启动。
-	PreviousPublicKeysFile string `env:"AKASHA_PREVIOUS_PUBLIC_KEYS_FILE"`
+	// AdditionalPublicKeysFile 附加公钥文件: 除当前私钥的公钥之外, 还要公布并认可的公钥
+	// (轮换后的上一把, 或预先公布的下一把); 零到多个 PEM 公钥 (PUBLIC KEY)。
+	// 可选: 不配 = 没有附加公钥。配了就读并校验 (任何模式), 文件不合规拒绝启动。
+	AdditionalPublicKeysFile string `env:"AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE"`
 }
 
 // Database 连接数据库所需的配置。表结构迁移子命令只读这一组, 不要求其余配置。
@@ -113,6 +167,8 @@ var (
 	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
 	errRefreshMaxLifetime   = errors.New("AKASHA_REFRESH_MAX_LIFETIME 必须大于 0")
+	errOperatorName         = errors.New("AKASHA_OPERATOR_NAME 不能只有空白字符, 也不能含控制字符 (不配就整项不写)")
+	errOperatorContactEmail = errors.New("AKASHA_OPERATOR_CONTACT_EMAIL 必须正好是一个邮箱地址, 如 contact@example.com (不带显示名与尖括号)")
 )
 
 // blankValueError 必填项的值去掉首尾空白后为空。错误信息只带变量名, 不带值。
@@ -146,6 +202,8 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
 		validateRefreshMaxLifetime(cfg.RefreshMaxLifetime),
+		validateOperatorName(cfg.OperatorName),
+		validateOperatorContactEmail(cfg.OperatorContactEmail),
 	); err != nil {
 		return nil, err
 	}
@@ -218,6 +276,32 @@ func (c *Config) IssuerIsHTTPS() bool {
 func validateRefreshMaxLifetime(d time.Duration) error {
 	if d <= 0 {
 		return errRefreshMaxLifetime
+	}
+	return nil
+}
+
+// validateOperatorName 部署者名称: 不配 (空串) 可以; 配了就不能只有空白, 不能含控制字符
+// (换行、制表符会让页面上那一行变形)。值照原样使用。
+func validateOperatorName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if strings.TrimSpace(name) == "" || strings.ContainsFunc(name, unicode.IsControl) {
+		return errOperatorName
+	}
+	return nil
+}
+
+// validateOperatorContactEmail 联系邮箱: 不配 (空串) 可以; 配了就要 net/mail 能解析成一个地址,
+// 且解析出的地址与原值完全相同 —— 带显示名、尖括号、首尾空白或多个地址的都拒绝。
+// 错误信息不带原值。
+func validateOperatorContactEmail(v string) error {
+	if v == "" {
+		return nil
+	}
+	addr, err := mail.ParseAddress(v)
+	if err != nil || addr.Name != "" || addr.Address != v {
+		return errOperatorContactEmail
 	}
 	return nil
 }

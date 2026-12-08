@@ -32,11 +32,21 @@ func CallbackURL(issuer, provider string) (string, error) {
 	return url.JoinPath(issuer, pathPrefix, provider, segmentCallback)
 }
 
-// login 页的另外两个原因码 (见 provider.go 的 Reason*): 只在本文件里用。
-const (
-	reasonBanned   = "banned"
-	reasonInternal = "internal"
-)
+// StartURL 登录页上「用某个上游登录」的本站地址: /federation/<provider>/start?next=<next>。
+// 登录页归 login 包, 由装配方把这个函数注入过去 (login 不依赖本包), 路径只在本包写一次。
+func StartURL(provider, next string) string {
+	u := url.URL{Path: pathPrefix + provider + "/" + segmentStart, RawQuery: url.Values{"next": {next}}.Encode()}
+	return u.String()
+}
+
+// LoginURL 登录页的本站地址: next 是停车的断点, reason 是失败原因码 (Reason*); 空串的不带。
+// 登录页归 login 包, 由装配方注入 (本包不依赖它)。
+type LoginURL func(next, reason string) string
+
+// eventCallbackFailed 上游回调没有走完 (用户取消、state 校验失败、上游报错等); reason 是
+// 带回登录页的原因码。state 校验失败可能是伪造的回调 (登录 CSRF), 记 Warn。
+// 请求编号与来源地址由日志 handler 补上 (provider 自己的日志不带 ctx, 对不上是哪个请求)。
+const eventCallbackFailed = "federation.callback_failed"
 
 // OPBridge op 侧提供给联邦流程的能力, 由 main 注入 —— 本包因此不必依赖 op。
 //
@@ -49,9 +59,29 @@ type OPBridge struct {
 	Deny func(w http.ResponseWriter, r *http.Request, next, errCode, desc string)
 	// SafeNext 校验回跳目标是否为本站合法断点 (防开放重定向)
 	SafeNext func(next string) bool
-	// Reauthenticate 停车的请求是否要求用户重新验证身份 (下游的 prompt 由 op 解读)。
-	// 可以为 nil: 视为不要求
-	Reauthenticate func(next string) bool
+}
+
+// Deps 联邦端点的依赖, 由装配方注入。
+type Deps struct {
+	Registry *Registry
+	Accounts *account.Service
+	// OP op 侧的能力 (本包不 import op; login 包同样如此 —— 两个消费者一种机制)
+	OP OPBridge
+	// LoginURL 失败时回登录页的地址 (必填)
+	LoginURL LoginURL
+	// AuthenticatedURL 认证成功、但没有任何应用在等这次登录时去的说明页地址 (必填)。
+	// 说明页归 login 包, 地址由装配方从它那里取来
+	AuthenticatedURL string
+	// Pages 给人看的错误页 (多语言); nil 时回纯文本
+	Pages Pages
+}
+
+// Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
+type Pages interface {
+	// UnknownProvider 不认识的上游名, 404
+	UnknownProvider(w http.ResponseWriter, r *http.Request)
+	// ServerError 服务器出错且回不了登录页, 500。uiLocales 可空
+	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
 // Handler 联邦端点: 送用户去上游, 把回来的人交给 op 换成授权码。
@@ -61,13 +91,23 @@ type OPBridge struct {
 type Handler struct {
 	registry *Registry
 	accounts *account.Service
-	// op 侧的能力全部由装配方注入, 本包不 import op。
-	// login 包同样如此 —— 两个消费者一种机制。
-	op OPBridge
+	op       OPBridge
+	// loginURL 失败时回登录页的地址
+	loginURL LoginURL
+	// authenticatedURL 认证成功但没有 next 时去的说明页
+	authenticatedURL string
+	pages            Pages
 }
 
-func NewHandler(registry *Registry, accounts *account.Service, bridge OPBridge) *Handler {
-	return &Handler{registry: registry, accounts: accounts, op: bridge}
+// errMissingLinks 没给登录页或说明页的地址: 要用到时才会发现, 所以在构造时就拒绝。
+var errMissingLinks = errors.New("联邦端点缺少登录页或说明页的地址 (Deps.LoginURL、Deps.AuthenticatedURL 都必填)")
+
+func NewHandler(d Deps) (*Handler, error) {
+	if d.LoginURL == nil || d.AuthenticatedURL == "" {
+		return nil, errMissingLinks
+	}
+	return &Handler{registry: d.Registry, accounts: d.Accounts, op: d.OP, loginURL: d.LoginURL,
+		authenticatedURL: d.AuthenticatedURL, pages: d.Pages}, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -80,7 +120,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("provider")
 	provider, err := h.registry.Lookup(name)
 	if err != nil {
-		http.Error(w, "不支持的登录方式", http.StatusNotFound)
+		h.showUnknownProvider(w, r)
 		return
 	}
 
@@ -92,20 +132,19 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	reauthenticate := h.op.Reauthenticate != nil && h.op.Reauthenticate(next)
-	authURL, err := provider.Begin(w, next, reauthenticate)
+	authURL, err := provider.Begin(w, next)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
-		slog.Warn("上游暂不可用, 登录入口回到登录页", "provider", name)
-		failBack(w, r, ReasonUnavailable, next)
+		slog.WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
+		h.failBack(w, r, ReasonUnavailable, next)
 		return
 	}
 	if err != nil {
-		slog.Error("生成联邦流程状态失败", "err", err, "provider", name)
-		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "生成联邦流程状态失败", "err", err, "provider", name)
+		h.showServerError(w, r)
 		return
 	}
-	slog.Info("联邦登录开始", "provider", name, "reauthenticate", reauthenticate)
+	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name)
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -114,7 +153,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("provider")
 	provider, err := h.registry.Lookup(name)
 	if err != nil {
-		http.Error(w, "不支持的登录方式", http.StatusNotFound)
+		h.showUnknownProvider(w, r)
 		return
 	}
 
@@ -127,14 +166,17 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var f *CallbackFailure
 		if !errors.As(err, &f) {
-			slog.Error("上游回调失败", "err", err, "provider", name)
-			failBack(w, r, ReasonUpstream, "")
+			slog.ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
+			h.failBack(w, r, ReasonUpstream, "")
 			return
 		}
-		if f.Reason == ReasonUnavailable {
-			slog.Warn("上游暂不可用, 回调无法处理", "provider", name)
+		level := slog.LevelInfo
+		if f.Reason == ReasonState || f.Reason == ReasonUnavailable {
+			level = slog.LevelWarn
 		}
-		failBack(w, r, f.Reason, f.Next)
+		slog.Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
+			"provider", name, "reason", f.Reason)
+		h.failBack(w, r, f.Reason, f.Next)
 		return
 	}
 
@@ -150,25 +192,43 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 				h.op.Deny(w, r, next, "access_denied", "the account is disabled")
 				return
 			}
-			failBack(w, r, reasonBanned, "")
+			h.failBack(w, r, ReasonBanned, "")
 			return
 		}
-		slog.Error("裁决上游身份失败", "err", err, "provider", name)
-		failBack(w, r, reasonInternal, next)
+		slog.ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
+		h.failBack(w, r, ReasonInternal, next)
 		return
 	}
 
-	slog.Info("上游认证成功", "provider", name, "user_id", user.ID)
+	slog.InfoContext(r.Context(), "上游认证成功", "provider", name)
 
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。
 	if next == "" {
-		http.Redirect(w, r, "/?authenticated=1", http.StatusFound)
+		http.Redirect(w, r, h.authenticatedURL, http.StatusFound)
 		return
 	}
 	// 就地完成停车的 authorize: 签 code 并回跳 RP。
 	// 【不回跳 /authorize】—— 无会话下那里查不到人, 会再次弹去登录页形成死循环。
 	h.op.Complete(w, r, next, user.ID)
+}
+
+// showUnknownProvider 不认识的上游名; 没注入页面时回纯文本。
+func (h *Handler) showUnknownProvider(w http.ResponseWriter, r *http.Request) {
+	if h.pages == nil {
+		http.Error(w, "unsupported sign-in method", http.StatusNotFound)
+		return
+	}
+	h.pages.UnknownProvider(w, r)
+}
+
+// showServerError 服务器出错; 没注入页面时回纯文本。
+func (h *Handler) showServerError(w http.ResponseWriter, r *http.Request) {
+	if h.pages == nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	h.pages.ServerError(w, r, "")
 }
 
 // failBack 联邦失败时回到登录页, 而不是甩一个白底黑字的错误页给用户。
@@ -177,22 +237,21 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 // query, 攻击者就能构造 /login?error=<任意文案> 借可信域名伪造提示
 // (例如"账号异常, 请致电 XXX 解锁")。
 // next 一并带回 (若还拿得到): 用户重试或改选另一个上游后仍能回到原应用。
-func failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
-	q := url.Values{"error": {reason}}
-	if next != "" {
-		q.Set("next", next)
-	}
-	target := url.URL{Path: "/login", RawQuery: q.Encode()}
-	http.Redirect(w, r, target.String(), http.StatusFound)
+func (h *Handler) failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
+	failBack(w, r, h.loginURL, reason, next)
+}
+
+func failBack(w http.ResponseWriter, r *http.Request, loginURL LoginURL, reason, next string) {
+	http.Redirect(w, r, loginURL(next, reason), http.StatusFound)
 }
 
 // CombineBridges 把几类停车事务合成一个 OPBridge: 每个 next 交给第一个认领它
-// (SafeNext 为真) 的那一类。
+// (SafeNext 为真) 的那一类。loginURL 给没人认领时回登录页用。
 //
 // 上游认证之后要去的地方不止一种 (停车的授权请求、「已授权的应用」页), 各自认自己的
 // next。合成后的 SafeNext 是「有人认领」; 都不认领的 next 在 start 时就被清掉, 其余
-// 三个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
-func CombineBridges(bridges ...OPBridge) OPBridge {
+// 两个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
+func CombineBridges(loginURL LoginURL, bridges ...OPBridge) OPBridge {
 	owner := func(next string) *OPBridge {
 		for i := range bridges {
 			if bridges[i].SafeNext(next) {
@@ -208,18 +267,14 @@ func CombineBridges(bridges ...OPBridge) OPBridge {
 				b.Complete(w, r, next, userID)
 				return
 			}
-			failBack(w, r, reasonInternal, "")
+			failBack(w, r, loginURL, ReasonInternal, "")
 		},
 		Deny: func(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
 			if b := owner(next); b != nil {
 				b.Deny(w, r, next, errCode, desc)
 				return
 			}
-			failBack(w, r, reasonInternal, "")
-		},
-		Reauthenticate: func(next string) bool {
-			b := owner(next)
-			return b != nil && b.Reauthenticate != nil && b.Reauthenticate(next)
+			failBack(w, r, loginURL, ReasonInternal, "")
 		},
 	}
 }

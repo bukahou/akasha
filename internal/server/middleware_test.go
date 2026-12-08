@@ -10,9 +10,7 @@ import (
 
 // 安全头与 CORS 白名单属于"配错了不会报错, 只会静默失去防护"的一类 ——
 // 服务照常返回 200, 日志干干净净, 只有攻击者知道防线没了。
-// 这类东西必须由测试守着, 靠人工审查看不出来。
-//
-// 2026-08-16 审计发现本项目当时【一个安全头都没有】; 补上之后, 这里防的是
+// 这类东西必须由测试守着, 靠人工审查看不出来: 这里防的是
 // "以后某次重构把它们弄丢了"。
 
 func okHandler() http.Handler {
@@ -101,12 +99,24 @@ func TestSecurityHeaders_HSTSFollowsIssuer(t *testing.T) {
 	}
 }
 
+// testRoutes 与装配处给协议端点生成的待遇同形 (实际的表在 cmd/akasha 的测试里锁住)。
+var testRoutes = Routes{
+	"/token":                            {Class: ClassToken, CrossOrigin: true},
+	"/revoke":                           {Class: ClassToken, CrossOrigin: true},
+	"/userinfo":                         {Class: ClassUserinfo, CrossOrigin: true},
+	"/jwks":                             {Class: ClassPublic, CrossOrigin: true},
+	"/.well-known/openid-configuration": {Class: ClassPublic, CrossOrigin: true},
+	"/.well-known/oauth-authorization-server": {Class: ClassPublic, CrossOrigin: true},
+	"/authorize":   {Class: ClassBrowser},
+	"/end_session": {Class: ClassBrowser},
+}
+
 // TestCORS_OnlyNonCookieEndpoints CORS 白名单的判据是"这个端点靠什么认证"。
 //
 // 靠 cookie 认证的端点一旦开放跨源, 等于让任意站点借用用户的 cookie
 // 发起请求 —— CSRF 防线自毁。
 func TestCORS_OnlyNonCookieEndpoints(t *testing.T) {
-	h := CORS(okHandler())
+	h := CORS(testRoutes, okHandler())
 
 	allowed := []string{"/token", "/userinfo", "/jwks", "/.well-known/openid-configuration"}
 	for _, p := range allowed {
@@ -136,7 +146,7 @@ func TestCORS_OnlyNonCookieEndpoints(t *testing.T) {
 // 这个头并把 Allow-Origin 改成回显来源, 联邦 cookie 就对全网开放了。
 func TestCORS_NeverAllowCredentials(t *testing.T) {
 	for _, p := range []string{"/token", "/userinfo", "/jwks"} {
-		if got := serve(CORS(okHandler()), http.MethodPost, p).
+		if got := serve(CORS(testRoutes, okHandler()), http.MethodPost, p).
 			Header().Get("Access-Control-Allow-Credentials"); got != "" {
 			t.Errorf("%s 回了 Access-Control-Allow-Credentials=%q —— "+
 				"与 Allow-Origin:* 并存时 cookie 会对全网开放", p, got)
@@ -147,7 +157,7 @@ func TestCORS_NeverAllowCredentials(t *testing.T) {
 // TestCORS_PreflightShortCircuits 预检请求不应进入业务 handler。
 func TestCORS_PreflightShortCircuits(t *testing.T) {
 	reached := false
-	h := CORS(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := CORS(testRoutes, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 
 	w := serve(h, http.MethodOptions, "/token")
 	if reached {

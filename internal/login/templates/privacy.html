@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{t "privacy.title"}}</title>
-  {{template "style-privacy"}}
+  {{template "style"}}
 </head>
 <body>
-  <div class="card">
+  <div class="card doc">
     <h1>{{t "privacy.title"}}</h1>
-    <div class="sub">{{t "privacy.updated"}}</div>
+    <p class="muted">{{t "privacy.updated"}}</p>
 
     <p>
-      {{th "privacy.intro_1_html"}}
+      {{with operatorName}}{{tf "privacy.intro_1_named" .}}{{else}}{{t "privacy.intro_1"}}{{end}}
       {{t "privacy.intro_2"}}
     </p>
 
@@ -47,11 +47,16 @@
       {{t "privacy.storage_1"}}
       {{t "privacy.storage_2"}}
     </p>
+    <p>
+      {{t "privacy.storage_3"}}
+    </p>
 
     <h2>{{t "privacy.contact_heading"}}</h2>
     <p>
+      {{- with operatorContactEmail}}
       {{t "privacy.contact_1"}}
-      {{th "privacy.contact_email_html"}}
+      <a href="mailto:{{.}}">{{.}}</a>{{t "privacy.contact_2"}}
+      {{- end}}
       {{t "privacy.contact_3"}}
     </p>
 
@@ -67,6 +72,10 @@
         {{th "privacy.summary_4_html"}}
         {{th "privacy.summary_5_html"}}
         {{th "privacy.summary_6_html"}}
+        {{- with operatorContactEmail}}
+        {{t "privacy.summary_contact"}} <a href="mailto:{{.}}">{{.}}</a>{{t "privacy.summary_contact_end"}}
+        {{- end}}
+        {{t "privacy.summary_logs"}}
         {{th "privacy.summary_7_html"}}
       </p>
     </div>

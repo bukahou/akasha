@@ -21,6 +21,10 @@ var templateFS embed.FS
 type Prompt struct {
 	ClientID   string
 	ClientName string
+	// ClientByURL 按网址认的客户端 (client_id 是网址): ClientName 是网址的主机, 页面以它告诉
+	// 用户「这是谁」; ClaimedName 是对方自称的名字, 标明未经核实
+	ClientByURL bool
+	ClaimedName string
 	// Resource 要访问的资源地址; 空 = 只是登录 (把身份交给这个客户端)
 	Resource     string
 	ResourceName string
@@ -81,6 +85,18 @@ type Deps struct {
 	PairwiseSalt string
 	// CookieSecure cookie 是否带 Secure (issuer 是 https 时)
 	CookieSecure bool
+	// Login 把人送去登录页的地址 (必填)
+	Login LoginLinks
+}
+
+// LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (本包不依赖它)。
+type LoginLinks struct {
+	// Resume 带着要回到的页面去登录页 (上游认证完成后回到 next)
+	Resume func(next string) string
+	// InternalError 出了内部错误时回登录页的地址 (页面提示稍后重试)
+	InternalError string
+	// Banned 账号不可用时回登录页的地址 (页面说明原因)
+	Banned string
 }
 
 const (
@@ -116,19 +132,31 @@ type consentTicket struct {
 type Handler struct {
 	deps     Deps
 	pages    *i18n.Templates
+	notices  *NoticePages
 	store    Store
 	consents *cookieJar
 	account  *cookieJar
 }
 
-var errMissingDeps = errors.New("同意页缺少依赖")
+var (
+	errMissingDeps = errors.New("同意页缺少依赖")
+	// errMissingLoginLinks 没给登录页地址: 要把人送去登录页时才会发现, 所以在构造时就拒绝
+	errMissingLoginLinks = errors.New("同意页缺少登录页地址 (Deps.Login 的 Resume、InternalError、Banned 都必填)")
+)
 
 func NewHandler(d Deps) (*Handler, error) {
 	if d.Gate == nil || d.Bundle == nil || d.Lookup == nil || d.Grants == nil ||
 		d.OP.Describe == nil || d.OP.Approve == nil || d.OP.Deny == nil {
 		return nil, errMissingDeps
 	}
+	if d.Login.Resume == nil || d.Login.InternalError == "" || d.Login.Banned == "" {
+		return nil, errMissingLoginLinks
+	}
 	pages, err := d.Bundle.ParseTemplates(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	notices, err := newNoticePages(d.Bundle, pages)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +167,7 @@ func NewHandler(d Deps) (*Handler, error) {
 	return &Handler{
 		deps:     d,
 		pages:    pages,
+		notices:  notices,
 		store:    d.Gate.store,
 		consents: d.Gate.tickets,
 		account:  &cookieJar{sealer: accountSealer, path: accountCookiePath, ttl: accountTTL, secure: d.CookieSecure},
@@ -157,23 +186,23 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("ticket")
 	var t consentTicket
 	if !validTicketID(id) {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.Info("同意页凭证无效", "event", eventRejected, "reason", err.Error())
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		slog.InfoContext(r.Context(), "同意页凭证无效", "event", eventRejected, "reason", err.Error())
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
-		slog.Warn("停车的授权请求已失效", "event", eventFailed, "err", err)
+		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.consents.clear(w, consentCookiePrefix+id)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate(p.UILocales, r.Header.Get("Accept-Language"))
-	slog.Info("显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
+	slog.InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
 	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 server.ContentSecurityPolicy)
@@ -184,6 +213,8 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		CSRF:          t.CSRF,
 		AccountLabel:  p.AccountLabel,
 		ClientName:    p.ClientName,
+		ClientByURL:   p.ClientByURL,
+		ClaimedName:   p.ClaimedName,
 		ResourceName:  p.ResourceName,
 		IsResource:    p.Resource != "",
 		RedirectHost:  hostOf(p.RedirectURI),
@@ -195,41 +226,43 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 // decideConsent 用户点了允许或拒绝。
 func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	id := r.PostForm.Get("ticket")
 	var t consentTicket
 	if !validTicketID(id) {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.Info("同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		slog.InfoContext(r.Context(), "同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
-		slog.Warn("同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		slog.WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	decision := r.PostForm.Get("decision")
 	if decision != "allow" && decision != "deny" {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
-	// 凭证只用一次: 先清掉, 重复提交 (双击、后退再交) 拿不到它
+	// 让浏览器删掉这张凭证: 正常的重复提交 (双击、后退再交) 带不上它。服务端不记用过的编号,
+	// 有效期 (consentTTL) 内原样重放同一张 cookie 仍会被接受 —— 只有 cookie 的持有者自己做得到,
+	// 结果是多记一行同意、多签一张授权码
 	h.consents.clear(w, consentCookiePrefix+id)
 
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
-		slog.Warn("停车的授权请求已失效", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
+		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	if decision == "deny" {
-		slog.Info("用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
+		slog.InfoContext(r.Context(), "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
 			"scope", p.Scope, "subject", p.Subject)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
 		h.deps.OP.Deny(w, r, t.Next, "access_denied", "the user denied the request")
@@ -241,11 +274,11 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.store.Insert(r.Context(), rec); err != nil {
 		// 记不下来就不签: 没有记录的授权撤销不了, 也查不到
-		slog.Error("记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		slog.ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
-	slog.Info("用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
+	slog.InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
 		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	h.deps.OP.Approve(w, r, t.Next, t.UserID)
 }
@@ -255,6 +288,8 @@ type consentPageData struct {
 	Ticket, CSRF  string
 	AccountLabel  string
 	ClientName    string
+	ClientByURL   bool
+	ClaimedName   string
 	ResourceName  string
 	IsResource    bool
 	RedirectHost  string
@@ -283,16 +318,9 @@ func scopeLines(lang *i18n.Language, scopes []ScopeInfo) []scopeLine {
 	return out
 }
 
-// messagePageData 说明页 (失效、出错、已撤销等)。
-type messagePageData struct {
-	MessageKey string
-	Detail     string
-}
-
-func (h *Handler) renderMessage(w http.ResponseWriter, r *http.Request, status int, key, detail string) {
-	lang := h.deps.Bundle.Negotiate("", r.Header.Get("Accept-Language"))
-	noStore(w)
-	h.pages.Render(w, status, lang, "message.html", messagePageData{MessageKey: key, Detail: detail})
+// renderMessage 提示页 (失效、出错等), 由 NoticePages 渲染。key 必须在 noticeKeys 里。
+func (h *Handler) renderMessage(w http.ResponseWriter, r *http.Request, status int, key string) {
+	h.notices.render(w, r, status, "", key, "")
 }
 
 func noStore(w http.ResponseWriter) {

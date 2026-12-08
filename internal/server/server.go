@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"os/signal"
@@ -12,7 +13,8 @@ import (
 )
 
 // Run 阻塞运行 HTTP 服务直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停。
-func Run(addr string, handler http.Handler) error {
+// errorLog 接收 net/http 自己的错误日志 (见 NewErrorLog); nil 时写进标准库 log 包。
+func Run(addr string, handler http.Handler, errorLog *log.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -36,11 +38,12 @@ func Run(addr string, handler http.Handler) error {
 		IdleTimeout: 120 * time.Second,
 		// 请求头总大小上限 (默认 1MB 偏大)
 		MaxHeaderBytes: 64 << 10,
+		ErrorLog:       errorLog,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("akasha 服务监听中", "addr", addr)
+		slog.InfoContext(ctx, "akasha 服务监听中", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -50,7 +53,7 @@ func Run(addr string, handler http.Handler) error {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		slog.Info("收到退出信号, 开始优雅关停")
+		slog.InfoContext(ctx, "收到退出信号, 开始优雅关停")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)

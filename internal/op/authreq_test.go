@@ -4,7 +4,10 @@ import (
 	"errors"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 func baseQuery() url.Values {
@@ -14,6 +17,23 @@ func baseQuery() url.Values {
 		"redirect_uri":          {"https://geass.test/cb"},
 		"code_challenge":        {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
 		"code_challenge_method": {"S256"},
+	}
+}
+
+// TestParseAuthorizeRequest_Scope正好放得下 阳性对照: 恰好等于列宽的 scope 通过。
+func TestParseAuthorizeRequest_Scope正好放得下(t *testing.T) {
+	q := baseQuery()
+	scope := "openid " + strings.Repeat("x", resource.MaxScopeLength-len("openid "))
+	q.Set("scope", scope)
+	req, err := ParseAuthorizeRequest(q)
+	if err != nil || req.Scope != scope {
+		t.Fatalf("%d 字节的 scope 被拒绝: %v", len(scope), err)
+	}
+	// 带资源的请求: scope 由资源登记换算, 原始参数的长度不在这里管
+	q.Set("scope", strings.Repeat("y ", resource.MaxScopeLength))
+	q.Set("resource", "https://api.example.test/")
+	if _, err := ParseAuthorizeRequest(q); err != nil {
+		t.Errorf("带资源的请求不该按原始 scope 的长度拒绝: %v", err)
 	}
 }
 
@@ -78,6 +98,14 @@ func TestParseAuthorizeRequest_Rejects(t *testing.T) {
 			why:      "没有 openid 就不是 OIDC 请求, 不该签发 id_token",
 		},
 		{
+			name: "scope 超过授权记录的列宽",
+			mutate: func(q url.Values) {
+				q.Set("scope", "openid "+strings.Repeat("x", resource.MaxScopeLength-len("openid")))
+			},
+			wantCode: ErrCodeInvalidScope,
+			why:      "超长的 scope 写不进授权码与同意记录; 在入口拒绝才能按规范回投, 而不是签码时报内部错误",
+		},
+		{
 			name:     "code_challenge 不是 S256 的形状",
 			mutate:   func(q url.Values) { q.Set("code_challenge", "too-short") },
 			wantCode: ErrCodeInvalidRequest,
@@ -125,20 +153,20 @@ func TestParseAuthorizeRequest_Rejects(t *testing.T) {
 
 // TestPromptParsing prompt 是【空格分隔的多值】(OIDC Core §3.1.2.1)。
 // 按单值处理会漏掉 "none login" 这类组合 —— 而含 none 时必须按 none 处理。
+// 发现文档没声明的 login 照常受理 (解析不报错)。
 func TestPromptParsing(t *testing.T) {
 	tests := []struct {
-		prompt       string
-		wantSilent   bool
-		wantReselect bool
+		prompt     string
+		wantSilent bool
 	}{
-		{"", false, false},
-		{"none", true, false},
-		{"login", false, true},
-		{"select_account", false, true},
-		{"none login", true, true}, // 多值: 两者都命中
-		{"consent", false, false},  // 未支持的值不误判
-		{"nonexistent", false, false},
-		{"NONE", false, false}, // 区分大小写, 规范定义的是小写
+		{"", false},
+		{"none", true},
+		{"login", false},
+		{"select_account", false},
+		{"none login", true}, // 多值: 含 none 就按 none
+		{"login consent", false},
+		{"nonexistent", false},
+		{"NONE", false}, // 区分大小写, 规范定义的是小写
 	}
 
 	for _, tt := range tests {
@@ -151,9 +179,6 @@ func TestPromptParsing(t *testing.T) {
 			}
 			if got := req.RequiresSilentAuth(); got != tt.wantSilent {
 				t.Errorf("RequiresSilentAuth() = %v, 期望 %v", got, tt.wantSilent)
-			}
-			if got := req.ForcesAccountSelection(); got != tt.wantReselect {
-				t.Errorf("ForcesAccountSelection() = %v, 期望 %v", got, tt.wantReselect)
 			}
 		})
 	}
@@ -168,6 +193,8 @@ func TestSafeLocalNext(t *testing.T) {
 	allowed := []string{
 		"/authorize?response_type=code&client_id=geass",
 		"/authorize?a=1",
+		// 停车时的真实形态: 查询串里的特殊字符都已编码
+		"/authorize?response_type=code&client_id=example-app&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcb&state=a%5Cb%23c&scope=openid+email",
 	}
 	for _, s := range allowed {
 		if !SafeLocalNext(s) {
@@ -185,6 +212,20 @@ func TestSafeLocalNext(t *testing.T) {
 		"javascript:alert(1)",
 		"/authorize",      // 无 query 说明不是一个真实断点
 		" /authorize?x=1", // 前导空格
+		// 解析之后才看得出来的: 原样的路径不是 /authorize, 或带了停车断点不会有的东西
+		"/authorize?",         // 查询串为空
+		"/authorize?x=1#frag", // 片段 (浏览器不会把它发给服务端)
+		"/authorize?x=1#",     // 空片段
+		"/authoriz%65?x=1",    // 编码过的路径, 解码后才是 /authorize
+		"/authorize/?x=1",     // 多一个斜杠
+		"/./authorize?x=1",    // 路径里有 . 段
+		"/%2F/authorize?x=1",  // 编码过的斜杠
+		"/authorize\\?x=1",    // 反斜杠在路径里
+		// DefaultSafeNext 的判据: 控制字符与反斜杠不论在哪都拒绝
+		"/authorize?x=1\t",
+		"/authorize?x=1\n/evil",
+		"/authorize?x=1\x7f",
+		"/authorize?redirect_uri=a\\b", // 查询串里没编码的反斜杠 (RFC 3986 要求编码)
 	}
 	for _, s := range denied {
 		if SafeLocalNext(s) {
@@ -228,7 +269,7 @@ func TestRedirectWithError_MalformedURI(t *testing.T) {
 	r := httptest.NewRequest("GET", "/authorize", nil)
 	ae := &AuthorizeError{Code: ErrCodeServerError, Desc: "x"}
 
-	// 畸形地址必须返回 error 而不是 panic —— 这是 2026-08-10 修过的缺陷
+	// 畸形地址必须返回 error 而不是 panic (解析失败时 u 是 nil)
 	if err := RedirectWithError(w, r, "http://a b.com/cb", ae, "", testIssuer); err == nil {
 		t.Fatal("畸形 redirect_uri 应当返回 error")
 	}

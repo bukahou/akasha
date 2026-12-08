@@ -207,13 +207,13 @@ func TestAccountPage_三种语言(t *testing.T) {
 			t.Errorf("%s: 有授权时没列出来", lang.Tag())
 		}
 	}
-	// 说明页 (失效、出错) 各语言也渲染一次
+	// 提示页 (失效、出错, 以及注入给协议核心与联邦流程的几种) 各语言也渲染一次
 	for _, lang := range f.bundle.Languages() {
-		for _, key := range []string{"consent.expired", "consent.invalid", "common.server_error", "apps.expired"} {
+		for _, key := range noticeKeys {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.Header.Set("Accept-Language", lang.Tag())
-			f.h.renderMessage(w, r, http.StatusBadRequest, key, "")
+			f.h.renderMessage(w, r, http.StatusBadRequest, key)
 			assertNoKeyLeak(t, lang.Tag()+" "+key, w.Body.String())
 			if strings.Contains(w.Body.String(), key) {
 				t.Errorf("%s: 说明页露出了键 %s", lang.Tag(), key)

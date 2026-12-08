@@ -17,7 +17,7 @@ import (
 //
 // # 这条测试防的是什么
 //
-// 曾经 InsertUser 与 InsertIdentity 是两次独立调用, 没有事务。并发下:
+// 若 InsertUser 与 InsertIdentity 是两次独立调用、没有事务, 并发下:
 //
 //	请求 A: GetIdentity → nil → InsertUser ✓ → InsertIdentity ✓
 //	请求 B: GetIdentity → nil → InsertUser ✓ → InsertIdentity ✗ 撞唯一索引

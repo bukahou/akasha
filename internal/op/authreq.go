@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/oidcrp"
 )
 
 // AuthorizeRequest /authorize 的已解析参数。
@@ -17,10 +20,10 @@ type AuthorizeRequest struct {
 	State         string
 	Nonce         string
 	CodeChallenge string
-	// Prompt 空 / "none" / "login" / "consent" / "select_account" (可空格分隔多值)
+	// Prompt 空 / "none" / "login" / "consent" / "select_account" (可空格分隔多值)。
+	// 每次授权本就重新走一遍上游, login 与 select_account 照常受理; 上游会不会要求用户
+	// 重新输入凭据由上游决定, 所以发现文档不声明 login
 	Prompt string
-	// LoginHint 用户名提示, 透传给上游预填账号
-	LoginHint string
 	// UILocales 应用希望的界面语言, 空格分隔、按偏好排序 (OIDC Core §3.1.2.1)
 	UILocales string
 	// Resource 要访问的资源 (RFC 8707), 空 = 普通登录。
@@ -54,17 +57,19 @@ const (
 	ErrCodeAccessDenied        = "access_denied"
 	ErrCodeRequestNotSupported = "request_not_supported"
 	ErrCodeRequestURINotSupp   = "request_uri_not_supported"
+	// ErrCodeTemporarilyUnavailable 暂时过载。/token 与 /revoke 超出限流时也用它 (见 WriteRateLimited)
+	ErrCodeTemporarilyUnavailable = "temporarily_unavailable"
 	// ErrCodeInvalidTarget 资源没登记、一次要了不止一个资源, 或兑换与刷新时与授权时不一致 (RFC 8707 §2)
 	ErrCodeInvalidTarget = "invalid_target"
 	promptNone           = "none"
-	promptLogin          = "login"
 	promptSelectAccount  = "select_account"
 	promptConsent        = "consent"
 )
 
 func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc: desc} }
 
-// authorizeParams /authorize 读取的参数。每个最多出现一次 (RFC 6749 §3.1)。
+// authorizeParams /authorize 认得的参数。每个最多出现一次 (RFC 6749 §3.1)。
+// login_hint 是 OIDC 定义的参数, 本服务不用它, 但同样不许重复。
 var authorizeParams = []string{
 	"response_type", "client_id", "redirect_uri", "scope", "state", "nonce",
 	"code_challenge", "code_challenge_method", "prompt", "login_hint", "request", "request_uri",
@@ -72,7 +77,7 @@ var authorizeParams = []string{
 }
 
 // repeatedParam 找出出现了不止一次的参数 (RFC 6749 §3.1 / §3.2: 请求参数不得重复)。
-// 只查本服务读取的参数: 不认识的参数按规范忽略, 重复与否也不管。
+// 只查 names 里列的参数: 不认识的参数按规范忽略, 重复与否也不管。
 func repeatedParam(values url.Values, names []string) (string, bool) {
 	for _, name := range names {
 		if len(values[name]) > 1 {
@@ -139,7 +144,6 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		Nonce:         q.Get("nonce"),
 		CodeChallenge: q.Get("code_challenge"),
 		Prompt:        q.Get("prompt"),
-		LoginHint:     q.Get("login_hint"),
 		UILocales:     q.Get("ui_locales"),
 		Resource:      q.Get("resource"),
 	}
@@ -157,6 +161,11 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	if !hasScope(req.Scope, "openid") {
 		return nil, authErr(ErrCodeInvalidScope, "scope must include openid")
 	}
+	// 普通登录的 scope 原样落进授权记录; 超过列宽的在这里就拒绝, 不等到写库才失败。
+	// 带资源的请求实际授予的范围由资源登记换算, 登记时已按同一个上限校验过
+	if len(req.Scope) > resource.MaxScopeLength {
+		return nil, authErr(ErrCodeInvalidScope, "scope is too long")
+	}
 	return req, nil
 }
 
@@ -167,12 +176,6 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 // prompt=none 探测登录态, 展示登录页会让探测永远等不到结论。
 func (r *AuthorizeRequest) RequiresSilentAuth() bool {
 	return hasPrompt(r.Prompt, promptNone)
-}
-
-// ForcesAccountSelection 请求方要求重新选择账号 (prompt=login / select_account)。
-// 无会话下每次本就重新认证, 此处用于把意图透传给上游。
-func (r *AuthorizeRequest) ForcesAccountSelection() bool {
-	return hasPrompt(r.Prompt, promptLogin) || hasPrompt(r.Prompt, promptSelectAccount)
 }
 
 // hasPrompt prompt 是空格分隔的多值列表 (OIDC Core §3.1.2.1)。
@@ -194,24 +197,9 @@ func hasScope(scope, want string) bool {
 	return false
 }
 
-// ReauthenticationRequested 停车的 "/authorize?..." 请求是否要求用户重新验证身份
-// (prompt 里有 login, OIDC Core §3.1.2.1)。
-//
-// federation 据此决定让上游怎么对待用户 —— 但 prompt 的取值归 op 解读, federation
-// 不该为此依赖 op 的类型, 所以由 op 导出这个纯函数, 经 main 注入 (与 SafeLocalNext
-// 同一模式)。多值时只要含 login 就算。解析失败返回 false: prompt 是可选的辅助信息,
-// 坏了当没提供, 不该让登录失败。
-func ReauthenticationRequested(next string) bool {
-	u, err := url.Parse(next)
-	if err != nil {
-		return false
-	}
-	return hasPrompt(u.Query().Get("prompt"), promptLogin)
-}
-
 // UILocalesFromNext 从停车的 "/authorize?..." 请求中取出 ui_locales (页面挑语言用)。
 //
-// 与 ReauthenticationRequested 同一模式: 托管页需要它, 但不该为此依赖 op 的类型。
+// 与 SafeLocalNext 同一模式: 托管页需要它, 但不该为此依赖 op 的类型, 由 main 注入。
 // 解析失败返回空串: 语言偏好是辅助信息, 坏了当没提供。
 func UILocalesFromNext(next string) string {
 	u, err := url.Parse(next)
@@ -248,14 +236,26 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 	return nil
 }
 
-// SafeLocalNext 校验登录后的回跳目标必须是本站 /authorize 路径 (防开放重定向)。
+// SafeLocalNext 登录后要续跑的断点必须是本站的 /authorize 请求 (防开放重定向)。
+//
+// 先解析再判, 不比字符串开头: 先过 oidcrp.DefaultSafeNext 的判据 (不含控制字符与
+// 反斜杠、是本站绝对路径、解析后没有 scheme 与 host), 再要求原样的路径正好是
+// /authorize、带查询串、不带片段。停车时的断点是 "/authorize?" 加原请求的查询串,
+// 浏览器不会把片段发给服务端, 所以合法的断点都满足这几条。
 func SafeLocalNext(next string) bool {
-	return strings.HasPrefix(next, "/authorize?")
+	if !oidcrp.DefaultSafeNext(next) || strings.Contains(next, "#") {
+		return false
+	}
+	u, err := url.Parse(next)
+	if err != nil {
+		return false
+	}
+	return u.EscapedPath() == authorizePath && u.RawQuery != ""
 }
 
 // RedirectWithCode 把 code(+state) 送回 RP 回调 (前信道, 只带非机密)。
 //
-// redirectURI 已过白名单精确匹配, 值来自管理员写进 clients 表的配置 ——
+// redirectURI 已过白名单精确匹配, 值来自部署者写进客户端名单的配置 ——
 // 但"可信来源"不等于"格式合法": 一个手滑写坏的白名单值会让 url.Parse 返回 nil,
 // 紧接着的 u.Query() 就是 nil 解引用 panic, 整个 IdP 随之崩溃。
 // 触发概率低而代价是全线不可用, 所以这里必须把 error 收上来。
