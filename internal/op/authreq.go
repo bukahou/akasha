@@ -236,9 +236,6 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 	return nil
 }
 
-// authorizePath /authorize 端点的路径 (路由、停车断点与它的判据共用)。
-const authorizePath = "/authorize"
-
 // SafeLocalNext 登录后要续跑的断点必须是本站的 /authorize 请求 (防开放重定向)。
 //
 // 先解析再判, 不比字符串开头: 先过 oidcrp.DefaultSafeNext 的判据 (不含控制字符与

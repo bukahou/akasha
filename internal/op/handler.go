@@ -78,24 +78,6 @@ func NewHandler(d HandlerDeps) *Handler {
 	}
 }
 
-// Register 挂载协议端点。
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /.well-known/openid-configuration", h.discovery)
-	// 同一份元数据另挂 RFC 8414 的地址: 只认 OAuth 授权服务器元数据的客户端 (MCP 客户端等)
-	// 先找这里。issuer 不带路径, 所以就是这个固定地址 (§3)
-	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.discovery)
-	mux.HandleFunc("GET /jwks", h.jwks)
-	mux.HandleFunc("GET /authorize", h.authorize)
-	mux.HandleFunc("POST /token", h.token)
-	// 规范要求至少支持 GET; POST 一并支持 (部分 RP 用表单提交以避免 URL 过长)
-	mux.HandleFunc("GET /end_session", h.endSession)
-	mux.HandleFunc("POST /end_session", h.endSession)
-	mux.HandleFunc("GET /userinfo", h.userinfo)
-	mux.HandleFunc("POST /userinfo", h.userinfo)
-	mux.HandleFunc("POST /revoke", h.revoke)
-	// 健康探针【不在这里】—— 它不是协议端点, 归 server.Health (见 main 的装配)
-}
-
 func setNoStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")

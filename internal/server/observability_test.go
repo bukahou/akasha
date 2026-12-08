@@ -104,7 +104,7 @@ func serveOne(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 // TestRequestID 每个请求一个编号, 写进响应头与这次请求的每条日志; 不采信请求方带来的编号。
 func TestRequestID(t *testing.T) {
 	logs := captureLogs(t)
-	h := Wrap(testMux(), Options{})
+	h := Wrap(testMux(), Options{Routes: testRoutes})
 
 	r := httptest.NewRequest("GET", "/authorize", nil)
 	r.Header.Set(RequestIDHeader, "forged-id")
@@ -152,7 +152,7 @@ func TestRequestID(t *testing.T) {
 // TestAccessLog 访问日志的字段; ⛔ 不带查询串、Authorization、Cookie、表单内容。
 func TestAccessLog(t *testing.T) {
 	logs := captureLogs(t)
-	h := Wrap(testMux(), Options{})
+	h := Wrap(testMux(), Options{Routes: testRoutes})
 	const (
 		code   = "authcode-SECRET-1"
 		state  = "state-SECRET-2"
@@ -202,7 +202,7 @@ func TestAccessLog(t *testing.T) {
 // TestAccessLog_探针 探针成功不记, 失败记。
 func TestAccessLog_探针(t *testing.T) {
 	logs := captureLogs(t)
-	h := Wrap(testMux(), Options{})
+	h := Wrap(testMux(), Options{Routes: testRoutes})
 	for range 3 {
 		serveOne(h, httptest.NewRequest("GET", "/healthz", nil))
 	}
@@ -219,7 +219,7 @@ func TestAccessLog_探针(t *testing.T) {
 // 外层设的头 (请求编号、安全头) 保留。
 func TestRecover(t *testing.T) {
 	logs := captureLogs(t)
-	h := Wrap(testMux(), Options{})
+	h := Wrap(testMux(), Options{Routes: testRoutes})
 	w := serveOne(h, httptest.NewRequest("GET", "/panic", nil))
 	if w.Code != http.StatusInternalServerError || w.Body.String() != "internal server error" {
 		t.Fatalf("应回 500: %d %q", w.Code, w.Body.String())
@@ -250,7 +250,7 @@ func TestRecover(t *testing.T) {
 // TestRecover_响应已开始 状态码改不了: 中止连接 (ErrAbortHandler), 不把半截响应当成完整的。
 func TestRecover_响应已开始(t *testing.T) {
 	logs := captureLogs(t)
-	srv := httptest.NewServer(Wrap(testMux(), Options{}))
+	srv := httptest.NewServer(Wrap(testMux(), Options{Routes: testRoutes}))
 	defer srv.Close()
 	srv.Config.ErrorLog = NewErrorLog(slog.Default().Handler())
 
@@ -330,7 +330,7 @@ func TestRateLimitBySource(t *testing.T) {
 		Browser: SourceLimit{Limiter: browser},
 	}
 	proxy := mustProxy(t, "X-Forwarded-For", "203.0.113.0/24")
-	h := Wrap(testMux(), Options{Limits: limits, Proxy: proxy})
+	h := Wrap(testMux(), Options{Routes: testRoutes, Limits: limits, Proxy: proxy})
 	post := func(peer, xff string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/token", strings.NewReader(url.Values{"a": {"b"}}.Encode()))
 		r.RemoteAddr = peer
@@ -393,7 +393,8 @@ func TestRateLimitBySource(t *testing.T) {
 	}
 }
 
-// TestRateLimitBySource_路径分类 每个路径落进哪一类。
+// TestRateLimitBySource_路径分类 每个路径落进哪一类: 按 Routes 里的分类, 没列的归浏览器一类,
+// 探针不限 (实际的协议端点各归哪一类由装配处生成, 在 cmd/akasha 的测试里锁住)。
 func TestRateLimitBySource_路径分类(t *testing.T) {
 	var l SourceLimits
 	cases := map[string]*SourceLimit{
@@ -406,7 +407,7 @@ func TestRateLimitBySource_路径分类(t *testing.T) {
 		"/healthz": nil, "/readyz": nil, "/health": &l.Browser,
 	}
 	for path, want := range cases {
-		if got := l.forPath(path); got != want {
+		if got := l.forPath(testRoutes, path); got != want {
 			t.Errorf("%s 归类错了", path)
 		}
 	}
@@ -441,7 +442,7 @@ func TestWrap_追踪钩子(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	h := Wrap(testMux(), Options{Trace: trace})
+	h := Wrap(testMux(), Options{Routes: testRoutes, Trace: trace})
 	serveOne(h, httptest.NewRequest("POST", "/token", nil))
 	serveOne(h, httptest.NewRequest("GET", "/no/such/path", nil))
 	if len(routes) != 1 || routes[0] != "POST /token" {
@@ -461,7 +462,7 @@ func TestWrap_追踪钩子(t *testing.T) {
 	}
 	// 对照: 没有追踪编号时日志里没有这两个字段
 	logs2 := captureLogs(t)
-	serveOne(Wrap(testMux(), Options{}), httptest.NewRequest("POST", "/token", nil))
+	serveOne(Wrap(testMux(), Options{Routes: testRoutes}), httptest.NewRequest("POST", "/token", nil))
 	for _, l := range logs2() {
 		if _, ok := l["trace_id"]; ok {
 			t.Errorf("没有追踪时不该有 trace_id: %v", l)

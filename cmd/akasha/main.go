@@ -352,8 +352,10 @@ func main() {
 
 	// 全局 middleware (顺序见 server.Wrap): 请求编号与来源地址 → 访问日志 → 安全头 → CORS
 	// → 崩溃兜底 → 按来源地址限流 → 请求体上限 → 路由。每一条响应都经过它们, 包括 404、
-	// 429 与崩溃兜底的 500。CORS 只对不依赖 cookie 的端点放行 (见 server.corsAllowedPaths)。
+	// 429 与崩溃兜底的 500。各协议端点归哪一类限流、放不放行跨源, 由它们的种类推出
+	// (见 routePolicies); CORS 只对不依赖 cookie 的端点放行。
 	handler := server.Wrap(mux, server.Options{
+		Routes:      routePolicies(op.Endpoints()),
 		IssuerHTTPS: cfg.IssuerIsHTTPS(),
 		Proxy:       settings.proxy,
 		Limits:      sourceLimits,

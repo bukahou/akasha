@@ -7,22 +7,40 @@ import (
 	"github.com/bukahou/akasha/internal/ratelimit"
 )
 
+// RouteClass 按来源地址限流的分类 (见 SourceLimits)。零值 ClassBrowser: 没列出的路径都归它。
+type RouteClass int
+
+const (
+	ClassBrowser RouteClass = iota
+	ClassToken
+	ClassUserinfo
+	ClassPublic
+)
+
+// RoutePolicy 一个路径在全局中间件里的待遇: 归哪一类限流、放不放行跨源。
+type RoutePolicy struct {
+	Class RouteClass
+	// CrossOrigin 放行跨源访问 (见 CORS)。只给不靠 cookie 认证的端点
+	CrossOrigin bool
+}
+
+// Routes 路径 → 待遇, 由装配方按各 feature 的端点生成 (本包不认识它们)。
+// 没列的路径: ClassBrowser, 不放行跨源。探针路径由本包自己认, 不在这里。
+type Routes map[string]RoutePolicy
+
 // SourceLimits 按来源地址限流的各类规则。某一类的 Limiter 为 nil 时这一类不限。
 //
-// 端点按"一次请求要服务端做多少事、正常流量长什么样"分成四类, 各自一份配额 ——
-// 浏览器登录时点得再快, 也不该吃掉同一出口地址上后端换令牌的配额:
+// 端点按"一次请求要服务端做多少事、正常流量长什么样"分成四类 (路径归哪一类见 Routes),
+// 各自一份配额 —— 浏览器登录时点得再快, 也不该吃掉同一出口地址上后端换令牌的配额:
 //
-//	Token     POST /token、/revoke     后信道: 客户端认证 (可能是 bcrypt) + 查库。正常流量来自
-//	                                   各应用的后端, 一个后端替它的全部用户换令牌, 来源地址集中
-//	Userinfo  /userinfo                Bearer: 验签 + 查库。同样多来自应用后端
-//	Public    /jwks、两份发现文档      公开、进程内取, 很便宜; 下游定期来取
-//	Browser   其余全部                 /authorize、/login、/federation/*、/consent、/account/*、
-//	                                   /end_session、/、/privacy, 以及没匹配上的路径。一次登录
-//	                                   约 5–6 个请求; 同一出口地址 (公司、运营商 NAT) 后面可能有很多人
+//	Token     后信道, 客户端认证 (可能是 bcrypt) + 查库。正常流量来自各应用的后端,
+//	          一个后端替它的全部用户换令牌, 来源地址集中
+//	Userinfo  Bearer: 验签 + 查库。同样多来自应用后端
+//	Public    公开数据, 进程内取, 很便宜; 下游定期来取
+//	Browser   其余全部 (登录页、联邦往返、同意页、说明页, 以及没匹配上的路径)。一次登录
+//	          约 5–6 个请求; 同一出口地址 (公司、运营商 NAT) 后面可能有很多人
 //
 // 探针 (/healthz、/readyz) 不限流: 被限住的探针会让编排系统误判实例不健康。
-//
-// 这里的路径与 op 注册的路由是两处 (本包不依赖 op); 新路由没列进来时落进 Browser 一类。
 type SourceLimits struct {
 	Token    SourceLimit
 	Userinfo SourceLimit
@@ -39,27 +57,28 @@ type SourceLimit struct {
 }
 
 // forPath 这个路径归哪一类; 探针返回 nil (不限)。
-func (l *SourceLimits) forPath(path string) *SourceLimit {
-	switch path {
-	case pathLive, pathReady:
+func (l *SourceLimits) forPath(routes Routes, path string) *SourceLimit {
+	if isProbePath(path) {
 		return nil
-	case "/token", "/revoke":
+	}
+	switch routes[path].Class {
+	case ClassToken:
 		return &l.Token
-	case "/userinfo":
+	case ClassUserinfo:
 		return &l.Userinfo
-	case "/jwks", "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server":
+	case ClassPublic:
 		return &l.Public
 	}
 	return &l.Browser
 }
 
-// RateLimitBySource 按来源地址限流 (分类见 SourceLimits)。来源地址取请求上下文里的
-// (WithRequestInfo 已按可信代理规则解析过); IPv6 按 /64 计 (见 sourceKey)。
+// RateLimitBySource 按来源地址限流 (分类见 SourceLimits, 路径归哪一类见 Routes)。来源地址取
+// 请求上下文里的 (WithRequestInfo 已按可信代理规则解析过); IPv6 按 /64 计 (见 sourceKey)。
 //
 // 放在认证与读请求体之前: 被限的请求不花任何别的成本。
-func RateLimitBySource(limits SourceLimits, next http.Handler) http.Handler {
+func RateLimitBySource(routes Routes, limits SourceLimits, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limit := limits.forPath(r.URL.Path)
+		limit := limits.forPath(routes, r.URL.Path)
 		if limit == nil || limit.Limiter == nil {
 			next.ServeHTTP(w, r)
 			return
@@ -96,6 +115,8 @@ type Options struct {
 	IssuerHTTPS bool
 	// Proxy 可信代理; nil = 来源地址就是连接的对端地址
 	Proxy *TrustedProxy
+	// Routes 各路径的限流分类与跨源放行; 没列的路径归 ClassBrowser、不放行跨源
+	Routes Routes
 	// Limits 按来源地址限流; 零值 = 不限
 	Limits SourceLimits
 	// Trace 追踪 (服务端 span) 的中间件, 包在 WithRequestInfo 里面一层; nil = 不追踪
@@ -121,9 +142,9 @@ type Options struct {
 func Wrap(mux http.Handler, o Options) http.Handler {
 	h := RecordRoute(mux)
 	h = LimitBody(h)
-	h = RateLimitBySource(o.Limits, h)
+	h = RateLimitBySource(o.Routes, o.Limits, h)
 	h = Recover(h)
-	h = CORS(h)
+	h = CORS(o.Routes, h)
 	h = SecurityHeaders(o.IssuerHTTPS, h)
 	h = AccessLog(h)
 	if o.Trace != nil {

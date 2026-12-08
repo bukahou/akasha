@@ -123,7 +123,7 @@ func TestToken_按来源地址限流(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := server.Wrap(f.mux, server.Options{Limits: server.SourceLimits{
+	h := server.Wrap(f.mux, server.Options{Routes: server.Routes{tokenPath: {Class: server.ClassToken}}, Limits: server.SourceLimits{
 		Token: server.SourceLimit{Limiter: lim, Reject: WriteRateLimited},
 	}})
 	exchangeFrom := func(source string) *httptest.ResponseRecorder {

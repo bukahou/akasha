@@ -97,19 +97,18 @@ func SecurityHeaders(issuerHTTPS bool, next http.Handler) http.Handler {
 //
 // # 为什么可以对所有来源放行
 //
-// 这几个端点的安全性【不依赖】来源限制:
-//   - /token      靠 code + PKCE verifier + (机密客户端的) secret 保护,
-//     三者都不是浏览器自动附带的东西
-//   - /jwks       公钥, 本就是公开数据
-//   - /discovery  公开元数据
+// 放行与否看【这个端点靠什么认证】, 不看"它重不重要" (由 Routes 的 CrossOrigin 标明):
+//   - 靠请求参数或 Authorization 头认证 (换令牌的 code + PKCE verifier + secret、
+//     Bearer 令牌), 或本就是公开数据 → 可以放行, 浏览器不会自动附带这些
+//   - 靠 cookie 认证 → 绝不放行, 那等于让任意站点借用用户的 cookie
 //
 // 关键是【不带 credentials】: 不回 Access-Control-Allow-Credentials,
 // 于是浏览器不会在跨源请求上自动附带 cookie —— 联邦状态 cookie 不会被
-// 任意站点借用。这也是不能简单地给所有路由加 CORS 的原因: /authorize 与
-// /federation/* 依赖 cookie, 给它们开跨源等于自毁 CSRF 防线。
-func CORS(next http.Handler) http.Handler {
+// 任意站点借用。这也是不能简单地给所有路由加 CORS 的原因: 授权请求与联邦
+// 往返依赖 cookie, 给它们开跨源等于自毁 CSRF 防线; 登出是浏览器顶级导航, 不需要。
+func CORS(routes Routes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if corsAllowedPaths[r.URL.Path] {
+		if routes[r.URL.Path].CrossOrigin {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", "*")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -123,23 +122,6 @@ func CORS(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// corsAllowedPaths 允许跨源访问的端点白名单。
-//
-// 判据是【这个端点靠什么认证】, 不是"它重不重要":
-//   - 靠请求参数或 Authorization 头认证 → 可以开放跨源, 浏览器不会自动附带这些
-//   - 靠 cookie 认证 → 绝不开放, 那等于让任意站点借用用户的 cookie
-//
-// 所以 /authorize 与 /federation/* 不在名单里 (它们依赖联邦状态 cookie),
-// /end_session 也不需要 —— 它是浏览器顶级导航, 不是 XHR。
-var corsAllowedPaths = map[string]bool{
-	"/token":                            true, // code + PKCE verifier 认证
-	"/revoke":                           true, // 与 /token 相同的客户端认证
-	"/userinfo":                         true, // Authorization: Bearer 认证
-	"/jwks":                             true, // 公开数据
-	"/.well-known/openid-configuration": true, // 公开数据
-	"/.well-known/oauth-authorization-server": true, // 公开数据 (同一份)
 }
 
 // maxRequestBody 请求体上限 (64KB)。
