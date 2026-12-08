@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,12 +36,16 @@ type clientsFile struct {
 	Clients []Client `yaml:"clients"`
 }
 
-// bcryptPattern 合法 bcrypt 哈希: $2a/$2b/$2y + 两位 cost + 53 字节 base64 变体。
+// isBcryptHash secret_hash 是否是 bcrypt 能解析的哈希 (版本前缀、cost 在 4–31、长度够)。
+// 判据就是 bcrypt 自己读哈希的那一步 (bcrypt.Cost), 不另写一份格式。
 //
 // 校验它的真实目的不是防伪造, 而是抓一类最容易犯的错:
-// 有人把【明文 secret】直接粘进了 yaml —— 明文长得不像 bcrypt, 在这里被拒,
+// 有人把【明文 secret】直接粘进了 yaml —— 明文不是 bcrypt 能读的哈希, 在这里被拒,
 // 就不会带着一个永远验不过的"哈希"上线, 更不会把明文留在 git 历史里。
-var bcryptPattern = regexp.MustCompile(`^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$`)
+func isBcryptHash(hash string) bool {
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
+}
 
 // NewRegistryFromFile 加载并校验 clients.yaml, 构建只读注册表。
 //
@@ -96,7 +100,7 @@ func validateClient(c *Client) error {
 		return errPublicWithSecret
 	case !c.IsPublic() && c.SecretHash == "":
 		return errMissingSecretHash
-	case !c.IsPublic() && !bcryptPattern.MatchString(c.SecretHash):
+	case !c.IsPublic() && !isBcryptHash(c.SecretHash):
 		return errSecretNotBcrypt
 	}
 	if len(c.RedirectURIs) == 0 {
