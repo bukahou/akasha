@@ -100,13 +100,12 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
 		// 同一套补偿逻辑照样成立。
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
-			slog.InfoContext(ctx, "并发首登, 复用另一请求建好的账号",
-				"provider", id.Provider, "user_id", existing.UserID)
+			slog.InfoContext(ctx, "并发首登, 复用另一请求建好的账号", "provider", id.Provider)
 			return s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 		}
 		return nil, fmt.Errorf("联邦建号失败: %w", err)
 	}
-	slog.InfoContext(ctx, "联邦建号", "provider", id.Provider, "user_id", user.ID)
+	slog.InfoContext(ctx, "联邦建号", "provider", id.Provider)
 	return user, nil
 }
 
@@ -182,7 +181,7 @@ func (s *Service) loadActiveUser(ctx context.Context, userID int64) (*User, erro
 		return nil, err
 	}
 	if u == nil {
-		return nil, fmt.Errorf("身份关联指向的用户不存在: user_id=%d", userID)
+		return nil, errors.New("身份关联指向的用户不存在")
 	}
 	if !u.Usable() {
 		return nil, ErrUserBanned

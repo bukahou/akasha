@@ -3,7 +3,6 @@ package op
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -32,7 +31,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 	// internal_id 缺失说明这行是 pairwise 改造前的历史数据 —— 宁可拒绝签发,
 	// 也不能退回用 u.ID 当 sub (那会让下游把不同的人认成同一个)。
 	if u.InternalID == "" {
-		return nil, fmt.Errorf("用户缺少 internal_id, 无法计算 pairwise sub: user_id=%d", u.ID)
+		return nil, errors.New("用户缺少 internal_id, 无法计算 pairwise sub")
 	}
 	if g.Resource != resourceURI(res) {
 		// 调用方漏了核对; 签错 aud 比不签更糟

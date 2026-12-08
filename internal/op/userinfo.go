@@ -66,7 +66,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 
 	u, err := h.svc.UserClaims(r.Context(), userID)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "userinfo 取用户失败", "err", err, "user_id", userID)
+		slog.ErrorContext(r.Context(), "userinfo 取用户失败", "err", err, "client_id", clientID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}

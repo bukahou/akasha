@@ -219,7 +219,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
-	slog.InfoContext(r.Context(), "签发授权码", "client_id", req.ClientID, "user_id", userID)
+	slog.InfoContext(r.Context(), "签发授权码", "client_id", req.ClientID)
 	if err := RedirectWithCode(w, r, req.RedirectURI, code, req.State, h.issuer); err != nil {
 		// code 已签发但送不回去 —— 它 60 秒后自然过期, 无需额外清理
 		slog.ErrorContext(r.Context(), "回跳 RP 失败", "err", err, "client_id", req.ClientID)

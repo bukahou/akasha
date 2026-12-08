@@ -166,7 +166,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.InfoContext(r.Context(), "上游认证成功", "provider", name, "user_id", user.ID)
+	slog.InfoContext(r.Context(), "上游认证成功", "provider", name)
 
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。

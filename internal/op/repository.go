@@ -156,7 +156,7 @@ func (r *Repository) codeReplayed(ctx context.Context, ac *AuthCode) error {
 		return err
 	}
 	slog.WarnContext(ctx, "检测到授权码重放, 已撤销该家族全部 refresh token",
-		"client_id", ac.ClientID, "user_id", ac.UserID, "revoked_count", revoked)
+		"client_id", ac.ClientID, "revoked_count", revoked)
 	return ErrCodeReplayed
 }
 
@@ -228,7 +228,7 @@ func (r *Repository) refreshReplayed(ctx context.Context, rt *RefreshToken) erro
 		return err
 	}
 	slog.WarnContext(ctx, "检测到 refresh token 重放, 已撤销整个令牌家族",
-		"client_id", rt.ClientID, "user_id", rt.UserID, "revoked_count", revoked)
+		"client_id", rt.ClientID, "revoked_count", revoked)
 	return ErrRefreshReplayed
 }
 
