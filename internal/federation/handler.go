@@ -72,6 +72,16 @@ type Deps struct {
 	// AuthenticatedURL 认证成功、但没有任何应用在等这次登录时去的说明页地址 (必填)。
 	// 说明页归 login 包, 地址由装配方从它那里取来
 	AuthenticatedURL string
+	// Pages 给人看的错误页 (多语言); nil 时回纯文本
+	Pages Pages
+}
+
+// Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
+type Pages interface {
+	// UnknownProvider 不认识的上游名, 404
+	UnknownProvider(w http.ResponseWriter, r *http.Request)
+	// ServerError 服务器出错且回不了登录页, 500。uiLocales 可空
+	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
 // Handler 联邦端点: 送用户去上游, 把回来的人交给 op 换成授权码。
@@ -86,6 +96,7 @@ type Handler struct {
 	loginURL LoginURL
 	// authenticatedURL 认证成功但没有 next 时去的说明页
 	authenticatedURL string
+	pages            Pages
 }
 
 // errMissingLinks 没给登录页或说明页的地址: 要用到时才会发现, 所以在构造时就拒绝。
@@ -96,7 +107,7 @@ func NewHandler(d Deps) (*Handler, error) {
 		return nil, errMissingLinks
 	}
 	return &Handler{registry: d.Registry, accounts: d.Accounts, op: d.OP, loginURL: d.LoginURL,
-		authenticatedURL: d.AuthenticatedURL}, nil
+		authenticatedURL: d.AuthenticatedURL, pages: d.Pages}, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -109,7 +120,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("provider")
 	provider, err := h.registry.Lookup(name)
 	if err != nil {
-		http.Error(w, "不支持的登录方式", http.StatusNotFound)
+		h.showUnknownProvider(w, r)
 		return
 	}
 
@@ -130,7 +141,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "生成联邦流程状态失败", "err", err, "provider", name)
-		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
+		h.showServerError(w, r)
 		return
 	}
 	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name)
@@ -142,7 +153,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("provider")
 	provider, err := h.registry.Lookup(name)
 	if err != nil {
-		http.Error(w, "不支持的登录方式", http.StatusNotFound)
+		h.showUnknownProvider(w, r)
 		return
 	}
 
@@ -200,6 +211,24 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	// 就地完成停车的 authorize: 签 code 并回跳 RP。
 	// 【不回跳 /authorize】—— 无会话下那里查不到人, 会再次弹去登录页形成死循环。
 	h.op.Complete(w, r, next, user.ID)
+}
+
+// showUnknownProvider 不认识的上游名; 没注入页面时回纯文本。
+func (h *Handler) showUnknownProvider(w http.ResponseWriter, r *http.Request) {
+	if h.pages == nil {
+		http.Error(w, "unsupported sign-in method", http.StatusNotFound)
+		return
+	}
+	h.pages.UnknownProvider(w, r)
+}
+
+// showServerError 服务器出错; 没注入页面时回纯文本。
+func (h *Handler) showServerError(w http.ResponseWriter, r *http.Request) {
+	if h.pages == nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	h.pages.ServerError(w, r, "")
 }
 
 // failBack 联邦失败时回到登录页, 而不是甩一个白底黑字的错误页给用户。

@@ -27,10 +27,12 @@ import (
 // post_logout_redirect_uri 是一个由请求方指定的跳转目标 —— 与 redirect_uri
 // 同性质的开放重定向面。规范要求它必须预先注册, 本实现照做: 未注册的地址一律
 // 不跳, 改为在本站显示已登出页。
+//
+// 已登出页按 ui_locales (RP-Initiated Logout §2) 挑语言, 再看浏览器语言。
 
 // endSessionParams /end_session 读取的参数。每个最多出现一次: 重复时不知道该信哪一个,
-// 一律不回跳 (与 /authorize 同一条规矩, RFC 6749 §3.1)。
-var endSessionParams = []string{"post_logout_redirect_uri", "client_id", "id_token_hint", "state"}
+// 一律不回跳 (与 /authorize 同一条规矩, RFC 6749 §3.1); ui_locales 重复时当没提供。
+var endSessionParams = []string{"post_logout_redirect_uri", "client_id", "id_token_hint", "state", "ui_locales"}
 
 // endSession GET/POST /end_session。
 //
@@ -41,14 +43,15 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
 			slog.InfoContext(r.Context(), "登出请求的表单读不出来, 不执行回跳", "err", err)
-			h.renderLoggedOut(w)
+			h.showLoggedOut(w, r, uiLocalesOf(q))
 			return
 		}
 		q = r.Form
 	}
+	uiLocales := uiLocalesOf(q)
 	if name, repeated := repeatedParam(q, endSessionParams); repeated {
 		slog.InfoContext(r.Context(), "登出请求的参数重复, 不执行回跳", "param", name)
-		h.renderLoggedOut(w)
+		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 
@@ -57,7 +60,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 
 	// 无回跳目标: 纯粹告知"已登出"即可
 	if postLogoutURI == "" {
-		h.renderLoggedOut(w)
+		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 
@@ -71,13 +74,13 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 			clientID = hinted
 		} else if hinted != "" && hinted != clientID {
 			slog.WarnContext(r.Context(), "登出请求的 client_id 与 id_token_hint 不一致, 不执行回跳", "client_id", clientID)
-			h.renderLoggedOut(w)
+			h.showLoggedOut(w, r, uiLocales)
 			return
 		}
 	}
 	if clientID == "" {
 		slog.InfoContext(r.Context(), "登出请求无法确定 client, 不执行回跳")
-		h.renderLoggedOut(w)
+		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 
@@ -85,14 +88,14 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	c, err := h.backChannel.FindByClientID(r.Context(), clientID)
 	if err != nil {
 		slog.InfoContext(r.Context(), "登出请求指向未注册的 client", "client_id", clientID)
-		h.renderLoggedOut(w)
+		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 	if err := c.ValidatePostLogoutRedirectURI(postLogoutURI); err != nil {
 		// 关键防线: 未注册的地址绝不跳 —— 否则任何人都能构造一个登出链接
 		// 把用户送去钓鱼站, 而链接本身指向的是可信域名
 		slog.WarnContext(r.Context(), "登出回跳地址不在白名单", "client_id", clientID)
-		h.renderLoggedOut(w)
+		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 
@@ -103,7 +106,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		u, perr := url.Parse(postLogoutURI)
 		if perr != nil {
 			slog.ErrorContext(r.Context(), "登出回跳地址解析失败, 不执行回跳", "err", perr, "client_id", clientID)
-			h.renderLoggedOut(w)
+			h.showLoggedOut(w, r, uiLocales)
 			return
 		}
 		qq := u.Query()
@@ -145,31 +148,3 @@ func (h *Handler) clientFromIDTokenHint(ctx context.Context, hint string) string
 	aud, _ := claims["aud"].(string)
 	return aud
 }
-
-func (h *Handler) renderLoggedOut(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(loggedOutHTML))
-}
-
-// loggedOutHTML 登出落地页。
-//
-// 内联而非用模板: op 是协议包, 引入模板渲染会让它依赖 login 包的资产。
-// 这一页没有动态数据, 内联是最小代价的做法。
-const loggedOutHTML = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>已登出 — Akasha</title>
-<style>
-:root{color-scheme:dark}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-font-family:system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;
-background:radial-gradient(1200px 600px at 50% -10%,#241b3d,#0f0d17 60%);color:#e9e6f5}
-.card{max-width:360px;padding:36px 32px;background:rgba(255,255,255,.04);
-border:1px solid rgba(255,255,255,.1);border-radius:16px;text-align:center}
-h1{margin:0;font-size:24px;letter-spacing:6px}
-p{margin:14px 0 0;font-size:13px;line-height:1.8;color:#a9a3c4}
-</style></head>
-<body><div class="card"><h1>AKASHA</h1>
-<p>你已登出身份中枢。<br>关闭此页即可，或从应用重新登录。</p>
-</div></body></html>`

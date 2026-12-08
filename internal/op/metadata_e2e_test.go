@@ -124,7 +124,7 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	errorPages, err := consent.NewErrorPages(bundle)
+	errorPages, err := consent.NewNoticePages(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 		opHandler := newOPHandler(t, op.HandlerDeps{
 			Login:   loginLinks(),
 			Service: svc, Clients: front, BackChannelClients: back, ClientMetadataDocuments: prefixes.Enabled(),
-			ErrorPages: errorPages, Resources: resources, JWKS: keySet, Verifier: verifier,
+			Pages: errorPages, Resources: resources, JWKS: keySet, Verifier: verifier,
 			Consent: gate, Issuer: base.issuer, UILocales: bundle.Supported(), ClientLimiter: env.limiter,
 		})
 		consentHandler, err := consent.NewHandler(consent.Deps{

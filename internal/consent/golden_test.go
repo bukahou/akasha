@@ -57,16 +57,29 @@ func TestPages_基准(t *testing.T) {
 		f := newFixture(t)
 		assertPage(t, f.show("not-a-ticket", "zh-CN"), "message", "zh-CN", http.StatusBadRequest)
 	})
-	t.Run("client-unavailable", func(t *testing.T) {
-		f := newFixture(t)
-		pages, err := NewErrorPages(f.bundle)
-		if err != nil {
-			t.Fatal(err)
-		}
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/authorize", nil)
-		r.Header.Set("Accept-Language", "zh-CN")
-		pages.ClientMetadataUnavailable(w, r, http.StatusBadRequest, "")
-		assertPage(t, w, "client-unavailable", "zh-CN", http.StatusBadRequest)
-	})
+	// 注入给协议核心与联邦流程的提示页 (已登出页与授权错误页的基准在 op 包, 经协议端点渲染)
+	f := newFixture(t)
+	pages, err := NewNoticePages(f.bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		status int
+		show   func(w http.ResponseWriter, r *http.Request)
+	}{
+		{"client-unavailable", http.StatusBadRequest, func(w http.ResponseWriter, r *http.Request) {
+			pages.ClientMetadataUnavailable(w, r, http.StatusBadRequest, "")
+		}},
+		{"server-error", http.StatusInternalServerError, func(w http.ResponseWriter, r *http.Request) { pages.ServerError(w, r, "") }},
+		{"unknown-provider", http.StatusNotFound, pages.UnknownProvider},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Accept-Language", "zh-CN")
+			c.show(w, r)
+			assertPage(t, w, c.name, "zh-CN", c.status)
+		})
+	}
 }

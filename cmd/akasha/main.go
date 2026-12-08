@@ -32,7 +32,7 @@
 // # 依赖方向 (架构红线, 不允许反向)
 //
 //	op         → keys / client / account / resource / consent / ratelimit   (协议层调所有下层)
-//	consent    → i18n / server             (同意页与同意记录; op 的能力经注入送达)
+//	consent    → i18n / server             (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
 //	federation → account                   (上游 broker)
 //	login      → i18n                      (纯渲染器; op 的判据经注入送达)
 //	account    → 无                        (身份权威在最底层, 不知道任何人)
@@ -234,10 +234,11 @@ func main() {
 		slog.Error("初始化按网址认客户端失败", "err", err)
 		os.Exit(1)
 	}
-	// 授权流程里只能在本站显示的错误页 (按网址认的客户端不可用时)
-	errorPages, err := consent.NewErrorPages(settings.bundle)
+	// 只能在本站显示给人看的提示页 (授权错误、已登出、不支持的登录方式等), 协议核心与
+	// 联邦流程共用这一份 (它们不依赖 consent, 经注入拿到)
+	noticePages, err := consent.NewNoticePages(settings.bundle)
 	if err != nil {
-		slog.Error("初始化错误页失败", "err", err)
+		slog.Error("初始化提示页失败", "err", err)
 		os.Exit(1)
 	}
 
@@ -248,7 +249,7 @@ func main() {
 		Clients:                 frontClients,
 		BackChannelClients:      backClients,
 		ClientMetadataDocuments: settings.clientMetadataPrefixes.Enabled(),
-		ErrorPages:              errorPages,
+		Pages:                   noticePages,
 		Resources:               resourceReg,
 		JWKS:                    keySet,
 		Verifier:                verifier,
@@ -349,6 +350,7 @@ func main() {
 	fedHandler, err := federation.NewHandler(federation.Deps{
 		Registry: providerRegistry, Accounts: accountSvc, OP: afterSignIn,
 		LoginURL: login.PageURL, AuthenticatedURL: login.AuthenticatedURL(),
+		Pages: noticePages,
 	})
 	if err != nil {
 		slog.Error("初始化联邦端点失败", "err", err)

@@ -91,7 +91,7 @@ func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 	recs, err := h.store.ListActive(r.Context(), t.UserID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "读取同意记录失败", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate("", r.Header.Get("Accept-Language"))
@@ -155,7 +155,7 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
 		slog.WarnContext(r.Context(), "撤销请求的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
-		h.renderMessage(w, r, http.StatusBadRequest, "apps.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "apps.expired")
 		return
 	}
 	clientID, resource := r.PostForm.Get("client_id"), r.PostForm.Get("resource")
@@ -176,7 +176,7 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
 	slog.InfoContext(r.Context(), "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,

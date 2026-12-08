@@ -14,6 +14,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/consent"
+	"github.com/bukahou/akasha/internal/i18n"
 )
 
 const (
@@ -22,8 +24,8 @@ const (
 	logoutTarget = "https://app.example.test/bye"
 )
 
-// newLogoutMux 两个登记了登出回跳地址的 client。
-func newLogoutMux(t *testing.T) *http.ServeMux {
+// newLogoutMux 两个登记了登出回跳地址的 client。pages 可选 (不给 = 已登出页回纯文本)。
+func newLogoutMux(t *testing.T, pages ...NoticePages) *http.ServeMux {
 	t.Helper()
 	var entries []client.Client
 	for id, bye := range map[string]string{logoutClient: logoutTarget, logoutOther: "https://other.example.test/bye"} {
@@ -45,7 +47,11 @@ func newLogoutMux(t *testing.T) *http.ServeMux {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newTestHandler(t, HandlerDeps{Clients: reg, Verifier: testVerifier{}, Issuer: testIssuer})
+	d := HandlerDeps{Clients: reg, Verifier: testVerifier{}, Issuer: testIssuer}
+	if len(pages) > 0 {
+		d.Pages = pages[0]
+	}
+	h := newTestHandler(t, d)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return mux
@@ -82,6 +88,8 @@ func TestEndSession_回跳的判据(t *testing.T) {
 		{"地址重复", "client_id=" + logoutClient + "&post_logout_redirect_uri=" + url.QueryEscape(logoutTarget) + "&post_logout_redirect_uri=" + url.QueryEscape("https://evil.example.test/"), false},
 		{"client_id 重复", "client_id=" + logoutClient + "&client_id=" + logoutOther + "&post_logout_redirect_uri=" + url.QueryEscape(logoutTarget), false},
 		{"state 重复", "client_id=" + logoutClient + "&post_logout_redirect_uri=" + url.QueryEscape(logoutTarget) + "&state=a&state=b", false},
+		{"ui_locales 重复", "client_id=" + logoutClient + "&post_logout_redirect_uri=" + url.QueryEscape(logoutTarget) + "&ui_locales=ja&ui_locales=en", false},
+		{"带 ui_locales 照常回跳", "client_id=" + logoutClient + "&post_logout_redirect_uri=" + url.QueryEscape(logoutTarget) + "&ui_locales=ja", true},
 		{"地址不在白名单", "client_id=" + logoutClient + "&post_logout_redirect_uri=" + url.QueryEscape("https://evil.example.test/"), false},
 	}
 	for _, c := range cases {
@@ -112,7 +120,7 @@ func TestEndSession_POST表单(t *testing.T) {
 func assertLogout(t *testing.T, w *httptest.ResponseRecorder, redirect bool) {
 	t.Helper()
 	if !redirect {
-		if w.Code != http.StatusOK || w.Header().Get("Location") != "" || w.Body.String() != loggedOutHTML {
+		if w.Code != http.StatusOK || w.Header().Get("Location") != "" || w.Body.String() != loggedOutText {
 			t.Errorf("期望只显示已登出页, 实际 %d Location=%q", w.Code, w.Header().Get("Location"))
 		}
 		return
@@ -123,5 +131,37 @@ func assertLogout(t *testing.T, w *httptest.ResponseRecorder, redirect bool) {
 	loc, err := url.Parse(w.Header().Get("Location"))
 	if err != nil || loc.Scheme+"://"+loc.Host+loc.Path != logoutTarget {
 		t.Errorf("回跳到 %q, 期望 %s", w.Header().Get("Location"), logoutTarget)
+	}
+}
+
+// TestEndSession_已登出页的语言 已登出页按 ui_locales 挑语言, 再看浏览器语言;
+// ui_locales 重复时当没提供 (也不回跳)。
+func TestEndSession_已登出页的语言(t *testing.T) {
+	bundle, err := i18n.NewBundle("en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := consent.NewNoticePages(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := newLogoutMux(t, pages)
+	for _, c := range []struct{ query, accept, want string }{
+		{"ui_locales=ja", "en", "ja"},
+		{"ui_locales=fr+zh-CN", "ja", "zh-CN"},
+		{"", "zh-CN", "zh-CN"},
+		{"ui_locales=ja&ui_locales=en", "zh-CN", "zh-CN"},
+		{"", "", "en"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/end_session?"+c.query, nil)
+		if c.accept != "" {
+			r.Header.Set("Accept-Language", c.accept)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Language") != c.want || !strings.Contains(w.Body.String(), "AKASHA") {
+			t.Errorf("%q (Accept-Language %q): %d Content-Language=%q, 期望 %s", c.query, c.accept, w.Code,
+				w.Header().Get("Content-Language"), c.want)
+		}
 	}
 }

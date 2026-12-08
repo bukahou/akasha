@@ -132,6 +132,7 @@ type consentTicket struct {
 type Handler struct {
 	deps     Deps
 	pages    *i18n.Templates
+	notices  *NoticePages
 	store    Store
 	consents *cookieJar
 	account  *cookieJar
@@ -155,6 +156,10 @@ func NewHandler(d Deps) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	notices, err := newNoticePages(d.Bundle, pages)
+	if err != nil {
+		return nil, err
+	}
 	accountSealer, err := newSealer(d.PairwiseSalt, accountCookieInfo)
 	if err != nil {
 		return nil, err
@@ -162,6 +167,7 @@ func NewHandler(d Deps) (*Handler, error) {
 	return &Handler{
 		deps:     d,
 		pages:    pages,
+		notices:  notices,
 		store:    d.Gate.store,
 		consents: d.Gate.tickets,
 		account:  &cookieJar{sealer: accountSealer, path: accountCookiePath, ttl: accountTTL, secure: d.CookieSecure},
@@ -180,19 +186,19 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("ticket")
 	var t consentTicket
 	if !validTicketID(id) {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
 		slog.InfoContext(r.Context(), "同意页凭证无效", "event", eventRejected, "reason", err.Error())
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
 		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.consents.clear(w, consentCookiePrefix+id)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate(p.UILocales, r.Header.Get("Accept-Language"))
@@ -220,28 +226,28 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 // decideConsent 用户点了允许或拒绝。
 func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	id := r.PostForm.Get("ticket")
 	var t consentTicket
 	if !validTicketID(id) {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
 		slog.InfoContext(r.Context(), "同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
 		slog.WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	decision := r.PostForm.Get("decision")
 	if decision != "allow" && decision != "deny" {
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	// 让浏览器删掉这张凭证: 正常的重复提交 (双击、后退再交) 带不上它。服务端不记用过的编号,
@@ -252,7 +258,7 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
 		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	if decision == "deny" {
@@ -269,7 +275,7 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.Insert(r.Context(), rec); err != nil {
 		// 记不下来就不签: 没有记录的授权撤销不了, 也查不到
 		slog.ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
 	slog.InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
@@ -312,16 +318,9 @@ func scopeLines(lang *i18n.Language, scopes []ScopeInfo) []scopeLine {
 	return out
 }
 
-// messagePageData 说明页 (失效、出错、已撤销等)。
-type messagePageData struct {
-	MessageKey string
-	Detail     string
-}
-
-func (h *Handler) renderMessage(w http.ResponseWriter, r *http.Request, status int, key, detail string) {
-	lang := h.deps.Bundle.Negotiate("", r.Header.Get("Accept-Language"))
-	noStore(w)
-	h.pages.Render(w, status, lang, "message.html", messagePageData{MessageKey: key, Detail: detail})
+// renderMessage 提示页 (失效、出错等), 由 NoticePages 渲染。key 必须在 noticeKeys 里。
+func (h *Handler) renderMessage(w http.ResponseWriter, r *http.Request, status int, key string) {
+	h.notices.render(w, r, status, "", key, "")
 }
 
 func noStore(w http.ResponseWriter) {

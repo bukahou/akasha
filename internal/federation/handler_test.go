@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/internal/account"
@@ -119,5 +120,40 @@ func TestFailBack_地址形状(t *testing.T) {
 	failBack(w, httptest.NewRequest(http.MethodGet, "/x", nil), login.PageURL, ReasonCancelled, "/authorize?client_id=a&state=b c")
 	if got, want := w.Header().Get("Location"), "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Da%26state%3Db+c"; got != want {
 		t.Errorf("Location = %q, 期望 %q", got, want)
+	}
+}
+
+// fakePages 记下被要求显示的页面。
+type fakePages struct{ shown []string }
+
+func (p *fakePages) UnknownProvider(w http.ResponseWriter, _ *http.Request) {
+	p.shown = append(p.shown, "unknown-provider")
+	w.WriteHeader(http.StatusNotFound)
+}
+
+func (p *fakePages) ServerError(w http.ResponseWriter, _ *http.Request, _ string) {
+	p.shown = append(p.shown, "server-error")
+	w.WriteHeader(http.StatusInternalServerError)
+}
+
+// TestHandler_给人看的错误页 不认识的上游名: 有注入的页面就由它显示 (多语言), 没有时回纯文本。
+func TestHandler_给人看的错误页(t *testing.T) {
+	pages := &fakePages{}
+	for _, d := range []Deps{{Registry: NewRegistry(), Pages: pages}, {Registry: NewRegistry()}} {
+		mux := http.NewServeMux()
+		newTestHandler(t, d).Register(mux)
+		for _, path := range []string{"/federation/nonexistent/start", "/federation/nonexistent/callback?code=x"} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			if w.Code != http.StatusNotFound {
+				t.Errorf("%s: 状态码 %d", path, w.Code)
+			}
+			if d.Pages == nil && !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+				t.Errorf("%s: 没注入页面时应回纯文本", path)
+			}
+		}
+	}
+	if len(pages.shown) != 2 || pages.shown[0] != "unknown-provider" {
+		t.Errorf("注入的页面被要求显示: %v", pages.shown)
 	}
 }

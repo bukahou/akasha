@@ -39,7 +39,7 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 ```
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
             → account / client / consent / keys / ratelimit / resource
-consent     同意页与同意记录、「已授权的应用」页          → i18n / server
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → i18n / server
 federation  上游 broker (akasha 当 RP; 协议部分用 pkg/oidcrp) → account
 login       登录页、说明页、隐私政策 (纯渲染器)            → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → client / ratelimit

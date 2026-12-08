@@ -102,12 +102,19 @@ type ConsentGate interface {
 	Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error
 }
 
-// AuthorizeErrorPages 只能在本站显示的授权错误页 (多语言)。
-type AuthorizeErrorPages interface {
+// NoticePages 只能在本站显示给人看的页面 (多语言)。uiLocales 是请求里的 ui_locales (可空)。
+// 没注入时协议核心回纯文本。给程序的错误 (JSON、回投的 error_description) 不经这里。
+type NoticePages interface {
 	// ClientMetadataUnavailable 按网址认的客户端取不到说明文档或文档不合格: 这时它的回调地址
 	// 还不可信, 不能回跳 (draft-ietf-oauth-client-id-metadata-document §6.1), 只能告诉用户。
-	// uiLocales 是授权请求里的 ui_locales (可空)。
 	ClientMetadataUnavailable(w http.ResponseWriter, r *http.Request, status int, uiLocales string)
+	// AuthorizeInvalid 授权请求不合法且不能回投 (认不出客户端或回调地址), 400。
+	// detail 是协议错误 (英文 ASCII), 给开发者看。
+	AuthorizeInvalid(w http.ResponseWriter, r *http.Request, uiLocales, detail string)
+	// LoggedOut RP 发起的登出没有回跳时, 200。
+	LoggedOut(w http.ResponseWriter, r *http.Request, uiLocales string)
+	// ServerError 服务器出错且没有更合适的去处 (回跳地址都送不出去) 时, 500。
+	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
 // UserReader 按表内主键读用户。查不到返回 nil 与 nil。
@@ -118,12 +125,12 @@ type UserReader interface {
 // 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,
 // 而不是等到 main 装配时。
 var (
-	_ ClaimsSigner        = (*keys.Signer)(nil)
-	_ TokenVerifier       = (*keys.Verifier)(nil)
-	_ KeySetPublisher     = (*keys.ActiveKeySet)(nil)
-	_ GrantStore          = (*Repository)(nil)
-	_ PairwiseSubStore    = (*Repository)(nil)
-	_ UserReader          = (*account.Repository)(nil)
-	_ ResourceDirectory   = (*resource.Registry)(nil)
-	_ AuthorizeErrorPages = (*consent.ErrorPages)(nil)
+	_ ClaimsSigner      = (*keys.Signer)(nil)
+	_ TokenVerifier     = (*keys.Verifier)(nil)
+	_ KeySetPublisher   = (*keys.ActiveKeySet)(nil)
+	_ GrantStore        = (*Repository)(nil)
+	_ PairwiseSubStore  = (*Repository)(nil)
+	_ UserReader        = (*account.Repository)(nil)
+	_ ResourceDirectory = (*resource.Registry)(nil)
+	_ NoticePages       = (*consent.NoticePages)(nil)
 )

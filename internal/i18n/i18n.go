@@ -64,6 +64,13 @@ func (l *Language) Text(key string) string {
 	return msg
 }
 
+// Has 这种语言有没有这个键。键由代码动态给出 (不写死在模板里、解析时查不到) 的页面,
+// 构造时用它逐个核对, 缺了就拒绝启动。
+func (l *Language) Has(key string) bool {
+	_, ok := l.messages[key]
+	return ok
+}
+
 // Textf 取一条带 %s 占位的纯文本文案并填入参数; 输出到页面时由模板转义。
 func (l *Language) Textf(key string, args ...string) string {
 	return fmt.Sprintf(l.Text(key), toAny(args)...)

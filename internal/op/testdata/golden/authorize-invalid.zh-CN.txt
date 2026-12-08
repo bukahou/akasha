@@ -1,1 +1,0 @@
-授权请求不合法: client is not registered

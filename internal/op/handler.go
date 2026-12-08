@@ -21,8 +21,8 @@ type HandlerDeps struct {
 	BackChannelClients client.Directory
 	// ClientMetadataDocuments 开着按网址认客户端 (列了可信前缀): 发现文档里声明
 	ClientMetadataDocuments bool
-	// ErrorPages 只能在本站显示的授权错误页; nil 时回纯文本
-	ErrorPages AuthorizeErrorPages
+	// Pages 只能在本站显示给人看的页面 (授权错误、已登出等); nil 时回纯文本
+	Pages NoticePages
 	// Resources 资源登记 (能给哪些应用接口签访问令牌); nil = 一个都没有
 	Resources ResourceDirectory
 	// JWKS /jwks 输出的在用公钥集
@@ -55,7 +55,7 @@ type Handler struct {
 	clients client.Directory
 	// backChannel 不取说明文档的客户端登记 (见 HandlerDeps.BackChannelClients)
 	backChannel client.Directory
-	errorPages  AuthorizeErrorPages
+	pages       NoticePages
 	// clientMetadataDocuments 发现文档里声明支持按网址认客户端
 	clientMetadataDocuments bool
 	// metadataLog 按网址认失败的留痕有节制
@@ -90,7 +90,7 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 		svc: d.Service, clients: d.Clients, resources: resources,
 		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
 		clientLimiter: d.ClientLimiter, login: d.Login,
-		backChannel: backChannel, errorPages: d.ErrorPages,
+		backChannel: backChannel, pages: d.Pages,
 		clientMetadataDocuments: d.ClientMetadataDocuments,
 		metadataLog:             ratelimit.NewLogGate(),
 	}, nil

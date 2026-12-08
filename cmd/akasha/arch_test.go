@@ -54,7 +54,7 @@ var declaredDeps = map[string][]string{
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
 	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},
 
-	// 同意页与同意记录: 页面文案来自 i18n, 页面的 CSP 来自 server
+	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——

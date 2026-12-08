@@ -48,7 +48,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "user interaction is required; this server keeps no login session"}
 		if err := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); err != nil {
 			slog.ErrorContext(r.Context(), "回投 authorize 错误失败", "err", err, "client_id", req.ClientID)
-			http.Error(w, "服务器内部错误", http.StatusInternalServerError)
+			h.showServerError(w, r, req.UILocales)
 		}
 		return
 	}
@@ -113,7 +113,15 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 	// 目标不可信或不可用 —— 只能在本站显示
 	slog.WarnContext(r.Context(), "authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
 		"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
-	http.Error(w, "授权请求不合法: "+ae.Desc, http.StatusBadRequest)
+	h.showAuthorizeInvalid(w, r, uiLocalesOf(q), ae)
+}
+
+// uiLocalesOf 请求里的 ui_locales; 出现不止一次时不知道该信哪一个, 当没提供。
+func uiLocalesOf(q url.Values) string {
+	if len(q["ui_locales"]) != 1 {
+		return ""
+	}
+	return q.Get("ui_locales")
 }
 
 // clientMetadataFailure 校验授权请求时, 按网址认的客户端取不到说明文档或文档不合格。
@@ -137,11 +145,7 @@ func (h *Handler) showClientMetadataFailure(w http.ResponseWriter, r *http.Reque
 	if cause.Transient {
 		status = http.StatusServiceUnavailable
 	}
-	if h.errorPages == nil {
-		http.Error(w, "client metadata document is unavailable", status)
-		return
-	}
-	h.errorPages.ClientMetadataUnavailable(w, r, status, q.Get("ui_locales"))
+	h.showClientMetadataUnavailable(w, r, status, uiLocalesOf(q))
 }
 
 // CompleteAuthorize 用刚认证到的身份完成一次停车的 authorize 事务: 签 code 并回跳 RP。
@@ -242,7 +246,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 	if err := RedirectWithCode(w, r, req.RedirectURI, code, req.State, h.issuer); err != nil {
 		// code 已签发但送不回去 —— 它 60 秒后自然过期, 无需额外清理
 		slog.ErrorContext(r.Context(), "回跳 RP 失败", "err", err, "client_id", req.ClientID)
-		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
+		h.showServerError(w, r, req.UILocales)
 		return
 	}
 }
@@ -268,7 +272,7 @@ func (h *Handler) DenyAuthorize(w http.ResponseWriter, r *http.Request, next, er
 	ae := &AuthorizeError{Code: errCode, Desc: desc}
 	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); rerr != nil {
 		slog.ErrorContext(r.Context(), "回投 authorize 拒绝失败", "err", rerr, "client_id", req.ClientID)
-		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
+		h.showServerError(w, r, req.UILocales)
 		return
 	}
 	slog.InfoContext(r.Context(), "回投 authorize 拒绝", "error", errCode, "client_id", req.ClientID)
