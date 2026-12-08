@@ -15,6 +15,7 @@ login.error.state: "ログインの手続きが無効になったか、時間切
 login.error.upstream: "外部サービスでのログインに失敗しました。しばらくしてからもう一度お試しください"
 login.error.banned: "このアカウントは停止されています"
 login.error.internal: "サーバーでエラーが発生しました。しばらくしてからもう一度お試しください"
+login.error.unavailable: "現在ログインできません。しばらくしてからもう一度お試しください"
 
 # ---- 说明页 ----
 notice.authenticated: "本人確認は完了しました。ただし、このログインを待っているアプリはありません。"

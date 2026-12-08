@@ -8,7 +8,8 @@
 //
 // 同一组概念 (code / nonce / PKCE / state) 在两个角色里镜像出现, 但责任相反:
 // 作为 OP, state 只需原样回传, 保管是下游的事; 作为 RP, state 得自己保管、
-// 自己校验 (见 state.go)。只做一侧永远碰不到这个区别。
+// 自己校验。RP 这一侧的协议 (状态 cookie、换票、验 id_token) 由 pkg/oidcrp 完成,
+// 与各下游应用接 akasha 用的是同一个库。
 //
 // # 依赖方向
 //
@@ -18,55 +19,70 @@
 package federation
 
 import (
-	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 
 	"github.com/bukahou/akasha/internal/account"
 )
 
-// Provider 一个上游 IdP。
+// Provider 一个上游 IdP: 一次往返的两端。
 //
-// 三个方法就够, 是因为所有 provider 的差异都被关在 Exchange 里面:
-// Google 走标准 OIDC (有 id_token 可验签), GitHub 走 OAuth2 + 调 /user API
+// 往返状态 (state / nonce / PKCE verifier / next) 怎么保管、怎么换身份, 都关在实现里:
+// Google 走标准 OIDC (有 id_token 可验签), 将来的 GitHub 走 OAuth2 + 调 /user API
 // (根本没有 id_token), 内部实现天差地别, 但吐出来的都是同一个 UpstreamIdentity。
-// 上层拿到的东西完全一致, 于是建号/认亲逻辑不需要任何 provider 分支。
+// 上层拿到的东西完全一致, 于是建号逻辑不需要任何 provider 分支。
 type Provider interface {
 	// Name 用于 URL 路径与 federated_identities.provider 列, 必须稳定不变 ——
 	// 改了它等于把所有已建立的上游身份关联作废。
 	Name() string
 
-	// AuthCodeURL 上游的授权页地址。
-	AuthCodeURL(req AuthRequest) string
+	// Begin 写入这次往返的状态 cookie, 返回上游授权页的地址。
+	//
+	// next 已由调用方校验过。reauthenticate 为真表示下游要求用户重新证明身份,
+	// 否则让用户选账号 —— 各上游自行翻译成自己的参数。
+	// 上游暂不可用时返回 ErrUpstreamUnavailable, 什么都不写。
+	Begin(w http.ResponseWriter, next string, reauthenticate bool) (string, error)
 
-	// Exchange 用回调拿到的 code 向上游换取身份断言。
-	Exchange(ctx context.Context, req ExchangeRequest) (account.UpstreamIdentity, error)
+	// Complete 处理上游回调: 校验状态、换取身份断言, 并交回发起时的 next。
+	// 失败一律返回 *CallbackFailure。
+	Complete(w http.ResponseWriter, r *http.Request) (identity account.UpstreamIdentity, next string, err error)
+
+	// Ready 这个上游现在能不能用 (就绪检查用); 不能用时返回原因。
+	Ready() error
 }
 
-// AuthRequest 一次上游跳转的参数。
-//
-// 用结构体而非位置参数, 是为了给 provider 之间的差异留余地: Google 支持
-// prompt 的全部取值, GitHub 的 OAuth 授权页则没有对应概念 —— 各实现自行
-// 翻译或忽略。将来增减字段也不必改动所有实现的签名。
-type AuthRequest struct {
-	State string // 防 CSRF, 回调时必须原样带回
-	Nonce string // 防 id_token 重放, 必须与上游 id_token 里的一致
-	// Prompt 空 = 不指定。取值同 OIDC: none / login / consent / select_account
-	Prompt string
-	// Verifier PKCE code_verifier。provider 自行算出 challenge 送给上游,
-	// 兑换时再出示原文。空 = 该上游不支持 PKCE, 跳过。
-	Verifier string
+// ErrUpstreamUnavailable 上游暂不可用 (例如还没取到它的发现文档)。
+var ErrUpstreamUnavailable = errors.New("上游暂不可用")
+
+// 回调失败的原因码。它们原样作为 /login?error= 的值, 文案由 login 包按白名单映射。
+const (
+	// ReasonCancelled 上游回调带 error=access_denied: 用户取消, 或上游拒绝了这个用户
+	ReasonCancelled = "cancelled"
+	// ReasonState 往返状态校验失败 (cookie 缺失、签名不符、超时): 上下文丢了
+	ReasonState = "state"
+	// ReasonUpstream 与上游通信失败, 或它返回的东西不合法, 或它报告了别的错误。可重试
+	ReasonUpstream = "upstream"
+	// ReasonUnavailable 上游暂不可用 (见 ErrUpstreamUnavailable)。稍后可重试
+	ReasonUnavailable = "unavailable"
+)
+
+// CallbackFailure 回调没换到身份。
+type CallbackFailure struct {
+	// Reason Reason* 之一
+	Reason string
+	// Next 发起时的 next; 上下文丢失时为空串
+	Next string
+	// Err 具体原因, 只供日志
+	Err error
 }
 
-// ExchangeRequest 一次后信道兑换的参数。
-type ExchangeRequest struct {
-	Code string // 上游回调带回的授权码
-	// Nonce 本次流程发出的那个, 用于比对上游 id_token 里的值。
-	// verifier 不同, nonce 是【调用方比对】而非交给上游 —— 因为上游只负责回显。
-	Nonce string
-	// Verifier PKCE code_verifier 原文。截获 code 的人拿不出它, 兑换即失败。
-	Verifier string
+func (f *CallbackFailure) Error() string {
+	return fmt.Sprintf("联邦回调失败 (%s): %v", f.Reason, f.Err)
 }
+
+func (f *CallbackFailure) Unwrap() error { return f.Err }
 
 // Registry provider 注册表: URL 里的 {provider} → 具体实现。
 //

@@ -15,6 +15,7 @@ login.error.state: "登录会话已失效或超时, 请重新登录"
 login.error.upstream: "第三方登录失败, 请稍后重试"
 login.error.banned: "账号已封禁"
 login.error.internal: "服务器内部错误, 请稍后重试"
+login.error.unavailable: "暂时无法登录, 请稍后再试"
 
 # ---- 说明页 ----
 notice.authenticated: "身份已验证 —— 但没有应用在等待这次登录。"

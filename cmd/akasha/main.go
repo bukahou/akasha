@@ -11,7 +11,7 @@
 //	④ 密钥: 加载 RSA 私钥, 公钥登记进 signing_keys (历史), 载入在用公钥集 (/jwks 与验签)
 //	⑤ 装配: 各 feature 组件按依赖方向 new 出来
 //	⑥ 路由: 各 feature 自治 Register(mux)
-//	⑦ 后台: 定期删除过期的一次性凭证; 定期刷新在用公钥集
+//	⑦ 后台: 定期删除过期的一次性凭证; 定期刷新在用公钥集; 没取到的上游发现文档接着取
 //	⑧ 运行: 阻塞直到信号, 10s 优雅关停
 //
 // # 无【会话】设计 (2026-08-16 定案) —— 注意不是"无状态"
@@ -45,7 +45,7 @@
 //
 //	下游 → /authorize (校验后停车, 原请求塞进 next)
 //	     → /login?next=... (选上游)
-//	     → /federation/{p}/start (state/nonce/next 进签名 cookie; prompt 透传) → 上游
+//	     → /federation/{p}/start (state/nonce/next 进签名 cookie; 要不要重新验证告诉上游) → 上游
 //	     → /federation/{p}/callback (验 state → 换身份 → 裁决账号)
 //	     → op.CompleteAuthorize (就地签 code, 不回跳 /authorize —— 无会话下会死循环)
 //	       (没标 skip_consent 的客户端先去 /consent 让用户点允许, 再由同意页续跑)
@@ -226,24 +226,6 @@ func main() {
 		RefreshMaxLifetime: cfg.RefreshMaxLifetime,
 	})
 
-	// federation: 上游 broker (akasha 当 RP 的那一侧, 与 op 镜像)。
-	// 构造 Google provider 时会拉取其 discovery 文档 — 网络请求失败即退出:
-	// 无密码定案后联邦是唯一认证入口, "能启动但登不进去"比起不来更糟。
-	googleProvider, err := federation.NewGoogleProvider(context.Background(),
-		cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.Issuer+"/federation/google/callback")
-	if err != nil {
-		slog.Error("初始化 Google 上游失败", "err", err)
-		os.Exit(1)
-	}
-	providerRegistry := federation.NewRegistry(googleProvider)
-	// 联邦往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项);
-	// cookie 是否 Secure 跟着 issuer 走, 与下面的 HSTS 同一个出处
-	stateKeeper, err := federation.NewStateKeeper(cfg.PairwiseSalt, cfg.FederationTTL, cfg.IssuerIsHTTPS())
-	if err != nil {
-		slog.Error("初始化联邦状态保管失败", "err", err)
-		os.Exit(1)
-	}
-
 	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
 	// 凭证 cookie 的密钥由 pairwise salt 派生, Secure 跟着 issuer 走 (与联邦 cookie 同理)
 	consentGate, err := consent.NewGate(consent.NewRepository(db), cfg.PairwiseSalt, cfg.IssuerIsHTTPS())
@@ -286,10 +268,10 @@ func main() {
 	// 各自认自己的 next; 登录页与联邦流程用合成后的判据
 	afterSignIn := federation.CombineBridges(
 		federation.OPBridge{
-			Complete: opHandler.CompleteAuthorize,
-			Deny:     opHandler.DenyAuthorize,
-			SafeNext: op.SafeLocalNext,
-			Prompt:   op.PromptFromNext,
+			Complete:       opHandler.CompleteAuthorize,
+			Deny:           opHandler.DenyAuthorize,
+			SafeNext:       op.SafeLocalNext,
+			Reauthenticate: op.ReauthenticationRequested,
 		},
 		federation.OPBridge{
 			Complete: consentHandler.CompleteSignIn,
@@ -297,6 +279,31 @@ func main() {
 			SafeNext: consent.IsAccountPageNext,
 		},
 	)
+	// federation: 上游 broker (akasha 当 RP 的那一侧, 与 op 镜像)。
+	// 往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项);
+	// cookie 是否 Secure 跟着 issuer 走, 与下面的 HSTS 同一个出处。
+	// 构造不访问网络: Google 的发现文档在这里有时限地取一次, 取不到也照常启动 ——
+	// 后台接着取 (见 ⑦), 在此之前只有「用 Google 登录」不可用, 其余端点不受影响。
+	googleProvider, err := federation.NewGoogleProvider(federation.GoogleSettings{
+		ClientID:     cfg.GoogleClientID,
+		ClientSecret: cfg.GoogleClientSecret,
+		Issuer:       cfg.Issuer,
+		CookieSecret: cfg.PairwiseSalt,
+		CookieSecure: cfg.IssuerIsHTTPS(),
+		FlowTTL:      cfg.FederationTTL,
+		SafeNext:     afterSignIn.SafeNext,
+	})
+	if err != nil {
+		slog.Error("初始化 Google 上游失败", "err", err)
+		os.Exit(1)
+	}
+	discoverCtx, cancelDiscover := context.WithTimeout(context.Background(), upstreamDiscoveryWait)
+	if err := googleProvider.Discover(discoverCtx); err != nil {
+		slog.Warn("启动时没取到 Google 的发现文档, 后台继续取; 在此之前用 Google 登录不可用", "err", err)
+	}
+	cancelDiscover()
+	providerRegistry := federation.NewRegistry(googleProvider)
+
 	// login 的构造会解析 embed 模板 — 模板语法错误在启动时暴露, 而不是等用户点登录才 500。
 	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
 	// 都不该为一个谓词去 import 整个协议核心。
@@ -312,10 +319,12 @@ func main() {
 		os.Exit(1)
 	}
 	// op 与 consent 的能力经 bridge 注入, 让 federation 不必依赖它们
-	fedHandler := federation.NewHandler(providerRegistry, accountSvc, stateKeeper, afterSignIn)
+	fedHandler := federation.NewHandler(providerRegistry, accountSvc, afterSignIn)
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
 	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥。
+	// 上游 (Google) 是非必需项: 没就绪只在结果里标明, 不让实例被摘掉 ——
+	// 摘掉的话 /token、/jwks、/userinfo 也跟着没了, 而它们不依赖上游。
 	// 检查项以函数注入, server 包因此不认识数据库也不认识密钥。
 	healthHandler := server.NewHealth(
 		server.Check{Name: "database", Probe: func(ctx context.Context) error {
@@ -326,6 +335,9 @@ func main() {
 				return errors.New("签名密钥未加载")
 			}
 			return nil
+		}},
+		server.Check{Name: "upstream-" + googleProvider.Name(), Optional: true, Probe: func(context.Context) error {
+			return googleProvider.Ready()
 		}},
 	)
 
@@ -343,12 +355,14 @@ func main() {
 	handler := server.SecurityHeaders(cfg.IssuerIsHTTPS(), server.CORS(server.LimitBody(mux)))
 
 	// ⑦ 后台 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删;
-	//    在用公钥集定期刷新 (数据库为准时, 别的实例登记的新公钥要能出现在本实例的 /jwks)。
+	//    在用公钥集定期刷新 (数据库为准时, 别的实例登记的新公钥要能出现在本实例的 /jwks);
+	//    启动时没取到的上游发现文档接着取 (有退避, 取到即停)。
 	//    随进程生命周期: server.Run 返回后 cancel 触发, goroutine 自行退出。
 	backgroundCtx, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
 	go op.NewJanitor(opRepo).Run(backgroundCtx)
 	go keySet.RunRefresh(backgroundCtx)
+	go googleProvider.RunDiscovery(backgroundCtx)
 
 	// ⑧ 运行 — 阻塞直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停 (让在途的 token 兑换跑完)
 	if err := server.Run(cfg.Addr, handler); err != nil {
@@ -362,6 +376,9 @@ const schemaCheckTimeout = 10 * time.Second
 
 // keySetupTimeout 启动时登记当前公钥与载入在用公钥集的总时限。
 const keySetupTimeout = 15 * time.Second
+
+// upstreamDiscoveryWait 启动时等上游发现文档的时限 (一次请求)。取不到不阻止启动。
+const upstreamDiscoveryWait = 10 * time.Second
 
 // loadResources 加载资源登记; path 为空 (没配) 时返回空登记。
 // 启动与 validate-resources 子命令共用, 判据不会分叉。

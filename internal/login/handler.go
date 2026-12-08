@@ -126,6 +126,8 @@ var errorKeyByCode = map[string]string{
 	"upstream":  "login.error.upstream",
 	"banned":    "login.error.banned",
 	"internal":  "login.error.internal",
+	// 上游暂不可用 (例如启动时还没取到它的发现文档)
+	"unavailable": "login.error.unavailable",
 }
 
 func safeErrorMsg(lang *i18n.Language, code string) string {

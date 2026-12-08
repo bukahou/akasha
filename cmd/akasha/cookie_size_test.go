@@ -6,19 +6,19 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/op"
 )
 
 // maxCookieBytes 浏览器对单个 cookie (名字 + 值) 的上限是 4096 字节; 留出余量。
 const maxCookieBytes = 4000
 
-// TestParkedRequestFitsInCookies ⭐ /authorize 放行的最长请求, 停车后放进联邦往返的 cookie
-// 与同意页的 cookie 都不超过浏览器的上限 —— 超了浏览器会悄悄丢掉, 用户在上游登录完
-// 回来才失败。这条把 op.MaxAuthorizeQueryLength 与两种 cookie 的编码膨胀连起来核对。
+// TestParkedRequestFitsInCookies ⭐ /authorize 放行的最长请求, 停车后放进同意页的 cookie
+// 不超过浏览器的上限 —— 超了浏览器会悄悄丢掉, 用户点允许时才失败。这条把
+// op.MaxAuthorizeQueryLength 与同意页 cookie 的编码膨胀连起来核对。
+// 联邦往返的状态 cookie 由上游 provider 写 (要先取到它的发现文档), 同一项核对在
+// internal/federation 的 TestParkedRequestFitsInStateCookie。
 func TestParkedRequestFitsInCookies(t *testing.T) {
 	const salt = "cookie-size-test-salt-not-a-secret-000000"
 	q := url.Values{
@@ -33,21 +33,11 @@ func TestParkedRequestFitsInCookies(t *testing.T) {
 	}
 	next := "/authorize?" + q.Encode()
 
-	keeper, err := federation.NewStateKeeper(salt, 10*time.Minute, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := httptest.NewRecorder()
-	if _, err := keeper.Begin(w, next); err != nil {
-		t.Fatal(err)
-	}
-	checkCookies(t, "联邦往返", w)
-
 	gate, err := consent.NewGate(nil, salt, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, 1<<62); err != nil {
 		t.Fatal(err)
 	}

@@ -221,3 +221,30 @@ func TestPrivacyPage_说明授权记录(t *testing.T) {
 		}
 	}
 }
+
+// TestLoginPage_上游暂不可用 上游还没准备好时, 登录页用三种语言说明"暂时无法登录",
+// next 照常保留在按钮上 (稍后直接重试)。对照: 不认识的原因码不显示错误块。
+func TestLoginPage_上游暂不可用(t *testing.T) {
+	bundle, err := i18n.NewBundle("en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, Deps{Bundle: bundle, Providers: []string{"google"}})
+	for tag, want := range map[string]string{
+		"zh-CN": "暂时无法登录, 请稍后再试",
+		"ja":    "現在ログインできません。しばらくしてからもう一度お試しください",
+		"en":    "Sign-in is temporarily unavailable. Please try again later.",
+	} {
+		body := renderWith(h, "/login?error=unavailable&next=%2Fauthorize%3Fclient_id%3Dx", tag).Body.String()
+		if !strings.Contains(body, `<div class="error">`+want+`</div>`) {
+			t.Errorf("%s: 登录页没有显示暂不可用的说明", tag)
+		}
+		if !strings.Contains(body, `href="/federation/google/start?next=%2Fauthorize%3Fclient_id%3Dx"`) {
+			t.Errorf("%s: 按钮上没有保留 next", tag)
+		}
+		assertNoKeyLeak(t, tag+" unavailable", body)
+	}
+	if body := renderWith(h, "/login?error=no-such-reason", "en").Body.String(); strings.Contains(body, `<div class="error">`) {
+		t.Error("不认识的原因码也显示了错误块")
+	}
+}

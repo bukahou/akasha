@@ -194,22 +194,24 @@ func hasScope(scope, want string) bool {
 	return false
 }
 
-// PromptFromNext 从停车的 "/authorize?..." 请求中取出 prompt 值。
+// ReauthenticationRequested 停车的 "/authorize?..." 请求是否要求用户重新验证身份
+// (prompt 里有 login, OIDC Core §3.1.2.1)。
 //
-// federation 需要它把 RP 的意图透传给上游 —— 但不该为此依赖 op 的类型,
-// 所以由 op 导出这个纯函数, 经 main 注入 (与 SafeLocalNext 同一模式)。
-// 解析失败返回空串: prompt 是可选的辅助信息, 坏了当没提供, 不该让登录失败。
-func PromptFromNext(next string) string {
+// federation 据此决定让上游怎么对待用户 —— 但 prompt 的取值归 op 解读, federation
+// 不该为此依赖 op 的类型, 所以由 op 导出这个纯函数, 经 main 注入 (与 SafeLocalNext
+// 同一模式)。多值时只要含 login 就算。解析失败返回 false: prompt 是可选的辅助信息,
+// 坏了当没提供, 不该让登录失败。
+func ReauthenticationRequested(next string) bool {
 	u, err := url.Parse(next)
 	if err != nil {
-		return ""
+		return false
 	}
-	return u.Query().Get("prompt")
+	return hasPrompt(u.Query().Get("prompt"), promptLogin)
 }
 
 // UILocalesFromNext 从停车的 "/authorize?..." 请求中取出 ui_locales (页面挑语言用)。
 //
-// 与 PromptFromNext 同一模式: 托管页需要它, 但不该为此依赖 op 的类型。
+// 与 ReauthenticationRequested 同一模式: 托管页需要它, 但不该为此依赖 op 的类型。
 // 解析失败返回空串: 语言偏好是辅助信息, 坏了当没提供。
 func UILocalesFromNext(next string) string {
 	u, err := url.Parse(next)

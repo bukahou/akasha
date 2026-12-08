@@ -15,6 +15,7 @@ login.error.state: "The sign-in attempt expired or is no longer valid. Please si
 login.error.upstream: "Sign-in with the external service failed. Please try again later."
 login.error.banned: "This account has been suspended."
 login.error.internal: "A server error occurred. Please try again later."
+login.error.unavailable: "Sign-in is temporarily unavailable. Please try again later."
 
 # ---- 说明页 ----
 notice.authenticated: "You have been verified, but no app is waiting for this sign-in."

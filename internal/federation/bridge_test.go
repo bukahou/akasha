@@ -12,10 +12,10 @@ func TestCombineBridges(t *testing.T) {
 	var got []string
 	mk := func(name, prefix string) OPBridge {
 		return OPBridge{
-			SafeNext: func(next string) bool { return strings.HasPrefix(next, prefix) },
-			Complete: func(http.ResponseWriter, *http.Request, string, int64) { got = append(got, name+".complete") },
-			Deny:     func(http.ResponseWriter, *http.Request, string, string, string) { got = append(got, name+".deny") },
-			Prompt:   func(string) string { return name },
+			SafeNext:       func(next string) bool { return strings.HasPrefix(next, prefix) },
+			Complete:       func(http.ResponseWriter, *http.Request, string, int64) { got = append(got, name+".complete") },
+			Deny:           func(http.ResponseWriter, *http.Request, string, string, string) { got = append(got, name+".deny") },
+			Reauthenticate: func(string) bool { return name == "op" },
 		}
 	}
 	b := CombineBridges(mk("op", "/authorize?"), OPBridge{
@@ -31,8 +31,8 @@ func TestCombineBridges(t *testing.T) {
 	if want := "op.complete account.complete account.deny op.deny"; strings.Join(got, " ") != want {
 		t.Errorf("分派 = %v, 期望 %s", got, want)
 	}
-	if b.Prompt("/authorize?a=1") != "op" || b.Prompt("/third") != "third" || b.Prompt("/account/x") != "" {
-		t.Error("prompt 没交给认领的那一类 (没有 Prompt 的取空串)")
+	if !b.Reauthenticate("/authorize?a=1") || b.Reauthenticate("/third") || b.Reauthenticate("/account/x") || b.Reauthenticate("https://evil.test/") {
+		t.Error("要不要重新验证没交给认领的那一类 (没有 Reauthenticate 的、没人认领的取 false)")
 	}
 	for next, want := range map[string]bool{"/authorize?a=1": true, "/account/x": true, "/account/y": false, "https://evil.test/": false, "": false} {
 		if b.SafeNext(next) != want {

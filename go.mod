@@ -3,6 +3,7 @@ module github.com/bukahou/akasha
 go 1.26.11
 
 require (
+	github.com/bukahou/akasha/pkg/oidcrp v0.0.0-00010101000000-000000000000
 	github.com/caarlos0/env/v11 v11.4.1
 	github.com/coreos/go-oidc/v3 v3.20.0
 	github.com/go-jose/go-jose/v4 v4.1.4
@@ -25,3 +26,5 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
+
+replace github.com/bukahou/akasha/pkg/oidcrp => ./pkg/oidcrp
