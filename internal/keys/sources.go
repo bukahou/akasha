@@ -11,7 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// NewPublicKeySource 按模式建在用公钥集的来源 (各模式的差别只在这里分派)。
+// NewPublicKeySource 按模式建在用公钥集的来源 (三种来源只在这里分派; 模式另一处差别是
+// 登记失败怎么办, 见 KeySetSource.trustsDatabase)。
 //
 // mounted 是挂载的公钥集 (见 MountedKeySet): 挂载模式直接用它, 比对模式拿它与数据库比。
 // logger 为 nil 时用 slog.Default()。
