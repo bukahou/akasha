@@ -140,6 +140,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "public-keys" {
 		os.Exit(runPublicKeys(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	// 子命令: akasha account <find|delete> —— 按邮箱找账号 (只读); 删除一个账号的全部数据
+	// (默认只预览, 加 --confirm 才删)。只需要数据库连接串。
+	if len(os.Args) > 1 && os.Args[1] == "account" {
+		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	// ① 结构化日志
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
