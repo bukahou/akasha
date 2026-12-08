@@ -136,6 +136,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
 		os.Exit(runMigrate(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	// 子命令: akasha public-keys diff —— 挂载的公钥集与数据库里在用的对比 (只读)。
+	if len(os.Args) > 1 && os.Args[1] == "public-keys" {
+		os.Exit(runPublicKeys(os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	// ① 结构化日志
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
