@@ -194,7 +194,7 @@ func TestSafeLocalNext(t *testing.T) {
 		"/authorize?response_type=code&client_id=geass",
 		"/authorize?a=1",
 		// 停车时的真实形态: 查询串里的特殊字符都已编码
-		"/authorize?response_type=code&client_id=geass&redirect_uri=https%3A%2F%2Fgeass.test%2Fcb&state=a%5Cb%23c&scope=openid+email",
+		"/authorize?response_type=code&client_id=example-app&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcb&state=a%5Cb%23c&scope=openid+email",
 	}
 	for _, s := range allowed {
 		if !SafeLocalNext(s) {
