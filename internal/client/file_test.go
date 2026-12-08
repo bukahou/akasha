@@ -100,7 +100,7 @@ clients:
     client_type: confidential
     name: x
     secret_hash: "my-plaintext-secret-oops"
-    redirect_uris: ["https://a.example/cb"]`, errSecretNotBcrypt},
+    redirect_uris: ["https://a.example/cb"]`, errSecretHashFormat},
 		{"public 带了 secret_hash", `
 clients:
   - client_id: a

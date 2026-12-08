@@ -8,8 +8,13 @@ clients:
   - client_id: example-app
     client_type: confidential          # confidential | public
     name: "示例应用"                   # 登录页 "继续前往 <name>" 的反钓鱼展示
-    # bcrypt(client_secret)。生成: go run ./scripts/bcryptgen <明文>
-    # ⚠️ 这里只放哈希; 明文放该应用自己的 K8s Secret。校验器会拒绝任何不像 bcrypt 的值。
+    # client_secret 的哈希, 两种存法 (加载时都认):
+    #   sha256:<64 位小写十六进制>  secret 是高强度随机串时用 (例如 openssl rand -hex 32)。
+    #                               换令牌时不必做 bcrypt。从哈希看不出 secret 强度 —— 人编的
+    #                               或短的 secret 不要用这种。生成 (secret 从标准输入读):
+    #                               read -rs S && printf '%s' "$S" | go run ./scripts/secrethash; unset S
+    #   bcrypt ($2a$…)              其余情况。生成: go run ./scripts/bcryptgen <明文>
+    # ⚠️ 这里只放哈希; 明文放该应用自己的 K8s Secret。校验器会拒绝两种存法以外的值。
     secret_hash: "$2a$10$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     redirect_uris:                     # 精确匹配; loopback (127.0.0.1/[::1]) 豁免端口
       - https://example-app.example.com/api/auth/oidc/callback

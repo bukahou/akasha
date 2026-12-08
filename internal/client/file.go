@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,7 +20,7 @@ var (
 	errEmptyName         = errors.New("name 不能为空")
 	errPublicWithSecret  = errors.New("public 客户端不得配置 secret_hash (它无法保管 secret, 配了说明类型写错了)")
 	errMissingSecretHash = errors.New("confidential 客户端必须配置 secret_hash")
-	errSecretNotBcrypt   = errors.New("secret_hash 不是合法的 bcrypt 哈希 —— 最常见的原因是把明文 secret 粘了进来; 明文须放各应用的 K8s Secret, 这里只放 bcrypt")
+	errSecretHashFormat  = errors.New("secret_hash 不是认得的哈希 (bcrypt, 或 sha256: 加 64 位小写十六进制) —— 最常见的原因是把明文 secret 粘了进来; 明文须放各应用的 K8s Secret, 这里只放哈希")
 	errNoRedirectURIs    = errors.New("redirect_uris 至少要有一条")
 	errURINotAbsolute    = errors.New("必须是绝对 URL (含 scheme)")
 	errURIHasFragment    = errors.New("不得携带 fragment (RFC 6749 §3.1.2)")
@@ -34,17 +33,6 @@ var (
 // clientsFile clients.yaml 的顶层结构。
 type clientsFile struct {
 	Clients []Client `yaml:"clients"`
-}
-
-// isBcryptHash secret_hash 是否是 bcrypt 能解析的哈希 (版本前缀、cost 在 4–31、长度够)。
-// 判据就是 bcrypt 自己读哈希的那一步 (bcrypt.Cost), 不另写一份格式。
-//
-// 校验它的真实目的不是防伪造, 而是抓一类最容易犯的错:
-// 有人把【明文 secret】直接粘进了 yaml —— 明文不是 bcrypt 能读的哈希, 在这里被拒,
-// 就不会带着一个永远验不过的"哈希"上线, 更不会把明文留在 git 历史里。
-func isBcryptHash(hash string) bool {
-	_, err := bcrypt.Cost([]byte(hash))
-	return err == nil
 }
 
 // NewRegistryFromFile 加载并校验 clients.yaml, 构建只读注册表。
@@ -100,8 +88,8 @@ func validateClient(c *Client) error {
 		return errPublicWithSecret
 	case !c.IsPublic() && c.SecretHash == "":
 		return errMissingSecretHash
-	case !c.IsPublic() && !isBcryptHash(c.SecretHash):
-		return errSecretNotBcrypt
+	case !c.IsPublic() && !isSecretHash(c.SecretHash):
+		return errSecretHashFormat
 	}
 	if len(c.RedirectURIs) == 0 {
 		return errNoRedirectURIs

@@ -18,8 +18,6 @@ import (
 	"errors"
 	"net/url"
 	"strings"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // 客户端类型 (RFC 6749 §2.1)。
@@ -36,8 +34,9 @@ const (
 type Client struct {
 	ClientID   string `yaml:"client_id"`
 	ClientType string `yaml:"client_type"`
-	// SecretHash bcrypt(client_secret)。confidential 必填; public 必须为空 ——
-	// public 客户端带 secret 说明写的人对类型有误解, 加载时直接拒绝。
+	// SecretHash client_secret 的哈希: bcrypt, 或 "sha256:" + 64 位十六进制 (见 secret.go)。
+	// confidential 必填; public 必须为空 —— public 客户端带 secret 说明写的人对类型
+	// 有误解, 加载时直接拒绝。
 	SecretHash string `yaml:"secret_hash"`
 	Name       string `yaml:"name"`
 	// RedirectURIs 回调白名单, 精确匹配 (loopback 豁免端口)。
@@ -204,7 +203,9 @@ func isLocalHost(host string) bool {
 	return host == "localhost" || isLoopbackHost(host)
 }
 
-// Authenticate 后信道 client 认证 (/token 用)。
+// VerifySecret 后信道 client 认证的后半步: 核对交来的 client_secret (/token、/revoke 用)。
+// 前半步是按 client_id 找到登记 (Directory.FindByClientID); 两步分开, 调用方可以在
+// 找到登记之后、做哈希比对之前插入别的检查 (例如按 client_id 限流)。
 //
 // confidential: 校验 client_secret。
 // public:       不校验 secret —— 它拿不出也不该拿出。这不是放松认证, 而是把
@@ -215,19 +216,27 @@ func isLocalHost(host string) bool {
 //
 // 反过来, public 客户端【携带】secret 会被拒绝: 那说明调用方对自己的类型有误解,
 // 静默忽略只会让这种误解一直留到生产。
+func (c *Client) VerifySecret(clientSecret string) error {
+	if c.IsPublic() {
+		if clientSecret != "" {
+			return ErrSecretNotAllowed
+		}
+		return nil
+	}
+	if !secretMatches(c.SecretHash, clientSecret) {
+		return ErrSecretMismatch
+	}
+	return nil
+}
+
+// Authenticate 后信道 client 认证: 按 client_id 找到登记, 再核对 secret (见 VerifySecret)。
 func Authenticate(ctx context.Context, dir Directory, clientID, clientSecret string) (*Client, error) {
 	c, err := dir.FindByClientID(ctx, clientID)
 	if err != nil {
 		return nil, err
 	}
-	if c.IsPublic() {
-		if clientSecret != "" {
-			return nil, ErrSecretNotAllowed
-		}
-		return c, nil
-	}
-	if bcrypt.CompareHashAndPassword([]byte(c.SecretHash), []byte(clientSecret)) != nil {
-		return nil, ErrSecretMismatch
+	if err := c.VerifySecret(clientSecret); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
