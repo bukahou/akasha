@@ -147,14 +147,17 @@ type keySnapshot struct {
 	jwks  *JWKSet
 }
 
-func newKeySnapshot(list []PublicKey) keySnapshot {
-	snap := keySnapshot{byKid: make(map[string]*rsa.PublicKey, len(list)), kids: make([]string, 0, len(list))}
+func newKeySnapshot(list []PublicKey) (keySnapshot, error) {
+	jwks, err := buildJWKSet(list)
+	if err != nil {
+		return keySnapshot{}, err
+	}
+	snap := keySnapshot{byKid: make(map[string]*rsa.PublicKey, len(list)), kids: make([]string, 0, len(list)), jwks: jwks}
 	for _, k := range list {
 		snap.byKid[k.Kid] = k.Key
 		snap.kids = append(snap.kids, k.Kid)
 	}
-	snap.jwks = buildJWKSet(list)
-	return snap
+	return snap, nil
 }
 
 // OpenActiveKeySet 从 source 载入第一份在用公钥集; 失败返回错误 (调用方据此拒绝启动)。
@@ -267,6 +270,10 @@ func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, s.loadTimeout)
 	defer cancel()
 	list, err := s.source.LoadActivePublicKeys(ctx)
+	var snap keySnapshot
+	if err == nil {
+		snap, err = newKeySnapshot(list)
+	}
 	at := s.now()
 
 	s.mu.Lock()
@@ -275,7 +282,7 @@ func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 		s.failedAt = at
 		return err
 	}
-	s.snapshot = newKeySnapshot(list)
+	s.snapshot = snap
 	s.loadedAt = at
 	return nil
 }

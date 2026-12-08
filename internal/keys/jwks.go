@@ -3,13 +3,19 @@ package keys
 import (
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"math/big"
+	"fmt"
+
+	"github.com/go-jose/go-jose/v4"
 )
 
 // JWK RFC 7517 单条公钥。
+//
+// 字段的先后就是 /jwks 输出里的先后 (encoding/json 按结构体字段顺序输出)。
+// 下游会缓存 /jwks, 输出的字节随实现变化没有好处, 所以形状由这个结构体固定,
+// 取值 (n、e 的编码) 交给 go-jose。
 type JWK struct {
 	Kty string `json:"kty"`
 	Use string `json:"use"`
@@ -25,19 +31,35 @@ type JWKSet struct {
 }
 
 // buildJWKSet 把在用公钥集序列化成 JWKS (下游应用验签的数据源), 顺序不变。
-func buildJWKSet(list []PublicKey) *JWKSet {
+func buildJWKSet(list []PublicKey) (*JWKSet, error) {
 	set := &JWKSet{Keys: make([]JWK, 0, len(list))}
 	for _, k := range list {
-		set.Keys = append(set.Keys, JWK{
-			Kty: "RSA",
-			Use: "sig",
-			Alg: "RS256",
-			Kid: k.Kid,
-			N:   base64.RawURLEncoding.EncodeToString(k.Key.N.Bytes()),
-			E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.Key.E)).Bytes()),
-		})
+		jwk, err := jwkFromPublicKey(k)
+		if err != nil {
+			return nil, err
+		}
+		set.Keys = append(set.Keys, jwk)
 	}
-	return set
+	return set, nil
+}
+
+// jwkFromPublicKey 一把 RSA 公钥 → JWK (RFC 7517 / RFC 7518 §6.3.1)。
+// 由 go-jose 序列化, 再按 JWK 的字段顺序取回各项。
+func jwkFromPublicKey(k PublicKey) (JWK, error) {
+	raw, err := json.Marshal(jose.JSONWebKey{
+		Key:       k.Key,
+		KeyID:     k.Kid,
+		Algorithm: string(jose.RS256),
+		Use:       "sig",
+	})
+	if err != nil {
+		return JWK{}, fmt.Errorf("公钥 %s 转成 JWK 失败: %w", k.Kid, err)
+	}
+	var jwk JWK
+	if err := json.Unmarshal(raw, &jwk); err != nil {
+		return JWK{}, fmt.Errorf("公钥 %s 转成 JWK 失败: %w", k.Kid, err)
+	}
+	return jwk, nil
 }
 
 // parsePublicPEM 解析一把 PKIX PEM 公钥, 必须是 RSA。错误信息不带公钥内容。
