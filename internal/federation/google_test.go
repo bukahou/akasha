@@ -56,7 +56,7 @@ func TestCombinedBridge_PromptReachesUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	NewHandler(NewRegistry(p), nil, bridge, login.PageURL).Register(mux)
+	newTestHandler(t, Deps{Registry: NewRegistry(p), OP: bridge}).Register(mux)
 	for _, next := range []string{"/authorize?prompt=login", "/authorize?x=1", "/account/x"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/federation/fake/start?next="+url.QueryEscape(next), nil))

@@ -16,7 +16,7 @@
     {{if .ErrorMsg}}<div class="error">{{.ErrorMsg}}</div>{{end}}
 
     {{range .Providers}}
-      <a class="federated" href="/federation/{{.Name}}/start?next={{$.Next | urlquery}}">{{.Label}}</a>
+      <a class="federated" href="{{.Href}}">{{.Label}}</a>
     {{end}}
 
     <p class="hint">{{t "login.hint"}}<br><a href="/privacy">{{t "common.privacy"}}</a></p>

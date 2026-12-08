@@ -10,6 +10,54 @@ import (
 	"github.com/bukahou/akasha/internal/login"
 )
 
+// newTestHandler 构造联邦端点; 没给的地址用与装配处相同的 (由 login 包生成)。
+func newTestHandler(t testing.TB, d Deps) *Handler {
+	t.Helper()
+	if d.LoginURL == nil {
+		d.LoginURL = login.PageURL
+	}
+	if d.AuthenticatedURL == "" {
+		d.AuthenticatedURL = login.AuthenticatedURL()
+	}
+	h, err := NewHandler(d)
+	if err != nil {
+		t.Fatalf("构造联邦端点失败: %v", err)
+	}
+	return h
+}
+
+// TestNewHandler_地址必填 没给登录页或说明页地址的联邦端点建不起来。
+func TestNewHandler_地址必填(t *testing.T) {
+	for name, d := range map[string]Deps{
+		"缺登录页": {AuthenticatedURL: login.AuthenticatedURL()},
+		"缺说明页": {LoginURL: login.PageURL},
+	} {
+		if _, err := NewHandler(d); err == nil {
+			t.Errorf("%s: 建成了", name)
+		}
+	}
+}
+
+// TestStartURL 登录页按钮的地址: 与路由同一个前缀与段名, next 按查询参数编码 (空的也带上参数名)。
+func TestStartURL(t *testing.T) {
+	for next, want := range map[string]string{
+		"/authorize?client_id=x&state=a\"b": "/federation/google/start?next=%2Fauthorize%3Fclient_id%3Dx%26state%3Da%22b",
+		"":                                  "/federation/google/start?next=",
+	} {
+		if got := StartURL("google", next); got != want {
+			t.Errorf("StartURL(google, %q) = %q, 期望 %q", next, got, want)
+		}
+	}
+	// 生成的地址确实落在 start 路由上
+	mux := http.NewServeMux()
+	matched := ""
+	mux.HandleFunc(routeStart, func(_ http.ResponseWriter, r *http.Request) { matched = r.PathValue("provider") })
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, StartURL("google", "/authorize?x=1"), nil))
+	if matched != "google" {
+		t.Errorf("StartURL 生成的地址没有落在 start 路由上 (provider=%q)", matched)
+	}
+}
+
 // TestFailBack_PreservesNext 失败回登录页时必须把 next 带上。
 //
 // 不带的话: 用户在 Google 误点一次"取消" → 回到无 next 的登录页 → 再登成功

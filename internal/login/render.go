@@ -27,7 +27,6 @@ func newRenderer(bundle *i18n.Bundle) (*renderer, error) {
 
 // loginPageData 登录页模板数据。
 type loginPageData struct {
-	Next     string // 登录成功后的回跳 (/authorize?...)
 	ErrorMsg string
 	// Providers 已注册的上游与按钮文案
 	Providers []providerButton
@@ -40,7 +39,7 @@ type loginPageData struct {
 
 // providerButton 一个上游的登录按钮。
 type providerButton struct {
-	Name  string // 上游名, 进 URL 路径
+	Href  string // 这个上游的登录入口 (带着 next)
 	Label string // 按钮文案
 }
 
@@ -50,14 +49,14 @@ var providerDisplayName = map[string]string{
 	"github": "GitHub",
 }
 
-func providerButtons(lang *i18n.Language, providers []string) []providerButton {
+func providerButtons(lang *i18n.Language, providers []string, next string, startURL func(provider, next string) string) []providerButton {
 	out := make([]providerButton, 0, len(providers))
 	for _, p := range providers {
 		name, ok := providerDisplayName[p]
 		if !ok {
 			name = p
 		}
-		out = append(out, providerButton{Name: p, Label: lang.Textf("login.provider", name)})
+		out = append(out, providerButton{Href: startURL(p, next), Label: lang.Textf("login.provider", name)})
 	}
 	return out
 }

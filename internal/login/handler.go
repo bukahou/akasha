@@ -9,8 +9,14 @@ import (
 	"github.com/bukahou/akasha/internal/i18n"
 )
 
-// pagePath 登录页的路径 (路由与 PageURL 共用)。
-const pagePath = "/login"
+const (
+	// pagePath 登录页的路径 (路由与 PageURL 共用)。
+	pagePath = "/login"
+	// noticePath 说明页的路径; authenticatedParam 说明页上「刚认证完、但没有应用在等」的参数
+	// (路由、页面与 AuthenticatedURL 共用)
+	noticePath         = "/"
+	authenticatedParam = "authenticated"
+)
 
 // 登录页认得的失败原因码 (?error= 的值, 文案见 errorKeyByCode)。
 const (
@@ -45,6 +51,13 @@ func PageURL(next, reason string) string {
 	return u.String()
 }
 
+// AuthenticatedURL 说明页的本站地址, 页面上说明「身份已验证, 但没有应用在等这次登录」。
+// 上游认证成功却没有 next 时去这里; 由装配方注入给联邦流程 (它不依赖本包)。
+func AuthenticatedURL() string {
+	u := url.URL{Path: noticePath, RawQuery: url.Values{authenticatedParam: {"1"}}.Encode()}
+	return u.String()
+}
+
 // Handler 托管柜台页 —— 把用户引向某个上游 provider, 外加说明页与隐私政策。
 //
 // 它只做一件事: 把用户引向某个上游 provider。没有密码表单 (认证入口只有上游联邦),
@@ -66,6 +79,9 @@ type Deps struct {
 	ClientName func(ctx context.Context, next string) string
 	// UILocales 由停车的请求取出应用希望的界面语言 (OIDC 的 ui_locales); 没有返回空串
 	UILocales func(next string) string
+	// StartURL 某个上游的登录入口的本站地址, next 一并带上 (必填)。路径属于联邦流程,
+	// 由装配方注入, 本包不另写一份
+	StartURL func(provider, next string) string
 }
 
 type Handler struct {
@@ -73,11 +89,17 @@ type Handler struct {
 	deps   Deps
 }
 
-var errNoBundle = errors.New("登录页缺少界面文案 (Deps.Bundle)")
+var (
+	errNoBundle   = errors.New("登录页缺少界面文案 (Deps.Bundle)")
+	errNoStartURL = errors.New("登录页缺少上游登录入口的地址 (Deps.StartURL)")
+)
 
 func NewHandler(deps Deps) (*Handler, error) {
 	if deps.Bundle == nil {
 		return nil, errNoBundle
+	}
+	if deps.StartURL == nil {
+		return nil, errNoStartURL
 	}
 	rd, err := newRenderer(deps.Bundle)
 	if err != nil {
@@ -89,7 +111,7 @@ func NewHandler(deps Deps) (*Handler, error) {
 func (h *Handler) Register(mux *http.ServeMux) {
 	// "GET /{$}" 只匹配根路径本身; 写成 "GET /" 会变成兜底路由,
 	// 把所有未注册路径 (含拼错的端点) 都吞进来, 掩盖 404
-	mux.HandleFunc("GET /{$}", h.showNotice)
+	mux.HandleFunc("GET "+noticePath+"{$}", h.showNotice)
 	mux.HandleFunc("GET "+pagePath, h.showLogin)
 	mux.HandleFunc("GET /privacy", h.showPrivacy)
 }
@@ -111,9 +133,8 @@ func (h *Handler) showLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	lang := h.deps.Bundle.Negotiate(uiLocales, r.Header.Get("Accept-Language"))
 	h.render.renderLogin(w, lang, http.StatusOK, loginPageData{
-		Next:       next,
 		ErrorMsg:   safeErrorMsg(lang, r.URL.Query().Get("error")),
-		Providers:  providerButtons(lang, h.deps.Providers),
+		Providers:  providerButtons(lang, h.deps.Providers, next, h.deps.StartURL),
 		ClientName: clientName,
 	})
 }
@@ -124,10 +145,10 @@ func (h *Handler) showLogin(w http.ResponseWriter, r *http.Request) {
 // 本服务是协议中转站, 不提供业务功能, 请从各应用发起登录。
 //
 // 存在的理由是给两种走错路的人一个交代: 直接访问域名的人, 以及在登录页
-// 没有 next 就点了上游按钮、认证完无处可去的人 (?authenticated=1)。
+// 没有 next 就点了上游按钮、认证完无处可去的人 (AuthenticatedURL)。
 func (h *Handler) showNotice(w http.ResponseWriter, r *http.Request) {
 	h.render.renderNotice(w, h.language(r), noticePageData{
-		Authenticated: r.URL.Query().Get("authenticated") == "1",
+		Authenticated: r.URL.Query().Get(authenticatedParam) == "1",
 	})
 }
 

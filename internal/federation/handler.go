@@ -32,6 +32,13 @@ func CallbackURL(issuer, provider string) (string, error) {
 	return url.JoinPath(issuer, pathPrefix, provider, segmentCallback)
 }
 
+// StartURL 登录页上「用某个上游登录」的本站地址: /federation/<provider>/start?next=<next>。
+// 登录页归 login 包, 由装配方把这个函数注入过去 (login 不依赖本包), 路径只在本包写一次。
+func StartURL(provider, next string) string {
+	u := url.URL{Path: pathPrefix + provider + "/" + segmentStart, RawQuery: url.Values{"next": {next}}.Encode()}
+	return u.String()
+}
+
 // LoginURL 登录页的本站地址: next 是停车的断点, reason 是失败原因码 (Reason*); 空串的不带。
 // 登录页归 login 包, 由装配方注入 (本包不依赖它)。
 type LoginURL func(next, reason string) string
@@ -54,6 +61,19 @@ type OPBridge struct {
 	SafeNext func(next string) bool
 }
 
+// Deps 联邦端点的依赖, 由装配方注入。
+type Deps struct {
+	Registry *Registry
+	Accounts *account.Service
+	// OP op 侧的能力 (本包不 import op; login 包同样如此 —— 两个消费者一种机制)
+	OP OPBridge
+	// LoginURL 失败时回登录页的地址 (必填)
+	LoginURL LoginURL
+	// AuthenticatedURL 认证成功、但没有任何应用在等这次登录时去的说明页地址 (必填)。
+	// 说明页归 login 包, 地址由装配方从它那里取来
+	AuthenticatedURL string
+}
+
 // Handler 联邦端点: 送用户去上游, 把回来的人交给 op 换成授权码。
 //
 // akasha 无会话, 所以这里【不建立任何登录态】——
@@ -61,15 +81,22 @@ type OPBridge struct {
 type Handler struct {
 	registry *Registry
 	accounts *account.Service
-	// op 侧的能力全部由装配方注入, 本包不 import op。
-	// login 包同样如此 —— 两个消费者一种机制。
-	op OPBridge
+	op       OPBridge
 	// loginURL 失败时回登录页的地址
 	loginURL LoginURL
+	// authenticatedURL 认证成功但没有 next 时去的说明页
+	authenticatedURL string
 }
 
-func NewHandler(registry *Registry, accounts *account.Service, bridge OPBridge, loginURL LoginURL) *Handler {
-	return &Handler{registry: registry, accounts: accounts, op: bridge, loginURL: loginURL}
+// errMissingLinks 没给登录页或说明页的地址: 要用到时才会发现, 所以在构造时就拒绝。
+var errMissingLinks = errors.New("联邦端点缺少登录页或说明页的地址 (Deps.LoginURL、Deps.AuthenticatedURL 都必填)")
+
+func NewHandler(d Deps) (*Handler, error) {
+	if d.LoginURL == nil || d.AuthenticatedURL == "" {
+		return nil, errMissingLinks
+	}
+	return &Handler{registry: d.Registry, accounts: d.Accounts, op: d.OP, loginURL: d.LoginURL,
+		authenticatedURL: d.AuthenticatedURL}, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -167,7 +194,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。
 	if next == "" {
-		http.Redirect(w, r, "/?authenticated=1", http.StatusFound)
+		http.Redirect(w, r, h.authenticatedURL, http.StatusFound)
 		return
 	}
 	// 就地完成停车的 authorize: 签 code 并回跳 RP。

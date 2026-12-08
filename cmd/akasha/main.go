@@ -335,13 +335,22 @@ func main() {
 		SafeNext:   afterSignIn.SafeNext,
 		ClientName: opHandler.ClientNameFromNext,
 		UILocales:  op.UILocalesFromNext,
+		StartURL:   federation.StartURL,
 	})
 	if err != nil {
 		slog.Error("初始化登录页失败", "err", err)
 		os.Exit(1)
 	}
-	// op 与 consent 的能力经 bridge 注入, 让 federation 不必依赖它们
-	fedHandler := federation.NewHandler(providerRegistry, accountSvc, afterSignIn, login.PageURL)
+	// op 与 consent 的能力经 bridge 注入, 登录页与说明页的地址由 login 生成后注入,
+	// 让 federation 不必依赖它们
+	fedHandler, err := federation.NewHandler(federation.Deps{
+		Registry: providerRegistry, Accounts: accountSvc, OP: afterSignIn,
+		LoginURL: login.PageURL, AuthenticatedURL: login.AuthenticatedURL(),
+	})
+	if err != nil {
+		slog.Error("初始化联邦端点失败", "err", err)
+		os.Exit(1)
+	}
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
 	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥 (两项见 health.go)。
