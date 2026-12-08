@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -71,8 +72,9 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	if code := runAccount([]string{"find", "--email", "cli@example.test"}, &out, &errOut); code != 0 {
 		t.Fatalf("find: 退出码 %d, %s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), id) || strings.Contains(out.String(), strconv.FormatInt(keep.ID, 10)+" ") {
-		t.Errorf("find 输出不对:\n%s", out.String())
+	// 按行取第一列 (编号) 比对: 按子串找会误中建号时间里的数字
+	if ids := firstColumns(out.String()); !slices.Equal(ids, []string{"编号", id}) {
+		t.Errorf("find 列出的编号 = %v, 期望只有 %s (另一个账号 %d 不该出现):\n%s", ids, id, keep.ID, out.String())
 	}
 
 	out.Reset()
@@ -136,6 +138,17 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	if code := runAccount([]string{"delete", "--confirm", id}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "不存在") {
 		t.Errorf("再删一次: 退出码 %d, %q", code, errOut.String())
 	}
+}
+
+// firstColumns 每个非空行的第一列。
+func firstColumns(out string) []string {
+	var cols []string
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			cols = append(cols, f[0])
+		}
+	}
+	return cols
 }
 
 func countRows(t *testing.T, db *gorm.DB, table, column string, id int64) int64 {
