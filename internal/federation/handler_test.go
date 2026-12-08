@@ -63,3 +63,12 @@ func (s stubProvider) Complete(http.ResponseWriter, *http.Request) (account.Upst
 	return account.UpstreamIdentity{}, "", nil
 }
 func (s stubProvider) Ready() error { return nil }
+
+// TestFailBack_地址形状 回登录页的地址: error 在前、next 在后, 两者都按查询参数编码。
+func TestFailBack_地址形状(t *testing.T) {
+	w := httptest.NewRecorder()
+	failBack(w, httptest.NewRequest(http.MethodGet, "/x", nil), "cancelled", "/authorize?client_id=a&state=b c")
+	if got, want := w.Header().Get("Location"), "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Da%26state%3Db+c"; got != want {
+		t.Errorf("Location = %q, 期望 %q", got, want)
+	}
+}

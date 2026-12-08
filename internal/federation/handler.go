@@ -178,11 +178,12 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 // (例如"账号异常, 请致电 XXX 解锁")。
 // next 一并带回 (若还拿得到): 用户重试或改选另一个上游后仍能回到原应用。
 func failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
-	target := "/login?error=" + url.QueryEscape(reason)
+	q := url.Values{"error": {reason}}
 	if next != "" {
-		target += "&next=" + url.QueryEscape(next)
+		q.Set("next", next)
 	}
-	http.Redirect(w, r, target, http.StatusFound)
+	target := url.URL{Path: "/login", RawQuery: q.Encode()}
+	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
 // CombineBridges 把几类停车事务合成一个 OPBridge: 每个 next 交给第一个认领它
