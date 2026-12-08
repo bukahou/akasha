@@ -187,13 +187,18 @@ func clientCredentials(r *http.Request) (clientID, clientSecret string, err erro
 // 拿不准哪个请求是正当的, 所以正当的请求也一起被限, 阈值要按这个 client 的正常峰值放宽。
 // 没登记的 client_id 直接回 invalid_client: 不做哈希比对, 也不进限流表 —— 它可以随便编,
 // 进表只会把表撑大 (这类请求由按来源地址的限流管)。
+//
+// 用不取说明文档的客户端登记 (backChannel): 按网址认的客户端在这里只按可信前缀认
+// (见 clientmeta.Directory.Offline) —— 换令牌要核对的都在授权码与 refresh 里。它们不进
+// 按 client_id 的限流表: 落在前缀下的网址可以随便编, 进表只会把表撑大; 它们是公开客户端,
+// 没有可被放大的 secret 核对, 查库的量由按来源地址的限流管。
 func (h *Handler) authenticateClient(w http.ResponseWriter, r *http.Request, clientID, clientSecret string) (*client.Client, bool) {
-	c, err := h.clients.FindByClientID(r.Context(), clientID)
+	c, err := h.backChannel.FindByClientID(r.Context(), clientID)
 	if err != nil {
 		writeInvalidClient(w)
 		return nil, false
 	}
-	if h.clientLimiter != nil {
+	if h.clientLimiter != nil && !c.FromMetadataDocument {
 		if quota := h.clientLimiter.Take(r.Context(), c.ClientID); !quota.Allowed {
 			WriteRateLimited(w, quota.RetryAfter)
 			return nil, false

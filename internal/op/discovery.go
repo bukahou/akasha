@@ -51,6 +51,11 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 	if len(h.uiLocales) > 0 {
 		doc["ui_locales_supported"] = h.uiLocales
 	}
+	// 按网址认客户端 (draft-ietf-oauth-client-id-metadata-document §8): 只在部署者列了
+	// 可信前缀时声明。客户端据此决定拿网址当 client_id, 没开时声明了只会让它们来了就失败
+	if h.clientMetadataDocuments {
+		doc["client_id_metadata_document_supported"] = true
+	}
 	writeJSON(w, http.StatusOK, doc)
 }
 

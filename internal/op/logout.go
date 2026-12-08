@@ -58,7 +58,8 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.clients.FindByClientID(r.Context(), clientID)
+	// 不取说明文档: 按网址认的客户端没有登出回跳地址, 这里认出来也不会跳
+	c, err := h.backChannel.FindByClientID(r.Context(), clientID)
 	if err != nil {
 		slog.InfoContext(r.Context(), "登出请求指向未注册的 client", "client_id", clientID)
 		h.renderLoggedOut(w)

@@ -12,8 +12,16 @@ import (
 // HandlerDeps 协议端点的全部依赖, 由装配方注入。
 type HandlerDeps struct {
 	Service *Service
-	// Clients 客户端登记 (谁能来要令牌、能回跳到哪)
+	// Clients 客户端登记 (谁能来要令牌、能回跳到哪)。授权请求 (前信道) 用它:
+	// 按网址认的客户端在这里取说明文档
 	Clients client.Directory
+	// BackChannelClients 换令牌、撤销、登出与只要名字的地方用的客户端登记: 不取说明文档
+	// (见 clientmeta.Directory.Offline)。nil = 与 Clients 相同
+	BackChannelClients client.Directory
+	// ClientMetadataDocuments 开着按网址认客户端 (列了可信前缀): 发现文档里声明
+	ClientMetadataDocuments bool
+	// ErrorPages 只能在本站显示的授权错误页; nil 时回纯文本
+	ErrorPages AuthorizeErrorPages
 	// Resources 资源登记 (能给哪些应用接口签访问令牌); nil = 一个都没有
 	Resources ResourceDirectory
 	// JWKS /jwks 输出的在用公钥集
@@ -32,14 +40,21 @@ type HandlerDeps struct {
 
 // Handler OIDC 协议端点的 HTTP 层。
 type Handler struct {
-	svc       *Service
-	clients   client.Directory
-	resources ResourceDirectory
-	keySet    KeySetPublisher
-	verifier  TokenVerifier
-	consent   ConsentGate
-	issuer    string
-	uiLocales []string
+	svc     *Service
+	clients client.Directory
+	// backChannel 不取说明文档的客户端登记 (见 HandlerDeps.BackChannelClients)
+	backChannel client.Directory
+	errorPages  AuthorizeErrorPages
+	// clientMetadataDocuments 发现文档里声明支持按网址认客户端
+	clientMetadataDocuments bool
+	// metadataLog 按网址认失败的留痕有节制
+	metadataLog *ratelimit.LogGate
+	resources   ResourceDirectory
+	keySet      KeySetPublisher
+	verifier    TokenVerifier
+	consent     ConsentGate
+	issuer      string
+	uiLocales   []string
 
 	clientLimiter ratelimit.Limiter
 }
@@ -49,10 +64,17 @@ func NewHandler(d HandlerDeps) *Handler {
 	if resources == nil {
 		resources = resource.NewEmptyRegistry()
 	}
+	backChannel := d.BackChannelClients
+	if backChannel == nil {
+		backChannel = d.Clients
+	}
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
 		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
 		clientLimiter: d.ClientLimiter,
+		backChannel:   backChannel, errorPages: d.ErrorPages,
+		clientMetadataDocuments: d.ClientMetadataDocuments,
+		metadataLog:             ratelimit.NewLogGate(),
 	}
 }
 

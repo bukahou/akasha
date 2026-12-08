@@ -8,6 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/resource"
 )
@@ -101,6 +102,14 @@ type ConsentGate interface {
 	Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error
 }
 
+// AuthorizeErrorPages 只能在本站显示的授权错误页 (多语言)。
+type AuthorizeErrorPages interface {
+	// ClientMetadataUnavailable 按网址认的客户端取不到说明文档或文档不合格: 这时它的回调地址
+	// 还不可信, 不能回跳 (draft-ietf-oauth-client-id-metadata-document §6.1), 只能告诉用户。
+	// uiLocales 是授权请求里的 ui_locales (可空)。
+	ClientMetadataUnavailable(w http.ResponseWriter, r *http.Request, status int, uiLocales string)
+}
+
 // UserReader 按表内主键读用户。查不到返回 nil 与 nil。
 type UserReader interface {
 	GetUserByID(ctx context.Context, id int64) (*account.User, error)
@@ -109,11 +118,12 @@ type UserReader interface {
 // 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,
 // 而不是等到 main 装配时。
 var (
-	_ ClaimsSigner      = (*keys.Signer)(nil)
-	_ TokenVerifier     = (*keys.Verifier)(nil)
-	_ KeySetPublisher   = (*keys.ActiveKeySet)(nil)
-	_ GrantStore        = (*Repository)(nil)
-	_ PairwiseSubStore  = (*Repository)(nil)
-	_ UserReader        = (*account.Repository)(nil)
-	_ ResourceDirectory = (*resource.Registry)(nil)
+	_ ClaimsSigner        = (*keys.Signer)(nil)
+	_ TokenVerifier       = (*keys.Verifier)(nil)
+	_ KeySetPublisher     = (*keys.ActiveKeySet)(nil)
+	_ GrantStore          = (*Repository)(nil)
+	_ PairwiseSubStore    = (*Repository)(nil)
+	_ UserReader          = (*account.Repository)(nil)
+	_ ResourceDirectory   = (*resource.Registry)(nil)
+	_ AuthorizeErrorPages = (*consent.ErrorPages)(nil)
 )

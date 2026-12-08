@@ -30,6 +30,8 @@ func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID int
 	p := &consent.Prompt{
 		ClientID:      req.ClientID,
 		ClientName:    a.client.Name,
+		ClientByURL:   a.client.FromMetadataDocument,
+		ClaimedName:   a.client.ClaimedName,
 		Resource:      req.Resource,
 		Scope:         req.Scope,
 		RedirectURI:   req.RedirectURI,
@@ -77,9 +79,9 @@ func accountLabel(u *account.User) string {
 	}
 }
 
-// ClientName 客户端的展示名; 没登记返回空串。
+// ClientName 客户端的展示名 (按网址认的是网址的主机); 没登记返回空串。不取说明文档。
 func (h *Handler) ClientName(ctx context.Context, clientID string) string {
-	c, err := h.clients.FindByClientID(ctx, clientID)
+	c, err := h.backChannel.FindByClientID(ctx, clientID)
 	if err != nil {
 		return ""
 	}

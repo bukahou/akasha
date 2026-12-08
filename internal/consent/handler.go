@@ -21,6 +21,10 @@ var templateFS embed.FS
 type Prompt struct {
 	ClientID   string
 	ClientName string
+	// ClientByURL 按网址认的客户端 (client_id 是网址): ClientName 是网址的主机, 页面以它告诉
+	// 用户「这是谁」; ClaimedName 是对方自称的名字, 标明未经核实
+	ClientByURL bool
+	ClaimedName string
 	// Resource 要访问的资源地址; 空 = 只是登录 (把身份交给这个客户端)
 	Resource     string
 	ResourceName string
@@ -184,6 +188,8 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		CSRF:          t.CSRF,
 		AccountLabel:  p.AccountLabel,
 		ClientName:    p.ClientName,
+		ClientByURL:   p.ClientByURL,
+		ClaimedName:   p.ClaimedName,
 		ResourceName:  p.ResourceName,
 		IsResource:    p.Resource != "",
 		RedirectHost:  hostOf(p.RedirectURI),
@@ -255,6 +261,8 @@ type consentPageData struct {
 	Ticket, CSRF  string
 	AccountLabel  string
 	ClientName    string
+	ClientByURL   bool
+	ClaimedName   string
 	ResourceName  string
 	IsResource    bool
 	RedirectHost  string

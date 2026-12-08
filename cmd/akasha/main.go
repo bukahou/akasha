@@ -94,6 +94,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/federation"
@@ -248,16 +249,33 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 按网址认客户端 (默认关): 授权请求经 frontClients 认客户端, 认不出时可能去取说明文档;
+	// 换令牌、撤销与只要名字的地方经 backClients, 不取文档 (见 newClientDirectories)
+	frontClients, backClients, err := newClientDirectories(clientReg, settings)
+	if err != nil {
+		slog.Error("初始化按网址认客户端失败", "err", err)
+		os.Exit(1)
+	}
+	// 授权流程里只能在本站显示的错误页 (按网址认的客户端不可用时)
+	errorPages, err := consent.NewErrorPages(settings.bundle)
+	if err != nil {
+		slog.Error("初始化错误页失败", "err", err)
+		os.Exit(1)
+	}
+
 	// handler 层: 只做 HTTP 编解码 + 调 service, 不含业务判断
 	opHandler := op.NewHandler(op.HandlerDeps{
-		Service:   opSvc,
-		Clients:   clientReg,
-		Resources: resourceReg,
-		JWKS:      keySet,
-		Verifier:  verifier,
-		Consent:   consentGate,
-		Issuer:    cfg.Issuer,
-		UILocales: settings.bundle.Supported(),
+		Service:                 opSvc,
+		Clients:                 frontClients,
+		BackChannelClients:      backClients,
+		ClientMetadataDocuments: settings.clientMetadataPrefixes.Enabled(),
+		ErrorPages:              errorPages,
+		Resources:               resourceReg,
+		JWKS:                    keySet,
+		Verifier:                verifier,
+		Consent:                 consentGate,
+		Issuer:                  cfg.Issuer,
+		UILocales:               settings.bundle.Supported(),
 		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
 		ClientLimiter: clientLimiter,
 	})
@@ -393,6 +411,28 @@ const keySetupTimeout = 15 * time.Second
 // upstreamDiscoveryWait 启动时等上游发现文档的时限 (一次请求)。取不到不阻止启动。
 const upstreamDiscoveryWait = 10 * time.Second
 
+// newClientDirectories 客户端登记的两种视图: 前信道 (授权请求) 与后信道 (换令牌、撤销等)。
+//
+// 没列可信前缀时两者都只是固定名单, 与不支持按网址认时完全相同。列了时, 两者都先查固定
+// 名单, 认不出再按网址认: 前信道会去取说明文档, 后信道只按前缀认、不取文档。取文档的次数
+// 按来源地址 (与限流同一个算法) 与全体各限一道, 不随 AKASHA_RATE_LIMIT_ENABLED 关掉 ——
+// 它管的是本服务往外发请求, 不是别人往里来的量。
+func newClientDirectories(reg *client.Registry, s *settings) (front, back client.Directory, err error) {
+	if !s.clientMetadataPrefixes.Enabled() {
+		return reg, reg, nil
+	}
+	byURL, err := clientmeta.NewDirectory(clientmeta.Options{
+		Prefixes:      s.clientMetadataPrefixes,
+		SourceKey:     server.SourceKeyFromContext,
+		MaxSourceKeys: s.rateLimits.maxKeys,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	slog.Info("按网址认客户端已开启", "trusted_prefixes", s.clientMetadataPrefixes.Strings())
+	return client.Chain{reg, byURL}, client.Chain{reg, byURL.Offline()}, nil
+}
+
 // loadResources 加载资源登记; path 为空 (没配) 时返回空登记。
 // 启动与 validate-resources 子命令共用, 判据不会分叉。
 func loadResources(path string, clients *client.Registry, bundle *i18n.Bundle) (*resource.Registry, error) {
@@ -439,6 +479,8 @@ type settings struct {
 	keySource  keys.KeySetSource
 	rateLimits rateLimitRules
 	proxy      *server.TrustedProxy // nil = 来源地址就是连接的对端地址
+	// clientMetadataPrefixes 按网址认客户端的可信前缀; 零值 = 功能关着
+	clientMetadataPrefixes clientmeta.TrustedPrefixes
 }
 
 // loadSettings 读取并校验启动所需的全部配置, 不连接任何外部依赖。
@@ -473,6 +515,10 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_TRUSTED_PROXY_HEADER / AKASHA_TRUSTED_PROXY_NETWORKS: %w", err)
 	}
+	prefixes, err := clientmeta.ParseTrustedPrefixes(cfg.ClientMetadataPrefixes)
+	if err != nil {
+		return nil, fmt.Errorf("AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES: %w", err)
+	}
 	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource,
-		rateLimits: rateLimits, proxy: proxy}, nil
+		rateLimits: rateLimits, proxy: proxy, clientMetadataPrefixes: prefixes}, nil
 }

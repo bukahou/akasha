@@ -39,6 +39,10 @@ type Config struct {
 	// ResourcesFile 资源登记 yaml 路径: 可以给哪些应用接口签访问令牌 (RFC 8707)。
 	// 可选: 不配 = 一个资源都没有, 带 resource 的授权请求一律 invalid_target, 登录不受影响。
 	ResourcesFile string `env:"AKASHA_RESOURCES_FILE"`
+	// ClientMetadataPrefixes 按网址认客户端的可信前缀 (逗号分隔): client_id 是落在这些前缀下的
+	// https 网址时, 去那里取客户端的说明文档来认识它。可选: 不配 = 不按网址认 (功能关着)。
+	// 取值由 clientmeta 判定, 写错拒绝启动。
+	ClientMetadataPrefixes []string `env:"AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES" envSeparator:","`
 
 	// ---- 页面 ----
 	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
