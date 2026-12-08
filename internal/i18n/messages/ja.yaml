@@ -24,7 +24,7 @@ notice.line2: "ログインが必要なアプリから始めてください。�
 
 # ---- 隐私政策 ----
 privacy.title: "Akasha プライバシーポリシー"
-privacy.updated: "最終更新：2026-12-07"
+privacy.updated: "最終更新：2026-12-08"
 privacy.intro_1_html: "akasha は bukahou のアプリ（Geass など）が共同で使うログインサービスです。「あなたが誰か」を確認するだけで、"
 privacy.intro_2: "ほかの機能は提供しません。このページでは、akasha が扱う個人情報とその扱い方を説明します。"
 privacy.collect_heading: "取得する情報"

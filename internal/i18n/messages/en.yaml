@@ -24,7 +24,7 @@ notice.line2: "Start from the app you want to sign in to; akasha sends you back 
 
 # ---- 隐私政策 ----
 privacy.title: "Akasha Privacy Policy"
-privacy.updated: "Last updated: 2026-12-07"
+privacy.updated: "Last updated: 2026-12-08"
 privacy.intro_1_html: "akasha is the sign-in service shared by bukahou's apps (such as Geass). It only confirms who you are"
 privacy.intro_2: "and provides no other features. This page explains what personal information akasha handles and how."
 privacy.collect_heading: "What we collect"
