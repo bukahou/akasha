@@ -199,10 +199,10 @@ func main() {
 	//    私钥只活在内存与挂载文件里, 永不入库、不打日志 — 只打 kid 指纹便于排查验签问题。
 	keysCtx, cancelKeys := context.WithTimeout(context.Background(), keySetupTimeout)
 	signer, verifier, keySet, err := keys.Open(keysCtx, keys.Settings{
-		PrivateKeyPath:         cfg.SigningKeyPath,
-		PreviousPublicKeysPath: cfg.PreviousPublicKeysFile,
-		Source:                 settings.keySource,
-		DB:                     db,
+		PrivateKeyPath:           cfg.SigningKeyPath,
+		AdditionalPublicKeysPath: cfg.AdditionalPublicKeysFile,
+		Source:                   settings.keySource,
+		DB:                       db,
 	})
 	cancelKeys()
 	if err != nil {

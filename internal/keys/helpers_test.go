@@ -177,14 +177,14 @@ func writePrivateKeyFile(t *testing.T, k *rsa.PrivateKey) string {
 	return path
 }
 
-// writePublicKeysFile 把公钥依次写成上一把公钥文件, 返回路径。
+// writePublicKeysFile 把公钥依次写成附加公钥文件, 返回路径。
 func writePublicKeysFile(t *testing.T, pubs ...*rsa.PublicKey) string {
 	t.Helper()
 	var raw []byte
 	for _, pub := range pubs {
 		raw = append(raw, mustPublicKey(t, pub).PEM()...)
 	}
-	path := filepath.Join(t.TempDir(), "previous-public-keys.pem")
+	path := filepath.Join(t.TempDir(), "additional-public-keys.pem")
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatalf("写公钥文件失败: %v", err)
 	}

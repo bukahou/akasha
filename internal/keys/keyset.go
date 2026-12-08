@@ -20,7 +20,7 @@ const (
 	SourceDatabase KeySetSource = iota
 	// SourceCompare 仍以数据库为准; 另把挂载的公钥集与之比对, 不一致只记告警日志。
 	SourceCompare
-	// SourceMounted 只认挂载的公钥集 (上一把公钥文件 + 当前私钥推出的公钥), 数据库里的行一概不信。
+	// SourceMounted 只认挂载的公钥集 (附加公钥文件 + 当前私钥推出的公钥), 数据库里的行一概不信。
 	SourceMounted
 )
 

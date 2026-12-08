@@ -16,7 +16,7 @@ var signedAlgorithms = []string{jwt.SigningMethodRS256.Alg()}
 type Verifier struct {
 	currentKid string
 	current    *rsa.PublicKey
-	// keySet 在用公钥集: 验上一把密钥签的票时用。nil 时只认当前密钥。
+	// keySet 在用公钥集: 验不是当前密钥签的票 (如轮换前的上一把) 时用。nil 时只认当前密钥。
 	keySet *ActiveKeySet
 }
 

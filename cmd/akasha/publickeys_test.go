@@ -36,7 +36,7 @@ func TestWriteKeySetDiff(t *testing.T) {
 		want []string
 	}{
 		{"一致且顺序相同", keys.KeySetDiff{MountedKids: []string{"a", "c"}, DatabaseKids: []string{"a", "c"}, SameOrder: true},
-			[]string{"a  上一把公钥文件第 1 把", "c  当前私钥", "只在数据库里: (无)", "✓ 一致, 顺序也相同"}},
+			[]string{"a  附加公钥文件第 1 把", "c  当前私钥", "只在数据库里: (无)", "✓ 一致, 顺序也相同"}},
 		{"一致但顺序不同", keys.KeySetDiff{MountedKids: []string{"c", "a"}, DatabaseKids: []string{"a", "c"}},
 			[]string{"✓ 一致, 但顺序不同"}},
 		{"不一致", keys.KeySetDiff{MountedKids: []string{"c"}, DatabaseKids: []string{"a"}, OnlyInDatabase: []string{"a"}, OnlyInMounted: []string{"c"}},
@@ -74,12 +74,12 @@ func TestRunPublicKeys_只读对比(t *testing.T) {
 	}
 	prevKey, _ := keys.NewPublicKey(&previous.PublicKey)
 	curKey, _ := keys.NewPublicKey(&current.PublicKey)
-	prevPath := filepath.Join(dir, "previous.pem")
+	prevPath := filepath.Join(dir, "additional.pem")
 	if err := os.WriteFile(prevPath, []byte(prevKey.PEM()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AKASHA_SIGNING_KEY_PATH", keyPath)
-	t.Setenv("AKASHA_PREVIOUS_PUBLIC_KEYS_FILE", prevPath)
+	t.Setenv("AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE", prevPath)
 
 	run := func() (int, string) {
 		t.Helper()
@@ -127,7 +127,7 @@ func TestRunPublicKeys_只读对比(t *testing.T) {
 		t.Errorf("子命令改了 signing_keys: %d 行", rows())
 	}
 
-	// 上一把公钥文件不合规: 出错退出
+	// 附加公钥文件不合规: 出错退出
 	if err := os.WriteFile(prevPath, []byte("not a pem"), 0o600); err != nil {
 		t.Fatal(err)
 	}

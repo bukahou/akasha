@@ -9,7 +9,7 @@ import (
 	"os"
 )
 
-// minPublicKeyBits 上一把公钥文件里每把公钥的最短模长。
+// minPublicKeyBits 附加公钥文件里每把公钥的最短模长。
 // 文件里的公钥直接成为信任根: 一把太短、能被分解的公钥, 等于把签发能力交给了能分解它的人。
 const minPublicKeyBits = 2048
 
@@ -18,13 +18,14 @@ const minPublicKeyBits = 2048
 const publicKeyPEMType = "PUBLIC KEY"
 
 var (
-	errPublicKeysFile     = errors.New("上一把公钥文件不合法")
+	errPublicKeysFile     = errors.New("附加公钥文件不合法")
 	errDuplicatePublicKey = errors.New("挂载的公钥集里有重复的公钥")
 )
 
-// LoadPublicKeysFile 读取上一把公钥文件: 零到多个 PEM 公钥块, 依次排列 (按时间从旧到新)。
+// LoadPublicKeysFile 读取附加公钥文件: 零到多个 PEM 公钥块, 依次排列。
 //
-// 只有空白的文件 = 没有上一把公钥。其余任何不合规都返回错误, 调用方据此拒绝启动 ——
+// 附加公钥 = 除当前私钥的公钥之外, 还要公布并认可的公钥: 轮换后的上一把 (它签的令牌还没过期),
+// 或轮换前预先公布的下一把 (让下游先缓存上)。只有空白的文件 = 没有附加公钥。其余任何不合规都返回错误, 调用方据此拒绝启动 ——
 // 这个文件决定下游信哪些公钥, 读错一把就是悄悄多信或少信一把:
 //   - 块与块之间、块前后只允许空白 (一个写坏的 BEGIN 行会被 pem 当作前置说明悄悄跳过)
 //   - 块类型只认 PUBLIC KEY, 不带 PEM 头字段
@@ -76,28 +77,28 @@ func parsePublicKeysPEM(raw []byte) ([]*rsa.PublicKey, error) {
 	}
 }
 
-// MountedKeySet 挂载的公钥集: 上一把公钥文件里的公钥 (文件顺序), 然后是当前私钥推出的公钥。
+// MountedKeySet 挂载的公钥集: 附加公钥文件里的公钥 (文件顺序), 然后是当前私钥推出的公钥。
 //
-// 这个顺序与数据库为准时的顺序 (按登记先后) 一致, 前提是文件里的公钥按时间从旧到新排:
+// 文件里的公钥按登记先后 (从旧到新) 排时, 这个顺序与数据库为准时的顺序一致:
 // 切换模式前后 /jwks 才能逐字节相同。
 // 文件里有与当前公钥相同、或彼此相同的公钥时返回错误 (多半是轮换时忘了换私钥, 或复制重了)。
-func MountedKeySet(current *rsa.PublicKey, previous []*rsa.PublicKey) ([]PublicKey, error) {
+func MountedKeySet(current *rsa.PublicKey, additional []*rsa.PublicKey) ([]PublicKey, error) {
 	cur, err := NewPublicKey(current)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]int{} // kid → 文件里第几把
-	out := make([]PublicKey, 0, len(previous)+1)
-	for i, pub := range previous {
+	out := make([]PublicKey, 0, len(additional)+1)
+	for i, pub := range additional {
 		k, err := NewPublicKey(pub)
 		if err != nil {
 			return nil, err
 		}
 		if k.Kid == cur.Kid {
-			return nil, fmt.Errorf("%w: 上一把公钥文件里第 %d 把就是当前私钥的公钥 (kid %s)", errDuplicatePublicKey, i+1, k.Kid)
+			return nil, fmt.Errorf("%w: 附加公钥文件里第 %d 把就是当前私钥的公钥 (kid %s)", errDuplicatePublicKey, i+1, k.Kid)
 		}
 		if first, dup := seen[k.Kid]; dup {
-			return nil, fmt.Errorf("%w: 上一把公钥文件里第 %d 把与第 %d 把相同 (kid %s)", errDuplicatePublicKey, i+1, first, k.Kid)
+			return nil, fmt.Errorf("%w: 附加公钥文件里第 %d 把与第 %d 把相同 (kid %s)", errDuplicatePublicKey, i+1, first, k.Kid)
 		}
 		seen[k.Kid] = i + 1
 		out = append(out, k)

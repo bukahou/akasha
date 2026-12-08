@@ -13,9 +13,9 @@ import (
 type Settings struct {
 	// PrivateKeyPath 当前签名私钥 (PEM)
 	PrivateKeyPath string
-	// PreviousPublicKeysPath 上一把公钥文件 (见 LoadPublicKeysFile); 空 = 没有。
+	// AdditionalPublicKeysPath 附加公钥文件 (见 LoadPublicKeysFile); 空 = 没有。
 	// 配了就读并校验, 不论哪种模式 —— 文件坏了在哪种模式下都是配置错误
-	PreviousPublicKeysPath string
+	AdditionalPublicKeysPath string
 	// Source 在用公钥集以哪里为准; 零值是数据库
 	Source KeySetSource
 	// DB signing_keys 所在的库
@@ -43,13 +43,13 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var previous []*rsa.PublicKey
-	if s.PreviousPublicKeysPath != "" {
-		if previous, err = LoadPublicKeysFile(s.PreviousPublicKeysPath); err != nil {
+	var additional []*rsa.PublicKey
+	if s.AdditionalPublicKeysPath != "" {
+		if additional, err = LoadPublicKeysFile(s.AdditionalPublicKeysPath); err != nil {
 			return nil, nil, nil, err
 		}
 	}
-	mounted, err := MountedKeySet(&private.PublicKey, previous)
+	mounted, err := MountedKeySet(&private.PublicKey, additional)
 	if err != nil {
 		return nil, nil, nil, err
 	}

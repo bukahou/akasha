@@ -131,11 +131,12 @@ type Signing struct {
 	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"`
 	// PublicKeySource 在用公钥集以哪里为准: database (signing_keys 表, 默认) / compare
 	// (仍以数据库为准, 另与挂载的公钥集比对, 不一致只记告警) / mounted (只认挂载的:
-	// 当前私钥推出的公钥 + 上一把公钥文件)。取值由 keys.ParseKeySetSource 判定, 写错拒绝启动。
+	// 当前私钥推出的公钥 + 附加公钥文件)。取值由 keys.ParseKeySetSource 判定, 写错拒绝启动。
 	PublicKeySource string `env:"AKASHA_PUBLIC_KEY_SOURCE" envDefault:"database"`
-	// PreviousPublicKeysFile 上一把公钥文件: 零到多个 PEM 公钥 (PUBLIC KEY), 按时间从旧到新。
-	// 可选: 不配 = 没有上一把。配了就读并校验 (任何模式), 文件不合规拒绝启动。
-	PreviousPublicKeysFile string `env:"AKASHA_PREVIOUS_PUBLIC_KEYS_FILE"`
+	// AdditionalPublicKeysFile 附加公钥文件: 除当前私钥的公钥之外, 还要公布并认可的公钥
+	// (轮换后的上一把, 或预先公布的下一把); 零到多个 PEM 公钥 (PUBLIC KEY)。
+	// 可选: 不配 = 没有附加公钥。配了就读并校验 (任何模式), 文件不合规拒绝启动。
+	AdditionalPublicKeysFile string `env:"AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE"`
 }
 
 // Database 连接数据库所需的配置。表结构迁移子命令只读这一组, 不要求其余配置。

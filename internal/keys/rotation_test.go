@@ -165,7 +165,7 @@ func TestVerify_AlgConfusionStillBlocked(t *testing.T) {
 	}
 }
 
-// TestRotation_挂载模式 挂载模式下的轮换: 换新私钥, 并把旧公钥放进上一把公钥文件。
+// TestRotation_挂载模式 挂载模式下的轮换: 换新私钥, 并把旧公钥放进附加公钥文件。
 //
 //	轮换前      私钥 A, 文件空          → /jwks [A]
 //	轮换        私钥 B, 文件 [A 的公钥] → /jwks [A, B]; A 签的票 (还没过期的) 仍验得过
@@ -178,7 +178,7 @@ func TestRotation_挂载模式(t *testing.T) {
 		t.Helper()
 		s := Settings{PrivateKeyPath: writePrivateKeyFile(t, priv), Source: SourceMounted, Logger: (&logRecorder{}).logger()}
 		if previous != nil {
-			s.PreviousPublicKeysPath = writePublicKeysFile(t, previous...)
+			s.AdditionalPublicKeysPath = writePublicKeysFile(t, previous...)
 		}
 		signer, verifier, keySet, err := Open(t.Context(), s)
 		m := &testKeys{Signer: signer, Verifier: verifier}

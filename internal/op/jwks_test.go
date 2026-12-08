@@ -126,13 +126,13 @@ func TestJWKS_三种模式与改动前逐字节相同(t *testing.T) {
 		}
 	}
 
-	// 上一把公钥文件: 经与启动相同的读取与校验
+	// 附加公钥文件: 经与启动相同的读取与校验
 	var file []byte
 	for _, pub := range pubs[:2] {
 		k, _ := keys.NewPublicKey(pub)
 		file = append(file, k.PEM()...)
 	}
-	path := filepath.Join(t.TempDir(), "previous.pem")
+	path := filepath.Join(t.TempDir(), "additional.pem")
 	if err := os.WriteFile(path, file, 0o600); err != nil {
 		t.Fatal(err)
 	}

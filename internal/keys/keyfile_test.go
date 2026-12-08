@@ -14,11 +14,11 @@ import (
 	"testing"
 )
 
-// 上一把公钥文件: 它决定下游信哪些公钥, 读错一把就是悄悄多信或少信一把。
+// 附加公钥文件: 它决定下游信哪些公钥, 读错一把就是悄悄多信或少信一把。
 
 func writeRaw(t *testing.T, raw string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "previous.pem")
+	path := filepath.Join(t.TempDir(), "additional.pem")
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +33,10 @@ func TestLoadPublicKeysFile_合规的文件(t *testing.T) {
 		raw  string
 		want []*rsa.PublicKey
 	}{
-		"两把, 按文件顺序":   {pemA + pemB, []*rsa.PublicKey{a, b}},
-		"块之间与前后有空白":   {"\n\n  " + pemA + "\r\n\t\n" + pemB + "\n\n", []*rsa.PublicKey{a, b}},
-		"空文件 = 没有上一把": {"", nil},
-		"只有空白":        {" \n\t\r\n", nil},
+		"两把, 按文件顺序":    {pemA + pemB, []*rsa.PublicKey{a, b}},
+		"块之间与前后有空白":    {"\n\n  " + pemA + "\r\n\t\n" + pemB + "\n\n", []*rsa.PublicKey{a, b}},
+		"空文件 = 没有附加公钥": {"", nil},
+		"只有空白":         {" \n\t\r\n", nil},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -123,7 +123,7 @@ func TestMountedKeySet(t *testing.T) {
 		t.Errorf("顺序 = %v, 期望 %v (文件里的在前, 当前的最后)", kids, want)
 	}
 	if only, err := MountedKeySet(cur, nil); err != nil || len(only) != 1 || only[0].Kid != want[2] {
-		t.Errorf("没有上一把时应只有当前的: %v (%v)", kidsOf(only), err)
+		t.Errorf("没有附加公钥时应只有当前的: %v (%v)", kidsOf(only), err)
 	}
 
 	if _, err := MountedKeySet(cur, []*rsa.PublicKey{a, cur}); !errors.Is(err, errDuplicatePublicKey) {
