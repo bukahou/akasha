@@ -272,6 +272,15 @@ func TestClientIDColumnsFitMaxLength(t *testing.T) {
 			t.Errorf("%s.client_id 列宽 %d, 程序的上限 %d —— 两边必须一致", table, width, client.MaxClientIDLength)
 		}
 	}
+	var redirectWidth int64
+	if err := db.Raw(`SELECT character_maximum_length FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'auth_codes' AND column_name = 'redirect_uri'`).
+		Scan(&redirectWidth).Error; err != nil {
+		t.Fatalf("读取 auth_codes.redirect_uri 的列宽失败: %v", err)
+	}
+	if redirectWidth != client.MaxRedirectURILength {
+		t.Errorf("auth_codes.redirect_uri 列宽 %d, 程序的上限 %d —— 两边必须一致", redirectWidth, client.MaxRedirectURILength)
+	}
 	// 阳性对照: 写一行正好上限长度的 client_id, 读回来一字不差
 	long := strings.Repeat("c", client.MaxClientIDLength)
 	if err := db.Exec(`INSERT INTO consents (user_id, client_id) VALUES (1, ?)`, long).Error; err != nil {

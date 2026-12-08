@@ -44,6 +44,9 @@ var declaredDeps = map[string][]string{
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口
 	"server": {"ratelimit"},
 
+	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
+	"clientmeta": {"client", "ratelimit"},
+
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
 	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},

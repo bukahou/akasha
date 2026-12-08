@@ -49,6 +49,15 @@ type Client struct {
 	//
 	// 不写即为 false —— 没标明的客户端一律要用户点允许, 安全开关默认取安全的一边。
 	SkipConsent bool `yaml:"skip_consent"`
+
+	// FromMetadataDocument 这条登记不是部署者写进名单的, 而是按网址认出来的: client_id 是一个
+	// 网址, 落在部署者列出的可信前缀下 (见 clientmeta 包)。这类客户端一律是公开客户端,
+	// 不能跳过同意页; Name 是 client_id 网址的主机名 (用户据它判断「这是谁」)。
+	// 只由程序设置, clients.yaml 里写不了。
+	FromMetadataDocument bool `yaml:"-"`
+	// ClaimedName 按网址认的客户端在说明文档里自称的名字 (client_name)。没人核实过,
+	// 只能标明「对方自称」后展示; 名单里的客户端为空。
+	ClaimedName string `yaml:"-"`
 }
 
 // MaxClientIDLength client_id 的最大长度 (字节)。
@@ -57,6 +66,10 @@ type Client struct {
 // 超过它的 client_id 在查登记这一步就认不出来, 走不到写库 —— 不靠数据库截断或报错。
 // 按网址认的客户端, client_id 是网址, 所以要这么宽。
 const MaxClientIDLength = 512
+
+// MaxRedirectURILength 回调地址的最大长度 (字节), 与授权码表 redirect_uri 列的宽度相同 (测试核对)。
+// 按网址认的客户端, 说明文档里更长的回调地址不收 —— 否则签授权码时才写不进库。
+const MaxRedirectURILength = 500
 
 // IsPublic 是否为公开客户端 (不要求 client_secret)。
 func (c *Client) IsPublic() bool { return c.ClientType == TypePublic }
@@ -76,6 +89,47 @@ var (
 type Directory interface {
 	FindByClientID(ctx context.Context, clientID string) (*Client, error)
 }
+
+// Chain 依次查几个 Directory, 第一个认得的为准 (部署者写的名单排在前面)。
+//
+// 某一个返回 ErrClientNotFound 以外的错误 (例如按网址认时取说明文档失败) 时, 原样返回,
+// 不再往后查。
+type Chain []Directory
+
+var _ Directory = Chain(nil)
+
+// FindByClientID 见 Directory。
+func (ch Chain) FindByClientID(ctx context.Context, clientID string) (*Client, error) {
+	for _, d := range ch {
+		c, err := d.FindByClientID(ctx, clientID)
+		if err == nil {
+			return c, nil
+		}
+		if !errors.Is(err, ErrClientNotFound) {
+			return nil, err
+		}
+	}
+	return nil, ErrClientNotFound
+}
+
+// MetadataError 按网址认的客户端: client_id 落在可信前缀下, 但取不到它的说明文档, 或文档
+// 不合格。与 ErrClientNotFound 分开: 这时不能回跳 (回调地址还不可信), 要在本站告诉用户。
+type MetadataError struct {
+	// Reason 失败的类别 (固定的短词, 进日志), 如 status、too_large、client_id_mismatch
+	Reason string
+	// Transient 暂时性的 (网络、超时、对方 5xx、取文档被限流): 过一会儿重试可能就好
+	Transient bool
+	Err       error
+}
+
+func (e *MetadataError) Error() string {
+	if e.Err != nil {
+		return "客户端说明文档不可用 (" + e.Reason + "): " + e.Err.Error()
+	}
+	return "客户端说明文档不可用 (" + e.Reason + ")"
+}
+
+func (e *MetadataError) Unwrap() error { return e.Err }
 
 // Registry 注册表的查询门面 (Directory 的固定名单实现)。
 //

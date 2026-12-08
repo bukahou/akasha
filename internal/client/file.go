@@ -111,6 +111,12 @@ func validateClient(c *Client) error {
 	return nil
 }
 
+// CheckRedirectURI 回调地址本身合不合格 (与 clients.yaml 里的 redirect_uris 同一套规则,
+// 见 validateURI)。按网址认的客户端, 说明文档里的回调地址也用它核对。
+func CheckRedirectURI(raw string) error {
+	return validateURI(raw)
+}
+
 // validateURI 白名单条目必须是不带 fragment 的绝对 URL, 且非本机地址只收 https。
 //
 // 绝对: 相对路径拼不出确定的落点。

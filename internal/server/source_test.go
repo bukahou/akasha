@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http/httptest"
 	"net/netip"
@@ -140,5 +141,21 @@ func TestSourceKey(t *testing.T) {
 	}
 	if got := sourceKey(netip.Addr{}); got != "unknown" {
 		t.Errorf("零值: %q", got)
+	}
+}
+
+// TestSourceKeyFromContext 中间件之外按来源计数用的键: 与按来源限流同一个算法。
+func TestSourceKeyFromContext(t *testing.T) {
+	with := func(addr string) context.Context {
+		return context.WithValue(context.Background(), requestInfoKey{}, &RequestInfo{Source: netip.MustParseAddr(addr)})
+	}
+	if got := SourceKeyFromContext(with("198.51.100.7")); got != "198.51.100.7" {
+		t.Errorf("IPv4: %q", got)
+	}
+	if a, b := SourceKeyFromContext(with("2001:db8:1:2::1")), SourceKeyFromContext(with("2001:db8:1:2::ffff")); a != b || a != "2001:db8:1:2::/64" {
+		t.Errorf("同一个 /64 应当是同一个键: %q %q", a, b)
+	}
+	if got := SourceKeyFromContext(context.Background()); got != "unknown" {
+		t.Errorf("不在请求里: %q", got)
 	}
 }

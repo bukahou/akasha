@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -150,6 +151,15 @@ func isHeaderName(s string) bool {
 		}
 	}
 	return true
+}
+
+// SourceKeyFromContext 这次请求按来源地址限流时用的键 (与 RateLimitBySource 相同的算法)。
+// 不在请求里 (没有请求上下文) 时是 "unknown"。给中间件之外、也要按来源限量的地方用。
+func SourceKeyFromContext(ctx context.Context) string {
+	if info := RequestInfoFrom(ctx); info != nil {
+		return sourceKey(info.Source)
+	}
+	return sourceKey(netip.Addr{})
 }
 
 // sourceKey 按来源地址限流时用的键: IPv4 是整个地址; IPv6 取前 64 位。
