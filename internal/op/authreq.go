@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 // AuthorizeRequest /authorize 的已解析参数。
@@ -157,6 +159,11 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	// OIDC 请求必须含 openid scope; 没有它这就不是一个 OIDC 请求
 	if !hasScope(req.Scope, "openid") {
 		return nil, authErr(ErrCodeInvalidScope, "scope must include openid")
+	}
+	// 普通登录的 scope 原样落进授权记录; 超过列宽的在这里就拒绝, 不等到写库才失败。
+	// 带资源的请求实际授予的范围由资源登记换算, 登记时已按同一个上限校验过
+	if len(req.Scope) > resource.MaxScopeLength {
+		return nil, authErr(ErrCodeInvalidScope, "scope is too long")
 	}
 	return req, nil
 }

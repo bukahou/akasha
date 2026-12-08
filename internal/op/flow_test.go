@@ -23,6 +23,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 // 完整流程测试: 真实的 Handler 与 Service, 只把存储、读用户、签名换成内存实现。
@@ -639,6 +640,9 @@ func TestAuthorize_可确认回调地址时把错误送回(t *testing.T) {
 		{"PKCE 方法不是 S256", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 		{"response_type 不是 code", ErrCodeUnsupportedRespType, func(q url.Values) { q.Set("response_type", "token") }},
 		{"scope 不含 openid", ErrCodeInvalidScope, func(q url.Values) { q.Set("scope", "email profile") }},
+		{"scope 超过授权记录的列宽", ErrCodeInvalidScope, func(q url.Values) {
+			q.Set("scope", "openid "+strings.Repeat("x", resource.MaxScopeLength))
+		}},
 		{"要求静默认证", ErrCodeLoginRequired, func(q url.Values) { q.Set("prompt", "none") }},
 		{"code_challenge 不是 43 个字符", ErrCodeInvalidRequest, func(q url.Values) { q.Set("code_challenge", q.Get("code_challenge")[:42]) }},
 		{"code_challenge 含 base64url 以外的字符", ErrCodeInvalidRequest, func(q url.Values) {

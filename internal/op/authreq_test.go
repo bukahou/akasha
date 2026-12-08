@@ -4,7 +4,10 @@ import (
 	"errors"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/bukahou/akasha/internal/resource"
 )
 
 func baseQuery() url.Values {
@@ -14,6 +17,23 @@ func baseQuery() url.Values {
 		"redirect_uri":          {"https://geass.test/cb"},
 		"code_challenge":        {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
 		"code_challenge_method": {"S256"},
+	}
+}
+
+// TestParseAuthorizeRequest_Scope正好放得下 阳性对照: 恰好等于列宽的 scope 通过。
+func TestParseAuthorizeRequest_Scope正好放得下(t *testing.T) {
+	q := baseQuery()
+	scope := "openid " + strings.Repeat("x", resource.MaxScopeLength-len("openid "))
+	q.Set("scope", scope)
+	req, err := ParseAuthorizeRequest(q)
+	if err != nil || req.Scope != scope {
+		t.Fatalf("%d 字节的 scope 被拒绝: %v", len(scope), err)
+	}
+	// 带资源的请求: scope 由资源登记换算, 原始参数的长度不在这里管
+	q.Set("scope", strings.Repeat("y ", resource.MaxScopeLength))
+	q.Set("resource", "https://api.example.test/")
+	if _, err := ParseAuthorizeRequest(q); err != nil {
+		t.Errorf("带资源的请求不该按原始 scope 的长度拒绝: %v", err)
 	}
 }
 
@@ -76,6 +96,14 @@ func TestParseAuthorizeRequest_Rejects(t *testing.T) {
 			mutate:   func(q url.Values) { q.Set("scope", "email profile") },
 			wantCode: ErrCodeInvalidScope,
 			why:      "没有 openid 就不是 OIDC 请求, 不该签发 id_token",
+		},
+		{
+			name: "scope 超过授权记录的列宽",
+			mutate: func(q url.Values) {
+				q.Set("scope", "openid "+strings.Repeat("x", resource.MaxScopeLength-len("openid")))
+			},
+			wantCode: ErrCodeInvalidScope,
+			why:      "超长的 scope 写不进授权码与同意记录; 在入口拒绝才能按规范回投, 而不是签码时报内部错误",
 		},
 		{
 			name:     "code_challenge 不是 S256 的形状",
