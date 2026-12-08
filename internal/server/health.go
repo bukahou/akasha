@@ -50,15 +50,11 @@ func NewHealth(checks ...Check) *Health { return &Health{checks: checks} }
 const (
 	pathLive  = "/healthz"
 	pathReady = "/readyz"
-	// pathLiveAlias /healthz 的别名 —— 它在旧文档与部署清单里出现过,
-	// 悄悄消失会让探针配置在某次发版后突然 404
-	pathLiveAlias = "/health"
 )
 
 func (h *Health) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+pathLive, h.live)
 	mux.HandleFunc("GET "+pathReady, h.ready)
-	mux.HandleFunc("GET "+pathLiveAlias, h.live)
 }
 
 // live 存活: 只要能走到这里, 进程就是活的。刻意不做任何检查。

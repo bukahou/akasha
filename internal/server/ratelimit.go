@@ -20,7 +20,7 @@ import (
 //	                                   /end_session、/、/privacy, 以及没匹配上的路径。一次登录
 //	                                   约 5–6 个请求; 同一出口地址 (公司、运营商 NAT) 后面可能有很多人
 //
-// 探针 (/healthz、/readyz、/health) 不限流: 被限住的探针会让编排系统误判实例不健康。
+// 探针 (/healthz、/readyz) 不限流: 被限住的探针会让编排系统误判实例不健康。
 //
 // 这里的路径与 op 注册的路由是两处 (本包不依赖 op); 新路由没列进来时落进 Browser 一类。
 type SourceLimits struct {
@@ -41,7 +41,7 @@ type SourceLimit struct {
 // forPath 这个路径归哪一类; 探针返回 nil (不限)。
 func (l *SourceLimits) forPath(path string) *SourceLimit {
 	switch path {
-	case pathLive, pathReady, pathLiveAlias:
+	case pathLive, pathReady:
 		return nil
 	case "/token", "/revoke":
 		return &l.Token

@@ -21,7 +21,7 @@ const maxLoggedPath = 256
 // ⛔ 不记查询串、请求头 (Authorization、Cookie)、请求体: /authorize 与上游回调的查询串里
 // 有授权码与 state, /token 的请求体里有授权码、refresh 与 client_secret。
 //
-// 探针 (/healthz、/readyz、/health) 每隔几秒就来一次, 成功时不记, 只记失败的 ——
+// 探针 (/healthz、/readyz) 每隔几秒就来一次, 成功时不记, 只记失败的 ——
 // 就绪检查失败另有带原因的日志 (见 Health)。
 //
 // 要放在 WithRequestInfo 里面 (才有请求编号), 并且包住崩溃兜底 (才记得到兜底回的 500)。
@@ -51,7 +51,7 @@ func AccessLog(next http.Handler) http.Handler {
 // isProbePath 健康探针的路径 (Health.Register 注册的那几个)。
 func isProbePath(path string) bool {
 	switch path {
-	case pathLive, pathReady, pathLiveAlias:
+	case pathLive, pathReady:
 		return true
 	}
 	return false

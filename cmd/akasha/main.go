@@ -70,7 +70,6 @@
 //	server 包 (探针, K8s 读):
 //	  GET  /healthz                           存活: 不查任何依赖 (查了会导致误重启)
 //	  GET  /readyz                            就绪: DB 可达 + 当前签名公钥在公布的公钥集里
-//	  GET  /health                            /healthz 的别名 (旧配置兼容)
 //	login 包 (柜台, 人读):
 //	  GET  /       说明页 (这是中枢, 请从应用发起登录)
 //	  GET  /login  上游登录入口 (无密码表单, 无注册, 无登出)

@@ -403,7 +403,7 @@ func TestRateLimitBySource_路径分类(t *testing.T) {
 		"/authorize": &l.Browser, "/login": &l.Browser, "/federation/google/start": &l.Browser,
 		"/consent": &l.Browser, "/account/authorized-apps": &l.Browser, "/end_session": &l.Browser,
 		"/": &l.Browser, "/privacy": &l.Browser, "/no/such/path": &l.Browser,
-		"/healthz": nil, "/readyz": nil, "/health": nil,
+		"/healthz": nil, "/readyz": nil, "/health": &l.Browser,
 	}
 	for path, want := range cases {
 		if got := l.forPath(path); got != want {
