@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Akasha — 统一登录</title>
+  <title>Akasha — Sign in</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -60,16 +60,20 @@
   <div class="card">
     <div class="brand">
       <h1>AKASHA</h1>
-      <p>bukahou 统一身份</p>
-      
+      <p>bukahou unified identity</p>
+      <p class="destination">Continue to <strong>示例应用 &lt;Example &amp; &#34;Co&#34;&gt;</strong></p>
     </div>
-    <div class="error">服务器内部错误, 请稍后重试</div>
+    <div class="error">Sign-in was cancelled. You can choose a sign-in method again.</div>
 
     
-      <a class="federated" href="/federation/google/start?next=">使用 Google 登录</a>
+      <a class="federated" href="/federation/google/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">Sign in with Google</a>
+    
+      <a class="federated" href="/federation/github/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">Sign in with GitHub</a>
+    
+      <a class="federated" href="/federation/example/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">Sign in with example</a>
     
 
-    <p class="hint">akasha 不保存密码，登录完全由上述第三方完成。<br><a href="/privacy">隐私政策</a></p>
+    <p class="hint">akasha stores no passwords. Sign-in is handled entirely by the service above.<br><a href="/privacy">Privacy policy</a></p>
   </div>
 </body>
 </html>

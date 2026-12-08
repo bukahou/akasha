@@ -4,87 +4,53 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/internal/i18n/i18ntest"
 )
 
-// zhGoldenCases 切换到按键取文案之前, 中文页面在这些请求下的完整输出存在
-// testdata/zh-golden/ (用切换前的模板生成)。
-var zhGoldenCases = []struct {
-	file, target string
-	deps         Deps
+// goldenCases 页面基准: 这些请求下的完整输出存在 testdata/golden/<名字>.<语言>.html
+// (比对与改写见 i18ntest)。
+var goldenCases = []struct {
+	name, lang, target string
+	deps               Deps
 }{
-	{"login.html", "/login", Deps{Providers: []string{"google"}}},
-	{"login-full.html", "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b",
-		Deps{Providers: []string{"google", "github", "example"}, ClientName: func(context.Context, string) string {
-			return "示例应用 <Example & \"Co\">"
-		}}},
-	{"login-banned.html", "/login?error=banned", Deps{Providers: []string{"google"}}},
-	{"login-error-state.html", "/login?error=state", Deps{Providers: []string{"google"}}},
-	{"login-error-upstream.html", "/login?error=upstream", Deps{Providers: []string{"google"}}},
-	{"login-error-internal.html", "/login?error=internal", Deps{Providers: []string{"google"}}},
-	{"notice.html", "/", Deps{}},
-	{"notice-authed.html", "/?authenticated=1", Deps{}},
-	{"privacy.html", "/privacy", Deps{}},
+	{"login", "zh-CN", "/login", Deps{Providers: []string{"google"}}},
+	{"login-full", "zh-CN", loginFullTarget, loginFullDeps},
+	{"login-full", "ja", loginFullTarget, loginFullDeps},
+	{"login-full", "en", loginFullTarget, loginFullDeps},
+	{"login-banned", "zh-CN", "/login?error=banned", Deps{Providers: []string{"google"}}},
+	{"login-error-state", "zh-CN", "/login?error=state", Deps{Providers: []string{"google"}}},
+	{"login-error-upstream", "zh-CN", "/login?error=upstream", Deps{Providers: []string{"google"}}},
+	{"login-error-internal", "zh-CN", "/login?error=internal", Deps{Providers: []string{"google"}}},
+	{"notice", "zh-CN", "/", Deps{}},
+	{"notice-authed", "zh-CN", "/?authenticated=1", Deps{}},
+	{"privacy", "zh-CN", "/privacy", Deps{}},
+	{"privacy", "ja", "/privacy", Deps{}},
+	{"privacy", "en", "/privacy", Deps{}},
 }
 
-// htmlLangAttr <html lang="…"> —— 切换后它跟着语言标签走, 是唯一允许与基准不同的地方。
-var htmlLangAttr = regexp.MustCompile(`<html lang="[^"]*">`)
+// 登录页上能出现的东西都出现一次: 错误提示、目标应用名 (带要转义的字符)、几个上游按钮。
+const loginFullTarget = "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b"
 
-// TestZhPages_与切换前逐字相同 ⭐ 中文页面改成按键取文案后, 输出与切换前逐字节相同
-// (只有 <html lang> 的值换成了语言标签)。这三页在每一次登录的路径上。
-func TestZhPages_与切换前逐字相同(t *testing.T) {
-	for _, c := range zhGoldenCases {
-		t.Run(c.file, func(t *testing.T) {
-			want, err := os.ReadFile("testdata/zh-golden/" + c.file)
-			if err != nil {
-				t.Fatalf("读基准失败: %v", err)
+var loginFullDeps = Deps{Providers: []string{"google", "github", "example"}, ClientName: func(context.Context, string) string {
+	return "示例应用 <Example & \"Co\">"
+}}
+
+// TestPages_基准 ⭐ 页面输出与基准逐字节相同。
+func TestPages_基准(t *testing.T) {
+	for _, c := range goldenCases {
+		t.Run(c.name+"."+c.lang, func(t *testing.T) {
+			w := renderWith(newTestHandler(t, c.deps), c.target, c.lang)
+			if got := w.Header().Get("Content-Language"); got != c.lang {
+				t.Errorf("Content-Language = %q, 期望 %s", got, c.lang)
 			}
-			w := renderWith(newTestHandler(t, c.deps), c.target, "zh-CN,zh;q=0.9")
-			got := w.Body.String()
-			if lang := htmlLangAttr.FindString(got); lang != `<html lang="zh-CN">` {
-				t.Errorf("html 的 lang = %s, 期望 zh-CN", lang)
-			}
-			got = htmlLangAttr.ReplaceAllString(got, "<html>")
-			wantS := htmlLangAttr.ReplaceAllString(string(want), "<html>")
-			if got != wantS {
-				t.Errorf("中文输出与切换前不同:\n%s", firstDiff(wantS, got))
-			}
+			i18ntest.AssertGolden(t, "testdata/golden/"+c.name+"."+c.lang+".html", w.Body.Bytes())
 		})
 	}
-}
-
-// firstDiff 指出第一处不同的行, 便于定位。
-func firstDiff(want, got string) string {
-	wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
-	for i := 0; i < len(wl) || i < len(gl); i++ {
-		var w, g string
-		if i < len(wl) {
-			w = wl[i]
-		}
-		if i < len(gl) {
-			g = gl[i]
-		}
-		if w != g {
-			return "第 " + itoa(i+1) + " 行\n  期望: " + w + "\n  实际: " + g
-		}
-	}
-	return "(逐行相同, 差在结尾)"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for ; n > 0; n /= 10 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-	}
-	return string(b)
 }
 
 func renderWith(h *Handler, target, acceptLanguage string) *httptest.ResponseRecorder {

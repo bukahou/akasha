@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="ja">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Akasha — 统一登录</title>
+  <title>Akasha — ログイン</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -60,16 +60,20 @@
   <div class="card">
     <div class="brand">
       <h1>AKASHA</h1>
-      <p>bukahou 统一身份</p>
-      
+      <p>bukahou 統一 ID</p>
+      <p class="destination"><strong>示例应用 &lt;Example &amp; &#34;Co&#34;&gt;</strong> に進みます</p>
     </div>
-    <div class="error">第三方登录失败, 请稍后重试</div>
+    <div class="error">ログインがキャンセルされました。ログイン方法をもう一度選べます</div>
 
     
-      <a class="federated" href="/federation/google/start?next=">使用 Google 登录</a>
+      <a class="federated" href="/federation/google/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">Google でログイン</a>
+    
+      <a class="federated" href="/federation/github/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">GitHub でログイン</a>
+    
+      <a class="federated" href="/federation/example/start?next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b">example でログイン</a>
     
 
-    <p class="hint">akasha 不保存密码，登录完全由上述第三方完成。<br><a href="/privacy">隐私政策</a></p>
+    <p class="hint">akasha はパスワードを保存しません。ログインは上記の外部サービスだけで行います。<br><a href="/privacy">プライバシーポリシー</a></p>
   </div>
 </body>
 </html>
