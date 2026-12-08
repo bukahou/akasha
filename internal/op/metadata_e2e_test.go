@@ -166,12 +166,14 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 			front, back = client.Chain{reg, byURL}, client.Chain{reg, byURL.Offline()}
 		}
 		opHandler := op.NewHandler(op.HandlerDeps{
+			Login:   loginLinks(),
 			Service: svc, Clients: front, BackChannelClients: back, ClientMetadataDocuments: prefixes.Enabled(),
 			ErrorPages: errorPages, Resources: resources, JWKS: keySet, Verifier: verifier,
 			Consent: gate, Issuer: base.issuer, UILocales: bundle.Supported(), ClientLimiter: env.limiter,
 		})
 		consentHandler, err := consent.NewHandler(consent.Deps{
-			Gate: gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
+			Login: consentLoginLinks(),
+			Gate:  gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
 			OP: consent.OPBridge{Describe: opHandler.DescribeAuthorize, Approve: opHandler.ApproveAuthorize, Deny: opHandler.DenyAuthorize},
 		})
 		if err != nil {

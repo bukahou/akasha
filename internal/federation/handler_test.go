@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/login"
 )
 
 // TestFailBack_PreservesNext 失败回登录页时必须把 next 带上。
@@ -18,7 +19,7 @@ func TestFailBack_PreservesNext(t *testing.T) {
 	const next = "/authorize?client_id=geass&response_type=code"
 
 	w := httptest.NewRecorder()
-	failBack(w, httptest.NewRequest(http.MethodGet, "/federation/google/callback", nil), "cancelled", next)
+	failBack(w, httptest.NewRequest(http.MethodGet, "/federation/google/callback", nil), login.PageURL, ReasonCancelled, next)
 
 	loc := w.Header().Get("Location")
 	u, err := url.Parse(loc)
@@ -34,7 +35,7 @@ func TestFailBack_PreservesNext(t *testing.T) {
 
 	// 拿不到 next 时不应留下空参数
 	w2 := httptest.NewRecorder()
-	failBack(w2, httptest.NewRequest(http.MethodGet, "/x", nil), "state", "")
+	failBack(w2, httptest.NewRequest(http.MethodGet, "/x", nil), login.PageURL, ReasonState, "")
 	if u2, _ := url.Parse(w2.Header().Get("Location")); u2.Query().Has("next") {
 		t.Error("next 为空时仍写了 next= 参数")
 	}
@@ -67,7 +68,7 @@ func (s stubProvider) Ready() error { return nil }
 // TestFailBack_地址形状 回登录页的地址: error 在前、next 在后, 两者都按查询参数编码。
 func TestFailBack_地址形状(t *testing.T) {
 	w := httptest.NewRecorder()
-	failBack(w, httptest.NewRequest(http.MethodGet, "/x", nil), "cancelled", "/authorize?client_id=a&state=b c")
+	failBack(w, httptest.NewRequest(http.MethodGet, "/x", nil), login.PageURL, ReasonCancelled, "/authorize?client_id=a&state=b c")
 	if got, want := w.Header().Get("Location"), "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Da%26state%3Db+c"; got != want {
 		t.Errorf("Location = %q, 期望 %q", got, want)
 	}

@@ -74,6 +74,7 @@ func newConsentFixture(t *testing.T, gate ConsentGate) *consentFixture {
 	})
 	clients := writeClients(t, entries)
 	rf.handler = NewHandler(HandlerDeps{
+		Login:   testLoginLinks(),
 		Service: rf.handler.svc, Clients: clients, Resources: rf.resources,
 		Verifier: testVerifier{}, Consent: gate, Issuer: testIssuer,
 	})

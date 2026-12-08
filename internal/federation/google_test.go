@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bukahou/akasha/internal/login"
 )
 
 // TestStart_PromptReachesUpstream ⭐ 发给上游授权页的 prompt 总是 select_account,
@@ -45,7 +47,7 @@ func TestStart_PromptReachesUpstream(t *testing.T) {
 // 「已授权的应用」页) 发给上游的都是 select_account。
 func TestCombinedBridge_PromptReachesUpstream(t *testing.T) {
 	up := newFakeUpstream(t)
-	bridge := CombineBridges(
+	bridge := CombineBridges(login.PageURL,
 		OPBridge{SafeNext: spySafeNext},
 		OPBridge{SafeNext: func(n string) bool { return n == "/account/x" }},
 	)
@@ -54,7 +56,7 @@ func TestCombinedBridge_PromptReachesUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	NewHandler(NewRegistry(p), nil, bridge).Register(mux)
+	NewHandler(NewRegistry(p), nil, bridge, login.PageURL).Register(mux)
 	for _, next := range []string{"/authorize?prompt=login", "/authorize?x=1", "/account/x"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/federation/fake/start?next="+url.QueryEscape(next), nil))

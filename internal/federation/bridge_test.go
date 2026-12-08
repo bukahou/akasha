@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/bukahou/akasha/internal/login"
 )
 
 // TestCombineBridges 每个 next 交给认领它的那一类; 都不认领的不跳。
@@ -17,7 +19,7 @@ func TestCombineBridges(t *testing.T) {
 			Deny:     func(http.ResponseWriter, *http.Request, string, string, string) { got = append(got, name+".deny") },
 		}
 	}
-	b := CombineBridges(mk("op", "/authorize?"), OPBridge{
+	b := CombineBridges(login.PageURL, mk("op", "/authorize?"), OPBridge{
 		SafeNext: func(next string) bool { return next == "/account/x" },
 		Complete: func(http.ResponseWriter, *http.Request, string, int64) { got = append(got, "account.complete") },
 		Deny:     func(http.ResponseWriter, *http.Request, string, string, string) { got = append(got, "account.deny") },

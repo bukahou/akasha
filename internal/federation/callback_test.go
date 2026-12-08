@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
@@ -78,7 +79,7 @@ func newFedHandler(t *testing.T, accounts *account.Service) *fedFixture {
 	spy := &spyBridge{}
 	provider := newTestProvider(t, up, spySafeNext, false)
 	mux := http.NewServeMux()
-	NewHandler(NewRegistry(provider), accounts, spy.bridge()).Register(mux)
+	NewHandler(NewRegistry(provider), accounts, spy.bridge(), login.PageURL).Register(mux)
 	return &fedFixture{mux: mux, upstream: up, provider: provider, spy: spy}
 }
 

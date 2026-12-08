@@ -55,8 +55,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 
 	// 停车: 原始请求整体作为 next 穿过登录页与上游往返, 认证完成后由
 	// CompleteAuthorize 就地续跑 (不再回跳本端点 —— 无会话下那会死循环)
-	next := url.QueryEscape(authorizePath + "?" + r.URL.RawQuery)
-	http.Redirect(w, r, "/login?next="+next, http.StatusFound)
+	http.Redirect(w, r, h.login.Resume(authorizePath+"?"+r.URL.RawQuery), http.StatusFound)
 }
 
 // MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节)。
@@ -156,13 +155,13 @@ func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next
 	ask, err := h.needsConsent(r.Context(), a, userID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "判断是否需要同意失败", "err", err, "client_id", a.req.ClientID)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		http.Redirect(w, r, h.login.InternalError, http.StatusFound)
 		return
 	}
 	if ask {
 		if err := h.consent.Ask(w, r, next, userID); err != nil {
 			slog.ErrorContext(r.Context(), "转去同意页失败", "err", err, "client_id", a.req.ClientID)
-			http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+			http.Redirect(w, r, h.login.InternalError, http.StatusFound)
 		}
 		return
 	}
@@ -216,7 +215,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 	code, err := h.svc.IssueCode(r.Context(), req, userID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "签发授权码失败", "err", err, "client_id", req.ClientID)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		http.Redirect(w, r, h.login.InternalError, http.StatusFound)
 		return
 	}
 	slog.InfoContext(r.Context(), "签发授权码", "client_id", req.ClientID)
@@ -271,7 +270,7 @@ func (h *Handler) parkedAuthorization(ctx context.Context, next string) (*author
 func (h *Handler) failParked(w http.ResponseWriter, r *http.Request, q url.Values, err error) {
 	if q == nil {
 		slog.ErrorContext(r.Context(), "停车的 authorize 请求无法解析", "err", err)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		http.Redirect(w, r, h.login.InternalError, http.StatusFound)
 		return
 	}
 	slog.WarnContext(r.Context(), "停车的 authorize 请求已失效", "err", err)

@@ -4,9 +4,46 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/bukahou/akasha/internal/i18n"
 )
+
+// pagePath 登录页的路径 (路由与 PageURL 共用)。
+const pagePath = "/login"
+
+// 登录页认得的失败原因码 (?error= 的值, 文案见 errorKeyByCode)。
+const (
+	// ReasonCancelled 用户在上游取消, 或上游拒绝了这个用户
+	ReasonCancelled = "cancelled"
+	// ReasonState 往返状态校验失败: 上下文丢了
+	ReasonState = "state"
+	// ReasonUpstream 与上游通信失败或它返回的东西不合法; 可重试
+	ReasonUpstream = "upstream"
+	// ReasonUnavailable 上游暂不可用; 稍后可重试
+	ReasonUnavailable = "unavailable"
+	// ReasonBanned 账号不可用
+	ReasonBanned = "banned"
+	// ReasonInternal 本服务内部错误
+	ReasonInternal = "internal"
+)
+
+// PageURL 登录页的本站地址。next 是停车的请求 (认证完成后续跑它), reason 是失败原因码
+// (页面据此显示提示); 空串的不带。
+//
+// 别的包要把人送来登录页时, 由装配方把这里生成的地址注入过去 (它们不依赖本包), 路径与
+// 参数名因此只在这里写一次。
+func PageURL(next, reason string) string {
+	q := url.Values{}
+	if reason != "" {
+		q.Set("error", reason)
+	}
+	if next != "" {
+		q.Set("next", next)
+	}
+	u := url.URL{Path: pagePath, RawQuery: q.Encode()}
+	return u.String()
+}
 
 // Handler 托管柜台页 —— 把用户引向某个上游 provider, 外加说明页与隐私政策。
 //
@@ -54,13 +91,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// "GET /{$}" 只匹配根路径本身; 写成 "GET /" 会变成兜底路由,
 	// 把所有未注册路径 (含拼错的端点) 都吞进来, 掩盖 404
 	mux.HandleFunc("GET /{$}", h.showNotice)
-	mux.HandleFunc("GET /login", h.showLogin)
+	mux.HandleFunc("GET "+pagePath, h.showLogin)
 	mux.HandleFunc("GET /privacy", h.showPrivacy)
 }
 
 // showLogin 展示上游登录入口。
 //
-// error 由联邦回调失败时回跳带入 (见 federation.failBack)。
+// error 由失败时回跳带入 (原因码见 Reason*)。
 // next 是停车的 authorize 断点 —— 没有它, 这次登录就没有归宿 (见 showNotice)。
 func (h *Handler) showLogin(w http.ResponseWriter, r *http.Request) {
 	next := h.sanitizeNext(r.URL.Query().Get("next"))
@@ -121,13 +158,12 @@ func (h *Handler) sanitizeNext(next string) string {
 // 只认白名单里的原因码, 不直接回显 query 参数 —— 否则攻击者可构造
 // /login?error=<任意文案> 伪造提示 (例如"请致电 XXX 解锁账号"), 借可信域名行骗。
 var errorKeyByCode = map[string]string{
-	"cancelled": "login.error.cancelled",
-	"state":     "login.error.state",
-	"upstream":  "login.error.upstream",
-	"banned":    "login.error.banned",
-	"internal":  "login.error.internal",
-	// 上游暂不可用 (例如启动时还没取到它的发现文档)
-	"unavailable": "login.error.unavailable",
+	ReasonCancelled:   "login.error.cancelled",
+	ReasonState:       "login.error.state",
+	ReasonUpstream:    "login.error.upstream",
+	ReasonBanned:      "login.error.banned",
+	ReasonInternal:    "login.error.internal",
+	ReasonUnavailable: "login.error.unavailable",
 }
 
 func safeErrorMsg(lang *i18n.Language, code string) string {

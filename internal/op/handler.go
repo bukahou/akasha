@@ -36,6 +36,16 @@ type HandlerDeps struct {
 	// ClientLimiter /token 与 /revoke 按 client_id 限流, 在核对 secret 之前
 	// (见 authenticateClient); nil = 不限
 	ClientLimiter ratelimit.Limiter
+	// Login 把人送去登录页的地址 (必填)
+	Login LoginLinks
+}
+
+// LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (op 不依赖它)。
+type LoginLinks struct {
+	// Resume 带着停车的请求去登录页 (认证完成后续跑这个请求)
+	Resume func(next string) string
+	// InternalError 出了内部错误时回登录页的地址 (页面提示稍后重试)
+	InternalError string
 }
 
 // Handler OIDC 协议端点的 HTTP 层。
@@ -57,6 +67,7 @@ type Handler struct {
 	uiLocales   []string
 
 	clientLimiter ratelimit.Limiter
+	login         LoginLinks
 }
 
 func NewHandler(d HandlerDeps) *Handler {
@@ -71,8 +82,8 @@ func NewHandler(d HandlerDeps) *Handler {
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
 		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
-		clientLimiter: d.ClientLimiter,
-		backChannel:   backChannel, errorPages: d.ErrorPages,
+		clientLimiter: d.ClientLimiter, login: d.Login,
+		backChannel: backChannel, errorPages: d.ErrorPages,
 		clientMetadataDocuments: d.ClientMetadataDocuments,
 		metadataLog:             ratelimit.NewLogGate(),
 	}

@@ -32,11 +32,9 @@ func CallbackURL(issuer, provider string) (string, error) {
 	return url.JoinPath(issuer, pathPrefix, provider, segmentCallback)
 }
 
-// login 页的另外两个原因码 (见 provider.go 的 Reason*): 只在本文件里用。
-const (
-	reasonBanned   = "banned"
-	reasonInternal = "internal"
-)
+// LoginURL 登录页的本站地址: next 是停车的断点, reason 是失败原因码 (Reason*); 空串的不带。
+// 登录页归 login 包, 由装配方注入 (本包不依赖它)。
+type LoginURL func(next, reason string) string
 
 // eventCallbackFailed 上游回调没有走完 (用户取消、state 校验失败、上游报错等); reason 是
 // 带回登录页的原因码。state 校验失败可能是伪造的回调 (登录 CSRF), 记 Warn。
@@ -66,10 +64,12 @@ type Handler struct {
 	// op 侧的能力全部由装配方注入, 本包不 import op。
 	// login 包同样如此 —— 两个消费者一种机制。
 	op OPBridge
+	// loginURL 失败时回登录页的地址
+	loginURL LoginURL
 }
 
-func NewHandler(registry *Registry, accounts *account.Service, bridge OPBridge) *Handler {
-	return &Handler{registry: registry, accounts: accounts, op: bridge}
+func NewHandler(registry *Registry, accounts *account.Service, bridge OPBridge, loginURL LoginURL) *Handler {
+	return &Handler{registry: registry, accounts: accounts, op: bridge, loginURL: loginURL}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -98,7 +98,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
 		slog.WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
-		failBack(w, r, ReasonUnavailable, next)
+		h.failBack(w, r, ReasonUnavailable, next)
 		return
 	}
 	if err != nil {
@@ -129,7 +129,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		var f *CallbackFailure
 		if !errors.As(err, &f) {
 			slog.ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
-			failBack(w, r, ReasonUpstream, "")
+			h.failBack(w, r, ReasonUpstream, "")
 			return
 		}
 		level := slog.LevelInfo
@@ -138,7 +138,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
 			"provider", name, "reason", f.Reason)
-		failBack(w, r, f.Reason, f.Next)
+		h.failBack(w, r, f.Reason, f.Next)
 		return
 	}
 
@@ -154,11 +154,11 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 				h.op.Deny(w, r, next, "access_denied", "the account is disabled")
 				return
 			}
-			failBack(w, r, reasonBanned, "")
+			h.failBack(w, r, ReasonBanned, "")
 			return
 		}
 		slog.ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
-		failBack(w, r, reasonInternal, next)
+		h.failBack(w, r, ReasonInternal, next)
 		return
 	}
 
@@ -181,22 +181,21 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 // query, 攻击者就能构造 /login?error=<任意文案> 借可信域名伪造提示
 // (例如"账号异常, 请致电 XXX 解锁")。
 // next 一并带回 (若还拿得到): 用户重试或改选另一个上游后仍能回到原应用。
-func failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
-	q := url.Values{"error": {reason}}
-	if next != "" {
-		q.Set("next", next)
-	}
-	target := url.URL{Path: "/login", RawQuery: q.Encode()}
-	http.Redirect(w, r, target.String(), http.StatusFound)
+func (h *Handler) failBack(w http.ResponseWriter, r *http.Request, reason, next string) {
+	failBack(w, r, h.loginURL, reason, next)
+}
+
+func failBack(w http.ResponseWriter, r *http.Request, loginURL LoginURL, reason, next string) {
+	http.Redirect(w, r, loginURL(next, reason), http.StatusFound)
 }
 
 // CombineBridges 把几类停车事务合成一个 OPBridge: 每个 next 交给第一个认领它
-// (SafeNext 为真) 的那一类。
+// (SafeNext 为真) 的那一类。loginURL 给没人认领时回登录页用。
 //
 // 上游认证之后要去的地方不止一种 (停车的授权请求、「已授权的应用」页), 各自认自己的
 // next。合成后的 SafeNext 是「有人认领」; 都不认领的 next 在 start 时就被清掉, 其余
 // 两个函数拿不到它 —— 万一拿到了, 回登录页报内部错误, 不盲跳。
-func CombineBridges(bridges ...OPBridge) OPBridge {
+func CombineBridges(loginURL LoginURL, bridges ...OPBridge) OPBridge {
 	owner := func(next string) *OPBridge {
 		for i := range bridges {
 			if bridges[i].SafeNext(next) {
@@ -212,14 +211,14 @@ func CombineBridges(bridges ...OPBridge) OPBridge {
 				b.Complete(w, r, next, userID)
 				return
 			}
-			failBack(w, r, reasonInternal, "")
+			failBack(w, r, loginURL, ReasonInternal, "")
 		},
 		Deny: func(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
 			if b := owner(next); b != nil {
 				b.Deny(w, r, next, errCode, desc)
 				return
 			}
-			failBack(w, r, reasonInternal, "")
+			failBack(w, r, loginURL, ReasonInternal, "")
 		},
 	}
 }

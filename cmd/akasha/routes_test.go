@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/bukahou/akasha/internal/federation"
+	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/server"
@@ -94,4 +96,22 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// TestLoginReasons_联邦与登录页一致 联邦流程带回登录页的原因码, 与登录页认得的是同一组值
+// (两个包互不依赖, 各写一份常量, 这里核对)。对不上时登录页不显示提示, 用户看不出为什么回来了。
+func TestLoginReasons_联邦与登录页一致(t *testing.T) {
+	pairs := []struct{ federation, login string }{
+		{federation.ReasonCancelled, login.ReasonCancelled},
+		{federation.ReasonState, login.ReasonState},
+		{federation.ReasonUpstream, login.ReasonUpstream},
+		{federation.ReasonUnavailable, login.ReasonUnavailable},
+		{federation.ReasonBanned, login.ReasonBanned},
+		{federation.ReasonInternal, login.ReasonInternal},
+	}
+	for _, p := range pairs {
+		if p.federation != p.login {
+			t.Errorf("联邦的原因码 %q 与登录页的 %q 不一致", p.federation, p.login)
+		}
+	}
 }

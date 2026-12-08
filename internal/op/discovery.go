@@ -2,18 +2,26 @@ package op
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 )
+
+// discoveryEndpoints 发现文档里的端点地址: 字段名 → 端点路径 (地址 = issuer + 路径)。
+var discoveryEndpoints = map[string]string{
+	"authorization_endpoint": authorizePath,
+	"token_endpoint":         tokenPath,
+	"jwks_uri":               jwksPath,
+	"userinfo_endpoint":      userinfoPath,
+	"end_session_endpoint":   endSessionPath,
+	// 撤销接口 (RFC 7009), 客户端认证与 /token 相同
+	"revocation_endpoint": revokePath,
+}
 
 // discovery RFC 8414 / OIDC Discovery 发现文档。
 func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 	doc := map[string]any{
 		"issuer":                   h.issuer,
-		"authorization_endpoint":   h.issuer + "/authorize",
-		"token_endpoint":           h.issuer + "/token",
-		"jwks_uri":                 h.issuer + "/jwks",
-		"userinfo_endpoint":        h.issuer + "/userinfo",
-		"end_session_endpoint":     h.issuer + "/end_session",
 		"response_types_supported": []string{"code"},
 		"grant_types_supported":    []string{"authorization_code", "refresh_token"},
 		// pairwise: 每个 client 拿到不同的 sub, 下游之间无法比对出"这是同一个人"。
@@ -21,11 +29,9 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"subject_types_supported":               []string{"pairwise"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
 		// offline_access: 申请了它才签 refresh (OIDC Core §11)
-		"scopes_supported":                      []string{"openid", "email", "profile", "offline_access"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": tokenEndpointAuthMethods,
-		// 撤销接口 (RFC 7009), 客户端认证与 /token 相同
-		"revocation_endpoint":                        h.issuer + "/revoke",
+		"scopes_supported":                           []string{"openid", "email", "profile", "offline_access"},
+		"code_challenge_methods_supported":           []string{"S256"},
+		"token_endpoint_auth_methods_supported":      tokenEndpointAuthMethods,
 		"revocation_endpoint_auth_methods_supported": tokenEndpointAuthMethods,
 		// 授权响应 (成功与失败) 都带 iss (RFC 9207 §3)
 		"authorization_response_iss_parameter_supported": true,
@@ -49,6 +55,15 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 			"email", "email_verified", // scope=email
 			"name", "picture", // scope=profile
 		},
+	}
+	for field, path := range discoveryEndpoints {
+		endpoint, err := url.JoinPath(h.issuer, path)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "发现文档的端点地址拼不出来", "err", err, "field", field)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
+			return
+		}
+		doc[field] = endpoint
 	}
 	// 页面支持的界面语言 (ui_locales 认得的值)
 	if len(h.uiLocales) > 0 {

@@ -84,6 +84,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
 	env.handler = op.NewHandler(op.HandlerDeps{
+		Login:   loginLinks(),
 		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: keySet, Verifier: verifier, Issuer: issuer,
 	})
 	mux := http.NewServeMux()

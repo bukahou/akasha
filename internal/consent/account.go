@@ -3,7 +3,6 @@ package consent
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -55,7 +54,7 @@ func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next st
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "签发已授权应用页的凭证失败", "err", err)
-		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
+		http.Redirect(w, r, h.deps.Login.InternalError, http.StatusFound)
 		return
 	}
 	http.Redirect(w, r, accountPagePath, http.StatusFound)
@@ -63,7 +62,7 @@ func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next st
 
 // DenySignIn 上游登录成功但账号不可用 (封禁): 回登录页显示原因。
 func (h *Handler) DenySignIn(w http.ResponseWriter, r *http.Request, next, errCode, desc string) {
-	http.Redirect(w, r, "/login?error=banned", http.StatusFound)
+	http.Redirect(w, r, h.deps.Login.Banned, http.StatusFound)
 }
 
 // appRow 页面上的一行: 一个 (客户端, 资源) 的全部仍有效的同意合在一起。
@@ -86,7 +85,7 @@ type appsPageData struct {
 func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 	var t accountTicket
 	if err := h.account.read(r, accountCookieName, &t, func() int64 { return t.Exp }); err != nil {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(accountPagePath), http.StatusFound)
+		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusFound)
 		return
 	}
 	recs, err := h.store.ListActive(r.Context(), t.UserID)
@@ -151,7 +150,7 @@ func (h *Handler) appRows(r *http.Request, recs []Record) []appRow {
 func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	var t accountTicket
 	if err := h.account.read(r, accountCookieName, &t, func() int64 { return t.Exp }); err != nil {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(accountPagePath), http.StatusSeeOther)
+		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusSeeOther)
 		return
 	}
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("csrf"), t.CSRF) {

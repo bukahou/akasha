@@ -103,11 +103,13 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		t.Fatal(err)
 	}
 	opHandler := op.NewHandler(op.HandlerDeps{
+		Login:   loginLinks(),
 		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: verifier,
 		Consent: gate, Issuer: env.issuer, UILocales: bundle.Supported(),
 	})
 	consentHandler, err := consent.NewHandler(consent.Deps{
-		Gate: gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
+		Login: consentLoginLinks(),
+		Gate:  gate, Bundle: bundle, Lookup: opHandler, Grants: repo, PairwiseSalt: e2eSalt,
 		OP: consent.OPBridge{Describe: opHandler.DescribeAuthorize, Approve: opHandler.ApproveAuthorize, Deny: opHandler.DenyAuthorize},
 	})
 	if err != nil {

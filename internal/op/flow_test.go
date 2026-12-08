@@ -141,7 +141,7 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest, opts ...func(*H
 	})
 	// 公钥集传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
-	deps := HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer}
+	deps := HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer, Login: testLoginLinks()}
 	for _, opt := range opts {
 		opt(&deps)
 	}

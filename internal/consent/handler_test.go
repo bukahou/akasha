@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/internal/login"
 )
 
 const testSalt = "consent-test-salt-not-a-secret-000000000000"
@@ -101,6 +102,11 @@ func newFixture(t *testing.T) *fixture {
 	f.h, err = NewHandler(Deps{
 		Gate: gate, Bundle: bundle, OP: f.op.bridge(), Lookup: fakeLookup{}, Grants: f.grants,
 		PairwiseSalt: testSalt, CookieSecure: true,
+		Login: LoginLinks{
+			Resume:        func(next string) string { return login.PageURL(next, "") },
+			InternalError: login.PageURL("", login.ReasonInternal),
+			Banned:        login.PageURL("", login.ReasonBanned),
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

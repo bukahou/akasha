@@ -85,6 +85,18 @@ type Deps struct {
 	PairwiseSalt string
 	// CookieSecure cookie 是否带 Secure (issuer 是 https 时)
 	CookieSecure bool
+	// Login 把人送去登录页的地址 (必填)
+	Login LoginLinks
+}
+
+// LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (本包不依赖它)。
+type LoginLinks struct {
+	// Resume 带着要回到的页面去登录页 (上游认证完成后回到 next)
+	Resume func(next string) string
+	// InternalError 出了内部错误时回登录页的地址 (页面提示稍后重试)
+	InternalError string
+	// Banned 账号不可用时回登录页的地址 (页面说明原因)
+	Banned string
 }
 
 const (

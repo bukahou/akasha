@@ -253,6 +253,10 @@ func main() {
 		UILocales:               settings.bundle.Supported(),
 		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
 		ClientLimiter: clientLimiter,
+		Login: op.LoginLinks{
+			Resume:        resumeAtLogin,
+			InternalError: login.PageURL("", login.ReasonInternal),
+		},
 	})
 	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
 	// 撤销时作废令牌的是 op 的授权记录存储
@@ -268,6 +272,11 @@ func main() {
 		Grants:       opRepo,
 		PairwiseSalt: cfg.PairwiseSalt,
 		CookieSecure: cfg.IssuerIsHTTPS(),
+		Login: consent.LoginLinks{
+			Resume:        resumeAtLogin,
+			InternalError: login.PageURL("", login.ReasonInternal),
+			Banned:        login.PageURL("", login.ReasonBanned),
+		},
 	})
 	if err != nil {
 		slog.Error("初始化同意页失败", "err", err)
@@ -275,7 +284,7 @@ func main() {
 	}
 	// 上游认证之后可以去的两类地方: 停车的授权请求 (op), 「已授权的应用」页 (consent)。
 	// 各自认自己的 next; 登录页与联邦流程用合成后的判据
-	afterSignIn := federation.CombineBridges(
+	afterSignIn := federation.CombineBridges(login.PageURL,
 		federation.OPBridge{
 			Complete: opHandler.CompleteAuthorize,
 			Deny:     opHandler.DenyAuthorize,
@@ -327,7 +336,7 @@ func main() {
 		os.Exit(1)
 	}
 	// op 与 consent 的能力经 bridge 注入, 让 federation 不必依赖它们
-	fedHandler := federation.NewHandler(providerRegistry, accountSvc, afterSignIn)
+	fedHandler := federation.NewHandler(providerRegistry, accountSvc, afterSignIn, login.PageURL)
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
 	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥 (两项见 health.go)。
@@ -385,6 +394,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// resumeAtLogin 带着停车的请求 (或要回到的页面) 去登录页。登录页的地址只由 login 生成,
+// op、consent、federation 都经注入拿到它 (它们不依赖 login)。
+func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
 // schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
 const schemaCheckTimeout = 10 * time.Second
