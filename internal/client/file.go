@@ -16,6 +16,7 @@ var (
 	errNoClients         = errors.New("clients 文件没有任何条目 —— 空注册表意味着没有应用能登录, 若是有意为之请显式确认文件内容")
 	errDuplicateClientID = errors.New("client_id 重复 —— 后一条会静默覆盖前一条, 拒绝加载")
 	errEmptyClientID     = errors.New("client_id 不能为空")
+	errClientIDTooLong   = fmt.Errorf("client_id 不得超过 %d 字节 (库里的列宽)", MaxClientIDLength)
 	errInvalidClientType = fmt.Errorf("client_type 必须是 %q 或 %q", TypeConfidential, TypePublic)
 	errEmptyName         = errors.New("name 不能为空")
 	errPublicWithSecret  = errors.New("public 客户端不得配置 secret_hash (它无法保管 secret, 配了说明类型写错了)")
@@ -75,6 +76,9 @@ func NewRegistryFromFile(path string) (*Registry, error) {
 func validateClient(c *Client) error {
 	if c.ClientID == "" {
 		return errEmptyClientID
+	}
+	if len(c.ClientID) > MaxClientIDLength {
+		return errClientIDTooLong
 	}
 	if c.ClientType != TypeConfidential && c.ClientType != TypePublic {
 		return fmt.Errorf("%w, 实际是 %q", errInvalidClientType, c.ClientType)

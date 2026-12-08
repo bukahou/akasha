@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS clients (
 CREATE TABLE IF NOT EXISTS auth_codes (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY,
   code_hash      CHAR(64)     NOT NULL COMMENT 'SHA-256(code)',
-  client_id      VARCHAR(64)  NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00008)
+  client_id      VARCHAR(512) NOT NULL,
   user_id        BIGINT       NOT NULL,
   redirect_uri   VARCHAR(500) NOT NULL COMMENT '兑换时必须与签发时一致',
   scope          VARCHAR(255) NOT NULL DEFAULT 'openid email profile',
@@ -108,7 +109,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   token_hash CHAR(64)    NOT NULL,
   family_id  CHAR(64)    NOT NULL COMMENT '令牌家族 = 原始 auth_code 的 code_hash',
   user_id    BIGINT      NOT NULL,
-  client_id  VARCHAR(64) NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00009)
+  client_id  VARCHAR(512) NOT NULL,
   scope      VARCHAR(255) NOT NULL DEFAULT 'openid email profile' COMMENT '原始授权范围, 滚动刷新时继承 (RFC 6749 §6: 不得超过原始授权)',
   expires_at DATETIME    NOT NULL,
   revoked    TINYINT(1)  NOT NULL DEFAULT 0,
@@ -134,7 +136,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 -- 极小; 且它是长期映射不是临时凭证, 无需过期清理。
 CREATE TABLE IF NOT EXISTS pairwise_subs (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-  client_id  VARCHAR(64) NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00010)
+  client_id  VARCHAR(512) NOT NULL,
   sub        CHAR(64)    NOT NULL COMMENT 'HMAC(salt, client_id \\0 internal_id)',
   user_id    BIGINT      NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -159,7 +162,8 @@ CREATE TABLE IF NOT EXISTS signing_keys (
 CREATE TABLE IF NOT EXISTS consents (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id    BIGINT       NOT NULL,
-  client_id  VARCHAR(64)  NOT NULL,
+  -- 512: 按网址认的客户端, client_id 是网址 (迁移 00011)
+  client_id  VARCHAR(512) NOT NULL,
   resource   VARCHAR(512) NOT NULL DEFAULT '' COMMENT '允许访问的资源 (RFC 8707); 空 = 只是登录',
   scope      VARCHAR(255) NOT NULL DEFAULT '' COMMENT '允许的范围, 空格分隔',
   created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同意的时刻',

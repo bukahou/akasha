@@ -51,6 +51,13 @@ type Client struct {
 	SkipConsent bool `yaml:"skip_consent"`
 }
 
+// MaxClientIDLength client_id 的最大长度 (字节)。
+//
+// 与库里各表 client_id 列的宽度相同 (迁移 00008–00011 加宽到 512; 测试核对两边一致)。
+// 超过它的 client_id 在查登记这一步就认不出来, 走不到写库 —— 不靠数据库截断或报错。
+// 按网址认的客户端, client_id 是网址, 所以要这么宽。
+const MaxClientIDLength = 512
+
 // IsPublic 是否为公开客户端 (不要求 client_secret)。
 func (c *Client) IsPublic() bool { return c.ClientType == TypePublic }
 

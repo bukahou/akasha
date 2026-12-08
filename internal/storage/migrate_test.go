@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
@@ -249,4 +250,35 @@ func describeSchema(t *testing.T, db *gorm.DB) []string {
 		out = append(out, rows...)
 	}
 	return out
+}
+
+// TestClientIDColumnsFitMaxLength 写 client_id 的各表, 列宽与程序认的上限 (client.MaxClientIDLength)
+// 相同: 程序放进来的 client_id 都写得进库, 写不进库的在查登记时就被拒了。
+// 停用的 clients 表不在其列 (程序不读写它)。
+func TestClientIDColumnsFitMaxLength(t *testing.T) {
+	db := storagetest.OpenScratchDatabase(t)
+	if _, err := storage.MigrateUp(t.Context(), db); err != nil {
+		t.Fatalf("up 失败: %v", err)
+	}
+	tables := []string{"auth_codes", "refresh_tokens", "pairwise_subs", "consents"}
+	for _, table := range tables {
+		var width int64
+		if err := db.Raw(`SELECT character_maximum_length FROM information_schema.columns
+			WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'client_id'`, table).
+			Scan(&width).Error; err != nil {
+			t.Fatalf("读取 %s.client_id 的列宽失败: %v", table, err)
+		}
+		if width != client.MaxClientIDLength {
+			t.Errorf("%s.client_id 列宽 %d, 程序的上限 %d —— 两边必须一致", table, width, client.MaxClientIDLength)
+		}
+	}
+	// 阳性对照: 写一行正好上限长度的 client_id, 读回来一字不差
+	long := strings.Repeat("c", client.MaxClientIDLength)
+	if err := db.Exec(`INSERT INTO consents (user_id, client_id) VALUES (1, ?)`, long).Error; err != nil {
+		t.Fatalf("写入上限长度的 client_id 失败: %v", err)
+	}
+	var got string
+	if err := db.Raw(`SELECT client_id FROM consents WHERE user_id = 1`).Scan(&got).Error; err != nil || got != long {
+		t.Errorf("读回的 client_id 长度 %d (err=%v), 期望 %d", len(got), err, len(long))
+	}
 }
