@@ -22,6 +22,13 @@ import (
 //	th  "键"          _html 文案, 原样输出
 //	thf "键" 参数…    _html 文案 (文案里 %s 占位), 参数先按 HTML 转义
 //
+// 部署者信息 (见 Operator; 没配时是空串, 模板用 with 分两种说法):
+//
+//	operatorName          部署者的名称
+//	operatorContactEmail  联系邮箱
+//
+// 部署者信息只经 t / tf 或直接输出, 由 html/template 转义; 不填进 _html 文案。
+//
 // 解析时检查模板里写死的每个键都在文案里, 缺了就返回错误 (调用方据此拒绝启动)。
 type Templates struct {
 	byTag map[string]*template.Template
@@ -32,7 +39,7 @@ var templateFuncNames = map[string]bool{"t": true, "tf": true, "th": true, "thf"
 
 var errMissingKey = errors.New("模板用到的文案键不存在")
 
-// partialFiles 各页面共用的片段 (样式), 解析任何一组页面时都带上。
+// partialFiles 各页面共用的片段 (样式、品牌行), 解析任何一组页面时都带上。
 //
 //go:embed partials/*.html
 var partialFiles embed.FS
@@ -42,7 +49,7 @@ var partialFiles embed.FS
 func (b *Bundle) ParseTemplates(fsys fs.FS, patterns ...string) (*Templates, error) {
 	ts := &Templates{byTag: map[string]*template.Template{}}
 	for _, l := range b.langs {
-		tmpl, err := template.New("").Funcs(funcsFor(l)).ParseFS(partialFiles, "partials/*.html")
+		tmpl, err := template.New("").Funcs(b.funcsFor(l)).ParseFS(partialFiles, "partials/*.html")
 		if err != nil {
 			return nil, err
 		}
@@ -57,13 +64,16 @@ func (b *Bundle) ParseTemplates(fsys fs.FS, patterns ...string) (*Templates, err
 	return ts, nil
 }
 
-func funcsFor(l *Language) template.FuncMap {
+func (b *Bundle) funcsFor(l *Language) template.FuncMap {
+	op := b.operator
 	return template.FuncMap{
-		"lang": l.Tag,
-		"t":    l.Text,
-		"tf":   l.Textf,
-		"th":   l.HTML,
-		"thf":  l.HTMLf,
+		"lang":                 l.Tag,
+		"t":                    l.Text,
+		"tf":                   l.Textf,
+		"th":                   l.HTML,
+		"thf":                  l.HTMLf,
+		"operatorName":         func() string { return op.Name },
+		"operatorContactEmail": func() string { return op.ContactEmail },
 	}
 }
 

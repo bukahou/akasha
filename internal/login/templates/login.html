@@ -10,7 +10,7 @@
   <div class="card">
     <div class="brand">
       <h1>AKASHA</h1>
-      <p>{{t "brand.tagline"}}</p>
+      <p>{{template "tagline"}}</p>
       {{if .ClientName}}<p class="destination">{{thf "login.destination_html" .ClientName}}</p>{{end}}
     </div>
     {{if .ErrorMsg}}<div class="error">{{.ErrorMsg}}</div>{{end}}

@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/ratelimit"
 )
 
@@ -12,13 +17,15 @@ import (
 func setValidEnv(t *testing.T) {
 	t.Helper()
 	for key, value := range map[string]string{
-		"AKASHA_ISSUER":               "https://akasha.example.test",
-		"AKASHA_DB_DSN":               "user:password@tcp(127.0.0.1:3306)/akasha",
-		"AKASHA_CLIENTS_FILE":         "./clients.yaml",
-		"AKASHA_PAIRWISE_SALT":        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"AKASHA_GOOGLE_CLIENT_ID":     "placeholder-client-id",
-		"AKASHA_GOOGLE_CLIENT_SECRET": "placeholder-client-secret",
-		"AKASHA_PUBLIC_KEY_SOURCE":    "",
+		"AKASHA_ISSUER":                 "https://akasha.example.test",
+		"AKASHA_DB_DSN":                 "user:password@tcp(127.0.0.1:3306)/akasha",
+		"AKASHA_CLIENTS_FILE":           "./clients.yaml",
+		"AKASHA_PAIRWISE_SALT":          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"AKASHA_GOOGLE_CLIENT_ID":       "placeholder-client-id",
+		"AKASHA_GOOGLE_CLIENT_SECRET":   "placeholder-client-secret",
+		"AKASHA_PUBLIC_KEY_SOURCE":      "",
+		"AKASHA_OPERATOR_NAME":          "",
+		"AKASHA_OPERATOR_CONTACT_EMAIL": "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -156,5 +163,37 @@ func TestLoadSettings_追踪(t *testing.T) {
 	t.Setenv("OTEL_TRACES_EXPORTER", "zipkin")
 	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "OTEL_TRACES_EXPORTER") {
 		t.Errorf("不支持的导出器: %v, 期望拒绝并指出变量名", err)
+	}
+}
+
+// TestLoadSettings_部署者信息 名称与联系邮箱进页面文案 (登录页与隐私页由同一份文案渲染);
+// 邮箱写错时启动与 validate-config 都拒绝, 并指出变量名。
+func TestLoadSettings_部署者信息(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("AKASHA_OPERATOR_NAME", "Example Org")
+	t.Setenv("AKASHA_OPERATOR_CONTACT_EMAIL", "contact@example.test")
+	s, err := loadSettings()
+	if err != nil {
+		t.Fatalf("合法配置被拒: %v", err)
+	}
+	h, err := login.NewHandler(login.Deps{Bundle: s.bundle, SafeNext: func(string) bool { return false }, StartURL: federation.StartURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/privacy", nil))
+	if body := w.Body.String(); !strings.Contains(body, "Example Org") || !strings.Contains(body, "mailto:contact@example.test") {
+		t.Error("配置的部署者名称或邮箱没有进页面")
+	}
+
+	t.Setenv("AKASHA_OPERATOR_CONTACT_EMAIL", "Example <contact@example.test>")
+	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_OPERATOR_CONTACT_EMAIL") {
+		t.Errorf("写错的邮箱: %v, 期望拒绝并指出变量名", err)
+	}
+	var out, errOut bytes.Buffer
+	if code := runValidateConfig(nil, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "AKASHA_OPERATOR_CONTACT_EMAIL") {
+		t.Errorf("validate-config 对写错的邮箱: 退出码 %d, %q", code, errOut.String())
 	}
 }

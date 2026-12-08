@@ -102,6 +102,24 @@ type Bundle struct {
 	langs    []*Language // 与 supportedTags 同序
 	matcher  language.Matcher
 	fallback *Language
+	operator Operator
+}
+
+// Operator 部署者的信息, 页面上显示 (由部署者配置)。零值 = 没配: 页面用不指名的说法,
+// 隐私页不显示联系邮箱。值只经模板输出, 由 html/template 按所在位置转义。
+type Operator struct {
+	// Name 部署者的名称
+	Name string
+	// ContactEmail 隐私页上的联系邮箱
+	ContactEmail string
+}
+
+// WithOperator 带上部署者信息的同一套文案 (原来的 Bundle 不变)。要在解析模板之前调用:
+// 模板里 operatorName / operatorContactEmail 取的是解析时那个 Bundle 的值。
+func (b *Bundle) WithOperator(op Operator) *Bundle {
+	c := *b
+	c.operator = op
+	return &c
 }
 
 // NewBundle 读入编进程序的文案。fallbackTag 是都认不出时用的语言, 必须是支持的语言之一。

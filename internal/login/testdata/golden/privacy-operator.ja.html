@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Akasha プライバシーポリシー</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 48px 16px;
+      font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif;
+      background: radial-gradient(1200px 600px at 50% -10%, #241b3d, #0f0d17 60%);
+      color: #e9e6f5;
+    }
+    .card {
+      max-width: 680px; margin: 0 auto; padding: 36px 32px;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.45);
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700; }
+    .sub { margin: 6px 0 24px; font-size: 13px; color: #a9a3c4; }
+    h2 { margin: 26px 0 8px; font-size: 15px; color: #d6d1ee; }
+    p, li { font-size: 14px; line-height: 1.85; color: #b7b1d1; }
+    p { margin: 0 0 8px; }
+    ul { margin: 0 0 8px; padding-left: 20px; }
+    a { color: #c4b5fd; }
+    .en { margin-top: 32px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Akasha プライバシーポリシー</h1>
+    <div class="sub">最終更新：2026-12-07</div>
+
+    <p>
+      akasha は Example Org のアプリが共同で使うログインサービスです。「あなたが誰か」を確認するだけで、
+      ほかの機能は提供しません。このページでは、akasha が扱う個人情報とその扱い方を説明します。
+    </p>
+
+    <h2>取得する情報</h2>
+    <p>Google でログインするとき、akasha は <code>openid</code>、<code>email</code>、<code>profile</code> の基本的な 3 つの権限だけを求め、Google から次の情報を受け取ります：</p>
+    <ul>
+      <li>Google アカウントの一意の識別子（次回、同じ人だと判断するため）</li>
+      <li>メールアドレスと、それが確認済みかどうか</li>
+      <li>表示名とプロフィール画像のリンク</li>
+    </ul>
+    <p>akasha はパスワードを一切保存せず、Google アカウントのメール、ファイル、連絡先などほかのデータも読み取りません。</p>
+
+    <h2>情報の利用目的</h2>
+    <ul>
+      <li>本人を確認し、ログインを完了するため</li>
+      <li>アカウント情報（識別子、メールアドレス、名前、プロフィール画像）を、ログイン先のアプリに提供するため。提供するのは、そのアプリが求めた部分だけです</li>
+    </ul>
+    <p>
+      アプリごとに受け取る利用者の識別子は異なるため、アプリどうしがこの識別子で同じ人だと突き合わせることはできません。
+      ただしメールアドレスは共通です。複数のアプリがメールアドレスを求めた場合、それらのアプリはメールアドレスで同じ人だと判断できます。
+    </p>
+    <p>情報を販売・貸与したり、広告に使ったり、上記のアプリ以外の第三者に提供したりすることはありません。</p>
+
+    <h2>許可の記録</h2>
+    <p>
+      許可の画面で、あるプログラムがあなたに代わってアプリにアクセスすることを許可すると、どのプログラムに、どのアプリへの、どの範囲のアクセスを、いつ許可したかを記録します。取り消した後も記録は残り、取り消した日時が加わります。
+      <a href="/account/authorized-apps">許可したアプリ</a>のページで、これらの許可を確認し、取り消すことができます。
+    </p>
+
+    <h2>保存と保持</h2>
+    <p>
+      アカウント情報は通信を暗号化したデータベースに保存し、削除を求められるまで保持します。
+      ログインの途中で使う一時的な Cookie は、偽のリクエストを防ぐためだけのもので、数分で失効します。
+    </p>
+
+    <h2>削除とお問い合わせ</h2>
+    <p>
+      アカウント情報の照会・訂正・削除や、このポリシーについてのご質問は、次のアドレスまでメールでご連絡ください：
+      <a href="mailto:contact@example.test">contact@example.test</a>。
+      Google アカウントの「サードパーティ製のアプリとサービス」から、akasha への許可をいつでも取り消すこともできます。
+    </p>
+
+    <h2>ポリシーの変更</h2>
+    <p>このポリシーを変更するときは、このページを更新し、上部の日付を改めます。</p>
+
+  </div>
+</body>
+</html>

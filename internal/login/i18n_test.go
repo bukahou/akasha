@@ -14,10 +14,13 @@ import (
 
 // goldenCases 页面基准: 这些请求下的完整输出存在 testdata/golden/<名字>.<语言>.html
 // (比对与改写见 i18ntest)。
-var goldenCases = []struct {
+type goldenCase struct {
 	name, lang, target string
 	deps               Deps
-}{
+}
+
+// goldenCases 部署者没配名称与联系邮箱时; operatorGoldenCases 配了时 (testOperator)。
+var goldenCases = []goldenCase{
 	{"login", "zh-CN", "/login", Deps{Providers: []string{"google"}}},
 	{"login-full", "zh-CN", loginFullTarget, loginFullDeps},
 	{"login-full", "ja", loginFullTarget, loginFullDeps},
@@ -33,6 +36,28 @@ var goldenCases = []struct {
 	{"privacy", "en", "/privacy", Deps{}},
 }
 
+var operatorGoldenCases = []goldenCase{
+	{"login-operator", "zh-CN", "/login", Deps{Providers: []string{"google"}}},
+	{"notice-operator", "zh-CN", "/", Deps{}},
+	{"privacy-operator", "zh-CN", "/privacy", Deps{}},
+	{"privacy-operator", "ja", "/privacy", Deps{}},
+	{"privacy-operator", "en", "/privacy", Deps{}},
+}
+
+// testOperator 配了部署者名称与联系邮箱时 (占位值)。
+var testOperator = i18n.Operator{Name: "Example Org", ContactEmail: "contact@example.test"}
+
+// withOperator 用带部署者信息的文案。
+func withOperator(t *testing.T, d Deps, op i18n.Operator) Deps {
+	t.Helper()
+	bundle, err := i18n.NewBundle("zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Bundle = bundle.WithOperator(op)
+	return d
+}
+
 // 登录页上能出现的东西都出现一次: 错误提示、目标应用名 (带要转义的字符)、几个上游按钮。
 const loginFullTarget = "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Dexample-app%26state%3Da%22b"
 
@@ -42,14 +67,20 @@ var loginFullDeps = Deps{Providers: []string{"google", "github", "example"}, Cli
 
 // TestPages_基准 ⭐ 页面输出与基准逐字节相同。
 func TestPages_基准(t *testing.T) {
-	for _, c := range goldenCases {
+	run := func(c goldenCase, deps Deps) {
 		t.Run(c.name+"."+c.lang, func(t *testing.T) {
-			w := renderWith(newTestHandler(t, c.deps), c.target, c.lang)
+			w := renderWith(newTestHandler(t, deps), c.target, c.lang)
 			if got := w.Header().Get("Content-Language"); got != c.lang {
 				t.Errorf("Content-Language = %q, 期望 %s", got, c.lang)
 			}
 			i18ntest.AssertGolden(t, "testdata/golden/"+c.name+"."+c.lang+".html", w.Body.Bytes())
 		})
+	}
+	for _, c := range goldenCases {
+		run(c, c.deps)
+	}
+	for _, c := range operatorGoldenCases {
+		run(c, withOperator(t, c.deps, testOperator))
 	}
 }
 
@@ -212,5 +243,41 @@ func TestLoginPage_上游暂不可用(t *testing.T) {
 	}
 	if body := renderWith(h, "/login?error=no-such-reason", "en").Body.String(); strings.Contains(body, `<div class="error">`) {
 		t.Error("不认识的原因码也显示了错误块")
+	}
+}
+
+// TestPages_部署者信息 ⭐ 部署者名称与联系邮箱来自配置: 配了才出现; 没配时用不指名的说法,
+// 「发邮件至…」整句不显示。值一律经 html/template 转义 (名称里的尖括号、引号不会变成标记)。
+func TestPages_部署者信息(t *testing.T) {
+	tricky := i18n.Operator{Name: `Ex<b>"am"&ple</b>`, ContactEmail: "contact@example.test"}
+	contact := map[string]string{
+		"zh-CN": "请发邮件至",
+		"ja":    "メールでご連絡ください",
+		"en":    "or with any question about this policy, email",
+	}
+	for _, lang := range []string{"zh-CN", "ja", "en"} {
+		configured := newTestHandler(t, withOperator(t, Deps{Providers: []string{"google"}}, tricky))
+		privacy := renderWith(configured, "/privacy", lang).Body.String()
+		if !strings.Contains(privacy, `<a href="mailto:contact@example.test">contact@example.test</a>`) ||
+			!strings.Contains(privacy, contact[lang]) {
+			t.Errorf("%s: 配了邮箱, 隐私页却没有联系方式", lang)
+		}
+		for _, page := range []string{privacy, renderWith(configured, "/login", lang).Body.String(), renderWith(configured, "/", lang).Body.String()} {
+			if strings.Contains(page, "<b>") || !strings.Contains(page, "Ex&lt;b&gt;&#34;am&#34;&amp;ple&lt;/b&gt;") {
+				t.Errorf("%s: 部署者名称没出现, 或没有转义", lang)
+			}
+		}
+
+		bare := newTestHandler(t, Deps{Providers: []string{"google"}})
+		privacy = renderWith(bare, "/privacy", lang).Body.String()
+		if strings.Contains(privacy, "mailto:") || strings.Contains(privacy, contact[lang]) {
+			t.Errorf("%s: 没配邮箱, 隐私页仍有「发邮件至」那一句", lang)
+		}
+		for _, page := range []string{privacy, renderWith(bare, "/login", lang).Body.String(), renderWith(bare, "/", lang).Body.String()} {
+			assertNoKeyLeak(t, lang+" 没配部署者信息", page)
+			if strings.Contains(page, "%!") {
+				t.Errorf("%s: 文案的占位没填上", lang)
+			}
+		}
 	}
 }

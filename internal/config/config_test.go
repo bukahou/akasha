@@ -275,3 +275,50 @@ func TestLoadConfig_refresh总寿命(t *testing.T) {
 		t.Errorf("总寿命 720h: (%v, %v), 期望照用", cfg, err)
 	}
 }
+
+// TestLoadConfig_部署者信息 名称与联系邮箱都可选、没有默认值; 配了就要合格, 写错拒绝启动
+// (不静默当成没配)。错误信息不带值。
+func TestLoadConfig_部署者信息(t *testing.T) {
+	cfg, err := loadConfigFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OperatorName != "" || cfg.OperatorContactEmail != "" {
+		t.Errorf("没配却有值: %q %q", cfg.OperatorName, cfg.OperatorContactEmail)
+	}
+
+	env := validEnv()
+	env["AKASHA_OPERATOR_NAME"] = "Example Org"
+	env["AKASHA_OPERATOR_CONTACT_EMAIL"] = "contact@example.test"
+	cfg, err = loadConfigFrom(env)
+	if err != nil {
+		t.Fatalf("合法的部署者信息被拒: %v", err)
+	}
+	if cfg.OperatorName != "Example Org" || cfg.OperatorContactEmail != "contact@example.test" {
+		t.Errorf("读到的值不对: %q %q", cfg.OperatorName, cfg.OperatorContactEmail)
+	}
+
+	for _, bad := range []string{
+		"not-an-email",
+		"contact@",
+		"Example <contact@example.test>", // 带显示名: 页面上要的是地址本身
+		"<contact@example.test>",
+		" contact@example.test",
+		"contact@example.test, other@example.test",
+		"contact@example.test\n",
+	} {
+		_, err := loadConfigFrom(withEnv("AKASHA_OPERATOR_CONTACT_EMAIL", bad))
+		if err == nil {
+			t.Errorf("邮箱 %q 没被拒", bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "AKASHA_OPERATOR_CONTACT_EMAIL") || strings.Contains(err.Error(), "example.test") {
+			t.Errorf("邮箱 %q 的错误信息应只带变量名: %v", bad, err)
+		}
+	}
+	for _, bad := range []string{" ", "\t", "Example\nOrg", "Example\x00Org"} {
+		if _, err := loadConfigFrom(withEnv("AKASHA_OPERATOR_NAME", bad)); err == nil || !strings.Contains(err.Error(), "AKASHA_OPERATOR_NAME") {
+			t.Errorf("名称 %q 应被拒: %v", bad, err)
+		}
+	}
+}

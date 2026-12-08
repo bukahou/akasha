@@ -2,7 +2,9 @@
 # 以 _html 结尾的键原样当 HTML 输出; 其余由模板转义。
 
 # ---- 各页共用 ----
-brand.tagline: "bukahou 统一身份"
+# 品牌行: 配了部署者名称 (AKASHA_OPERATOR_NAME) 用 _named, 没配用不带名称的
+brand.tagline: "统一身份"
+brand.tagline_named: "%s 统一身份"
 common.privacy: "隐私政策"
 
 # ---- 登录页 ----
@@ -25,7 +27,8 @@ notice.line2: "请从需要登录的应用发起，akasha 会在完成验证后�
 # ---- 隐私政策 ----
 privacy.title: "Akasha 隐私政策"
 privacy.updated: "最后更新：2026-12-08"
-privacy.intro_1_html: "akasha 是 bukahou 旗下应用（如 Geass）共用的登录服务。它只负责确认\"你是谁\"，"
+privacy.intro_1: "akasha 是多个应用共用的登录服务。它只负责确认\"你是谁\"，"
+privacy.intro_1_named: "akasha 是 %s 旗下应用共用的登录服务。它只负责确认\"你是谁\"，"
 privacy.intro_2: "不提供任何业务功能。本页说明 akasha 处理哪些个人信息，以及如何处理。"
 privacy.collect_heading: "我们获取哪些信息"
 privacy.collect_intro_html: "你使用 Google 登录时，akasha 只请求 <code>openid</code>、<code>email</code>、<code>profile</code> 三项基础权限，从 Google 获取："
@@ -46,19 +49,23 @@ privacy.storage_heading: "存储与保留"
 privacy.storage_1: "账号信息保存在加密传输的数据库中，保留至你要求删除为止。"
 privacy.storage_2: "登录过程中使用的临时 Cookie 只用于防止伪造请求，几分钟后自动失效。"
 privacy.contact_heading: "删除与联系"
+# 配了联系邮箱 (AKASHA_OPERATOR_CONTACT_EMAIL) 才显示: contact_1 + 邮箱链接 + contact_2
 privacy.contact_1: "如需查询、更正或删除你的账号信息，或对本政策有任何疑问，请发邮件至"
-privacy.contact_email_html: "<a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>。"
+privacy.contact_2: "。"
 privacy.contact_3: "你也可以随时在 Google 账号的「第三方应用和服务」中撤销对 akasha 的授权。"
 privacy.changes_heading: "政策变更"
 privacy.changes: "本政策如有变更，会更新本页并修改顶部的日期。"
 # 英文摘要只在中文页出现 (英文页本身就是全文); 另两份留空
 privacy.summary_heading: "Summary (English)"
-privacy.summary_1_html: "akasha is the shared sign-in service for bukahou's apps. When you sign in with Google, it requests only the"
+privacy.summary_1_html: "akasha is a sign-in service shared by several apps. When you sign in with Google, it requests only the"
 privacy.summary_2_html: "<code>openid</code>, <code>email</code> and <code>profile</code> scopes and stores your Google account identifier,"
 privacy.summary_3_html: "email address, display name and profile picture URL. This data is used only to sign you in and is shared only with"
 privacy.summary_4_html: "the app you are signing in to. Each app receives a different user identifier, so apps cannot match you by it;"
 privacy.summary_5_html: "apps that receive your email address can still match you by email. Your data is never sold, used for advertising,"
-privacy.summary_6_html: "or shared with anyone else. akasha stores no passwords. To access or delete your data, contact <a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>."
+privacy.summary_6_html: "or shared with anyone else. akasha stores no passwords."
+# 配了联系邮箱才显示: summary_contact + 邮箱链接 + summary_contact_end
+privacy.summary_contact: "To access or delete your data, contact"
+privacy.summary_contact_end: "."
 privacy.summary_7_html: "If you allow a program to access an app on your behalf, akasha keeps a record of that authorization; you can review and revoke it under <a href=\"/account/authorized-apps\">Authorized apps</a>."
 
 # ---- 同意页与「已授权的应用」页 ----

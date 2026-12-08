@@ -152,6 +152,8 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_RESOURCES_FILE` | 资源登记 | 不配 = 没有资源 |
 | `AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES` | 按网址认客户端时信任的网址前缀（逗号分隔） | 不配 = 不按网址认 |
 | `AKASHA_DEFAULT_LOCALE` | 页面语言都认不出时用的语言 | `en` |
+| `AKASHA_OPERATOR_NAME` | 部署者的名称，显示在登录页、说明页与隐私页上 | 不配 = 页面不指名 |
+| `AKASHA_OPERATOR_CONTACT_EMAIL` | 隐私页上「查询、更正、删除账号信息」的联系邮箱（必须正好是一个地址） | 不配 = 隐私页不显示那一句 |
 | `AKASHA_SIGNING_KEY_PATH` | 签名私钥（PEM） | `./signing-key.pem` |
 | `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted` | `database` |
 | `AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE` | 附加公钥文件：除当前私钥的公钥之外还要公布并认可的公钥（轮换的上一把或下一把） | 不配 = 没有 |

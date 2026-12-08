@@ -1,0 +1,4 @@
+{{/*
+  品牌行 (登录页与说明页标题下的那一行): 配了部署者名称时带上它, 没配时用不指名的说法。
+*/}}
+{{define "tagline"}}{{with operatorName}}{{tf "brand.tagline_named" .}}{{else}}{{t "brand.tagline"}}{{end}}{{end}}

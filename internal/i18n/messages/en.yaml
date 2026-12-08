@@ -2,7 +2,8 @@
 # 以 _html 结尾的键原样当 HTML 输出; 其余由模板转义。
 
 # ---- 各页共用 ----
-brand.tagline: "bukahou unified identity"
+brand.tagline: "Unified identity"
+brand.tagline_named: "%s unified identity"
 common.privacy: "Privacy policy"
 
 # ---- 登录页 ----
@@ -25,7 +26,8 @@ notice.line2: "Start from the app you want to sign in to; akasha sends you back 
 # ---- 隐私政策 ----
 privacy.title: "Akasha Privacy Policy"
 privacy.updated: "Last updated: 2026-12-08"
-privacy.intro_1_html: "akasha is the sign-in service shared by bukahou's apps (such as Geass). It only confirms who you are"
+privacy.intro_1: "akasha is a sign-in service shared by several apps. It only confirms who you are"
+privacy.intro_1_named: "akasha is the sign-in service shared by %s's apps. It only confirms who you are"
 privacy.intro_2: "and provides no other features. This page explains what personal information akasha handles and how."
 privacy.collect_heading: "What we collect"
 privacy.collect_intro_html: "When you sign in with Google, akasha requests only three basic permissions, <code>openid</code>, <code>email</code> and <code>profile</code>, and receives from Google:"
@@ -47,7 +49,7 @@ privacy.storage_1: "Account information is kept in a database reached only over 
 privacy.storage_2: "Temporary cookies used during sign-in only protect against forged requests and expire within minutes."
 privacy.contact_heading: "Deletion and contact"
 privacy.contact_1: "To see, correct or delete your account information, or with any question about this policy, email"
-privacy.contact_email_html: "<a href=\"mailto:bukahou@gmail.com\">bukahou@gmail.com</a>."
+privacy.contact_2: "."
 privacy.contact_3: "You can also revoke akasha's access at any time under \"Third-party apps & services\" in your Google Account."
 privacy.changes_heading: "Changes to this policy"
 privacy.changes: "If this policy changes, we will update this page and the date at the top."
@@ -59,6 +61,8 @@ privacy.summary_4_html: ""
 privacy.summary_5_html: ""
 privacy.summary_6_html: ""
 privacy.summary_7_html: ""
+privacy.summary_contact: ""
+privacy.summary_contact_end: ""
 
 # ---- 同意页与「已授权的应用」页 ----
 common.account_html: "Signed in as <strong>%s</strong>"

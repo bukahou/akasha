@@ -129,6 +129,9 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := settings.cfg
+	if cfg.OperatorContactEmail == "" {
+		slog.Warn("没有配置部署者的联系邮箱 (AKASHA_OPERATOR_CONTACT_EMAIL): 隐私页不显示「查询、更正、删除账号信息请发邮件至」那一句")
+	}
 	// 追踪: 没配 OTLP 端点时什么都不做 (不建导出器、不连任何地址)
 	tracing, err := telemetry.Start(context.Background(), settings.tracing)
 	if err != nil {
@@ -486,7 +489,7 @@ func runValidateResources(args []string, stdout, stderr io.Writer) int {
 type settings struct {
 	cfg        *config.Config
 	dbLogLevel storage.LogLevel
-	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale
+	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale, 带部署者信息
 	keySource  keys.KeySetSource
 	rateLimits rateLimitRules
 	proxy      *server.TrustedProxy // nil = 来源地址就是连接的对端地址
@@ -515,6 +518,8 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_DEFAULT_LOCALE: %w", err)
 	}
+	// 部署者的名称与联系邮箱进页面文案 (格式已由 config 校验); 没配的页面用不指名的说法
+	bundle = bundle.WithOperator(i18n.Operator{Name: cfg.OperatorName, ContactEmail: cfg.OperatorContactEmail})
 	keySource, err := keys.ParseKeySetSource(cfg.PublicKeySource)
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_PUBLIC_KEY_SOURCE: %w", err)

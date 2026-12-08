@@ -12,6 +12,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"strings"
@@ -48,6 +49,12 @@ type Config struct {
 	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
 	// 用的语言, BCP 47 标签。取值由 i18n 判定 (支持哪些语言它才知道), 写错拒绝启动。
 	DefaultLocale string `env:"AKASHA_DEFAULT_LOCALE" envDefault:"en"`
+	// OperatorName 部署者的名称, 显示在登录页、说明页与隐私页上。可选、无默认值:
+	// 不配 = 页面用不指名的说法。配了就不能只有空白, 也不能含控制字符。
+	OperatorName string `env:"AKASHA_OPERATOR_NAME"`
+	// OperatorContactEmail 隐私页上「查询、更正、删除账号信息请发邮件至」的地址。可选、无默认值:
+	// 不配 = 隐私页不显示这一句。配了就必须正好是一个邮箱地址 (不带显示名), 写错拒绝启动。
+	OperatorContactEmail string `env:"AKASHA_OPERATOR_CONTACT_EMAIL"`
 
 	// ---- 签名 ----
 	Signing
@@ -160,6 +167,8 @@ var (
 	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
 	errRefreshMaxLifetime   = errors.New("AKASHA_REFRESH_MAX_LIFETIME 必须大于 0")
+	errOperatorName         = errors.New("AKASHA_OPERATOR_NAME 不能只有空白字符, 也不能含控制字符 (不配就整项不写)")
+	errOperatorContactEmail = errors.New("AKASHA_OPERATOR_CONTACT_EMAIL 必须正好是一个邮箱地址, 如 contact@example.com (不带显示名与尖括号)")
 )
 
 // blankValueError 必填项的值去掉首尾空白后为空。错误信息只带变量名, 不带值。
@@ -193,6 +202,8 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
 		validateRefreshMaxLifetime(cfg.RefreshMaxLifetime),
+		validateOperatorName(cfg.OperatorName),
+		validateOperatorContactEmail(cfg.OperatorContactEmail),
 	); err != nil {
 		return nil, err
 	}
@@ -265,6 +276,32 @@ func (c *Config) IssuerIsHTTPS() bool {
 func validateRefreshMaxLifetime(d time.Duration) error {
 	if d <= 0 {
 		return errRefreshMaxLifetime
+	}
+	return nil
+}
+
+// validateOperatorName 部署者名称: 不配 (空串) 可以; 配了就不能只有空白, 不能含控制字符
+// (换行、制表符会让页面上那一行变形)。值照原样使用。
+func validateOperatorName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if strings.TrimSpace(name) == "" || strings.ContainsFunc(name, unicode.IsControl) {
+		return errOperatorName
+	}
+	return nil
+}
+
+// validateOperatorContactEmail 联系邮箱: 不配 (空串) 可以; 配了就要 net/mail 能解析成一个地址,
+// 且解析出的地址与原值完全相同 —— 带显示名、尖括号、首尾空白或多个地址的都拒绝。
+// 错误信息不带原值。
+func validateOperatorContactEmail(v string) error {
+	if v == "" {
+		return nil
+	}
+	addr, err := mail.ParseAddress(v)
+	if err != nil || addr.Name != "" || addr.Address != v {
+		return errOperatorContactEmail
 	}
 	return nil
 }
