@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // # RP 发起的登出 (OIDC RP-Initiated Logout 1.0)
@@ -94,11 +96,12 @@ func (h *Handler) clientFromIDTokenHint(hint string) string {
 	if hint == "" {
 		return ""
 	}
-	claims, err := h.km.VerifyTokenIgnoringExpiry(hint)
+	tok, err := h.verifier.VerifyTokenIgnoringExpiry(hint)
 	if err != nil {
 		slog.Info("id_token_hint 验签失败, 忽略", "err", err)
 		return ""
 	}
+	claims, _ := tok.Claims.(jwt.MapClaims)
 	aud, _ := claims["aud"].(string)
 	return aud
 }

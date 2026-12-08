@@ -90,21 +90,21 @@ func TestVerifyToken(t *testing.T) {
 	m := newTestManager(t)
 
 	t.Run("正常签发的 token 通过", func(t *testing.T) {
-		signed, err := m.SignClaims(validClaims())
+		signed, err := m.SignClaims("JWT", validClaims())
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		claims, err := m.VerifyToken(signed)
+		tok, err := m.VerifyToken(signed)
 		if err != nil {
 			t.Fatalf("验证自己签发的 token 失败: %v", err)
 		}
-		if claims["sub"] != "test-subject" {
-			t.Errorf("sub = %v, 期望 test-subject", claims["sub"])
+		if sub := tok.Claims.(jwt.MapClaims)["sub"]; sub != "test-subject" {
+			t.Errorf("sub = %v, 期望 test-subject", sub)
 		}
 	})
 
 	t.Run("篡改 payload 后签名失效", func(t *testing.T) {
-		signed, err := m.SignClaims(validClaims())
+		signed, err := m.SignClaims("JWT", validClaims())
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
@@ -113,7 +113,7 @@ func TestVerifyToken(t *testing.T) {
 			t.Fatalf("JWT 结构异常: %d 段", len(parts))
 		}
 		// 换成另一段合法 base64 的 payload, 签名保持不动
-		other, err := m.SignClaims(jwt.MapClaims{
+		other, err := m.SignClaims("JWT", jwt.MapClaims{
 			"iss": "https://akasha.test", "sub": "attacker",
 			"exp": time.Now().Add(time.Hour).Unix(),
 		})
@@ -145,7 +145,7 @@ func TestVerifyToken(t *testing.T) {
 	t.Run("过期 token 被拒", func(t *testing.T) {
 		claims := validClaims()
 		claims["exp"] = time.Now().Add(-time.Hour).Unix()
-		signed, err := m.SignClaims(claims)
+		signed, err := m.SignClaims("JWT", claims)
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
@@ -162,16 +162,16 @@ func TestVerifyTokenIgnoringExpiry(t *testing.T) {
 	t.Run("过期 token 仍可解析", func(t *testing.T) {
 		claims := validClaims()
 		claims["exp"] = time.Now().Add(-24 * time.Hour).Unix()
-		signed, err := m.SignClaims(claims)
+		signed, err := m.SignClaims("JWT", claims)
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		got, err := m.VerifyTokenIgnoringExpiry(signed)
+		tok, err := m.VerifyTokenIgnoringExpiry(signed)
 		if err != nil {
 			t.Fatalf("过期的 id_token_hint 应当仍可用于识别: %v", err)
 		}
-		if got["aud"] != "test-client" {
-			t.Errorf("aud = %v, 期望 test-client", got["aud"])
+		if aud := tok.Claims.(jwt.MapClaims)["aud"]; aud != "test-client" {
+			t.Errorf("aud = %v, 期望 test-client", aud)
 		}
 	})
 
@@ -187,6 +187,71 @@ func TestVerifyTokenIgnoringExpiry(t *testing.T) {
 			t.Fatal("宽松路径同样必须拒绝 alg confusion")
 		}
 	})
+}
+
+// TestVerifyToken_LibraryChecks 验签时由 golang-jwt 执行的几项校验。
+// 每项都配一个只差这一项的对照: 对照通过, 被拒才说明是因为这一项。
+func TestVerifyToken_LibraryChecks(t *testing.T) {
+	m := newTestManager(t)
+	sign := func(method jwt.SigningMethod, claims jwt.MapClaims) string {
+		t.Helper()
+		tok := jwt.NewWithClaims(method, claims)
+		tok.Header["kid"] = m.Kid()
+		s, err := tok.SignedString(testKey())
+		if err != nil {
+			t.Fatalf("签名失败: %v", err)
+		}
+		return s
+	}
+
+	t.Run("同一把 RSA 密钥、别的 RSA 算法 (RS384) 被拒", func(t *testing.T) {
+		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS384, validClaims())); err == nil {
+			t.Error("RS384 签的令牌被接受 —— 本服务只签 RS256, 别的算法不该验得过")
+		}
+		if _, err := m.VerifyTokenIgnoringExpiry(sign(jwt.SigningMethodRS384, validClaims())); err == nil {
+			t.Error("宽松路径接受了 RS384 签的令牌")
+		}
+		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS256, validClaims())); err != nil {
+			t.Errorf("对照: RS256 被拒: %v", err)
+		}
+	})
+
+	t.Run("不带 exp 的令牌被拒", func(t *testing.T) {
+		claims := validClaims()
+		delete(claims, "exp")
+		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS256, claims)); err == nil {
+			t.Error("不带 exp 的令牌被接受 —— 等于一张永不过期的票")
+		}
+	})
+
+	t.Run("调用方要求的 iss 与 aud", func(t *testing.T) {
+		tok := sign(jwt.SigningMethodRS256, validClaims())
+		if _, err := m.VerifyToken(tok, jwt.WithIssuer("https://elsewhere.test")); err == nil {
+			t.Error("iss 不符的令牌被接受")
+		}
+		if _, err := m.VerifyToken(tok, jwt.WithAudience("other-client")); err == nil {
+			t.Error("aud 不符的令牌被接受")
+		}
+		if _, err := m.VerifyToken(tok, jwt.WithIssuer("https://akasha.test"), jwt.WithAudience("test-client")); err != nil {
+			t.Errorf("对照: iss 与 aud 都相符却被拒: %v", err)
+		}
+	})
+}
+
+// TestSignClaims_CarriesType 头部的 typ 由调用方指定, 验签后原样可读。
+func TestSignClaims_CarriesType(t *testing.T) {
+	m := newTestManager(t)
+	signed, err := m.SignClaims("at+jwt", validClaims())
+	if err != nil {
+		t.Fatalf("签名失败: %v", err)
+	}
+	tok, err := m.VerifyToken(signed)
+	if err != nil {
+		t.Fatalf("验签失败: %v", err)
+	}
+	if tok.Header["typ"] != "at+jwt" {
+		t.Errorf("typ = %v, 期望 at+jwt", tok.Header["typ"])
+	}
 }
 
 // TestFingerprint_Deterministic kid 必须由公钥内容决定。
@@ -247,7 +312,7 @@ func TestFingerprint_FixedVector(t *testing.T) {
 // 轮换期间 JWKS 有多把公钥, 没有 kid 就只能逐个试。
 func TestSignClaims_CarriesKid(t *testing.T) {
 	m := newTestManager(t)
-	signed, err := m.SignClaims(validClaims())
+	signed, err := m.SignClaims("JWT", validClaims())
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)
 	}

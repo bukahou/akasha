@@ -22,33 +22,73 @@ import (
 type TTLConfig struct {
 	IDToken     time.Duration
 	AccessToken time.Duration
-	Refresh     time.Duration
+	Refresh     time.Duration // 单张 refresh 的有效期, 每次滚动重新计
 	AuthCode    time.Duration
+
+	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起, 滚动不续。
+	RefreshMaxLifetime time.Duration
 }
+
+// scopeOfflineAccess 申请 refresh 令牌的 scope (OIDC Core §11)。
+const scopeOfflineAccess = "offline_access"
 
 // TokenSet /token 响应体。
 type TokenSet struct {
-	IDToken      string `json:"id_token"`
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
+	IDToken     string `json:"id_token"`
+	AccessToken string `json:"access_token"`
+	// RefreshToken 只在授权含 offline_access 时签发; 没有就不出现这个字段
+	RefreshToken string `json:"refresh_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
 }
 
 // RFC 7636 §4.1: code_verifier 是 43-128 个字符的高熵随机串。
 // 太短 = 熵不足, 截获 challenge 后可暴力反推; 太长 = 拒绝服务面。
-// 字符集限定 [A-Za-z0-9-._~] 全 ASCII, 故字节数即字符数。
+// 字符集限定 [A-Za-z0-9-._~] 全 ASCII, 故字节数即字符数 (见 isValidVerifier)。
 const (
 	pkceVerifierMinLen = 43
 	pkceVerifierMaxLen = 128
 )
 
-// 这三个都是"请求方的错", 必须映射成 400 invalid_grant 而非 500 —— 见 handler.token。
+// 以下都是"请求方的错", 映射成 400 而非 500 —— 见 handler.grantErrors。
 var (
-	ErrPKCEMismatch    = errors.New("PKCE verifier 校验失败")
-	ErrPKCEMalformed   = errors.New("code_verifier 长度不合规 (RFC 7636 要求 43-128 字符)")
-	ErrUserUnavailable = errors.New("用户不存在或已封禁")
+	ErrPKCEMismatch        = errors.New("PKCE verifier 校验失败")
+	ErrPKCEMalformed       = errors.New("code_verifier 不合 RFC 7636 的长度或字符集")
+	ErrRedirectURIMismatch = errors.New("redirect_uri 与授权请求时的不一致")
+	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
+	ErrRefreshExpired      = errors.New("refresh 令牌链已超过总寿命")
 )
+
+// MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。
+type MissingParameterError struct {
+	Name string
+}
+
+func (e *MissingParameterError) Error() string { return "缺少必填参数 " + e.Name }
+
+// InvalidRequestError 请求不合规 (RFC 6749 §5.2 invalid_request)。
+// Desc 会进 error_description, 只用 ASCII 可打印字符。
+type InvalidRequestError struct {
+	Desc string
+}
+
+func (e *InvalidRequestError) Error() string { return e.Desc }
+
+// isValidVerifier code_verifier 是否合 RFC 7636 §4.1: 43-128 个 unreserved 字符
+// (ALPHA / DIGIT / "-" / "." / "_" / "~")。
+func isValidVerifier(v string) bool {
+	if len(v) < pkceVerifierMinLen || len(v) > pkceVerifierMaxLen {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+			b == '-' || b == '.' || b == '_' || b == '~') {
+			return false
+		}
+	}
+	return true
+}
 
 // Service OIDC 协议核心业务: code 签发/兑换 + 三 token 组装。
 //
@@ -70,13 +110,17 @@ func NewService(grants GrantStore, subs PairwiseSubStore, signer ClaimsSigner, u
 	}
 }
 
-// IssueCode 签发一次性授权码 (会话已确认后由 /authorize 调用)。
+// IssueCode 签发一次性授权码。由 CompleteAuthorize 在上游认证成功后立即调用,
+// 所以"现在"就是用户完成认证的时刻 (auth_time)。
 func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID int64) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
 		return "", err
 	}
+	// 截到秒: auth_time 以秒计 (OIDC Core §2), 库里的列也只存到秒
+	authTime := time.Now().Truncate(time.Second)
 	ac := &AuthCode{
+		AuthTime:      &authTime,
 		CodeHash:      hashOpaque(code),
 		ClientID:      req.ClientID,
 		UserID:        userID,
@@ -95,38 +139,64 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 // ExchangeCode 后信道兑换: code + PKCE verifier + redirect_uri 三重校验 → 三 token。
 // client 认证由 handler 先行完成 (clientID 已可信)。
 func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string) (*TokenSet, error) {
-	ac, err := s.grants.ConsumeCode(ctx, code)
+	// 必填参数与 verifier 的形状先于一切: 不合规的请求不碰存储 (RFC 6749 §4.1.3, RFC 7636 §4.5)。
+	// 授权请求一律带 redirect_uri 与 PKCE, 所以兑换时这两项都必填。
+	for _, p := range []struct{ name, value string }{
+		{"code", code}, {"redirect_uri", redirectURI}, {"code_verifier", verifier},
+	} {
+		if p.value == "" {
+			return nil, &MissingParameterError{Name: p.name}
+		}
+	}
+	if !isValidVerifier(verifier) {
+		return nil, ErrPKCEMalformed
+	}
+	// 归属与 PKCE 在消费之前核对 (见 GrantStore): 核对没通过不消费授权码,
+	// 合法客户端带对参数重试不会被当成重放。
+	ac, err := s.grants.ConsumeCode(ctx, code, func(ac *AuthCode) error {
+		// 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
+		if ac.ClientID != clientID {
+			return ErrCodeInvalid
+		}
+		if ac.RedirectURI != redirectURI {
+			return ErrRedirectURIMismatch
+		}
+		// S256(verifier) == 签发时的 challenge (RFC 7636 §4.6)。
+		//
+		// 用常数时间比较而非 != : 联邦侧的 state 与 HMAC 比对已经用了
+		// hmac.Equal 与 subtle.ConstantTimeCompare —— 同一个代码库里凭证比较
+		// 两种写法并存, 迟早有人照抄那个不安全的。统一成一种更省心。
+		if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
+			return ErrPKCEMismatch
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	// code 归属校验: 必须是签发给这个 client、这个回调地址的
-	if ac.ClientID != clientID || ac.RedirectURI != redirectURI {
-		return nil, ErrCodeInvalid
-	}
-	// PKCE: 先验形状再验值 —— 长度不合规的 verifier 根本没资格参与比对
-	if len(verifier) < pkceVerifierMinLen || len(verifier) > pkceVerifierMaxLen {
-		return nil, ErrPKCEMalformed
-	}
-	// S256(verifier) == 签发时的 challenge。
-	//
-	// 用常数时间比较而非 != : 可利用性确实低 (challenge 随 code 一次性作废,
-	// 攻击者没有反复试探的机会), 但联邦侧的 state 与 HMAC 比对已经用了
-	// hmac.Equal 与 subtle.ConstantTimeCompare —— 同一个代码库里凭证比较
-	// 两种写法并存, 迟早有人照抄那个不安全的。统一成一种更省心。
-	if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
-		return nil, ErrPKCEMismatch
-	}
-	return s.issueTokens(ctx, grantFromCode(ac))
+	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)))
 }
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
 func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string) (*TokenSet, error) {
-	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken)
+	if refreshToken == "" {
+		return nil, &MissingParameterError{Name: "refresh_token"}
+	}
+	// 归属与总寿命在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
+	now := time.Now()
+	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
+		if rt.ClientID != clientID {
+			return ErrRefreshInvalid
+		}
+		// 总寿命从这条链第一次签发算起。起始时间未知的 (记录这项之前签发的)
+		// 按已到期处理: 说不清它已经续了多久, 就不让它再续下去
+		if rt.FamilyStartedAt == nil || !now.Before(rt.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime)) {
+			return ErrRefreshExpired
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if rt.ClientID != clientID {
-		return nil, ErrRefreshInvalid
 	}
 	return s.issueTokens(ctx, grantFromRefresh(rt))
 }
@@ -135,14 +205,18 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 //
 // 单独抽出来是因为【字段漏传不会报错】—— 少写一行 Scope, 编译通过、
 // 运行正常, 只是刷新之后 claims 悄悄变样。这两个函数是纯的, 可以直接断言。
-func grantFromCode(ac *AuthCode) tokenGrant {
+//
+// grantFromCode 的 now 是这次兑换的时刻: 若签出 refresh, 它就是这条链的起点。
+func grantFromCode(ac *AuthCode, now time.Time) tokenGrant {
 	return tokenGrant{
 		UserID:   ac.UserID,
 		ClientID: ac.ClientID,
 		Nonce:    ac.Nonce,
 		// 家族起点: 这张 code 的 hash。之后每次滚动都继承它, 使整条链可被连坐撤销
-		FamilyID: ac.CodeHash,
-		Scope:    ac.Scope,
+		FamilyID:        ac.CodeHash,
+		FamilyStartedAt: &now,
+		Scope:           ac.Scope,
+		AuthTime:        ac.AuthTime,
 	}
 }
 
@@ -150,13 +224,19 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 	return tokenGrant{
 		UserID:   rt.UserID,
 		ClientID: rt.ClientID,
-		// 继承家族: 滚动出的新 token 与被它取代的旧 token 同属一条链
-		FamilyID: rt.FamilyID,
+		// 继承家族: 滚动出的新 token 与被它取代的旧 token 同属一条链,
+		// 总寿命也接着这条链的起点算, 滚动不续
+		FamilyID:        rt.FamilyID,
+		FamilyStartedAt: rt.FamilyStartedAt,
 		// scope 同样继承 —— 否则刷新一次 claims 就变样了
 		// (RFC 6749 §6: 刷新出的 token 其范围不得超过原始授权)
 		Scope: rt.Scope,
 		// Nonce 【刻意不继承】: 它绑定的是那一次登录交互的防重放,
 		// 刷新不是新的认证事件, 带上旧 nonce 反而会让 RP 误判
+		//
+		// auth_time 继承: 刷新签出的 id_token 里, 它仍是最初那次认证的时刻
+		// (OIDC Core §12.2), 不是刷新的时刻 —— 否则下游据它判断"多久前认证过"会被误导
+		AuthTime: rt.AuthTime,
 	}
 }
 
@@ -167,9 +247,12 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 type tokenGrant struct {
 	UserID   int64
 	ClientID string
-	Nonce    string // 仅 code 兑换时有值; 刷新不是新的认证事件
-	FamilyID string // refresh 链归属, 重放时按它连坐撤销
-	Scope    string // 决定发哪些身份 claims (OIDC Core §5.4)
+	Nonce    string     // 仅 code 兑换时有值; 刷新不是新的认证事件
+	FamilyID string     // refresh 链归属, 重放时按它连坐撤销
+	Scope    string     // 决定发哪些身份 claims (OIDC Core §5.4); 含 offline_access 才签 refresh
+	AuthTime *time.Time // 用户完成认证的时刻; nil = 未知, id_token 不带 auth_time
+	// FamilyStartedAt refresh 链第一次签发的时刻, 总寿命从它算起
+	FamilyStartedAt *time.Time
 }
 
 // issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发面向该 client 的三 token。
@@ -210,49 +293,75 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant) (*TokenSet, err
 	}
 
 	// access_token 先签 —— id_token 的 at_hash 要拿它的字符串来算, 顺序不能反
-	accessToken, err := s.signer.SignClaims(
-		accessTokenClaims(base, g, s.issuer, now.Add(s.ttl.AccessToken)))
+	jti, err := randomOpaque()
+	if err != nil {
+		return nil, err
+	}
+	accessToken, err := s.signer.SignClaims(typAccessToken,
+		accessTokenClaims(base, g, s.issuer, jti, now.Add(s.ttl.AccessToken)))
 	if err != nil {
 		return nil, err
 	}
 
-	idClaims := idTokenClaims(base, u, g, now, now.Add(s.ttl.IDToken))
+	idClaims := idTokenClaims(base, u, g, now.Add(s.ttl.IDToken))
 	// at_hash 是唯一无法在纯函数里算出的 claim —— 它依赖已签好的 access_token 字符串,
 	// 所以只能留在这里。其余 id_token claims 全在 idTokenClaims 内。
 	// 作用: 让 RP 验证"这两张票是同一次签发的"; 缺它时 AppAuth-iOS / Nimbus
 	// 等严格实现会直接判 id_token 非法。
 	idClaims["at_hash"] = accessTokenHash(accessToken)
 
-	idToken, err := s.signer.SignClaims(idClaims)
+	idToken, err := s.signer.SignClaims(typIDToken, idClaims)
 	if err != nil {
 		return nil, err
 	}
 
+	ts := &TokenSet{
+		IDToken:     idToken,
+		AccessToken: accessToken,
+		TokenType:   "Bearer",
+		ExpiresIn:   int64(s.ttl.AccessToken.Seconds()),
+	}
+	// refresh 只发给申请了 offline_access 的授权 (OIDC Core §11)。刷新时 scope 原样继承,
+	// 所以一条链一旦开始, 滚动时照样续发。
+	if hasScope(g.Scope, scopeOfflineAccess) {
+		if ts.RefreshToken, err = s.issueRefresh(ctx, g, u.ID, familyID, now); err != nil {
+			return nil, err
+		}
+	}
+	return ts, nil
+}
+
+// issueRefresh 签一张 refresh 并落库, 返回明文。
+func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, familyID string, now time.Time) (string, error) {
+	if g.FamilyStartedAt == nil {
+		// 起始时间未知的链在刷新核对时已被拒, 走到这里说明调用方漏填了
+		return "", errors.New("refresh 令牌链缺少起始时间")
+	}
 	refresh, err := randomOpaque()
 	if err != nil {
-		return nil, err
+		return "", err
+	}
+	// 单张的有效期不越过整条链的总寿命: 到点的链在存储层就已是"过期", 清理也按时进行
+	expiresAt := now.Add(s.ttl.Refresh)
+	if end := g.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime); end.Before(expiresAt) {
+		expiresAt = end
 	}
 	if err := s.grants.InsertRefresh(ctx, &RefreshToken{
 		TokenHash: hashOpaque(refresh),
 		FamilyID:  familyID,
-		UserID:    u.ID,
-		ClientID:  clientID,
+		UserID:    userID,
+		ClientID:  g.ClientID,
 		// scope 必须落库: refresh token 是不透明随机串, 本身携带不了任何信息。
 		// 不存的话, 滚动刷新时就不知道原始授权范围了 —— 结果是首次登录按 scope
 		// 分发、刷新一次退化成全发, 比不做分发更糟 (行为不一致且无人察觉)
-		Scope:     g.Scope,
-		ExpiresAt: now.Add(s.ttl.Refresh),
+		Scope:           g.Scope,
+		AuthTime:        g.AuthTime,
+		FamilyStartedAt: g.FamilyStartedAt,
+		ExpiresAt:       expiresAt,
 	}); err != nil {
-		return nil, err
+		return "", err
 	}
-
-	return &TokenSet{
-		IDToken:      idToken,
-		AccessToken:  accessToken,
-		RefreshToken: refresh,
-		TokenType:    "Bearer",
-		ExpiresIn:    int64(s.ttl.AccessToken.Seconds()),
-	}, nil
+	return refresh, nil
 }
 
 // LookupUserBySub 由 (client_id, pairwise sub) 反查用户 id; 查不到返回 0。
@@ -295,7 +404,16 @@ func PairwiseSub(clientID, internalID, salt string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// accessTokenClaims 组装 access_token 的 claims (RFC 9068 结构)。
+// 令牌头部的 typ (RFC 7515 §4.1.9)。
+const (
+	// typAccessToken RFC 9068 §2.1: JWT 格式的 access_token 带这个 typ;
+	// 资源服务器据此拒绝其他种类的令牌 (§4)。
+	typAccessToken = "at+jwt"
+	// typIDToken id_token 用通用的 JWT (OIDC Core 没有为它另定 typ)。
+	typIDToken = "JWT"
+)
+
+// accessTokenClaims 组装 access_token 的 claims (RFC 9068 §2.2 的必填项齐全)。
 //
 // # 不带身份 claims (A6)
 //
@@ -319,11 +437,17 @@ func PairwiseSub(clientID, internalID, salt string) string {
 // 两张票的 aud 从此不同, 这是对的, 不是不一致。
 //
 // ⚠️ 往这里加字段前先想清楚: 加进来的东西会在网络上多待 50 分钟。
-func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud string, exp time.Time) jwt.MapClaims {
+//
+// # client_id 与 jti (RFC 9068 §2.2)
+//
+// client_id: 这张票发给了哪个 client, /userinfo 用它 (而非 aud) 反查 pairwise 映射。
+// azp 与它同值, 一并保留。jti: 每张票唯一的随机标识, 由调用方生成传入。
+func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud, jti string, exp time.Time) jwt.MapClaims {
 	c := cloneClaims(base)
 	c["aud"] = resourceAud
-	// azp: 这张票发给了哪个 client。/userinfo 靠它 (而非 aud) 反查 pairwise 映射
+	c["client_id"] = g.ClientID
 	c["azp"] = g.ClientID
+	c["jti"] = jti
 	c["exp"] = exp.Unix()
 	c["scope"] = g.Scope
 	return c
@@ -331,7 +455,7 @@ func accessTokenClaims(base jwt.MapClaims, g tokenGrant, resourceAud string, exp
 
 // idTokenClaims 组装 id_token 的 claims (at_hash 除外 —— 它依赖已签好的
 // access_token 字符串, 只能由调用方补上)。
-func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, now, exp time.Time) jwt.MapClaims {
+func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, exp time.Time) jwt.MapClaims {
 	c := cloneClaims(base)
 	// aud = client_id: OIDC Core §2 对 id_token 的 REQUIRED 规定, 不可更改。
 	// (access_token 的 aud 指资源服务器, 两者不同是刻意的 —— 见 accessTokenClaims)
@@ -342,9 +466,11 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, now, exp t
 	for k, v := range identityClaims(u, g.Scope) {
 		c[k] = v
 	}
-	// auth_time: 本次认证发生的时刻。akasha 无会话, 每次签发都紧跟一次真实的上游
-	// 认证, 因此它恒等于"刚刚" —— 带 max_age 的请求 REQUIRED 此 claim。
-	c["auth_time"] = now.Unix()
+	// auth_time: 用户完成认证的时刻 (OIDC Core §2), 刷新签发时沿用最初那次的
+	// (§12.2)。时刻未知 (该记录出现在记录这项之前) 就不下发, 不编一个。
+	if g.AuthTime != nil {
+		c["auth_time"] = g.AuthTime.Unix()
+	}
 	// azp (authorized party): 拿到这张票的是谁。aud 单值且等于 client_id 时规范上
 	// 可省, 但主流 OP 一律发送, 严格的 RP 也会读它做交叉校验。
 	c["azp"] = g.ClientID
@@ -372,16 +498,30 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, now, exp t
 // 就已经拒了 (没有 openid 就不是一个 OIDC 请求)。
 //
 // 同一份映射也供 /userinfo 使用, 保证两个出口给出的字段集完全一致。
+//
+// # 没有值的字段不下发
+//
+// OIDC Core §5.3.2: 没有值的 claim 应当省略, 而不是给空串 —— 空串会被 RP 当成
+// "值就是空", 例如拿 "" 去覆盖自己库里的邮箱。email_verified 只描述 email,
+// 没有 email 时一并省略。
+//
+// # 不下发 preferred_username
+//
+// 用户名全库唯一, 每个应用拿到的都是同一个值: 应用之间凭它就能认出同一个人,
+// 抵消了 pairwise sub 的隔离。展示名用 name。
 func identityClaims(u *account.User, scope string) map[string]any {
 	claims := map[string]any{}
-	if hasScope(scope, "email") {
+	if hasScope(scope, "email") && u.Email != "" {
 		claims["email"] = u.Email
 		claims["email_verified"] = u.EmailVerified
 	}
 	if hasScope(scope, "profile") {
-		claims["name"] = u.Name
-		claims["preferred_username"] = u.Username
-		claims["picture"] = u.AvatarURL
+		if u.Name != "" {
+			claims["name"] = u.Name
+		}
+		if u.AvatarURL != "" {
+			claims["picture"] = u.AvatarURL
+		}
 	}
 	return claims
 }

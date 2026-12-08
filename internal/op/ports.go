@@ -11,29 +11,45 @@ import (
 
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
 //
-// Service 只认这几个接口, 具体实现由 main 注入: 签名是 keys.Manager,
+// Service 与 Handler 只认这几个接口, 具体实现由 main 注入: 签名与验签是 keys.Manager,
 // 两种存储是本包的 Repository, 读用户是 account.Repository。
 // 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
 // 存储的内存实现与 Repository 跑同一组契约测试 (grantstore_contract_test.go),
 // 保证换掉的只是存放位置, 不是语义。
 
-// ClaimsSigner 把组装好的 claims 签成 JWT。私钥只在实现方手里, 协议核心拿不到。
+// ClaimsSigner 把组装好的 claims 签成 JWT, typ 写进头部 (RFC 7515 §4.1.9)。
+// 私钥只在实现方手里, 协议核心拿不到。
 type ClaimsSigner interface {
-	SignClaims(claims jwt.MapClaims) (string, error)
+	SignClaims(typ string, claims jwt.MapClaims) (string, error)
+}
+
+// TokenVerifier 验证本服务签发的令牌, 返回头部与 claims。
+//
+// 签名、算法与 exp 由实现方固定校验; 随用途而定的校验 (iss、aud 等) 由调用方
+// 经 opts 交给 golang-jwt 执行。VerifyTokenIgnoringExpiry 只验签名与算法。
+type TokenVerifier interface {
+	VerifyToken(token string, opts ...jwt.ParserOption) (*jwt.Token, error)
+	VerifyTokenIgnoringExpiry(token string) (*jwt.Token, error)
 }
 
 // GrantStore 授权记录: 一次性授权码与 refresh 令牌家族。
 //
-// 两个 Consume 是原子的一次性消费: 并发时恰好一个成功。
-// 已消费的凭证再次出现视为重放, 返回 ErrCodeReplayed / ErrRefreshReplayed,
-// 并撤销同一家族里所有仍有效的 refresh; 不存在或已过期返回
-// ErrCodeInvalid / ErrRefreshInvalid, 不撤销任何东西。
+// 两个 Consume 先取出记录交给 verify 核对 (归属、PKCE 等), 核对通过才原子消费:
+// 并发时恰好一个成功。verify 返回的错误原样返回, 凭证不被消费 —— 核对没通过的
+// 请求之后带对参数重试, 不会被当成重放。
+//
+// 已消费的凭证再次出现 (不论是否已过期) 视为重放: 不调用 verify, 返回
+// ErrCodeReplayed / ErrRefreshReplayed, 并撤销同一家族里所有仍有效的 refresh。
+// 不存在或已过期返回 ErrCodeInvalid / ErrRefreshInvalid, 不撤销任何东西。
+// 查询本身出错时返回那个错误, 不当成"不存在" (那会把故障报成请求方的错,
+// 也会跳过重放判定)。
+//
 // 入参是凭证明文, 实现方只存它的哈希。
 type GrantStore interface {
 	InsertCode(ctx context.Context, ac *AuthCode) error
-	ConsumeCode(ctx context.Context, code string) (*AuthCode, error)
+	ConsumeCode(ctx context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error)
 	InsertRefresh(ctx context.Context, rt *RefreshToken) error
-	ConsumeRefresh(ctx context.Context, token string) (*RefreshToken, error)
+	ConsumeRefresh(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error)
 }
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
@@ -53,6 +69,7 @@ type UserReader interface {
 // 而不是等到 main 装配时。
 var (
 	_ ClaimsSigner     = (*keys.Manager)(nil)
+	_ TokenVerifier    = (*keys.Manager)(nil)
 	_ GrantStore       = (*Repository)(nil)
 	_ PairwiseSubStore = (*Repository)(nil)
 	_ UserReader       = (*account.Repository)(nil)

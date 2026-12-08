@@ -14,17 +14,11 @@ env:
 
 jobs:
   # 发版前把测试再跑一遍。tag 通常打在已过 CI 的提交上, 但"通常"不够 ——
-  # 一个没跑过测试的镜像被推到生产的代价远大于这一分钟。
+  # 一个没跑过测试的镜像被推到生产的代价远大于这几分钟。
+  # 跑的是推送时那同一套 (test.yml: 带数据库的全量测试、嵌套模块、密钥扫描、漏洞扫描),
+  # 不在这里另写一遍步骤
   verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
+    uses: ./.github/workflows/test.yml
 
   image:
     needs: verify

@@ -77,13 +77,13 @@ func TestVerify_AcceptsPreviousKey(t *testing.T) {
 	m, oldKid, oldPriv := newRotatedManager(t)
 
 	old := signWith(t, oldPriv, oldKid, validClaims())
-	claims, err := m.VerifyToken(old)
+	tok, err := m.VerifyToken(old)
 	if err != nil {
 		t.Fatalf("旧密钥签的 token 验签失败: %v\n"+
 			"  JWKS 已经把这把公钥给了下游, akasha 自己却认不出来 ——\n"+
 			"  轮换窗口内 /userinfo 会 401, 登出的 id_token_hint 也会失效", err)
 	}
-	if claims["sub"] != "test-subject" {
+	if claims := tok.Claims.(jwt.MapClaims); claims["sub"] != "test-subject" {
 		t.Errorf("claims 解析异常: %v", claims)
 	}
 }
@@ -97,7 +97,7 @@ func TestVerify_CurrentKeyNeedsNoLookup(t *testing.T) {
 	m.verifyKeys = nil // 缓存为空; db 也是 nil —— 一旦走查库路径必然报错
 	m.lastRefresh = time.Time{}
 
-	tok, err := m.SignClaims(validClaims())
+	tok, err := m.SignClaims("JWT", validClaims())
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)
 	}

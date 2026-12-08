@@ -7,7 +7,7 @@
 //
 //	① 日志: JSON handler (对齐集群日志采集; msg 中文给人读, key 英文给机器解析)
 //	② 配置: 全量 env → Config struct (缺关键项在这一步就炸)
-//	③ 存储: GORM/MySQL 连接池
+//	③ 存储: GORM/MySQL 连接池; 表结构版本低于程序需要的就不启动 (迁移由人执行)
 //	④ 密钥: 加载 RSA 私钥并把公钥登记进 signing_keys (JWKS 数据源)
 //	⑤ 装配: 各 feature 组件按依赖方向 new 出来
 //	⑥ 路由: 各 feature 自治 Register(mux)
@@ -75,6 +75,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/client"
@@ -111,6 +112,11 @@ func main() {
 		return
 	}
 
+	// 子命令: akasha migrate <status|up> —— 表结构迁移。只需要数据库连接串。
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		os.Exit(runMigrate(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	// ① 结构化日志
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
@@ -126,6 +132,14 @@ func main() {
 	db, err := storage.OpenMySQL(cfg.DBDSN, dbLogLevel)
 	if err != nil {
 		slog.Error("连接数据库失败", "err", err)
+		os.Exit(1)
+	}
+	//    表结构版本低于程序需要的 → 不启动 (迁移由人执行, 见 akasha migrate)
+	schemaCtx, cancelSchema := context.WithTimeout(context.Background(), schemaCheckTimeout)
+	err = storage.CheckSchemaVersion(schemaCtx, db)
+	cancelSchema()
+	if err != nil {
+		slog.Error("表结构版本核对未通过", "err", err)
 		os.Exit(1)
 	}
 
@@ -165,6 +179,8 @@ func main() {
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,
 		AuthCode:    cfg.AuthCodeTTL,
+
+		RefreshMaxLifetime: cfg.RefreshMaxLifetime,
 	})
 
 	// federation: 上游 broker (akasha 当 RP 的那一侧, 与 op 镜像)。
@@ -186,7 +202,7 @@ func main() {
 	}
 
 	// handler 层: 只做 HTTP 编解码 + 调 service, 不含业务判断
-	opHandler := op.NewHandler(opSvc, clientReg, km, cfg.Issuer)
+	opHandler := op.NewHandler(opSvc, clientReg, km, km, cfg.Issuer)
 	// login 的构造会解析 embed 模板 — 模板语法错误在启动时暴露, 而不是等用户点登录才 500。
 	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
 	// 都不该为一个谓词去 import 整个协议核心。
@@ -247,6 +263,9 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
+const schemaCheckTimeout = 10 * time.Second
 
 // loadConfig 读取并校验启动所需的全部配置, 不连接任何外部依赖。
 //

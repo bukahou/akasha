@@ -14,8 +14,10 @@
 package storagetest
 
 import (
+	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -50,6 +52,37 @@ func OpenCountingMatchedRows(t testing.TB) *gorm.DB {
 	cfg := dialector.DSNConfig.Clone()
 	cfg.ClientFoundRows = true
 	return open(t, cfg.FormatDSN())
+}
+
+// OpenScratchDatabase 新建一个本次测试独占的空库并连上它, 测试结束时删掉整个库。
+//
+// 给需要建表、改表的测试用 (表结构迁移): 这类测试不能在共用的库上跑。
+// 用的是 AKASHA_TEST_DB_DSN 里的账号, 它要有建库与删库的权限。
+func OpenScratchDatabase(t testing.TB) *gorm.DB {
+	t.Helper()
+	dsn := requireDSN(t)
+	dialector, ok := gormmysql.Open(dsn).(*gormmysql.Dialector)
+	if !ok || dialector.DSNConfig == nil {
+		t.Fatalf("%s 无法解析为 MySQL 连接串", DSNEnv)
+	}
+	// 库名由测试自己生成 (只含字母、数字、下划线), 不来自任何输入
+	name := fmt.Sprintf("akasha_scratch_%d", time.Now().UnixNano())
+
+	server := dialector.DSNConfig.Clone()
+	server.DBName = ""
+	admin := open(t, server.FormatDSN())
+	if err := admin.Exec("CREATE DATABASE `" + name + "`").Error; err != nil {
+		t.Fatalf("新建临时库失败 (%s 的账号需要建库权限): %v", DSNEnv, err)
+	}
+	t.Cleanup(func() {
+		if err := admin.Exec("DROP DATABASE IF EXISTS `" + name + "`").Error; err != nil {
+			t.Errorf("删除临时库 %s 失败: %v", name, err)
+		}
+	})
+
+	scratch := dialector.DSNConfig.Clone()
+	scratch.DBName = name
+	return open(t, scratch.FormatDSN())
 }
 
 func requireDSN(t testing.TB) string {

@@ -36,6 +36,9 @@ type contractEnv struct {
 	tag   string
 }
 
+// contractAuthTime 契约用例登记的认证时刻 (整秒, 库里的列只存到秒)。
+var contractAuthTime = time.Unix(1700000000, 0)
+
 // newContractEnv 为一个子测试造一套干净的环境。
 type newContractEnv func(t *testing.T) contractEnv
 
@@ -78,8 +81,17 @@ func uniqueTag(prefix string) string {
 
 func (e contractEnv) insertCode(t *testing.T, name string, expiresAt time.Time) (code string) {
 	t.Helper()
+	return e.insertCodeWith(t, name, expiresAt, false)
+}
+
+// insertCodeWith 同 insertCode, consumed 为 true 时直接登记成已消费的状态。
+func (e contractEnv) insertCodeWith(t *testing.T, name string, expiresAt time.Time, consumed bool) (code string) {
+	t.Helper()
 	code = e.tag + "-code-" + name
+	authTime := contractAuthTime
 	if err := e.store.InsertCode(context.Background(), &AuthCode{
+		Consumed:      consumed,
+		AuthTime:      &authTime,
 		CodeHash:      hashOpaque(code),
 		ClientID:      e.tag,
 		UserID:        7,
@@ -96,24 +108,41 @@ func (e contractEnv) insertCode(t *testing.T, name string, expiresAt time.Time) 
 
 func (e contractEnv) insertRefresh(t *testing.T, name, familyID string, expiresAt time.Time) (token string) {
 	t.Helper()
+	return e.insertRefreshWith(t, name, familyID, expiresAt, false)
+}
+
+// insertRefreshWith 同 insertRefresh, revoked 为 true 时直接登记成已吊销的状态。
+func (e contractEnv) insertRefreshWith(t *testing.T, name, familyID string, expiresAt time.Time, revoked bool) (token string) {
+	t.Helper()
 	token = e.tag + "-refresh-" + name
+	authTime := contractAuthTime
 	if err := e.store.InsertRefresh(context.Background(), &RefreshToken{
-		TokenHash: hashOpaque(token),
-		FamilyID:  familyID,
-		UserID:    7,
-		ClientID:  e.tag,
-		Scope:     "openid email",
-		ExpiresAt: expiresAt,
+		Revoked:         revoked,
+		AuthTime:        &authTime,
+		FamilyStartedAt: &authTime,
+		TokenHash:       hashOpaque(token),
+		FamilyID:        familyID,
+		UserID:          7,
+		ClientID:        e.tag,
+		Scope:           "openid email",
+		ExpiresAt:       expiresAt,
 	}); err != nil {
 		t.Fatalf("插入 refresh %s 失败: %v", name, err)
 	}
 	return token
 }
 
+// acceptCode / acceptRefresh 一律通过的核对。
+func acceptCode(*AuthCode) error        { return nil }
+func acceptRefresh(*RefreshToken) error { return nil }
+
+// errVerifyRejected 核对不通过时返回的错误 (测试专用)。
+var errVerifyRejected = errors.New("核对不通过")
+
 // mustConsumeRefresh 断言这张 refresh 仍然可用 (并因此把它用掉)。
 func (e contractEnv) mustConsumeRefresh(t *testing.T, token, why string) {
 	t.Helper()
-	if _, err := e.store.ConsumeRefresh(context.Background(), token); err != nil {
+	if _, err := e.store.ConsumeRefresh(context.Background(), token, acceptRefresh); err != nil {
 		t.Errorf("%s: 应当仍可使用, 却返回 %v", why, err)
 	}
 }
@@ -121,7 +150,7 @@ func (e contractEnv) mustConsumeRefresh(t *testing.T, token, why string) {
 // mustBeRevoked 断言这张 refresh 已被撤销: 再用它就是重放。
 func (e contractEnv) mustBeRevoked(t *testing.T, token, why string) {
 	t.Helper()
-	if _, err := e.store.ConsumeRefresh(context.Background(), token); !errors.Is(err, ErrRefreshReplayed) {
+	if _, err := e.store.ConsumeRefresh(context.Background(), token, acceptRefresh); !errors.Is(err, ErrRefreshReplayed) {
 		t.Errorf("%s: 应当已被撤销 (再用即重放), 实际返回 %v", why, err)
 	}
 }
@@ -135,7 +164,7 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		e := newEnv(t)
 		code := e.insertCode(t, "a", later())
 
-		ac, err := e.store.ConsumeCode(ctx, code)
+		ac, err := e.store.ConsumeCode(ctx, code, acceptCode)
 		if err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
@@ -152,6 +181,9 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		if got != want {
 			t.Errorf("取回的记录与签发时不同\n  得到: %+v\n  期望: %+v", got, want)
 		}
+		if ac.AuthTime == nil || !ac.AuthTime.Equal(contractAuthTime) {
+			t.Errorf("取回的认证时刻 = %v, 期望 %v", ac.AuthTime, contractAuthTime)
+		}
 	})
 
 	t.Run("授权码: 正常消费不撤销任何 refresh", func(t *testing.T) {
@@ -159,7 +191,7 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		code := e.insertCode(t, "a", later())
 		family := e.insertRefresh(t, "f", hashOpaque(code), later())
 
-		if _, err := e.store.ConsumeCode(ctx, code); err != nil {
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
 		e.mustConsumeRefresh(t, family, "同家族的 refresh")
@@ -173,10 +205,10 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		otherCode := e.insertCode(t, "b", later())
 		other := e.insertRefresh(t, "o", hashOpaque(otherCode), later())
 
-		if _, err := e.store.ConsumeCode(ctx, code); err != nil {
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
-		_, err := e.store.ConsumeCode(ctx, code)
+		_, err := e.store.ConsumeCode(ctx, code, acceptCode)
 		if !errors.Is(err, ErrCodeReplayed) {
 			t.Fatalf("第二次消费返回 %v, 期望 ErrCodeReplayed —— 一张授权码换出了第二套凭证", err)
 		}
@@ -192,23 +224,74 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		family := e.insertRefresh(t, "f", hashOpaque(expired), later())
 		live := e.insertCode(t, "live", later())
 
-		if _, err := e.store.ConsumeCode(ctx, e.tag+"-never-issued"); !errors.Is(err, ErrCodeInvalid) {
+		if _, err := e.store.ConsumeCode(ctx, e.tag+"-never-issued", acceptCode); !errors.Is(err, ErrCodeInvalid) {
 			t.Errorf("不存在的授权码返回 %v, 期望 ErrCodeInvalid", err)
 		}
-		if _, err := e.store.ConsumeCode(ctx, expired); !errors.Is(err, ErrCodeInvalid) {
+		if _, err := e.store.ConsumeCode(ctx, expired, acceptCode); !errors.Is(err, ErrCodeInvalid) {
 			t.Errorf("过期的授权码返回 %v, 期望 ErrCodeInvalid —— 过期是迟到的正常请求", err)
 		}
 		e.mustConsumeRefresh(t, family, "过期授权码同家族的 refresh (过期不该触发撤销)")
 		// 对照: 没过期的照常可用
-		if _, err := e.store.ConsumeCode(ctx, live); err != nil {
+		if _, err := e.store.ConsumeCode(ctx, live, acceptCode); err != nil {
 			t.Errorf("未过期的授权码被拒: %v", err)
 		}
+	})
+
+	t.Run("授权码: 核对拿到签发时的记录; 核对不通过时原样返回错误, 不消费", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		family := e.insertRefresh(t, "f", hashOpaque(code), later())
+
+		var seen *AuthCode
+		_, err := e.store.ConsumeCode(ctx, code, func(ac *AuthCode) error { seen = ac; return errVerifyRejected })
+		if !errors.Is(err, errVerifyRejected) {
+			t.Fatalf("核对不通过时返回 %v, 期望原样返回核对的错误", err)
+		}
+		if seen == nil || seen.ClientID != e.tag || seen.PKCEChallenge != "challenge-a" || seen.RedirectURI != "https://app.example.test/cb" {
+			t.Errorf("核对拿到的记录 = %+v, 期望签发时的那条", seen)
+		}
+		// 没被消费: 带对参数重试照常成功, 而不是被当成重放 (家族也没被撤销)
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); err != nil {
+			t.Fatalf("核对不通过之后的重试返回 %v, 期望成功", err)
+		}
+		e.mustConsumeRefresh(t, family, "同家族的 refresh")
+	})
+
+	t.Run("授权码: 已消费的再出现即重放, 不经过核对", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCode(t, "a", later())
+		family := e.insertRefresh(t, "f", hashOpaque(code), later())
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); err != nil {
+			t.Fatalf("首次消费失败: %v", err)
+		}
+		called := false
+		_, err := e.store.ConsumeCode(ctx, code, func(*AuthCode) error { called = true; return errVerifyRejected })
+		if !errors.Is(err, ErrCodeReplayed) {
+			t.Fatalf("重放返回 %v, 期望 ErrCodeReplayed —— 核对不通过不能掩盖重放", err)
+		}
+		if called {
+			t.Error("重放的授权码仍被交给核对")
+		}
+		e.mustBeRevoked(t, family, "被重放的授权码签出的 refresh")
+	})
+
+	t.Run("授权码: 已消费又已过期的再出现仍是重放", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.insertCodeWith(t, "a", earlier(), true)
+		family := e.insertRefresh(t, "f", hashOpaque(code), later())
+		other := e.insertRefresh(t, "o", "family-other-"+e.tag, later())
+
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); !errors.Is(err, ErrCodeReplayed) {
+			t.Fatalf("返回 %v, 期望 ErrCodeReplayed —— 过期不改变它被用过两次这个事实", err)
+		}
+		e.mustBeRevoked(t, family, "它签出的 refresh")
+		e.mustConsumeRefresh(t, other, "别的家族")
 	})
 
 	t.Run("授权码: 并发消费恰好一个成功", func(t *testing.T) {
 		e := newEnv(t)
 		code := e.insertCode(t, "a", later())
-		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeCode(ctx, code); return err }); n != 1 {
+		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeCode(ctx, code, acceptCode); return err }); n != 1 {
 			t.Errorf("8 个并发兑换中 %d 个成功, 期望恰好 1 个 —— 一次授权被用了多次", n)
 		}
 	})
@@ -231,7 +314,7 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		r1 := e.insertRefresh(t, "r1", "family-"+e.tag, later())
 		r2 := e.insertRefresh(t, "r2", "family-"+e.tag, later())
 
-		rt, err := e.store.ConsumeRefresh(ctx, r1)
+		rt, err := e.store.ConsumeRefresh(ctx, r1, acceptRefresh)
 		if err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
@@ -239,6 +322,12 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		got := RefreshToken{TokenHash: rt.TokenHash, FamilyID: rt.FamilyID, UserID: rt.UserID, ClientID: rt.ClientID, Scope: rt.Scope}
 		if got != want {
 			t.Errorf("取回的记录不符\n  得到: %+v\n  期望: %+v", got, want)
+		}
+		if rt.AuthTime == nil || !rt.AuthTime.Equal(contractAuthTime) {
+			t.Errorf("取回的认证时刻 = %v, 期望 %v", rt.AuthTime, contractAuthTime)
+		}
+		if rt.FamilyStartedAt == nil || !rt.FamilyStartedAt.Equal(contractAuthTime) {
+			t.Errorf("取回的链起点 = %v, 期望 %v", rt.FamilyStartedAt, contractAuthTime)
 		}
 		e.mustConsumeRefresh(t, r2, "同家族的另一张 (正常滚动不连坐)")
 	})
@@ -249,10 +338,10 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		r2 := e.insertRefresh(t, "r2", "family-a-"+e.tag, later())
 		other := e.insertRefresh(t, "o", "family-b-"+e.tag, later())
 
-		if _, err := e.store.ConsumeRefresh(ctx, r1); err != nil {
+		if _, err := e.store.ConsumeRefresh(ctx, r1, acceptRefresh); err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
-		if _, err := e.store.ConsumeRefresh(ctx, r1); !errors.Is(err, ErrRefreshReplayed) {
+		if _, err := e.store.ConsumeRefresh(ctx, r1, acceptRefresh); !errors.Is(err, ErrRefreshReplayed) {
 			t.Fatalf("再次使用返回 %v, 期望 ErrRefreshReplayed", err)
 		}
 		e.mustBeRevoked(t, r2, "同家族的另一张")
@@ -264,19 +353,65 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		expired := e.insertRefresh(t, "expired", "family-"+e.tag, earlier())
 		live := e.insertRefresh(t, "live", "family-"+e.tag, later())
 
-		if _, err := e.store.ConsumeRefresh(ctx, e.tag+"-never-issued"); !errors.Is(err, ErrRefreshInvalid) {
+		if _, err := e.store.ConsumeRefresh(ctx, e.tag+"-never-issued", acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
 			t.Errorf("不存在的 refresh 返回 %v, 期望 ErrRefreshInvalid", err)
 		}
-		if _, err := e.store.ConsumeRefresh(ctx, expired); !errors.Is(err, ErrRefreshInvalid) {
+		if _, err := e.store.ConsumeRefresh(ctx, expired, acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
 			t.Errorf("过期的 refresh 返回 %v, 期望 ErrRefreshInvalid", err)
 		}
 		e.mustConsumeRefresh(t, live, "过期那张同家族的 (过期不该触发撤销)")
 	})
 
+	t.Run("refresh: 核对不通过时原样返回错误, 不吊销", func(t *testing.T) {
+		e := newEnv(t)
+		r1 := e.insertRefresh(t, "r1", "family-"+e.tag, later())
+		r2 := e.insertRefresh(t, "r2", "family-"+e.tag, later())
+
+		var seen *RefreshToken
+		_, err := e.store.ConsumeRefresh(ctx, r1, func(rt *RefreshToken) error { seen = rt; return errVerifyRejected })
+		if !errors.Is(err, errVerifyRejected) {
+			t.Fatalf("核对不通过时返回 %v, 期望原样返回核对的错误", err)
+		}
+		if seen == nil || seen.FamilyID != "family-"+e.tag || seen.ClientID != e.tag {
+			t.Errorf("核对拿到的记录 = %+v, 期望签发时的那条", seen)
+		}
+		e.mustConsumeRefresh(t, r1, "核对不通过之后的重试")
+		e.mustConsumeRefresh(t, r2, "同家族的另一张")
+	})
+
+	t.Run("refresh: 已吊销的再出现即重放, 不经过核对", func(t *testing.T) {
+		e := newEnv(t)
+		r1 := e.insertRefresh(t, "r1", "family-"+e.tag, later())
+		r2 := e.insertRefresh(t, "r2", "family-"+e.tag, later())
+		e.mustConsumeRefresh(t, r1, "首次")
+		called := false
+		_, err := e.store.ConsumeRefresh(ctx, r1, func(*RefreshToken) error { called = true; return errVerifyRejected })
+		if !errors.Is(err, ErrRefreshReplayed) {
+			t.Fatalf("重放返回 %v, 期望 ErrRefreshReplayed", err)
+		}
+		if called {
+			t.Error("重放的 refresh 仍被交给核对")
+		}
+		e.mustBeRevoked(t, r2, "同家族的另一张")
+	})
+
+	t.Run("refresh: 已吊销又已过期的再出现仍是重放", func(t *testing.T) {
+		e := newEnv(t)
+		old := e.insertRefreshWith(t, "old", "family-a-"+e.tag, earlier(), true)
+		live := e.insertRefresh(t, "live", "family-a-"+e.tag, later())
+		other := e.insertRefresh(t, "o", "family-b-"+e.tag, later())
+
+		if _, err := e.store.ConsumeRefresh(ctx, old, acceptRefresh); !errors.Is(err, ErrRefreshReplayed) {
+			t.Fatalf("返回 %v, 期望 ErrRefreshReplayed", err)
+		}
+		e.mustBeRevoked(t, live, "同家族仍有效的那张")
+		e.mustConsumeRefresh(t, other, "别的家族")
+	})
+
 	t.Run("refresh: 并发消费恰好一个成功", func(t *testing.T) {
 		e := newEnv(t)
 		r := e.insertRefresh(t, "r", "family-"+e.tag, later())
-		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeRefresh(ctx, r); return err }); n != 1 {
+		if n := countSuccesses(8, func() error { _, err := e.store.ConsumeRefresh(ctx, r, acceptRefresh); return err }); n != 1 {
 			t.Errorf("8 个并发刷新中 %d 个成功, 期望恰好 1 个", n)
 		}
 	})
@@ -288,10 +423,10 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 		a := e.insertRefresh(t, "a", "", later())
 		b := e.insertRefresh(t, "b", "", later())
 
-		if _, err := e.store.ConsumeRefresh(ctx, a); err != nil {
+		if _, err := e.store.ConsumeRefresh(ctx, a, acceptRefresh); err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
-		if _, err := e.store.ConsumeRefresh(ctx, a); !errors.Is(err, ErrRefreshReplayed) {
+		if _, err := e.store.ConsumeRefresh(ctx, a, acceptRefresh); !errors.Is(err, ErrRefreshReplayed) {
 			t.Fatalf("再次使用返回 %v, 期望 ErrRefreshReplayed", err)
 		}
 		e.mustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")

@@ -21,7 +21,8 @@ akasha **不做本地密码认证**——没有注册页，没有找回密码，
 接入的应用保留各自完整的本地账号体系，akasha 是它们登录页上的一个额外按钮。
 
 因此 akasha 的用户表只承担一个职责：**跨应用的统一身份编号**。
-同一个上游账号在所有应用里映射到同一个 `sub`，换上游 provider 时身份也不断。
+同一个上游账号对应同一个 akasha 账号；签给每个应用的 `sub` 各不相同（pairwise），
+应用之间不能凭 `sub` 认出同一个人。申请了邮箱（`email` scope）的应用之间，仍可按邮箱比对。
 
 ## 状态
 
@@ -82,8 +83,9 @@ internal/
 需要 Go 1.24+ 与 MySQL 8+。
 
 ```bash
-# 1. 建库
-mysql -u root -p < scripts/schema.sql
+# 1. 建库并执行表结构迁移 (账号要有建表、改表权限)
+mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4"
+AKASHA_DB_DSN="..." go run ./cmd/akasha migrate up    # 查看状态: migrate status
 
 # 2. 生成签名密钥
 ./scripts/genkey.sh ./signing-key.pem
@@ -119,7 +121,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 ## 技术选型
 
 标准库 `net/http` + `html/template`；GORM（MySQL）；`golang-jwt/v5`；`caarlos0/env`；`log/slog`。
-散件组合，不用框架全家桶。Schema 手工管理（`scripts/schema.sql` 是唯一真理源，不调用 `AutoMigrate`）。
+散件组合，不用框架全家桶。表结构用带版本号的迁移文件管理（`internal/storage/migrations/`，goose 执行，`akasha migrate up` 由人触发；服务启动时只核对版本，不调用 `AutoMigrate`）。`scripts/schema.sql` 是迁移之后的结构抄本，只供阅读。
 
 ## License
 

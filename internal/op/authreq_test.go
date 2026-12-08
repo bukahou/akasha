@@ -77,6 +77,30 @@ func TestParseAuthorizeRequest_Rejects(t *testing.T) {
 			wantCode: ErrCodeInvalidScope,
 			why:      "没有 openid 就不是 OIDC 请求, 不该签发 id_token",
 		},
+		{
+			name:     "code_challenge 不是 S256 的形状",
+			mutate:   func(q url.Values) { q.Set("code_challenge", "too-short") },
+			wantCode: ErrCodeInvalidRequest,
+			why:      "RFC 7636 §4.2: S256 的 challenge 固定是 43 个 base64url 字符, 畸形的永远匹配不上",
+		},
+		{
+			name:     "参数重复",
+			mutate:   func(q url.Values) { q.Add("response_type", "code") },
+			wantCode: ErrCodeInvalidRequest,
+			why:      "RFC 6749 §3.1: 请求参数不得重复",
+		},
+		{
+			name:     "带 request",
+			mutate:   func(q url.Values) { q.Set("request", "x") },
+			wantCode: ErrCodeRequestNotSupported,
+			why:      "OIDC Core §6.1: 不支持请求对象就必须明确拒绝, 不能静默忽略",
+		},
+		{
+			name:     "带 request_uri",
+			mutate:   func(q url.Values) { q.Set("request_uri", "https://geass.test/r") },
+			wantCode: ErrCodeRequestURINotSupp,
+			why:      "OIDC Core §6.2",
+		},
 	}
 
 	for _, tt := range tests {

@@ -31,15 +31,7 @@ type Config struct {
 	Issuer string `env:"AKASHA_ISSUER,required,notEmpty"`
 
 	// ---- 存储 ----
-	// DBLogLevel GORM 日志级别: silent / error / warn / info (写错拒绝启动,
-	// 取值由 storage.ParseLogLevel 判定)。
-	// 默认 warn (只留慢查询与真实错误)。调成 info 会打印每条 SQL ——
-	// 排查时很有用, 但【参数仍然不会出现】(见 storage 包的 ParameterizedQueries),
-	// 所以开 info 不会把用户输入写进日志。
-	DBLogLevel string `env:"AKASHA_DB_LOG_LEVEL" envDefault:"warn"`
-	// 形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
-	// loc=UTC 而非 Local: 容器内是 UTC, 混用会让日志时间与 DB 时间对不上
-	DBDSN string `env:"AKASHA_DB_DSN,required,notEmpty"`
+	Database
 
 	// ClientsFile RP 注册表 yaml 路径 (K8s 经 Secret 挂载, 本地开发指向自己的文件)。
 	// 无默认值: clients 是登录的第一道门, 忘配时启动即炸优于"默默加载了空表"。
@@ -71,8 +63,24 @@ type Config struct {
 	IDTokenTTL     time.Duration `env:"AKASHA_ID_TOKEN_TTL"     envDefault:"10m"`
 	AccessTokenTTL time.Duration `env:"AKASHA_ACCESS_TOKEN_TTL" envDefault:"1h"`
 	RefreshTTL     time.Duration `env:"AKASHA_REFRESH_TTL"      envDefault:"720h"` // 30d 滚动
+	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起; 到期后刷新被拒,
+	// 要重新登录。滚动续期只续单张的有效期, 不续这条链。
+	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
+}
+
+// Database 连接数据库所需的配置。表结构迁移子命令只读这一组, 不要求其余配置。
+type Database struct {
+	// DBLogLevel GORM 日志级别: silent / error / warn / info (写错拒绝启动,
+	// 取值由 storage.ParseLogLevel 判定)。
+	// 默认 warn (只留慢查询与真实错误)。调成 info 会打印每条 SQL ——
+	// 排查时很有用, 但【参数仍然不会出现】(见 storage 包的 ParameterizedQueries),
+	// 所以开 info 不会把用户输入写进日志。
+	DBLogLevel string `env:"AKASHA_DB_LOG_LEVEL" envDefault:"warn"`
+	// 形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
+	// loc=UTC 而非 Local: 容器内是 UTC, 混用会让日志时间与 DB 时间对不上
+	DBDSN string `env:"AKASHA_DB_DSN,required,notEmpty"`
 }
 
 // minPairwiseSaltBytes 盐的最小长度: HMAC-SHA256 的密钥至少与输出等长 (32 字节)
@@ -82,6 +90,7 @@ const minPairwiseSaltBytes = 32
 var (
 	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
+	errRefreshMaxLifetime   = errors.New("AKASHA_REFRESH_MAX_LIFETIME 必须大于 0")
 )
 
 // blankValueError 必填项的值去掉首尾空白后为空。错误信息只带变量名, 不带值。
@@ -111,22 +120,39 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 	// 以下几项一起报, 免得改一项、重启、再撞下一项
 	// (缺失或为空在上面的解析阶段就已返回, 到不了这里)
 	if err := errors.Join(
-		validateNotBlank(environ),
+		validateNotBlank(environ, cfg),
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
+		validateRefreshMaxLifetime(cfg.RefreshMaxLifetime),
 	); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
+// LoadDatabaseConfig 只读取连接数据库所需的配置 (表结构迁移子命令用)。
+func LoadDatabaseConfig() (*Database, error) {
+	return loadDatabaseFrom(env.ToMap(os.Environ()))
+}
+
+func loadDatabaseFrom(environ map[string]string) (*Database, error) {
+	d := &Database{}
+	if err := env.ParseWithOptions(d, env.Options{Environment: environ}); err != nil {
+		return nil, err
+	}
+	if err := validateNotBlank(environ, d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
 // validateNotBlank 必填项去掉首尾空白后不能为空。
 //
 // notEmpty 只拦空串: 只有空格或换行的值 (例如往 Secret 里多敲了一个换行)
 // 会被当成有值。这里只判断、不修改 —— 值照原样使用; 尤其是盐, 改它一个字节
-// 就等于换了盐。哪些是必填项由结构体的 env 标签决定, 不另列一份清单。
-func validateNotBlank(environ map[string]string) error {
-	params, err := env.GetFieldParams(&Config{})
+// 就等于换了盐。哪些是必填项由结构体 (spec, 指针) 的 env 标签决定, 不另列一份清单。
+func validateNotBlank(environ map[string]string, spec any) error {
+	params, err := env.GetFieldParams(spec)
 	if err != nil {
 		return err
 	}
@@ -150,6 +176,15 @@ func validateNotBlank(environ map[string]string) error {
 // 永远是明文 HTTP (r.TLS 恒为 nil)。
 func (c *Config) IssuerIsHTTPS() bool {
 	return strings.HasPrefix(c.Issuer, "https://")
+}
+
+// validateRefreshMaxLifetime 总寿命为 0 或负数会让每一次刷新都被拒, 等于不签 refresh ——
+// 那该是一个明说的配置, 不该由写错的数值悄悄造成。
+func validateRefreshMaxLifetime(d time.Duration) error {
+	if d <= 0 {
+		return errRefreshMaxLifetime
+	}
+	return nil
 }
 
 func validatePairwiseSalt(salt string) error {

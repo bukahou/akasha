@@ -180,6 +180,30 @@ func TestDiscovery_AlgAndPKCEMatchImplementation(t *testing.T) {
 	assertOnlyValue(t, doc, "response_types_supported", "code")
 }
 
+// TestDiscovery_OfflineAccessDeclared refresh 只签给申请了 offline_access 的授权,
+// 所以这个 scope 必须声明出来, 通用 RP 才知道要申请它。
+func TestDiscovery_OfflineAccessDeclared(t *testing.T) {
+	doc := fetchDiscovery(t)
+	scopes, _ := doc["scopes_supported"].([]any)
+	for _, s := range scopes {
+		if s == "offline_access" {
+			return
+		}
+	}
+	t.Errorf("scopes_supported = %v, 缺 offline_access", scopes)
+}
+
+// TestDiscovery_RequestObjectNotSupported 不支持请求对象就必须明说:
+// request_uri_parameter_supported 不声明时缺省为 true (OIDC Discovery §3)。
+func TestDiscovery_RequestObjectNotSupported(t *testing.T) {
+	doc := fetchDiscovery(t)
+	for _, field := range []string{"request_parameter_supported", "request_uri_parameter_supported"} {
+		if v, ok := doc[field]; !ok || v != false {
+			t.Errorf("%s = %v (声明了: %v), 期望明确声明 false", field, v, ok)
+		}
+	}
+}
+
 func assertOnlyValue(t *testing.T, doc map[string]any, field, want string) {
 	t.Helper()
 	vals, ok := doc[field].([]any)
@@ -233,8 +257,9 @@ func TestDiscovery_IssuedClaimsAreDeclared(t *testing.T) {
 	}
 
 	for name := range issuableClaims() {
-		// scope 是 access_token 的授权元数据, 不是身份 claim, 不进 claims_supported
-		if name == "scope" {
+		// scope / client_id / jti 是 access_token 的授权元数据 (RFC 9068 §2.2),
+		// 不是身份 claim, 不进 claims_supported
+		if name == "scope" || name == "client_id" || name == "jti" {
 			continue
 		}
 		if !declared[name] {
@@ -254,14 +279,14 @@ func issuableClaims() map[string]bool {
 		Email: "someone@example.com", EmailVerified: true,
 		Name: "Some One", Username: "someone", AvatarURL: "https://example.com/a.png",
 	}
-	g := tokenGrant{ClientID: "some-client", Nonce: "n0nce", Scope: "openid email profile"}
 	now := time.Unix(1700000000, 0)
+	g := tokenGrant{ClientID: "some-client", Nonce: "n0nce", Scope: "openid email profile", AuthTime: &now}
 
 	out := map[string]bool{}
-	for k := range idTokenClaims(base, u, g, now, now) {
+	for k := range idTokenClaims(base, u, g, now) {
 		out[k] = true
 	}
-	for k := range accessTokenClaims(base, g, testIssuer, now) {
+	for k := range accessTokenClaims(base, g, testIssuer, "test-jti", now) {
 		out[k] = true
 	}
 	// at_hash 由 issueTokens 在签完 access_token 之后补上 (它依赖签名结果, 无法在纯函数里算)
@@ -297,8 +322,8 @@ func TestIdentityClaims_ScopeDispatch(t *testing.T) {
 	}{
 		{"openid", nil},
 		{"openid email", []string{"email", "email_verified"}},
-		{"openid profile", []string{"name", "preferred_username", "picture"}},
-		{"openid email profile", []string{"email", "email_verified", "name", "preferred_username", "picture"}},
+		{"openid profile", []string{"name", "picture"}},
+		{"openid email profile", []string{"email", "email_verified", "name", "picture"}},
 		// 无法识别的 scope 忽略即可 (RFC 6749 §3.3 允许), 不得因此少发或报错
 		{"openid email address phone", []string{"email", "email_verified"}},
 		// 子串不算命中: "emailx" 不是 email
@@ -316,6 +341,32 @@ func TestIdentityClaims_ScopeDispatch(t *testing.T) {
 			if _, ok := got[w]; !ok {
 				t.Errorf("scope=%q: 缺少 claim %q", c.scope, w)
 			}
+		}
+	}
+}
+
+// TestIdentityClaims_空值不下发 OIDC Core §5.3.2: 没有值的 claim 省略, 不给空串。
+func TestIdentityClaims_空值不下发(t *testing.T) {
+	empty := &account.User{EmailVerified: true} // 邮箱、名称、头像都没有
+	if got := identityClaims(empty, "openid email profile"); len(got) != 0 {
+		t.Errorf("资料全空的用户拿到 %v, 期望一个都不下发 (email_verified 只描述 email, 随它省略)", got)
+	}
+	// 对照: 有值的照发
+	full := identityClaims(&testUser, "openid email profile")
+	for _, k := range []string{"email", "email_verified", "name", "picture"} {
+		if _, ok := full[k]; !ok {
+			t.Errorf("资料齐全的用户缺 %s", k)
+		}
+	}
+}
+
+// TestIdentityClaims_不下发用户名 用户名全库唯一, 各应用拿到同一个值就能互相认出同一个人。
+func TestIdentityClaims_不下发用户名(t *testing.T) {
+	u := testUser
+	u.Username = "unique-username"
+	for k, v := range identityClaims(&u, "openid email profile") {
+		if k == "preferred_username" || v == u.Username {
+			t.Errorf("下发了用户名: %s = %v", k, v)
 		}
 	}
 }
@@ -368,10 +419,11 @@ func registeredMux() *http.ServeMux {
 // "没有 email"。理由: 将来往 base 里加字段时, 黑名单不会红, 白名单会。
 // 这正是 2026-08-17 变异测试暴露的缺口 (当时把 email 加回 access_token, 无人察觉)。
 func TestAccessTokenClaims_NoIdentityClaims(t *testing.T) {
-	got := accessTokenClaims(testBase(), testGrant(), testIssuer, time.Unix(1700003600, 0))
+	got := accessTokenClaims(testBase(), testGrant(), testIssuer, "test-jti", time.Unix(1700003600, 0))
 
 	allowed := map[string]bool{
 		"iss": true, "sub": true, "aud": true, "azp": true, "iat": true, "exp": true,
+		"client_id": true, "jti": true, // RFC 9068 §2.2 的必填项, 非身份信息
 		"scope": true, // /userinfo 的唯一输入; 非身份信息
 	}
 	for k := range got {
@@ -395,21 +447,21 @@ func TestTokenAudiences(t *testing.T) {
 	g := testGrant()
 	now := time.Unix(1700000000, 0)
 
-	at := accessTokenClaims(testBase(), g, testIssuer, now)
+	at := accessTokenClaims(testBase(), g, testIssuer, "test-jti", now)
 	if at["aud"] != testIssuer {
 		t.Errorf("access_token 的 aud = %v, 期望资源服务器标识 %q", at["aud"], testIssuer)
 	}
 	if at["aud"] == g.ClientID {
 		t.Error("access_token 的 aud 退回成了 client_id —— /userinfo 的 aud 校验会失去意义")
 	}
-	if at["azp"] != g.ClientID {
-		t.Errorf("access_token 的 azp = %v, 期望 client_id %q —— /userinfo 靠它反查 pairwise 映射",
-			at["azp"], g.ClientID)
+	if at["client_id"] != g.ClientID || at["azp"] != g.ClientID {
+		t.Errorf("access_token 的 client_id = %v, azp = %v; 期望都是 %q —— /userinfo 靠 client_id 反查 pairwise 映射",
+			at["client_id"], at["azp"], g.ClientID)
 	}
 
 	// id_token 的 aud 【必须】是 client_id: OIDC Core §2 的 REQUIRED 规定。
 	// 跟着 access_token 一起改会让所有守规范的 RP 拒绝验证。
-	it := idTokenClaims(testBase(), &account.User{}, g, now, now)
+	it := idTokenClaims(testBase(), &account.User{}, g, now)
 	if it["aud"] != g.ClientID {
 		t.Errorf("id_token 的 aud = %v, 期望 client_id %q (OIDC Core §2 REQUIRED)",
 			it["aud"], g.ClientID)
@@ -440,13 +492,13 @@ func TestIDTokenClaims_NonceOnlyOnAuthentication(t *testing.T) {
 	u := &account.User{Name: "n", Username: "un"}
 	now := time.Unix(1700000000, 0)
 
-	withNonce := idTokenClaims(base, u, tokenGrant{ClientID: "c", Nonce: "n0nce", Scope: "openid"}, now, now)
+	withNonce := idTokenClaims(base, u, tokenGrant{ClientID: "c", Nonce: "n0nce", Scope: "openid"}, now)
 	if withNonce["nonce"] != "n0nce" {
 		t.Errorf("code 兑换时 nonce 未回显, 得到 %v —— RP 的重放校验会失败", withNonce["nonce"])
 	}
 
 	// 刷新签发: grantFromRefresh 不带 nonce, 此时该 claim 不应存在
-	refreshed := idTokenClaims(base, u, tokenGrant{ClientID: "c", Scope: "openid"}, now, now)
+	refreshed := idTokenClaims(base, u, tokenGrant{ClientID: "c", Scope: "openid"}, now)
 	if _, ok := refreshed["nonce"]; ok {
 		t.Error("刷新签发的 id_token 带了 nonce —— 刷新不是新的认证事件, 严格的 RP 会因对不上而拒绝")
 	}
@@ -457,20 +509,26 @@ func TestIDTokenClaims_NonceOnlyOnAuthentication(t *testing.T) {
 // 少写一行 Scope 编译得过、跑得通, 只是刷新之后 claims 悄悄变样 ——
 // 这类"静默降级"正是变异测试第一轮漏掉的 (⑤)。
 func TestGrantMapping_NoFieldDropped(t *testing.T) {
+	authTime := time.Unix(1700000000, 0)
 	ac := &AuthCode{
 		UserID: 42, ClientID: "geass", Nonce: "n1",
-		CodeHash: "codehash", Scope: "openid email",
+		CodeHash: "codehash", Scope: "openid email", AuthTime: &authTime,
 	}
-	got := grantFromCode(ac)
-	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email"}
+	started := time.Unix(1700000060, 0)
+	got := grantFromCode(ac, started)
+	if got.FamilyStartedAt == nil || !got.FamilyStartedAt.Equal(started) {
+		t.Errorf("grantFromCode 的链起点 = %v, 期望兑换时刻 %v", got.FamilyStartedAt, started)
+	}
+	got.FamilyStartedAt = nil
+	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	if got != want {
 		t.Errorf("grantFromCode 结果不符\n  得到: %+v\n  期望: %+v", got, want)
 	}
 
-	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email"}
+	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	gotR := grantFromRefresh(rt)
-	// Nonce 刻意不继承, 其余必须原样传递
-	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email"}
+	// Nonce 刻意不继承, 其余必须原样传递 (含最初那次认证的时刻与链的起点)
+	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	if gotR != wantR {
 		t.Errorf("grantFromRefresh 结果不符 (scope 丢失会让刷新后的 claims 变样)\n  得到: %+v\n  期望: %+v", gotR, wantR)
 	}
@@ -481,7 +539,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	const known = 5 // UserID / ClientID / Nonce / FamilyID / Scope
+	const known = 7 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+

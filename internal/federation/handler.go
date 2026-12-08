@@ -165,7 +165,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			// 按规范回投 access_denied, 让 geass 用自己的页面向用户解释 ——
 			// 把人留在 akasha 的裸页面上, RP 永远不知道发生了什么。
 			if fs.Next != "" {
-				h.op.Deny(w, r, fs.Next, "access_denied", "账号已封禁")
+				// 说明进协议字段 error_description: 只用 ASCII 可打印字符 (RFC 6749 §4.1.2.1)
+				h.op.Deny(w, r, fs.Next, "access_denied", "the account is disabled")
 				return
 			}
 			failBack(w, r, "banned", "")

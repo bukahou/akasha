@@ -15,14 +15,15 @@ import (
 
 // Handler OIDC 协议端点的 HTTP 层。
 type Handler struct {
-	svc     *Service
-	clients *client.Registry
-	km      *keys.Manager
-	issuer  string
+	svc      *Service
+	clients  *client.Registry
+	km       *keys.Manager // 只用于 /jwks
+	verifier TokenVerifier // /userinfo 与登出验本服务签的令牌
+	issuer   string
 }
 
-func NewHandler(svc *Service, clients *client.Registry, km *keys.Manager, issuer string) *Handler {
-	return &Handler{svc: svc, clients: clients, km: km, issuer: issuer}
+func NewHandler(svc *Service, clients *client.Registry, km *keys.Manager, verifier TokenVerifier, issuer string) *Handler {
+	return &Handler{svc: svc, clients: clients, km: km, verifier: verifier, issuer: issuer}
 }
 
 // Register 挂载协议端点。
@@ -54,10 +55,15 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		// 各下游面向完全不同的人群, 身份隔离是刻意的。
 		"subject_types_supported":               []string{"pairwise"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported":                      []string{"openid", "email", "profile"},
+		// offline_access: 申请了它才签 refresh (OIDC Core §11)
+		"scopes_supported":                      []string{"openid", "email", "profile", "offline_access"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic", "none"},
 		"response_modes_supported":              []string{"query"},
+		// 不支持请求对象 (OIDC Core §6): 不声明时 request_uri_parameter_supported
+		// 的缺省值是 true (OIDC Discovery §3), 通用 RP 会以为可以用
+		"request_parameter_supported":     false,
+		"request_uri_parameter_supported": false,
 		// 声明 none 是有意义的: 它告诉 RP "静默认证这条路存在但会失败",
 		// RP 据此知道该拿到 login_required 而不是超时
 		"prompt_values_supported": []string{"none", "login", "select_account"},
@@ -67,7 +73,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		"claims_supported": []string{
 			"iss", "sub", "aud", "exp", "iat", "auth_time", "azp", "at_hash", "nonce",
 			"email", "email_verified", // scope=email
-			"name", "preferred_username", "picture", // scope=profile
+			"name", "picture", // scope=profile
 		},
 	})
 }
@@ -116,7 +122,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	// 但必须按规范回 error=login_required 给 RP, 而不是把登录页显示出来:
 	// SPA 常用隐藏 iframe + prompt=none 探测登录态, 显示登录页会让探测永远无结论。
 	if req.RequiresSilentAuth() {
-		ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "需要用户交互完成认证 (本服务不保留登录态)"}
+		ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "user interaction is required; this server keeps no login session"}
 		if err := RedirectWithError(w, r, req.RedirectURI, ae, req.State); err != nil {
 			slog.Error("回投 authorize 错误失败", "err", err, "client_id", req.ClientID)
 			http.Error(w, "服务器内部错误", http.StatusInternalServerError)
@@ -141,11 +147,14 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Values, err error) {
 	var ae *AuthorizeError
 	if !errors.As(err, &ae) {
-		ae = &AuthorizeError{Code: ErrCodeServerError, Desc: err.Error()}
+		// 内部错误的原文不进协议字段 (可能含非 ASCII 文字与内部细节), 只进日志
+		slog.Error("authorize 内部错误", "err", err)
+		ae = &AuthorizeError{Code: ErrCodeServerError, Desc: "internal server error"}
 	}
 
+	// client_id 或 redirect_uri 重复出现时不知道该信哪一个, 一律不回投
 	clientID, redirectURI := q.Get("client_id"), q.Get("redirect_uri")
-	if clientID != "" && redirectURI != "" {
+	if len(q["client_id"]) == 1 && len(q["redirect_uri"]) == 1 && clientID != "" && redirectURI != "" {
 		if c, cerr := h.clients.FindByClientID(r.Context(), clientID); cerr == nil {
 			if h.clients.ValidateRedirectURI(c, redirectURI) == nil {
 				// 目标可信, 按规范回投
@@ -158,7 +167,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 	}
 	// 目标不可信或不可用 —— 只能在本站显示
 	slog.Warn("authorize 请求不合法且无法回投", "error", ae.Code, "desc", ae.Desc)
-	http.Error(w, "authorize 请求不合法: "+ae.Desc, http.StatusBadRequest)
+	http.Error(w, "授权请求不合法: "+ae.Desc, http.StatusBadRequest)
 }
 
 // CompleteAuthorize 用刚认证到的身份完成一次停车的 authorize 事务: 签 code 并回跳 RP。
@@ -267,33 +276,51 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 	c, err := h.clients.FindByClientID(ctx, req.ClientID)
 	if err != nil {
 		// client 都不存在, 更谈不上信任它给的 redirect_uri —— 这个错误注定无法回投
-		return nil, authErr(ErrCodeUnauthorizedClient, "client 未注册")
+		return nil, authErr(ErrCodeUnauthorizedClient, "client is not registered")
 	}
 	if err := h.clients.ValidateRedirectURI(c, req.RedirectURI); err != nil {
-		return nil, authErr(ErrCodeInvalidRequest, "redirect_uri 不在白名单")
+		return nil, authErr(ErrCodeInvalidRequest, "redirect_uri is not registered for this client")
 	}
 	return req, nil
 }
 
+// tokenParams /token 读取的参数。每个最多出现一次 (RFC 6749 §3.2)。
+var tokenParams = []string{
+	"grant_type", "code", "redirect_uri", "code_verifier", "refresh_token", "client_id", "client_secret",
+}
+
 // token 后信道: client 认证 → code 兑换 / refresh 滚动。
+//
+// 错误响应按 RFC 6749 §5.2: error_description 只用 ASCII 可打印字符 (英文),
+// 且与成功响应一样带 Cache-Control: no-store。
 func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		writeTokenError(w, http.StatusBadRequest, "invalid_request", "表单解析失败")
+		writeTokenError(w, http.StatusBadRequest, "invalid_request", "request body is not a valid form")
+		return
+	}
+	if name, repeated := repeatedParam(r.PostForm, tokenParams); repeated {
+		writeTokenError(w, http.StatusBadRequest, "invalid_request", "parameter "+name+" must not be repeated")
 		return
 	}
 
-	clientID, clientSecret := r.PostFormValue("client_id"), r.PostFormValue("client_secret")
-	if u, p, ok := r.BasicAuth(); ok { // client_secret_basic 优先
-		clientID, clientSecret = u, p
+	clientID, clientSecret, err := clientCredentials(r)
+	if err != nil {
+		var re *InvalidRequestError
+		if errors.As(err, &re) {
+			writeTokenError(w, http.StatusBadRequest, "invalid_request", re.Desc)
+			return
+		}
+		writeInvalidClient(w)
+		return
 	}
 	c, err := h.clients.Authenticate(r.Context(), clientID, clientSecret)
 	if err != nil {
-		writeTokenError(w, http.StatusUnauthorized, "invalid_client", "client 认证失败")
+		writeInvalidClient(w)
 		return
 	}
 
 	var ts *TokenSet
-	switch r.PostFormValue("grant_type") {
+	switch grantType := r.PostFormValue("grant_type"); grantType {
 	case "authorization_code":
 		ts, err = h.svc.ExchangeCode(r.Context(),
 			c.ClientID,
@@ -303,38 +330,106 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		)
 	case "refresh_token":
 		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"))
+	case "":
+		writeTokenError(w, http.StatusBadRequest, "invalid_request", "missing required parameter: grant_type")
+		return
 	default:
-		writeTokenError(w, http.StatusBadRequest, "unsupported_grant_type", "仅支持 authorization_code / refresh_token")
+		writeTokenError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 		return
 	}
 
 	if err != nil {
-		// 请求方的错 → 400 invalid_grant (RFC 6749 §5.2)。
-		// 只有真正的服务端故障才配 500 —— 分错了会让 RP 把"用户被封禁"当成
-		// akasha 宕机去重试, 而不是引导用户重新登录。
-		switch {
-		// 重放已在 repository 层触发连坐撤销并记了安全事件日志。
-		// 对外仍回统一的 invalid_grant, 不透露"我们识别出了重放"——
-		// 那等于给攻击者反馈, 帮他判断哪张票是真的。
-		case errors.Is(err, ErrCodeReplayed), errors.Is(err, ErrRefreshReplayed):
-			writeTokenError(w, http.StatusBadRequest, "invalid_grant", "凭证无效")
-			return
-		case errors.Is(err, ErrCodeInvalid), errors.Is(err, ErrRefreshInvalid),
-			errors.Is(err, ErrPKCEMismatch), errors.Is(err, ErrPKCEMalformed),
-			errors.Is(err, ErrUserUnavailable):
-			writeTokenError(w, http.StatusBadRequest, "invalid_grant", err.Error())
+		if code, desc, ok := grantErrorResponse(err); ok {
+			writeTokenError(w, http.StatusBadRequest, code, desc)
 			return
 		}
+		// 只有真正的服务端故障才配 500 —— 分错了会让 RP 把"用户被封禁"当成
+		// akasha 宕机去重试, 而不是引导用户重新登录。
 		slog.Error("token 签发失败", "err", err, "client_id", c.ClientID)
-		writeTokenError(w, http.StatusInternalServerError, "server_error", "服务器内部错误")
+		writeTokenError(w, http.StatusInternalServerError, "server_error", "internal server error")
 		return
 	}
 	slog.Info("签发 token", "client_id", c.ClientID)
 	// RFC 6749 §5.1 REQUIRED: token 响应装着凭证, 绝不能被任何中间层缓存。
 	// (对比 /jwks 那边发的是 public max-age —— 公钥本就该被缓存, 两者刚好相反)
+	setNoStore(w)
+	writeJSON(w, http.StatusOK, ts)
+}
+
+// grantErrors 兑换与刷新中"请求方的错" → RFC 6749 §5.2 的错误码与说明。
+// 表外的错误一律当服务端故障 (500)。
+//
+// 重放与无效用同一句说明: 对外不透露"我们识别出了重放" —— 那等于给攻击者反馈,
+// 帮他判断哪张票是真的 (重放已在存储层触发连坐撤销并记了安全事件日志)。
+// 授权码不属于这个 client 时也用这一句, 不向别的 client 确认这张码存在。
+var grantErrors = []struct {
+	err  error
+	code string
+	desc string
+}{
+	{ErrPKCEMalformed, "invalid_request", "code_verifier must be 43 to 128 characters of ALPHA / DIGIT / - . _ ~"},
+	{ErrCodeInvalid, "invalid_grant", "authorization code is invalid, expired, or already used"},
+	{ErrCodeReplayed, "invalid_grant", "authorization code is invalid, expired, or already used"},
+	{ErrRedirectURIMismatch, "invalid_grant", "redirect_uri does not match the authorization request"},
+	{ErrPKCEMismatch, "invalid_grant", "code_verifier does not match the code_challenge"},
+	{ErrRefreshInvalid, "invalid_grant", "refresh token is invalid, expired, or already used"},
+	{ErrRefreshReplayed, "invalid_grant", "refresh token is invalid, expired, or already used"},
+	{ErrUserUnavailable, "invalid_grant", "the user account is not available"},
+	{ErrRefreshExpired, "invalid_grant", "refresh token has reached its maximum lifetime; sign in again"},
+}
+
+// grantErrorResponse 把兑换与刷新返回的错误映射成协议错误; ok=false 表示服务端故障。
+func grantErrorResponse(err error) (code, desc string, ok bool) {
+	var missing *MissingParameterError
+	if errors.As(err, &missing) {
+		return "invalid_request", "missing required parameter: " + missing.Name, true
+	}
+	for _, e := range grantErrors {
+		if errors.Is(err, e.err) {
+			return e.code, e.desc, true
+		}
+	}
+	return "", "", false
+}
+
+// clientCredentials 取出请求里的 client 凭证 (RFC 6749 §2.3.1)。
+//
+//   - Basic 认证的用户名与密码先按 application/x-www-form-urlencoded 解码 ——
+//     规范要求客户端编码后再放进 Basic, 不解码就比不上含特殊字符的 secret
+//   - 同时用 Basic 与表单里的 client_secret = 一个请求用了两种认证方式, 拒绝 (§2.3)
+//   - Basic 之外表单里又带了 client_id 时, 两者必须相同
+//
+// 返回 *InvalidRequestError 表示请求不合规 (400); 其余错误表示认证失败 (401)。
+func clientCredentials(r *http.Request) (clientID, clientSecret string, err error) {
+	formID, formSecret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+	user, pass, basic := r.BasicAuth()
+	if !basic {
+		return formID, formSecret, nil
+	}
+	if formSecret != "" {
+		return "", "", &InvalidRequestError{Desc: "client authentication must use only one method"}
+	}
+	clientID, idErr := url.QueryUnescape(user)
+	clientSecret, secretErr := url.QueryUnescape(pass)
+	if idErr != nil || secretErr != nil {
+		return "", "", errors.New("Basic 认证的凭证不是合法的表单编码")
+	}
+	if formID != "" && formID != clientID {
+		return "", "", &InvalidRequestError{Desc: "client_id in the body does not match the authenticated client"}
+	}
+	return clientID, clientSecret, nil
+}
+
+// writeInvalidClient client 认证失败。RFC 6749 §5.2: 回 401 时必须带 WWW-Authenticate,
+// 方案与客户端可用的一致 (本服务支持 Basic)。
+func writeInvalidClient(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="akasha"`)
+	writeTokenError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+}
+
+func setNoStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	writeJSON(w, http.StatusOK, ts)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -343,7 +438,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// writeTokenError RFC 6749 错误响应格式。
+// writeTokenError RFC 6749 §5.2 错误响应。desc 只用 ASCII 可打印字符 (不含 " 与 \)。
 func writeTokenError(w http.ResponseWriter, status int, code, desc string) {
+	setNoStore(w)
 	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
