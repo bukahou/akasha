@@ -48,6 +48,7 @@ privacy.consent_2_html: "你可以在<a href=\"/account/authorized-apps\">已授
 privacy.storage_heading: "存储与保留"
 privacy.storage_1: "账号信息保存在加密传输的数据库中，保留至你要求删除为止。"
 privacy.storage_2: "登录过程中使用的临时 Cookie 只用于防止伪造请求，几分钟后自动失效。"
+privacy.storage_3: "为了安全与排查故障，服务器日志会记录每次请求的来源 IP 地址、时间与访问的路径。这些记录不与账号资料关联，不长期归档，存满固定容量后由新记录覆盖。"
 privacy.contact_heading: "删除与联系"
 # 配了联系邮箱 (AKASHA_OPERATOR_CONTACT_EMAIL) 才显示: contact_1 + 邮箱链接 + contact_2
 privacy.contact_1: "如需查询、更正或删除你的账号信息，或对本政策有任何疑问，请发邮件至"
@@ -66,6 +67,7 @@ privacy.summary_6_html: "or shared with anyone else. akasha stores no passwords.
 # 配了联系邮箱才显示: summary_contact + 邮箱链接 + summary_contact_end
 privacy.summary_contact: "To access or delete your data, contact"
 privacy.summary_contact_end: "."
+privacy.summary_logs: "Server logs record the source IP address of each request for security and troubleshooting; they are not linked to your account and are overwritten on a rolling basis."
 privacy.summary_7_html: "If you allow a program to access an app on your behalf, akasha keeps a record of that authorization; you can review and revoke it under <a href=\"/account/authorized-apps\">Authorized apps</a>."
 
 # ---- 同意页与「已授权的应用」页 ----
