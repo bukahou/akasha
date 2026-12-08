@@ -2,15 +2,19 @@ name: test
 
 # 每次推送与 PR 都跑。akasha 是身份中枢, 一个没被发现的回归影响的是所有接入应用,
 # 所以这里的门槛设得比普通服务严: 格式、静态检查、测试、依赖漏洞全部要过。
+# 发版 (release.yml) 也调用这一份 (workflow_call): 发版前跑的就是推送时这一套, 只有一处定义。
 on:
   push:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  workflow_call:
 
-# 同一分支上新的推送取消仍在跑的旧任务 —— 旧结果已无意义, 白占额度
+# 同一分支上新的推送取消仍在跑的旧任务 —— 旧结果已无意义, 白占额度。
+# 分组名用字面的 test- 开头而不是 github.workflow: 被调用时 github.workflow 是调用方的名字,
+# 调用方若用同一个分组名, 两边会互相等待或取消
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: test-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
