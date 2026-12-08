@@ -55,7 +55,16 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 
 	// 停车: 原始请求整体作为 next 穿过登录页与上游往返, 认证完成后由
 	// CompleteAuthorize 就地续跑 (不再回跳本端点 —— 无会话下那会死循环)
-	http.Redirect(w, r, h.login.Resume(authorizePath+"?"+r.URL.RawQuery), http.StatusFound)
+	next := authorizePath + "?" + r.URL.RawQuery
+	// 登录页与联邦流程只认过得了 SafeLocalNext 的断点, 过不了的会被当成不合法的 next 丢掉:
+	// 用户认证完回不到应用, 应用也收不到响应。所以停车前先核一遍, 过不了就现在回投
+	// (回调地址上面已经核对过)。实际会碰到的是查询串里没编码的反斜杠 (RFC 3986 要求编码)
+	if !SafeLocalNext(next) {
+		h.failAuthorize(w, r, r.URL.Query(), authErr(ErrCodeInvalidRequest,
+			"the authorization request cannot be resumed after sign-in; percent-encode characters such as backslash"))
+		return
+	}
+	http.Redirect(w, r, h.login.Resume(next), http.StatusFound)
 }
 
 // MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节)。
