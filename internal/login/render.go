@@ -70,6 +70,8 @@ type noticePageData struct {
 	// Authenticated 用户刚完成了一次上游认证, 但没有应用在等这个结果
 	// (在登录页没有 next 就点了上游按钮)。需要额外解释一句为什么"没反应"。
 	Authenticated bool
+	// AuthorizedAppsURL 「已授权的应用」页的地址; 空串时不显示链接
+	AuthorizedAppsURL string
 }
 
 func (rd *renderer) renderNotice(w http.ResponseWriter, lang *i18n.Language, data noticePageData) {

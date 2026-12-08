@@ -82,6 +82,9 @@ type Deps struct {
 	// StartURL 某个上游的登录入口的本站地址, next 一并带上 (必填)。路径属于联邦流程,
 	// 由装配方注入, 本包不另写一份
 	StartURL func(provider, next string) string
+	// AuthorizedAppsURL 「已授权的应用」页的本站地址, 说明页底部链过去; 空串 = 不显示这个链接。
+	// 那一页归同意那一侧, 地址由装配方注入
+	AuthorizedAppsURL string
 }
 
 type Handler struct {
@@ -148,7 +151,8 @@ func (h *Handler) showLogin(w http.ResponseWriter, r *http.Request) {
 // 没有 next 就点了上游按钮、认证完无处可去的人 (AuthenticatedURL)。
 func (h *Handler) showNotice(w http.ResponseWriter, r *http.Request) {
 	h.render.renderNotice(w, h.language(r), noticePageData{
-		Authenticated: r.URL.Query().Get(authenticatedParam) == "1",
+		Authenticated:     r.URL.Query().Get(authenticatedParam) == "1",
+		AuthorizedAppsURL: h.deps.AuthorizedAppsURL,
 	})
 }
 

@@ -340,6 +340,8 @@ func main() {
 		ClientName: opHandler.ClientNameFromNext,
 		UILocales:  op.UILocalesFromNext,
 		StartURL:   federation.StartURL,
+		// 说明页底部链到「已授权的应用」页 (地址归 consent)
+		AuthorizedAppsURL: consent.AccountPageURL(),
 	})
 	if err != nil {
 		slog.Error("初始化登录页失败", "err", err)

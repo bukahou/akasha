@@ -21,7 +21,7 @@
       {{t "notice.line1"}}<br>
       {{t "notice.line2"}}
     </p>
-    <p class="hint"><a href="/privacy">{{t "common.privacy"}}</a></p>
+    <p class="hint">{{with .AuthorizedAppsURL}}<a href="{{.}}">{{t "apps.title"}}</a> · {{end}}<a href="/privacy">{{t "common.privacy"}}</a></p>
   </div>
 </body>
 </html>

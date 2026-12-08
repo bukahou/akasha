@@ -65,6 +65,10 @@ func (h *Handler) DenySignIn(w http.ResponseWriter, r *http.Request, next, errCo
 	http.Redirect(w, r, h.deps.Login.Banned, http.StatusFound)
 }
 
+// AccountPageURL 「已授权的应用」页的本站地址。别的页面要链到这里时, 由装配方把它注入过去
+// (它们不依赖本包), 路径只在本包写一次。
+func AccountPageURL() string { return accountPagePath }
+
 // appRow 页面上的一行: 一个 (客户端, 资源) 的全部仍有效的同意合在一起。
 type appRow struct {
 	ClientID     string

@@ -170,3 +170,19 @@ func TestLoginPage_上游入口与说明页的地址来自注入(t *testing.T) {
 		t.Errorf("AuthenticatedURL (%s) 打开的说明页没有那句提示", u)
 	}
 }
+
+// 说明页底部链到「已授权的应用」页: 地址由装配方注入, 没注入时不显示这个链接。
+func TestNotice_已授权的应用入口(t *testing.T) {
+	const appsURL = "/account/authorized-apps"
+	withLink := render(newTestHandler(t, Deps{AuthorizedAppsURL: appsURL}), "/").Body.String()
+	if !strings.Contains(withLink, `<a href="`+appsURL+`">已授权的应用</a>`) {
+		t.Errorf("注入了地址, 说明页应当有通往已授权的应用页的链接:\n%s", withLink)
+	}
+	without := render(newTestHandler(t, Deps{}), "/").Body.String()
+	if strings.Contains(without, appsURL) || strings.Contains(without, "已授权的应用") {
+		t.Errorf("没注入地址, 说明页不应出现这个链接:\n%s", without)
+	}
+	if !strings.Contains(without, `href="/privacy"`) {
+		t.Errorf("隐私政策的链接应当还在:\n%s", without)
+	}
+}
