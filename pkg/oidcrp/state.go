@@ -39,6 +39,14 @@ import (
 // 这段状态只活几分钟, 为它建表 + 一处过期清理不划算。签名 cookie 无状态,
 // 多副本部署天然友好, 也不需要粘性会话。
 //
+// # 签名防篡改, 不防读
+//
+// cookie 的值是 base64(payload).base64(HMAC), 只签名不加密: 持有这个 cookie 的
+// 浏览器读得到里面的全部内容, 包括 verifier。这不削弱 PKCE —— verifier 要防的是
+// 截获 code 的第三方, 而 cookie 只留在发起登录的浏览器里: HttpOnly 挡页面脚本,
+// Secure 挡明文网络, Path 限定它只随回调发送。读得到它的只有发起者自己。
+// 所以 cookie 里不能放发起者本人不该知道的东西 (内部标识、令牌、凭证)。
+//
 // 代价是一次性消费只能"尽力而为": 服务端能做的只是回复一个删除指令, 用户
 // 完全可以留一份副本重放。但真实攻击链上打不出伤害 —— 重放一个用过的 state,
 // 对应的 code 早被 provider 消费掉了, 换不出任何东西。
@@ -82,15 +90,16 @@ type flowState struct {
 	Nonce string `json:"n"`
 	// Verifier PKCE code_verifier。
 	//
-	// ⚠️ 它【必须】与 state 存在同一个签名 cookie 里 —— PKCE 的全部价值就是
+	// ⚠️ 它【必须】与 state 存在同一个 cookie 里 —— PKCE 的全部价值就是
 	// "只有发起这次流程的人拿得出它"。放进 URL 或任何不受保护的地方,
-	// 截获 code 的人就能一并拿到, 防护直接归零。
+	// 截获 code 的人就能一并拿到, 防护直接归零。cookie 不加密, 发起者自己读得到
+	// 它, 这无妨 (见上方「签名防篡改, 不防读」)。
 	Verifier string `json:"v"`
 	Next     string `json:"x"`
 	Exp      int64  `json:"e"`
 }
 
-// stateKeeper 用签名 cookie 保管往返状态。不导出 —— 本包对外只有 Flow 一个入口。
+// stateKeeper 用签名 cookie 保管往返状态。不导出 —— 本包对外只有 Flow 与 Client。
 type stateKeeper struct {
 	key          []byte
 	ttl          time.Duration

@@ -102,12 +102,14 @@ type Config struct {
 	Logger *slog.Logger
 }
 
-// Flow 是本包对外的唯一入口: 两个 HTTP handler。
+// Flow 是本包对外的主入口: 两个 HTTP handler。
+//
+// 它建在 Client 上: 协议部分 (状态、换票、验签) 由 Client 完成, Flow 只负责
+// 怎么回应浏览器 (跳转、调 OnAuthenticated / OnError)。
 type Flow struct {
-	provider *provider
-	keeper   *stateKeeper
-	cfg      Config
-	log      *slog.Logger
+	client *Client
+	cfg    Config
+	log    *slog.Logger
 }
 
 // New 构造一次登录流程的处理器。
@@ -120,16 +122,11 @@ func New(ctx context.Context, cfg Config) (*Flow, error) {
 	}
 	applyDefaults(&cfg)
 
-	keeper, err := newStateKeeper(cfg.CookieSecret, cfg.FlowTTL,
-		cfg.CookiePrefix, cfg.CookiePath, cfg.CookieSecure)
+	c, err := newClient(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	p, err := newProvider(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &Flow{provider: p, keeper: keeper, cfg: cfg, log: cfg.Logger}, nil
+	return &Flow{client: c, cfg: cfg, log: cfg.Logger}, nil
 }
 
 // applyDefaults 给留空的配置项补上安全的默认值。
@@ -168,74 +165,34 @@ func (f *Flow) Start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	fs, err := f.keeper.begin(w, next)
+	authURL, err := f.client.Begin(w, next, AuthOptions{})
 	if err != nil {
 		f.log.Error("生成登录流程状态失败", "err", err)
 		f.fail(w, r, ReasonUpstream, next)
 		return
 	}
-	http.Redirect(w, r, f.provider.authCodeURL(fs), http.StatusFound)
+	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
 // Callback provider 把用户送回来: 验 state → 换票验签 → 交给调用方。
+//
+// 协议部分由 Client.Complete 完成 (失败时的原因码与回跳目标也由它给出)。
 func (f *Flow) Callback(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-
-	// provider 在回调里报告了错误: 用户取消, 或对方出了问题
-	if e := q.Get("error"); e != "" {
-		// 只有 access_denied 是"用户取消"; 其余 (server_error 等) 是上游失败。
-		// 混为一谈的话, 调用方会对一次上游故障显示"你取消了登录"。
-		reason := ReasonUpstream
-		if e == errorAccessDenied {
-			reason = ReasonCancelled
-			f.log.Info("用户在上游取消或被拒绝", "error", e)
-		} else {
-			f.log.Warn("上游在回调中报告错误", "error", e)
-		}
-		// 这条路径【不消费 state】—— 状态 cookie 留着自然过期即可。
-		// 用户很可能只是想换个方式再试一次, 没必要现在就把上下文清掉。
-		//
-		// 但仍要把回跳目标读出来 (peek 只验签不清除): 失败也是一种结局,
-		// 得把用户送回他来的地方 —— 原生客户端尤其如此, 送错地方就等于
-		// 让 App 的登录会话悬在那儿。读不出来就退化成空串。
-		var next string
-		if fs, err := f.keeper.peek(r, q.Get("state")); err == nil {
-			next = fs.Next
-		}
-		f.fail(w, r, reason, next)
-		return
-	}
-
-	// ⭐ 先验 state 再碰 code: state 校验是 CSRF 防线, 必须发生在任何
-	// 有副作用的操作之前 (否则攻击者的 code 会先被拿去跟 provider 兑换)
-	fs, err := f.keeper.finish(w, r, q.Get("state"))
+	res, err := f.client.Complete(w, r)
 	if err != nil {
-		f.log.Warn("登录状态校验失败", "err", err)
-		// 这里【拿不到】next —— 它本来就存在那个校验失败的 cookie 里。
-		// 调用方只能落回默认目标; 原生客户端因此收不到回调 (已知降级)。
-		f.fail(w, r, ReasonState, "")
-		return
-	}
-
-	code := q.Get("code")
-	if code == "" {
-		f.log.Warn("provider 未返回授权码")
-		f.fail(w, r, ReasonUpstream, fs.Next)
-		return
-	}
-
-	identity, err := f.provider.exchange(r.Context(), code, fs)
-	if err != nil {
-		f.log.Error("换取上游身份失败", "err", err)
-		f.fail(w, r, ReasonUpstream, fs.Next)
+		var ce *CallbackError
+		if !errors.As(err, &ce) {
+			ce = &CallbackError{Reason: ReasonUpstream, Err: err}
+		}
+		f.fail(w, r, ce.Reason, ce.Next)
 		return
 	}
 
 	// 到这里身份已经可信。接下来是应用自己的事。
-	redirectTo, err := f.cfg.OnAuthenticated(w, r, Result{Identity: identity, Next: fs.Next})
+	redirectTo, err := f.cfg.OnAuthenticated(w, r, res)
 	if err != nil {
 		f.log.Error("应用侧处理登录身份失败", "err", err)
-		f.fail(w, r, ReasonApplication, fs.Next)
+		f.fail(w, r, ReasonApplication, res.Next)
 		return
 	}
 	if redirectTo == "" {
@@ -246,7 +203,7 @@ func (f *Flow) Callback(w http.ResponseWriter, r *http.Request) {
 	// "/\t/evil" 就成了协议相对地址 "//evil"。
 	if _, err := url.Parse(redirectTo); err != nil {
 		f.log.Error("应用侧返回的跳转地址无法解析")
-		f.fail(w, r, ReasonApplication, fs.Next)
+		f.fail(w, r, ReasonApplication, res.Next)
 		return
 	}
 	http.Redirect(w, r, redirectTo, http.StatusFound)

@@ -157,3 +157,88 @@ func TestStateKeeper_CookieAttributes(t *testing.T) {
 		t.Errorf("Path = %q, 应限定作用域", c.Path)
 	}
 }
+
+// TestStateKeeper_StateMismatch 一个流程的 cookie 配另一个流程的 state, 拒绝。
+func TestStateKeeper_StateMismatch(t *testing.T) {
+	k := newTestKeeper(t, 10*time.Minute)
+	_, r1 := roundTrip(t, k, "/a")
+	fs2, _ := roundTrip(t, k, "/b")
+	// 用流程①的 cookie 配流程②的 state: 名字对不上, 找不到 cookie
+	if _, err := k.finish(httptest.NewRecorder(), r1, fs2.State); err == nil {
+		t.Fatal("state 与 cookie 不匹配却被接受")
+	}
+	// 名字前缀碰巧相同、内容里的 state 不同: 定长比较拦下
+	fs1, r1 := roundTrip(t, k, "/a")
+	forged := fs1.State[:cookieNameStateLen] + strings.Repeat("0", len(fs1.State)-cookieNameStateLen)
+	if forged == fs1.State {
+		t.Fatal("装置不对")
+	}
+	if _, err := k.finish(httptest.NewRecorder(), r1, forged); err == nil {
+		t.Fatal("cookie 里的 state 与回调的不同却被接受")
+	}
+}
+
+// TestStateKeeper_CookieSecureFollowsFlag 写入与清除用的 cookie 都跟随构造时的 secure。
+// 两处必须一致: 属性不同浏览器会当成两个 cookie, 清除就删不掉写入的那个。
+func TestStateKeeper_CookieSecureFollowsFlag(t *testing.T) {
+	for _, secure := range []bool{true, false} {
+		k, err := newStateKeeper("test-secret-not-a-real-key", 10*time.Minute, "test_", "/cb/", secure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		fs, err := k.begin(w, "/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		written := w.Result().Cookies()[0]
+		if written.Secure != secure {
+			t.Errorf("secure=%v 时写入的 cookie Secure=%v", secure, written.Secure)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/cb/callback", nil)
+		r.AddCookie(written)
+		w = httptest.NewRecorder()
+		if _, err := k.finish(w, r, fs.State); err != nil {
+			t.Fatalf("finish 失败: %v", err)
+		}
+		cleared := w.Result().Cookies()
+		if len(cleared) != 1 || cleared[0].MaxAge >= 0 {
+			t.Fatalf("finish 应发出一个清除用的 cookie, 实际 %v", cleared)
+		}
+		if cleared[0].Secure != secure || cleared[0].Path != written.Path || cleared[0].Name != written.Name {
+			t.Errorf("清除用的 cookie 属性与写入的不同: %+v / %+v", cleared[0], written)
+		}
+	}
+}
+
+// TestNewStateKeeper_DerivesKey 签名密钥由调用方的 secret 派生, 而非直接使用;
+// 同一个 secret 派生出同一把 (否则重启后进行中的登录全部失效)。
+func TestNewStateKeeper_DerivesKey(t *testing.T) {
+	const secret = "test-secret-not-a-real-key"
+	k, err := newStateKeeper(secret, time.Minute, "p_", "/", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(k.key) == secret {
+		t.Fatal("直接使用了 secret 作为 HMAC 密钥, 未经派生")
+	}
+	if len(k.key) != 32 {
+		t.Errorf("派生密钥长度 = %d, 期望 32", len(k.key))
+	}
+	k2, _ := newStateKeeper(secret, time.Minute, "p_", "/", false)
+	if string(k.key) != string(k2.key) {
+		t.Error("同一 secret 派生出不同密钥 —— 派生不是确定性的")
+	}
+}
+
+// TestNewStateKeeper_RejectsEmptySecret 空 secret 派生出的密钥是任何人都能算出的固定值,
+// 签名等于没签。
+func TestNewStateKeeper_RejectsEmptySecret(t *testing.T) {
+	if _, err := newStateKeeper("", time.Minute, "p_", "/", false); err == nil {
+		t.Fatal("空 secret 应被拒")
+	}
+	// 阳性对照: 非空照常构造
+	if _, err := newStateKeeper("s", time.Minute, "p_", "/", false); err != nil {
+		t.Fatalf("非空 secret 被拒: %v", err)
+	}
+}

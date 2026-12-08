@@ -28,9 +28,11 @@
 //
 // # 安全上不可动摇的三条
 //
-//  1. state / nonce / PKCE verifier 三者必须存在【同一个签名 cookie】里。
+//  1. state / nonce / PKCE verifier 三者必须存在【同一个状态 cookie】里。
 //     verifier 的全部价值就是"只有发起这次流程的人拿得出它" —— 放进 URL 或
 //     任何不受保护的地方, 截获 code 的人就能一并拿到, PKCE 直接归零。
+//     cookie 只签名不加密: 签名防篡改, 不防读; 保护 verifier 的是 cookie 只留在
+//     发起登录的那个浏览器里 (见 state.go)。
 //  2. 回跳目标必须过白名单。放行任意 next 就是开放重定向:
 //     用户在可信域名上正常登录, 却被送去钓鱼站。
 //  3. nonce 必须在拿到 id_token 后【逐字比对】。provider 只负责回显它,
@@ -38,9 +40,9 @@
 //
 // # 两条铁律 (本包常驻 akasha 仓 pkg/oidcrp, 独立 Go 模块)
 //
-// ① 本模块【永不】import akasha 主模块。依赖方向单向: akasha 将来可以反过来
+// ① 本模块【永不】import akasha 主模块。依赖方向单向: akasha 反过来用本包
 //
-//	吃这里的狗粮 (internal/federation 是候选), 反向则把 gorm/mysql 整套
+//	(internal/federation 经 Client 跟上游 provider 走登录), 反向则把 gorm/mysql 整套
 //	拖进每个消费者的 go.sum —— 嵌套模块存在的意义就没了。
 //
 // ② 应用特有常量【不进】本包。原生回调 scheme (geass://...)、cookie 前缀、
