@@ -19,11 +19,10 @@ import (
 //
 // # 为什么这些断言值得写死
 //
-// 2026-08-17 的审计复盘发现: 首轮审计判「协议完整性」时靠的是人工通读,
-// 结果漏掉了 userinfo / end_session 两个端点的缺失。人通读会漏,
+// 判断「协议完整不完整」靠人工通读会漏 (缺一个端点看不出来),
 // 而"声明了什么"与"实现了什么"这两件事本来就可以机器比对。
 //
-// 这里的三类断言分别防三种事故:
+// 这里的三类断言分别防三种错误:
 //
 //	① 缺 REQUIRED 字段     → 守规范的 RP 直接拒绝配置
 //	② 声明了但没实现       → RP 调到 404, 在真实用户面前暴露
@@ -220,14 +219,8 @@ func assertOnlyValue(t *testing.T, doc map[string]any, field, want string) {
 
 // TestDiscovery_ClaimsSupportedAreActuallyIssued 声明能给的 claim 必须真的会写进 token。
 //
-// # 这条测试改过一次实现, 值得记下来
-//
-// 最初是扫 issueTokens 的源码找字符串字面量。A6/A7 把 claims 组装拆成三个纯函数后,
-// 它连红两次 —— 每次都得回来补扫描范围。那不是被抓到了 bug, 是【检查方式本身脆弱】:
-// 它盯的是代码长什么样, 而不是代码干了什么。
-//
-// 现在直接调用签发路径的纯函数, 拿它们【实际产出】的 claim 全集来比对。
-// 重构随便怎么搬, 只要行为不变这条就不会误报。
+// 直接调用签发路径的纯函数, 拿它们【实际产出】的 claim 全集来比对, 不扫源码里的字符串:
+// 盯着代码长什么样的检查, 重构一搬就误报; 盯着代码干了什么的, 只要行为不变就不会。
 func TestDiscovery_ClaimsSupportedAreActuallyIssued(t *testing.T) {
 	doc := fetchDiscovery(t)
 	claims, ok := doc["claims_supported"].([]any)
@@ -305,7 +298,7 @@ func keysOfBool(m map[string]bool) []string {
 	return out
 }
 
-// TestIdentityClaims_ScopeDispatch 按 scope 分发的行为契约 (A7, 2026-08-17 定案)。
+// TestIdentityClaims_ScopeDispatch 按 scope 分发的行为契约。
 //
 // 这条直接对着 OIDC Core §5.4 的 scope→claims 映射写。分发错了不会报错,
 // 只会让 RP 收到它没申请的 PII (或收不到它申请了的字段)。
@@ -415,11 +408,10 @@ func registeredMux() *http.ServeMux {
 	return mux
 }
 
-// TestAccessTokenClaims_NoIdentityClaims ⭐ A6 定案的守门人。
+// TestAccessTokenClaims_NoIdentityClaims ⭐ access_token 不带身份信息。
 //
 // access_token 的 claim 集合是【白名单】而非黑名单 —— 断言"只有这些"而不是
 // "没有 email"。理由: 将来往 base 里加字段时, 黑名单不会红, 白名单会。
-// 这正是 2026-08-17 变异测试暴露的缺口 (当时把 email 加回 access_token, 无人察觉)。
 func TestAccessTokenClaims_NoIdentityClaims(t *testing.T) {
 	got := accessTokenClaims(testBase(), testGrant(), testIssuer, "test-jti", time.Unix(1700003600, 0))
 
@@ -432,7 +424,7 @@ func TestAccessTokenClaims_NoIdentityClaims(t *testing.T) {
 		if !allowed[k] {
 			t.Errorf("access_token 出现了未经批准的 claim %q\n"+
 				"  它的 TTL 是 id_token 的 6 倍, 且会被发往资源服务器。\n"+
-				"  身份信息应当走 id_token 或 /userinfo (见 A6 定案)", k)
+				"  身份信息应当走 id_token 或 /userinfo", k)
 		}
 	}
 	// scope 必须原样带上, 否则 /userinfo 无从判断该返回什么
@@ -441,7 +433,7 @@ func TestAccessTokenClaims_NoIdentityClaims(t *testing.T) {
 	}
 }
 
-// TestTokenAudiences 两张票的 aud 语义不同 —— 这是 A6 第二部分的核心。
+// TestTokenAudiences 两张票的 aud 语义不同。
 //
 // aud 回答"能拿去哪里用", azp 回答"发给了谁"。access_token 的 aud 一旦退回
 // client_id, /userinfo 的 aud 校验就形同虚设 (任何 client 的票都能通过)。

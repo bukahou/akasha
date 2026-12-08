@@ -6,7 +6,7 @@ import "time"
 //
 // ⚠️ ID 是【表内主键，永不对外暴露】。对下游的身份标识是 pairwise sub,
 // 由 op 包用 InternalID 现算 (见 op.PairwiseSub)。
-// 曾经直接拿 ID 当 sub —— 那会在 akasha 重建后 AUTO_INCREMENT 归 1 时造成【串号】
+// 不能拿 ID 当 sub —— akasha 重建后 AUTO_INCREMENT 归 1 时会造成【串号】
 // (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 type User struct {
 	ID int64 `gorm:"column:id;primaryKey"`

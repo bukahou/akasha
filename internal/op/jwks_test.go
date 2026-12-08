@@ -206,7 +206,7 @@ func TestJWKS_请求路径上不查库(t *testing.T) {
 		t.Errorf("101 次 /jwks 载入了 %d 次公钥集, 期望只有打开时那 1 次", source.loads)
 	}
 
-	// 数据库断了: /jwks 不受影响 (以前这里会回 500)
+	// 数据库断了: /jwks 不受影响 (公钥集从进程内的快照取)
 	closeDB(t, db)
 	if _, err := keys.NewPublicKeySource(keys.SourceDatabase, db, nil, discardLogger()).LoadActivePublicKeys(t.Context()); err == nil {
 		t.Fatal("装置不对: 关掉连接之后查库仍然成功")

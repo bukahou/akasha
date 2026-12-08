@@ -16,13 +16,13 @@
 --
 -- id 是【表内主键, 永不对外暴露】。对下游的身份标识是 pairwise sub,
 -- 由 internal_id 现算: HMAC-SHA256(salt, client_id \x00 internal_id)。
--- 曾经直接拿 id 当 sub, 那会在 akasha 重建后 AUTO_INCREMENT 归 1 时【串号】
+-- 不能拿 id 当 sub: akasha 重建后 AUTO_INCREMENT 归 1 时会【串号】
 -- (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 CREATE TABLE IF NOT EXISTS users (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '仅表内主键, 永不对外暴露',
   internal_id    CHAR(64)     NOT NULL COMMENT 'SHA256(provider \\0 upstream_subject); pairwise sub 的输入, 永不外泄',
   username       VARCHAR(64)  NOT NULL COMMENT '展示用登录名, 联邦建号时自动生成',
-  -- 【故意没有 password 列】akasha 不做本地密码认证 (2026-08-09 定案),
+  -- 【故意没有 password 列】akasha 不做本地密码认证,
   -- 认证入口只有上游联邦。各接入应用保留自己的本地账号体系。
   email          VARCHAR(255) NULL     COMMENT '参考信息, 非身份键; 空时 repository Omit 落 NULL',
   email_verified TINYINT(1)   NOT NULL DEFAULT 0,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   UNIQUE KEY uk_username (username),
   UNIQUE KEY uk_internal_id (internal_id),
   KEY idx_email (email)
-  -- email 【故意不设唯一索引】: 不认亲定案后, 同一个人的 Google 账号与 GitHub 账号
+  -- email 【故意不设唯一索引】: 不按邮箱认亲, 同一个人的 Google 账号与 GitHub 账号
   -- 是两个独立账号但邮箱相同, 唯一索引会让第二个上游登录时插入失败。
 ) COMMENT '身份权威; 下游各自的 users 是业务档案, 以本表派生的 pairwise sub 关联';
 

@@ -25,7 +25,7 @@ func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 // 这里也【故意没有】非事务的 InsertUser / InsertIdentity ——
 // 建号必须走 CreateUserWithIdentity, 单独插入会重新制造孤儿 user 行。
 //
-// 这里【故意没有】GetUserByEmail —— 2026-08-15 定案不做邮箱认亲后它失去了唯一用途。
+// 这里【故意没有】GetUserByEmail —— 本服务不做邮箱认亲, 它没有用途。
 // 不留作"以后可能有用": 一个现成的按邮箱查用户的方法, 就是在给恢复邮箱认亲留门。
 // email 在本表是参考信息, 不是身份键。
 
@@ -39,7 +39,7 @@ func (r *Repository) ExistsUsername(ctx context.Context, username string) (bool,
 //
 // # 为什么必须是事务
 //
-// 曾经是两次独立调用。并发首登时两个请求都查不到 identity → 都建 user →
+// 若是两次独立调用: 并发首登时两个请求都查不到 identity → 都建 user →
 // 第二个建 identity 撞唯一索引失败, 而【第一个的 users 行已经落库】——
 // 留下一条占着 username、却没有任何 identity 指向它的孤儿记录, 而且下次
 // 同一个上游身份登录还会再建一条新的。唯一索引挡住了重复关联, 挡不住这个。

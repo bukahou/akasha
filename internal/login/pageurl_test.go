@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestPageURL 登录页地址逐字节与别处原先拼出来的相同 (下游与浏览器看到的跳转地址不变),
+// TestPageURL 登录页地址逐字节固定 (下游与浏览器看到的跳转地址就是这些形态),
 // 且 next 经编码后能原样取回。
 func TestPageURL(t *testing.T) {
 	next := "/authorize?response_type=code&client_id=example-app&state=a b&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcb"

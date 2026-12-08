@@ -269,7 +269,7 @@ func TestRedirectWithError_MalformedURI(t *testing.T) {
 	r := httptest.NewRequest("GET", "/authorize", nil)
 	ae := &AuthorizeError{Code: ErrCodeServerError, Desc: "x"}
 
-	// 畸形地址必须返回 error 而不是 panic —— 这是 2026-08-10 修过的缺陷
+	// 畸形地址必须返回 error 而不是 panic (解析失败时 u 是 nil)
 	if err := RedirectWithError(w, r, "http://a b.com/cb", ae, "", testIssuer); err == nil {
 		t.Fatal("畸形 redirect_uri 应当返回 error")
 	}

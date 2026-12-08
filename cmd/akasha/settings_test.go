@@ -24,7 +24,7 @@ func setValidEnv(t *testing.T) {
 	}
 }
 
-// TestLoadSettings_公钥集来源 不配 = 以数据库为准 (与以前相同); 三种写法都认; 写错拒绝启动
+// TestLoadSettings_公钥集来源 不配 = 以数据库为准 (默认); 三种写法都认; 写错拒绝启动
 // (validate-config 与启动共用同一个函数, 所以 validate-config 也会报)。
 func TestLoadSettings_公钥集来源(t *testing.T) {
 	setValidEnv(t)

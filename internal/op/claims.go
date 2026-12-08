@@ -21,7 +21,7 @@ const (
 
 // accessTokenClaims 组装 access_token 的 claims (RFC 9068 §2.2 的必填项齐全)。
 //
-// # 不带身份 claims (A6)
+// # 不带身份 claims
 //
 // 理由是暴露窗口: access_token 的 TTL 是 id_token 的 6 倍 (1h vs 10min), 且它是
 // 那张"到处跑"的票 —— 发给资源服务器、可能被存进日志。把 PII 放在跑得最远、
@@ -30,10 +30,10 @@ const (
 // 保留 scope 是因为 /userinfo 必须知道该返回哪些字段, 而 access_token 是它唯一的
 // 输入。scope 不是身份信息, 放这里不违反上面那条 (RFC 9068 §2.2.3 的标准 claim)。
 //
-// # aud 指资源服务器, 不是 client (A6 第二部分)
+// # aud 指资源服务器, 不是 client
 //
 // aud 回答的是"这张票能拿去哪里用", azp 回答的是"这张票发给了谁" ——
-// 两个问题, 两个 claim。此前两者都填 client_id, 等于把"用在哪"这个问题答成了
+// 两个问题, 两个 claim。两者都填 client_id 的话, 等于把"用在哪"这个问题答成了
 // "谁拿着", 校验方就无从判断一张票是不是给自己的。
 //
 // 登录时 akasha 自己就是资源服务器 (/userinfo), aud = issuer; 给资源的授权
