@@ -357,3 +357,19 @@ func TestOffline(t *testing.T) {
 		t.Errorf("前缀之外的被认了: %v", err)
 	}
 }
+
+// TestDirectory_请求取消不影响取文档 用户关掉页面 (请求被取消) 时, 取文档照样做完并记下结果,
+// 不把「被取消」当成对方的失败记进失败表。
+func TestDirectory_请求取消不影响取文档(t *testing.T) {
+	srv := clientmetatest.NewServer(t)
+	srv.ServeJSON(validDoc, "")
+	d := newTestDirectory(t, srv, nil, Options{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := d.FindByClientID(ctx, testDocURL); err != nil {
+		t.Errorf("请求取消之后取文档失败: %v", err)
+	}
+	if _, err := d.FindByClientID(t.Context(), testDocURL); err != nil || srv.Hits() != 1 {
+		t.Errorf("取到的结果没缓存: %v (取了 %d 次)", err, srv.Hits())
+	}
+}

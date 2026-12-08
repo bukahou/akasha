@@ -2,6 +2,7 @@ package clientmeta
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"strings"
 	"testing"
@@ -226,5 +227,27 @@ func TestCacheLifetime(t *testing.T) {
 		if got := clampCacheFor(tc.d, tc.has); got != tc.want {
 			t.Errorf("clampCacheFor(%v, %v) = %v, 期望 %v", tc.d, tc.has, got, tc.want)
 		}
+	}
+}
+
+// TestFetcher_客户端设置 取文档的 HTTP 客户端: 不走环境变量里的代理 (经代理时拨号检查的是代理的地址)、
+// 不存 cookie、不解压 (大小按实际字节算)、限响应头大小、不跟随跳转。
+func TestFetcher_客户端设置(t *testing.T) {
+	f := newFetcher(publicOnlyDial(), nil, 0)
+	tr, ok := f.http.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport 是 %T", f.http.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Error("读了代理设置")
+	}
+	if f.http.Jar != nil {
+		t.Error("带了 cookie jar")
+	}
+	if !tr.DisableCompression || tr.MaxResponseHeaderBytes != maxResponseHeaderBytes || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Errorf("传输设置不对: compression=%v header=%d tls=%x", !tr.DisableCompression, tr.MaxResponseHeaderBytes, tr.TLSClientConfig.MinVersion)
+	}
+	if f.http.CheckRedirect == nil || f.http.Timeout != fetchTimeout || f.timeout != fetchTimeout {
+		t.Error("跳转或时限设置不对")
 	}
 }
