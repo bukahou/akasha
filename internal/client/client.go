@@ -229,17 +229,5 @@ func (c *Client) VerifySecret(clientSecret string) error {
 	return nil
 }
 
-// Authenticate 后信道 client 认证: 按 client_id 找到登记, 再核对 secret (见 VerifySecret)。
-func Authenticate(ctx context.Context, dir Directory, clientID, clientSecret string) (*Client, error) {
-	c, err := dir.FindByClientID(ctx, clientID)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.VerifySecret(clientSecret); err != nil {
-		return nil, err
-	}
-	return c, nil
-}
-
 // Size 注册条目数 (validate 子命令的输出用)。
 func (r *Registry) Size() int { return len(r.byID) }

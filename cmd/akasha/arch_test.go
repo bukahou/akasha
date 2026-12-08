@@ -44,7 +44,7 @@ var declaredDeps = map[string][]string{
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "client", "consent", "keys", "resource"},
+	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},
 
 	// 同意页与同意记录: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"i18n", "server"},

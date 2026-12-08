@@ -54,6 +54,8 @@ const (
 	ErrCodeAccessDenied        = "access_denied"
 	ErrCodeRequestNotSupported = "request_not_supported"
 	ErrCodeRequestURINotSupp   = "request_uri_not_supported"
+	// ErrCodeTemporarilyUnavailable 暂时过载。/token 与 /revoke 超出限流时也用它 (见 WriteRateLimited)
+	ErrCodeTemporarilyUnavailable = "temporarily_unavailable"
 	// ErrCodeInvalidTarget 资源没登记、一次要了不止一个资源, 或兑换与刷新时与授权时不一致 (RFC 8707 §2)
 	ErrCodeInvalidTarget = "invalid_target"
 	promptNone           = "none"

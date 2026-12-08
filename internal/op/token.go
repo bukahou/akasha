@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/resource"
 )
 
@@ -40,9 +42,8 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		writeInvalidClient(w)
 		return
 	}
-	c, err := client.Authenticate(r.Context(), h.clients, clientID, clientSecret)
-	if err != nil {
-		writeInvalidClient(w)
+	c, ok := h.authenticateClient(w, r, clientID, clientSecret)
+	if !ok {
 		return
 	}
 	res, desc := h.tokenResource(r.PostForm)
@@ -176,6 +177,43 @@ func clientCredentials(r *http.Request) (clientID, clientSecret string, err erro
 		return "", "", &InvalidRequestError{Desc: "client_id in the body does not match the authenticated client"}
 	}
 	return clientID, clientSecret, nil
+}
+
+// authenticateClient 后信道 client 认证 (/token、/revoke): 找到登记 → 按 client_id 限流 →
+// 核对 secret。写出了响应 (认证失败或超限) 时返回 false。
+//
+// 限流排在核对 secret 之前: 核对可能是一次故意算得慢的 bcrypt, 而 client_id 是公开的,
+// 谁都能拿它来刷。超限之后这个 client 的请求一律先回 429, 不再做哈希比对, 直到配额补回 ——
+// 拿不准哪个请求是正当的, 所以正当的请求也一起被限, 阈值要按这个 client 的正常峰值放宽。
+// 没登记的 client_id 直接回 invalid_client: 不做哈希比对, 也不进限流表 —— 它可以随便编,
+// 进表只会把表撑大 (这类请求由按来源地址的限流管)。
+func (h *Handler) authenticateClient(w http.ResponseWriter, r *http.Request, clientID, clientSecret string) (*client.Client, bool) {
+	c, err := h.clients.FindByClientID(r.Context(), clientID)
+	if err != nil {
+		writeInvalidClient(w)
+		return nil, false
+	}
+	if h.clientLimiter != nil {
+		if quota := h.clientLimiter.Take(r.Context(), c.ClientID); !quota.Allowed {
+			WriteRateLimited(w, quota.RetryAfter)
+			return nil, false
+		}
+	}
+	if err := c.VerifySecret(clientSecret); err != nil {
+		writeInvalidClient(w)
+		return nil, false
+	}
+	return c, true
+}
+
+// WriteRateLimited 超出限流: 429 + Retry-After, 响应体与 /token 的其余错误同形
+// (RFC 6749 §5.2 的 JSON, 不缓存)。/token 与 /revoke 的按来源地址限流也用它回应。
+//
+// 错误码: §5.2 没有为限流定义错误码; temporarily_unavailable 是 OAuth 已登记的错误码里
+// 意思最接近的一个 ("暂时过载", RFC 6749 §4.1.2.1)。客户端按 429 与 Retry-After 退避。
+func WriteRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+	w.Header().Set("Retry-After", ratelimit.RetryAfterHeader(retryAfter))
+	writeTokenError(w, http.StatusTooManyRequests, ErrCodeTemporarilyUnavailable, "too many requests; retry later")
 }
 
 // writeInvalidClient client 认证失败。RFC 6749 §5.2: 回 401 时必须带 WWW-Authenticate,

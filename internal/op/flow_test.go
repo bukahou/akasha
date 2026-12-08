@@ -120,8 +120,9 @@ func newFlowFixture(t *testing.T) *flowFixture {
 	return newFlowFixtureWith(t, newMemGrantStore())
 }
 
-// newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储)。
-func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
+// newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储);
+// opts 可以再改 Handler 的依赖 (例如装上限流)。
+func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest, opts ...func(*HandlerDeps)) *flowFixture {
 	t.Helper()
 	users := newMemUsers()
 	user := users.add(account.User{
@@ -139,7 +140,11 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
 	})
 	// 公钥集传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
-	h := NewHandler(HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer})
+	deps := HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	h := NewHandler(deps)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}

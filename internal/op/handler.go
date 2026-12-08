@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/resource"
 )
 
@@ -24,6 +25,9 @@ type HandlerDeps struct {
 	Issuer  string
 	// UILocales 页面支持的界面语言, 发现文档里声明
 	UILocales []string
+	// ClientLimiter /token 与 /revoke 按 client_id 限流, 在核对 secret 之前
+	// (见 authenticateClient); nil = 不限
+	ClientLimiter ratelimit.Limiter
 }
 
 // Handler OIDC 协议端点的 HTTP 层。
@@ -36,6 +40,8 @@ type Handler struct {
 	consent   ConsentGate
 	issuer    string
 	uiLocales []string
+
+	clientLimiter ratelimit.Limiter
 }
 
 func NewHandler(d HandlerDeps) *Handler {
@@ -46,6 +52,7 @@ func NewHandler(d HandlerDeps) *Handler {
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
 		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
+		clientLimiter: d.ClientLimiter,
 	}
 }
 

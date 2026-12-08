@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/bukahou/akasha/internal/client"
 )
 
 // # 撤销接口 (RFC 7009)
@@ -48,9 +46,8 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 		writeInvalidClient(w)
 		return
 	}
-	c, err := client.Authenticate(r.Context(), h.clients, clientID, clientSecret)
-	if err != nil {
-		writeInvalidClient(w)
+	c, ok := h.authenticateClient(w, r, clientID, clientSecret)
+	if !ok {
 		return
 	}
 	token := r.PostForm.Get("token")
