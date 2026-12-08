@@ -98,11 +98,15 @@ type Options struct {
 	Proxy *TrustedProxy
 	// Limits 按来源地址限流; 零值 = 不限
 	Limits SourceLimits
+	// Trace 追踪 (服务端 span) 的中间件, 包在 WithRequestInfo 里面一层; nil = 不追踪
+	Trace func(http.Handler) http.Handler
 }
 
 // Wrap 给路由器按固定顺序包上全局中间件。由外到内:
 //
 //	WithRequestInfo    请求编号、来源地址进 ctx (之后每条日志都带上)
+//	Trace              服务端 span (可选): 在请求信息之内 —— span 里要写解析出的来源与请求编号,
+//	                   路由之后经 RequestInfo.OnRoute 写上路由; 在访问日志之外 —— 访问日志要带上 trace id
 //	AccessLog          结束时记访问日志 (包住下面全部, 记得到 429 与崩溃兜底的 500)
 //	SecurityHeaders    安全头 (每个响应都带, 含 429 与 500)
 //	CORS               不依赖 cookie 的端点放行跨源 (429 也带上, 浏览器里的脚本才读得到)
@@ -122,5 +126,8 @@ func Wrap(mux http.Handler, o Options) http.Handler {
 	h = CORS(h)
 	h = SecurityHeaders(o.IssuerHTTPS, h)
 	h = AccessLog(h)
+	if o.Trace != nil {
+		h = o.Trace(h)
+	}
 	return WithRequestInfo(o.Proxy, h)
 }

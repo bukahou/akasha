@@ -9,6 +9,8 @@ import (
 // NewContextLogHandler 包一层日志 handler: 日志的 ctx 来自一次请求时, 给这条日志加上
 // request_id (请求编号) 与 client_ip (来源地址)。
 //
+// 有被采样的追踪时另加 trace_id、span_id (见 RequestInfo)。
+//
 // 业务代码只要用带 ctx 的写法 (slog.InfoContext(ctx, …) 等), 同一请求的全部日志
 // —— 访问日志、安全事件、错误 —— 都带着同一个请求编号, 不必逐处传字段。
 // 不在请求里的日志 (启动、后台任务) 原样输出。
@@ -28,6 +30,9 @@ func (h contextLogHandler) Handle(ctx context.Context, rec slog.Record) error {
 	if info := RequestInfoFrom(ctx); info != nil {
 		rec = rec.Clone()
 		rec.AddAttrs(slog.String("request_id", info.ID), slog.String("client_ip", addrString(info)))
+		if info.TraceID != "" {
+			rec.AddAttrs(slog.String("trace_id", info.TraceID), slog.String("span_id", info.SpanID))
+		}
 	}
 	return h.next.Handle(ctx, rec)
 }

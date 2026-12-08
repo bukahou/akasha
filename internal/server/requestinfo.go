@@ -23,6 +23,13 @@ type RequestInfo struct {
 	Source netip.Addr
 	// Route 匹配上的路由模式 (如 "POST /token")。路由之后才有, 没匹配上时为空
 	Route string
+
+	// TraceID、SpanID 这次请求的追踪编号 (十六进制)。有被采样的追踪时由追踪那一层填写,
+	// 否则为空; 日志 handler 有值时补上 trace_id、span_id。
+	TraceID, SpanID string
+	// OnRoute 路由之后要通知的人 (追踪那一层用它把路由模式写进 span); nil = 不通知。
+	// 本包不认识追踪, 只负责在路由之后调用它。
+	OnRoute func(pattern string)
 }
 
 type requestInfoKey struct{}
@@ -56,7 +63,12 @@ func RecordRoute(mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if info := RequestInfoFrom(r.Context()); info != nil {
 			// defer: handler panic 时也记下 (ServeMux 在调用 handler 之前已设好 Pattern)
-			defer func() { info.Route = r.Pattern }()
+			defer func() {
+				info.Route = r.Pattern
+				if info.OnRoute != nil && r.Pattern != "" {
+					info.OnRoute(r.Pattern)
+				}
+			}()
 		}
 		mux.ServeHTTP(w, r)
 	})

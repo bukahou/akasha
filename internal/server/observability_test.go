@@ -423,3 +423,48 @@ func TestNewErrorLog(t *testing.T) {
 		t.Errorf("应为 WARN 级别并保留原文: %v", m)
 	}
 }
+
+// TestWrap_追踪钩子 追踪那一层 (Options.Trace) 在请求信息之内: 拿得到请求编号与来源;
+// 它记下的 trace id 由日志 handler 补进访问日志与业务日志; 路由之后经 OnRoute 收到路由模式,
+// 没匹配上的不通知。
+func TestWrap_追踪钩子(t *testing.T) {
+	logs := captureLogs(t)
+	var routes []string
+	trace := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			info := RequestInfoFrom(r.Context())
+			if info == nil || info.ID == "" {
+				t.Fatal("追踪那一层应拿得到请求上下文")
+			}
+			info.TraceID, info.SpanID = "0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331"
+			info.OnRoute = func(p string) { routes = append(routes, p) }
+			next.ServeHTTP(w, r)
+		})
+	}
+	h := Wrap(testMux(), Options{Trace: trace})
+	serveOne(h, httptest.NewRequest("POST", "/token", nil))
+	serveOne(h, httptest.NewRequest("GET", "/no/such/path", nil))
+	if len(routes) != 1 || routes[0] != "POST /token" {
+		t.Errorf("OnRoute 应只收到一次 POST /token: %v", routes)
+	}
+	n := 0
+	for _, l := range logs() {
+		if l["msg"] == "业务日志" || l["event"] == EventAccess {
+			n++
+			if l["trace_id"] != "0af7651916cd43dd8448eb211c80319c" || l["span_id"] != "b7ad6b7169203331" {
+				t.Errorf("日志应带 trace_id 与 span_id: %v", l)
+			}
+		}
+	}
+	if n != 3 {
+		t.Errorf("应有 1 条业务日志与 2 条访问日志, 实际 %d 条", n)
+	}
+	// 对照: 没有追踪编号时日志里没有这两个字段
+	logs2 := captureLogs(t)
+	serveOne(Wrap(testMux(), Options{}), httptest.NewRequest("POST", "/token", nil))
+	for _, l := range logs2() {
+		if _, ok := l["trace_id"]; ok {
+			t.Errorf("没有追踪时不该有 trace_id: %v", l)
+		}
+	}
+}

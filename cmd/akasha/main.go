@@ -39,6 +39,7 @@
 //	resource   → 无                        (资源登记: 能给哪些应用接口签访问令牌)
 //	clientmeta → client / ratelimit        (按网址认客户端: 取说明文档; 功能默认关着)
 //	server     → ratelimit                 (全局中间件: 请求编号、访问日志、崩溃兜底、按来源地址限流)
+//	telemetry  → server / ratelimit        (追踪: 服务端 span, 只读标准 OTEL_*; 没配端点时不启用)
 //	ratelimit  → 无                        (按键限流; 进程内实现, 多实例各算各的)
 //
 // op 与 federation 是同一套 OIDC 概念的镜像两侧: op 发 code 给下游 (akasha 当
@@ -105,6 +106,7 @@ import (
 	"github.com/bukahou/akasha/internal/resource"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
+	"github.com/bukahou/akasha/internal/telemetry"
 )
 
 func main() {
@@ -151,6 +153,7 @@ func main() {
 	}
 
 	// ① 结构化日志。请求里的日志 (用带 ctx 的写法) 由 NewContextLogHandler 补上请求编号与来源地址
+	// (有追踪时再补 trace_id / span_id)
 	logHandler := server.NewContextLogHandler(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(slog.New(logHandler))
 
@@ -161,6 +164,13 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := settings.cfg
+	// 追踪: 没配 OTLP 端点时什么都不做 (不建导出器、不连任何地址)
+	tracing, err := telemetry.Start(context.Background(), settings.tracing)
+	if err != nil {
+		slog.Error("初始化追踪失败", "err", err)
+		os.Exit(1)
+	}
+	slog.Info("追踪", "enabled", tracing.Enabled())
 	sourceLimits, clientLimiter, err := settings.rateLimits.build()
 	if err != nil {
 		slog.Error("初始化限流失败", "err", err)
@@ -383,6 +393,7 @@ func main() {
 		IssuerHTTPS: cfg.IssuerIsHTTPS(),
 		Proxy:       settings.proxy,
 		Limits:      sourceLimits,
+		Trace:       tracing.Middleware,
 	})
 
 	// ⑦ 后台 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删;
@@ -395,9 +406,16 @@ func main() {
 	go keySet.RunRefresh(backgroundCtx)
 	go googleProvider.RunDiscovery(backgroundCtx)
 
-	// ⑧ 运行 — 阻塞直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停 (让在途的 token 兑换跑完)
-	if err := server.Run(cfg.Addr, handler, server.NewErrorLog(logHandler)); err != nil {
-		slog.Error("服务退出", "err", err)
+	// ⑧ 运行 — 阻塞直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停 (让在途的 token 兑换跑完);
+	//    之后限时把没发完的 span 送出 (退出码不受它影响)
+	runErr := server.Run(cfg.Addr, handler, server.NewErrorLog(logHandler))
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+	if err := tracing.Shutdown(flushCtx); err != nil {
+		slog.Warn("关停时没能送出全部 span", "err", err)
+	}
+	cancelFlush()
+	if runErr != nil {
+		slog.Error("服务退出", "err", runErr)
 		os.Exit(1)
 	}
 }
@@ -479,6 +497,7 @@ type settings struct {
 	keySource  keys.KeySetSource
 	rateLimits rateLimitRules
 	proxy      *server.TrustedProxy // nil = 来源地址就是连接的对端地址
+	tracing    telemetry.Config     // 由标准 OTEL_* 判定; 零值 = 不启用
 	// clientMetadataPrefixes 按网址认客户端的可信前缀; 零值 = 功能关着
 	clientMetadataPrefixes clientmeta.TrustedPrefixes
 }
@@ -519,6 +538,10 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES: %w", err)
 	}
+	tracing, err := telemetry.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
 	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource,
-		rateLimits: rateLimits, proxy: proxy, clientMetadataPrefixes: prefixes}, nil
+		rateLimits: rateLimits, proxy: proxy, clientMetadataPrefixes: prefixes, tracing: tracing}, nil
 }

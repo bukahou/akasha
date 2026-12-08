@@ -44,6 +44,9 @@ var declaredDeps = map[string][]string{
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口
 	"server": {"ratelimit"},
 
+	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
+	"telemetry": {"ratelimit", "server"},
+
 	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
 	"clientmeta": {"client", "ratelimit"},
 

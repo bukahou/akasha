@@ -137,3 +137,24 @@ func TestLoadSettings_可信代理(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadSettings_追踪 只读标准 OTEL_*: 不配不启用; 配了端点启用; 不支持的导出器或协议拒绝启动
+// (validate-config 同样报)。
+func TestLoadSettings_追踪(t *testing.T) {
+	setValidEnv(t)
+	for _, k := range []string{"OTEL_SDK_DISABLED", "OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"} {
+		t.Setenv(k, "")
+	}
+	if s, err := loadSettings(); err != nil || s.tracing.Enabled() {
+		t.Fatalf("不配: %v %v", s, err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.example.test:4317")
+	if s, err := loadSettings(); err != nil || !s.tracing.Enabled() {
+		t.Fatalf("配了端点: %v %v", s, err)
+	}
+	t.Setenv("OTEL_TRACES_EXPORTER", "zipkin")
+	if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "OTEL_TRACES_EXPORTER") {
+		t.Errorf("不支持的导出器: %v, 期望拒绝并指出变量名", err)
+	}
+}
