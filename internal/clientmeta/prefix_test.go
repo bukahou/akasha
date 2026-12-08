@@ -166,3 +166,13 @@ func TestDisplayHost(t *testing.T) {
 		}
 	}
 }
+
+// TestParseClientIDURL client_id 网址的路径不能只是 "/" (§3); 其余规则与前缀相同。
+func TestParseClientIDURL(t *testing.T) {
+	if _, err := parseClientIDURL("https://client.example.test/"); !errors.Is(err, errRootPath) {
+		t.Errorf("路径只是 /: %v", err)
+	}
+	if _, err := parseClientIDURL("https://client.example.test/doc"); err != nil {
+		t.Errorf("合格的 client_id 被拒: %v", err)
+	}
+}
