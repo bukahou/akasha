@@ -26,14 +26,14 @@ const (
 // 日志本身限速; 被省略的条数记在下一条的 suppressed 里, 不会悄悄丢掉"发生过多少次"。
 // logger 为 nil 时用 slog.Default()。
 func WithRejectionLog(l Limiter, name string, logger *slog.Logger) Limiter {
-	return &loggedLimiter{next: l, name: name, logger: logger, gate: newLogGate()}
+	return &loggedLimiter{next: l, name: name, logger: logger, gate: NewLogGate()}
 }
 
 type loggedLimiter struct {
 	next   Limiter
 	name   string
 	logger *slog.Logger
-	gate   *logGate
+	gate   *LogGate
 }
 
 func (l *loggedLimiter) Take(ctx context.Context, key string) Decision {
@@ -41,7 +41,7 @@ func (l *loggedLimiter) Take(ctx context.Context, key string) Decision {
 	if d.Allowed {
 		return d
 	}
-	if suppressed, ok := l.gate.pass(); ok {
+	if suppressed, ok := l.gate.Pass(); ok {
 		logger := l.logger
 		if logger == nil {
 			logger = slog.Default()
@@ -52,8 +52,9 @@ func (l *loggedLimiter) Take(ctx context.Context, key string) Decision {
 	return d
 }
 
-// logGate 有节制地放行日志, 并数着没放行的条数。
-type logGate struct {
+// LogGate 有节制地放行日志 (平均每秒 1 条、连续最多 10 条), 并数着没放行的条数。
+// 被刷的时候每个请求都记一条, 日志会跟着被刷爆; 别处要留同样有节制的痕迹时也用它。
+type LogGate struct {
 	limiter *rate.Limiter
 
 	mu         sync.Mutex
@@ -61,12 +62,12 @@ type logGate struct {
 	now        func() time.Time
 }
 
-func newLogGate() *logGate {
-	return &logGate{limiter: rate.NewLimiter(rejectionLogRate, rejectionLogBurst), now: time.Now}
+func NewLogGate() *LogGate {
+	return &LogGate{limiter: rate.NewLimiter(rejectionLogRate, rejectionLogBurst), now: time.Now}
 }
 
-// pass 这一条能不能记; 能记时返回此前被省略的条数并清零。
-func (g *logGate) pass() (suppressed int64, ok bool) {
+// Pass 这一条能不能记; 能记时返回此前被省略的条数并清零。
+func (g *LogGate) Pass() (suppressed int64, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.limiter.AllowN(g.now(), 1) {
