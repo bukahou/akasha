@@ -85,6 +85,19 @@ func OpenScratchDatabase(t testing.TB) *gorm.DB {
 	return open(t, scratch.FormatDSN())
 }
 
+// OpenMigratedScratchDatabase 同 OpenScratchDatabase, 并把表结构迁移到最新。
+//
+// 给要"整张表"做断言或操作的测试用: 例如按时间清理 (共用库里清理会删掉别人的行)、
+// 要求表里只有自己写入的行。连同建库与迁移约几秒。
+func OpenMigratedScratchDatabase(t testing.TB) *gorm.DB {
+	t.Helper()
+	db := OpenScratchDatabase(t)
+	if _, err := storage.MigrateUp(t.Context(), db); err != nil {
+		t.Fatalf("临时库迁移失败: %v", err)
+	}
+	return db
+}
+
 func requireDSN(t testing.TB) string {
 	t.Helper()
 	if testing.Short() {

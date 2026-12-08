@@ -99,8 +99,10 @@ func TestRevokeFamily_ScopedToFamily(t *testing.T) {
 //
 // 守卫真正防的是"库里存在 family_id 为空的行"这种情形 (历史数据 / 手工插入 /
 // 将来某条路径漏传)。要测它, 就必须让那种行真的存在。
+//
+// 在本测试独占的临时库里跑: 守卫一旦失效, 这条语句会改掉整张表里 family_id 为空的行。
 func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
-	db := storagetest.Open(t)
+	db := storagetest.OpenMigratedScratchDatabase(t)
 	repo := NewRepository(db)
 	_, _, tag := seedFixture(t, db, repo)
 
@@ -187,8 +189,9 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 }
 
 // TestRepository_撤销后的行由清理任务删掉 撤销 (让它立即过期) 的行照常在保留期后被清理。
+// 清理按时间删整张表, 所以在本测试独占的临时库里跑。
 func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
-	db := storagetest.Open(t)
+	db := storagetest.OpenMigratedScratchDatabase(t)
 	repo := NewRepository(db)
 	tag := uniqueTag("repo-purge")
 	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
@@ -202,8 +205,7 @@ func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 撤销的时刻放在保留期之前, 清理用真实的「现在」: 库是共用的, 清理只能删掉线上清理任务
-	// 本来也会删的行 (把「现在」往后拨会删掉别人仍在保留期里的行)
+	// 撤销的时刻放在保留期之前, 清理用真实的「现在」
 	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now().Add(-refreshRetention-time.Hour)); err != nil || n != 1 {
 		t.Fatalf("撤销: %d (%v)", n, err)
 	}
