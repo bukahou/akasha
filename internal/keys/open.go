@@ -61,7 +61,7 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 		if s.Source.trustsDatabase() {
 			return nil, nil, nil, fmt.Errorf("登记签名公钥失败: %w", err)
 		}
-		logger.Error("当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
+		logger.ErrorContext(ctx, "当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
 			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
 	}
 

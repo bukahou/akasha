@@ -78,7 +78,7 @@ func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 	for _, c := range h.checks {
 		if c.Optional {
 			if err := c.Probe(ctx); err != nil {
-				slog.Warn("就绪检查的非必需项未通过", "check", c.Name, "err", err)
+				slog.WarnContext(r.Context(), "就绪检查的非必需项未通过", "check", c.Name, "err", err)
 				degraded = append(degraded, c.Name)
 			}
 			continue
@@ -86,7 +86,7 @@ func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 		if err := c.Probe(ctx); err != nil {
 			// 探针失败是运维要看的事件, 但它可能每秒发生一次 —— 用 Warn 而非 Error,
 			// 且把原因带上: "not ready" 三个字对排查毫无帮助
-			slog.Warn("就绪检查未通过", "check", c.Name, "err", err)
+			slog.WarnContext(r.Context(), "就绪检查未通过", "check", c.Name, "err", err)
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			// 响应体只给检查项名字, 不回显 err —— 错误里可能带 DSN 片段

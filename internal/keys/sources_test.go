@@ -157,7 +157,7 @@ func TestDatabaseKeySource_坏行留痕去重(t *testing.T) {
 	d.now = clock.now
 	bad := []InvalidKeyRow{{Kid: "bad-1", Reason: errKidMismatch}, {Kid: "bad-2", Reason: errors.New("公钥 PEM 解码失败")}}
 
-	d.reportInvalid(bad)
+	d.reportInvalid(t.Context(), bad)
 	if n := len(logs.withEvent(eventKeySetInvalidRow)); n != 2 {
 		t.Fatalf("两行坏数据记了 %d 条", n)
 	}
@@ -165,17 +165,17 @@ func TestDatabaseKeySource_坏行留痕去重(t *testing.T) {
 	if rec.attrs["kid"] != "bad-1" || rec.attrs["reason"] != errKidMismatch.Error() {
 		t.Errorf("字段 = %+v", rec.attrs)
 	}
-	d.reportInvalid(bad)
+	d.reportInvalid(t.Context(), bad)
 	if n := len(logs.withEvent(eventKeySetInvalidRow)); n != 2 {
 		t.Error("同样的坏行每次载入都记了一遍")
 	}
 	clock.advance(time.Hour)
-	d.reportInvalid(bad)
+	d.reportInvalid(t.Context(), bad)
 	if n := len(logs.withEvent(eventKeySetInvalidRow)); n != 4 {
 		t.Error("过了提醒间隔没再记")
 	}
-	d.reportInvalid(nil)
-	d.reportInvalid(bad[:1])
+	d.reportInvalid(t.Context(), nil)
+	d.reportInvalid(t.Context(), bad[:1])
 	if n := len(logs.withEvent(eventKeySetInvalidRow)); n != 5 {
 		t.Error("坏行消失又出现时没立刻记")
 	}

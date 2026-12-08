@@ -70,15 +70,15 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errNotTokenOwner):
 		// §2.1: 令牌不是发给这个客户端的, 拒绝并告诉它
-		slog.Warn("撤销请求的令牌不属于这个 client", "event", eventTokenRevoked, "client_id", c.ClientID, "result", "not_owner")
+		slog.WarnContext(r.Context(), "撤销请求的令牌不属于这个 client", "event", eventTokenRevoked, "client_id", c.ClientID, "result", "not_owner")
 		writeTokenError(w, http.StatusBadRequest, "unauthorized_client", "the token was not issued to this client")
 		return
 	case err != nil:
-		slog.Error("撤销令牌失败", "err", err, "client_id", c.ClientID)
+		slog.ErrorContext(r.Context(), "撤销令牌失败", "err", err, "client_id", c.ClientID)
 		writeTokenError(w, http.StatusServiceUnavailable, "server_error", "the token could not be revoked; try again")
 		return
 	}
-	slog.Info("客户端撤销令牌", "event", eventTokenRevoked, "client_id", c.ClientID,
+	slog.InfoContext(r.Context(), "客户端撤销令牌", "event", eventTokenRevoked, "client_id", c.ClientID,
 		"resource", rt.Resource, "refresh_expired", expired)
 	setNoStore(w)
 	w.WriteHeader(http.StatusOK)

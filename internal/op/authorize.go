@@ -47,7 +47,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	if req.RequiresSilentAuth() {
 		ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "user interaction is required; this server keeps no login session"}
 		if err := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); err != nil {
-			slog.Error("回投 authorize 错误失败", "err", err, "client_id", req.ClientID)
+			slog.ErrorContext(r.Context(), "回投 authorize 错误失败", "err", err, "client_id", req.ClientID)
 			http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		}
 		return
@@ -78,7 +78,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 	var ae *AuthorizeError
 	if !errors.As(err, &ae) {
 		// 内部错误的原文不进协议字段 (可能含非 ASCII 文字与内部细节), 只进日志
-		slog.Error("authorize 内部错误", "err", err)
+		slog.ErrorContext(r.Context(), "authorize 内部错误", "err", err)
 		ae = &AuthorizeError{Code: ErrCodeServerError, Desc: "internal server error"}
 	}
 
@@ -89,7 +89,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 			if c.ValidateRedirectURI(redirectURI) == nil {
 				// 目标可信, 按规范回投
 				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state"), h.issuer); rerr == nil {
-					slog.Info("回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
+					slog.InfoContext(r.Context(), "回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
 						"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
 					return
 				}
@@ -97,7 +97,7 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 		}
 	}
 	// 目标不可信或不可用 —— 只能在本站显示
-	slog.Warn("authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
+	slog.WarnContext(r.Context(), "authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
 		"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
 	http.Error(w, "授权请求不合法: "+ae.Desc, http.StatusBadRequest)
 }
@@ -121,13 +121,13 @@ func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next
 	}
 	ask, err := h.needsConsent(r.Context(), a, userID)
 	if err != nil {
-		slog.Error("判断是否需要同意失败", "err", err, "client_id", a.req.ClientID)
+		slog.ErrorContext(r.Context(), "判断是否需要同意失败", "err", err, "client_id", a.req.ClientID)
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
 	if ask {
 		if err := h.consent.Ask(w, r, next, userID); err != nil {
-			slog.Error("转去同意页失败", "err", err, "client_id", a.req.ClientID)
+			slog.ErrorContext(r.Context(), "转去同意页失败", "err", err, "client_id", a.req.ClientID)
 			http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		}
 		return
@@ -171,7 +171,7 @@ func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID int
 		return false, err
 	}
 	if granted {
-		slog.Info("沿用已有的同意", "event", eventConsentReused, "client_id", a.req.ClientID, "resource", a.req.Resource)
+		slog.InfoContext(ctx, "沿用已有的同意", "event", eventConsentReused, "client_id", a.req.ClientID, "resource", a.req.Resource)
 	}
 	return !granted, nil
 }
@@ -181,14 +181,14 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 	req := a.req
 	code, err := h.svc.IssueCode(r.Context(), req, userID)
 	if err != nil {
-		slog.Error("签发授权码失败", "err", err, "client_id", req.ClientID)
+		slog.ErrorContext(r.Context(), "签发授权码失败", "err", err, "client_id", req.ClientID)
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
-	slog.Info("签发授权码", "client_id", req.ClientID, "user_id", userID)
+	slog.InfoContext(r.Context(), "签发授权码", "client_id", req.ClientID, "user_id", userID)
 	if err := RedirectWithCode(w, r, req.RedirectURI, code, req.State, h.issuer); err != nil {
 		// code 已签发但送不回去 —— 它 60 秒后自然过期, 无需额外清理
-		slog.Error("回跳 RP 失败", "err", err, "client_id", req.ClientID)
+		slog.ErrorContext(r.Context(), "回跳 RP 失败", "err", err, "client_id", req.ClientID)
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		return
 	}
@@ -214,11 +214,11 @@ func (h *Handler) DenyAuthorize(w http.ResponseWriter, r *http.Request, next, er
 	req := a.req
 	ae := &AuthorizeError{Code: errCode, Desc: desc}
 	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); rerr != nil {
-		slog.Error("回投 authorize 拒绝失败", "err", rerr, "client_id", req.ClientID)
+		slog.ErrorContext(r.Context(), "回投 authorize 拒绝失败", "err", rerr, "client_id", req.ClientID)
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("回投 authorize 拒绝", "error", errCode, "client_id", req.ClientID)
+	slog.InfoContext(r.Context(), "回投 authorize 拒绝", "error", errCode, "client_id", req.ClientID)
 }
 
 // parkedAuthorization 解析并重新校验停车的请求。解析失败时 q 为 nil。
@@ -236,11 +236,11 @@ func (h *Handler) parkedAuthorization(ctx context.Context, next string) (*author
 // 能回投就回投 (比白页友好); 连解析都失败的, 送回登录页报内部错误。
 func (h *Handler) failParked(w http.ResponseWriter, r *http.Request, q url.Values, err error) {
 	if q == nil {
-		slog.Error("停车的 authorize 请求无法解析", "err", err)
+		slog.ErrorContext(r.Context(), "停车的 authorize 请求无法解析", "err", err)
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
-	slog.Warn("停车的 authorize 请求已失效", "err", err)
+	slog.WarnContext(r.Context(), "停车的 authorize 请求已失效", "err", err)
 	h.failAuthorize(w, r, q, err)
 }
 

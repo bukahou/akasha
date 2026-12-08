@@ -53,7 +53,7 @@ func (j *Janitor) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			slog.Info("过期数据清理已停止")
+			slog.InfoContext(ctx, "过期数据清理已停止")
 			return
 		case <-ticker.C:
 			j.purgeOnce(ctx)
@@ -65,10 +65,10 @@ func (j *Janitor) purgeOnce(ctx context.Context) {
 	codes, refreshes, err := j.repo.PurgeExpired(ctx, time.Now())
 	if err != nil {
 		// 清理失败不影响任何在线功能, 记下来等下一轮即可 —— 绝不能因此退出
-		slog.Error("清理过期数据失败", "err", err)
+		slog.ErrorContext(ctx, "清理过期数据失败", "err", err)
 		return
 	}
 	if codes > 0 || refreshes > 0 {
-		slog.Info("清理过期数据", "auth_codes", codes, "refresh_tokens", refreshes)
+		slog.InfoContext(ctx, "清理过期数据", "auth_codes", codes, "refresh_tokens", refreshes)
 	}
 }

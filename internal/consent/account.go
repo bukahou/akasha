@@ -54,7 +54,7 @@ func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next st
 		})
 	}
 	if err != nil {
-		slog.Error("签发已授权应用页的凭证失败", "err", err)
+		slog.ErrorContext(r.Context(), "签发已授权应用页的凭证失败", "err", err)
 		http.Redirect(w, r, "/login?error=internal", http.StatusFound)
 		return
 	}
@@ -91,7 +91,7 @@ func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 	}
 	recs, err := h.store.ListActive(r.Context(), t.UserID)
 	if err != nil {
-		slog.Error("读取同意记录失败", "event", eventFailed, "err", err)
+		slog.ErrorContext(r.Context(), "读取同意记录失败", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
 		return
 	}
@@ -155,7 +155,7 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
-		slog.Warn("撤销请求的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
+		slog.WarnContext(r.Context(), "撤销请求的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
 		h.renderMessage(w, r, http.StatusBadRequest, "apps.expired", "")
 		return
 	}
@@ -176,11 +176,11 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 		expired += more
 	}
 	if err != nil {
-		slog.Error("撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
+		slog.ErrorContext(r.Context(), "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
 		return
 	}
-	slog.Info("用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
+	slog.InfoContext(r.Context(), "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
 		"resource", resource, "tokens_expired", expired)
 	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
 }

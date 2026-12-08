@@ -161,19 +161,19 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.Info("同意页凭证无效", "event", eventRejected, "reason", err.Error())
+		slog.InfoContext(r.Context(), "同意页凭证无效", "event", eventRejected, "reason", err.Error())
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
 		return
 	}
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
-		slog.Warn("停车的授权请求已失效", "event", eventFailed, "err", err)
+		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.consents.clear(w, consentCookiePrefix+id)
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate(p.UILocales, r.Header.Get("Accept-Language"))
-	slog.Info("显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
+	slog.InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
 	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 server.ContentSecurityPolicy)
@@ -205,12 +205,12 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.Info("同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
+		slog.InfoContext(r.Context(), "同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
 		return
 	}
 	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
-		slog.Warn("同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
+		slog.WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired", "")
 		return
 	}
@@ -224,12 +224,12 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
 	if err != nil {
-		slog.Warn("停车的授权请求已失效", "event", eventFailed, "err", err)
+		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid", "")
 		return
 	}
 	if decision == "deny" {
-		slog.Info("用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
+		slog.InfoContext(r.Context(), "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
 			"scope", p.Scope, "subject", p.Subject)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
 		h.deps.OP.Deny(w, r, t.Next, "access_denied", "the user denied the request")
@@ -241,11 +241,11 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.store.Insert(r.Context(), rec); err != nil {
 		// 记不下来就不签: 没有记录的授权撤销不了, 也查不到
-		slog.Error("记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
+		slog.ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error", "")
 		return
 	}
-	slog.Info("用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
+	slog.InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
 		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	h.deps.OP.Approve(w, r, t.Next, t.UserID)
 }

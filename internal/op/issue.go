@@ -48,7 +48,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 	// 登记反查映射: sub 是单向哈希, /userinfo 拿到它无法反推用户。
 	// 失败不阻断签发 —— 登录比 userinfo 重要, 下次签发会再补一次。
 	if err := s.subs.RecordPairwiseSub(ctx, clientID, sub, u.ID); err != nil {
-		slog.Error("登记 pairwise 映射失败, userinfo 将无法反查", "err", err, "client_id", clientID)
+		slog.ErrorContext(ctx, "登记 pairwise 映射失败, userinfo 将无法反查", "err", err, "client_id", clientID)
 	}
 
 	// ⚠️ 这里【绝不能】出现 u.ID 或 u.InternalID —— 下游一旦拿到跨 client 相同的标识,

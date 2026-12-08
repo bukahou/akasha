@@ -53,21 +53,21 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		clientID = h.clientFromIDTokenHint(r.Context(), q.Get("id_token_hint"))
 	}
 	if clientID == "" {
-		slog.Info("登出请求无法确定 client, 不执行回跳")
+		slog.InfoContext(r.Context(), "登出请求无法确定 client, 不执行回跳")
 		h.renderLoggedOut(w)
 		return
 	}
 
 	c, err := h.clients.FindByClientID(r.Context(), clientID)
 	if err != nil {
-		slog.Info("登出请求指向未注册的 client", "client_id", clientID)
+		slog.InfoContext(r.Context(), "登出请求指向未注册的 client", "client_id", clientID)
 		h.renderLoggedOut(w)
 		return
 	}
 	if err := c.ValidatePostLogoutRedirectURI(postLogoutURI); err != nil {
 		// 关键防线: 未注册的地址绝不跳 —— 否则任何人都能构造一个登出链接
 		// 把用户送去钓鱼站, 而链接本身指向的是可信域名
-		slog.Warn("登出回跳地址不在白名单", "client_id", clientID)
+		slog.WarnContext(r.Context(), "登出回跳地址不在白名单", "client_id", clientID)
 		h.renderLoggedOut(w)
 		return
 	}
@@ -82,7 +82,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 			dest = u.String()
 		}
 	}
-	slog.Info("登出回跳", "client_id", clientID)
+	slog.InfoContext(r.Context(), "登出回跳", "client_id", clientID)
 	http.Redirect(w, r, dest, http.StatusFound)
 }
 
@@ -99,7 +99,7 @@ func (h *Handler) clientFromIDTokenHint(ctx context.Context, hint string) string
 	}
 	tok, err := h.verifier.VerifyTokenIgnoringExpiry(ctx, hint)
 	if err != nil {
-		slog.Info("id_token_hint 验签失败, 忽略", "err", err)
+		slog.InfoContext(ctx, "id_token_hint 验签失败, 忽略", "err", err)
 		return ""
 	}
 	claims, _ := tok.Claims.(jwt.MapClaims)

@@ -125,7 +125,7 @@ func (p *OIDCProvider) Discover(ctx context.Context) error {
 		return err
 	}
 	if p.client.CompareAndSwap(nil, c) {
-		p.log.Info("上游就绪", "event", eventUpstreamReady)
+		p.log.InfoContext(ctx, "上游就绪", "event", eventUpstreamReady)
 	}
 	return nil
 }
@@ -139,7 +139,7 @@ func (p *OIDCProvider) RunDiscovery(ctx context.Context) {
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		p.log.Warn("取上游的发现文档失败, 稍后重试; 在此之前用这个上游登录不可用",
+		p.log.WarnContext(ctx, "取上游的发现文档失败, 稍后重试; 在此之前用这个上游登录不可用",
 			"event", eventUpstreamDiscoveryFailed, "attempt", attempt, "retry_in", delay.String(), "err", err)
 		timer := time.NewTimer(delay)
 		select {

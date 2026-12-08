@@ -212,7 +212,7 @@ func (s *ActiveKeySet) RunRefresh(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				s.logRefreshFailure("periodic", err)
+				s.logRefreshFailure(ctx, "periodic", err)
 			}
 		}
 	}
@@ -235,7 +235,7 @@ func (s *ActiveKeySet) publicKeyByKid(ctx context.Context, kid string) (*rsa.Pub
 		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
 	}
 	if err := s.loadLocked(ctx); err != nil {
-		s.logRefreshFailure("unknown_kid", err)
+		s.logRefreshFailure(ctx, "unknown_kid", err)
 		return nil, fmt.Errorf("刷新在用公钥集失败: %w", err)
 	}
 	if pub := s.lookup(kid); pub != nil {
@@ -287,10 +287,10 @@ func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 	return nil
 }
 
-func (s *ActiveKeySet) logRefreshFailure(trigger string, err error) {
+func (s *ActiveKeySet) logRefreshFailure(ctx context.Context, trigger string, err error) {
 	s.mu.RLock()
 	loadedAt := s.loadedAt
 	s.mu.RUnlock()
-	s.logger.Warn("刷新在用公钥集失败, 继续用上一份", "event", eventKeySetRefreshFailed,
+	s.logger.WarnContext(ctx, "刷新在用公钥集失败, 继续用上一份", "event", eventKeySetRefreshFailed,
 		"trigger", trigger, "err", err, "loaded_at", loadedAt.UTC().Format(time.RFC3339))
 }

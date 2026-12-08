@@ -38,6 +38,11 @@ const (
 	reasonInternal = "internal"
 )
 
+// eventCallbackFailed 上游回调没有走完 (用户取消、state 校验失败、上游报错等); reason 是
+// 带回登录页的原因码。state 校验失败可能是伪造的回调 (登录 CSRF), 记 Warn。
+// 请求编号与来源地址由日志 handler 补上 (provider 自己的日志不带 ctx, 对不上是哪个请求)。
+const eventCallbackFailed = "federation.callback_failed"
+
 // OPBridge op 侧提供给联邦流程的能力, 由 main 注入 —— 本包因此不必依赖 op。
 //
 // 用结构体而非四个位置参数: 它们都是函数值, 位置传参写错顺序编译器拦不住
@@ -96,16 +101,16 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	authURL, err := provider.Begin(w, next, reauthenticate)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
-		slog.Warn("上游暂不可用, 登录入口回到登录页", "provider", name)
+		slog.WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
 		failBack(w, r, ReasonUnavailable, next)
 		return
 	}
 	if err != nil {
-		slog.Error("生成联邦流程状态失败", "err", err, "provider", name)
+		slog.ErrorContext(r.Context(), "生成联邦流程状态失败", "err", err, "provider", name)
 		http.Error(w, "服务器内部错误", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("联邦登录开始", "provider", name, "reauthenticate", reauthenticate)
+	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name, "reauthenticate", reauthenticate)
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -127,13 +132,16 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var f *CallbackFailure
 		if !errors.As(err, &f) {
-			slog.Error("上游回调失败", "err", err, "provider", name)
+			slog.ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
 			failBack(w, r, ReasonUpstream, "")
 			return
 		}
-		if f.Reason == ReasonUnavailable {
-			slog.Warn("上游暂不可用, 回调无法处理", "provider", name)
+		level := slog.LevelInfo
+		if f.Reason == ReasonState || f.Reason == ReasonUnavailable {
+			level = slog.LevelWarn
 		}
+		slog.Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
+			"provider", name, "reason", f.Reason)
 		failBack(w, r, f.Reason, f.Next)
 		return
 	}
@@ -153,12 +161,12 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			failBack(w, r, reasonBanned, "")
 			return
 		}
-		slog.Error("裁决上游身份失败", "err", err, "provider", name)
+		slog.ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
 		failBack(w, r, reasonInternal, next)
 		return
 	}
 
-	slog.Info("上游认证成功", "provider", name, "user_id", user.ID)
+	slog.InfoContext(r.Context(), "上游认证成功", "provider", name, "user_id", user.ID)
 
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。

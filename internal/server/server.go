@@ -43,7 +43,7 @@ func Run(addr string, handler http.Handler, errorLog *log.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("akasha 服务监听中", "addr", addr)
+		slog.InfoContext(ctx, "akasha 服务监听中", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -53,7 +53,7 @@ func Run(addr string, handler http.Handler, errorLog *log.Logger) error {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		slog.Info("收到退出信号, 开始优雅关停")
+		slog.InfoContext(ctx, "收到退出信号, 开始优雅关停")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)

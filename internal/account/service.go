@@ -100,13 +100,13 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
 		// 同一套补偿逻辑照样成立。
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
-			slog.Info("并发首登, 复用另一请求建好的账号",
+			slog.InfoContext(ctx, "并发首登, 复用另一请求建好的账号",
 				"provider", id.Provider, "user_id", existing.UserID)
 			return s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 		}
 		return nil, fmt.Errorf("联邦建号失败: %w", err)
 	}
-	slog.Info("联邦建号", "provider", id.Provider, "user_id", user.ID, "username", username)
+	slog.InfoContext(ctx, "联邦建号", "provider", id.Provider, "user_id", user.ID)
 	return user, nil
 }
 
@@ -161,10 +161,10 @@ func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID int64, i
 		return u, nil
 	}
 	if err := s.repo.UpdateProfile(ctx, u.ID, p); err != nil {
-		slog.Error("刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
+		slog.ErrorContext(ctx, "刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
 		return u, nil
 	}
-	slog.Info("上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
+	slog.InfoContext(ctx, "上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
 	u.Email, u.EmailVerified, u.Name, u.AvatarURL = p.Email, p.EmailVerified, p.Name, p.AvatarURL
 	return u, nil
 }
