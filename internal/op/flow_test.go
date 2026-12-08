@@ -145,7 +145,7 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest, opts ...func(*H
 	for _, opt := range opts {
 		opt(&deps)
 	}
-	h := NewHandler(deps)
+	h := newTestHandler(t, deps)
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}

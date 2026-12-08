@@ -165,7 +165,7 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 			}
 			front, back = client.Chain{reg, byURL}, client.Chain{reg, byURL.Offline()}
 		}
-		opHandler := op.NewHandler(op.HandlerDeps{
+		opHandler := newOPHandler(t, op.HandlerDeps{
 			Login:   loginLinks(),
 			Service: svc, Clients: front, BackChannelClients: back, ClientMetadataDocuments: prefixes.Enabled(),
 			ErrorPages: errorPages, Resources: resources, JWKS: keySet, Verifier: verifier,

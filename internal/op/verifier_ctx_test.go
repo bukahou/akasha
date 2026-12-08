@@ -36,7 +36,7 @@ func (v *ctxRecordingVerifier) VerifyTokenIgnoringExpiry(ctx context.Context, _ 
 // 可能查库, 客户端断开或请求超时时那次查询要跟着结束。
 func TestVerifier_收到请求的ctx(t *testing.T) {
 	v := &ctxRecordingVerifier{}
-	h := NewHandler(HandlerDeps{Clients: flowRegistry(t), Verifier: v, Issuer: testIssuer})
+	h := newTestHandler(t, HandlerDeps{Clients: flowRegistry(t), Verifier: v, Issuer: testIssuer})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	serve := func(r *http.Request) {

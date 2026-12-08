@@ -465,3 +465,23 @@ func assertNoKeyLeak(t *testing.T, what, body string) {
 		t.Errorf("%s: 页面露出了文案键 %q", what, m)
 	}
 }
+
+// TestNewHandler_登录页地址必填 没给登录页地址的同意页建不起来。
+func TestNewHandler_登录页地址必填(t *testing.T) {
+	f := newFixture(t)
+	full := f.h.deps
+	for name, mutate := range map[string]func(*LoginLinks){
+		"缺 Resume":        func(l *LoginLinks) { l.Resume = nil },
+		"缺 InternalError": func(l *LoginLinks) { l.InternalError = "" },
+		"缺 Banned":        func(l *LoginLinks) { l.Banned = "" },
+	} {
+		d := full
+		mutate(&d.Login)
+		if _, err := NewHandler(d); err == nil {
+			t.Errorf("%s: 建成了", name)
+		}
+	}
+	if _, err := NewHandler(full); err != nil {
+		t.Errorf("给全了却建不起来: %v", err)
+	}
+}

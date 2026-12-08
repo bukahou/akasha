@@ -79,7 +79,7 @@ func readJWKSBaseline(t *testing.T) jwksBaseline {
 // serveJWKS 用真实的 op.Handler 处理一次 GET /jwks。
 func serveJWKS(t *testing.T, publisher op.KeySetPublisher) *httptest.ResponseRecorder {
 	t.Helper()
-	h := op.NewHandler(op.HandlerDeps{JWKS: publisher, Issuer: "https://akasha.example.test"})
+	h := newOPHandler(t, op.HandlerDeps{JWKS: publisher, Issuer: "https://akasha.example.test"})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	rec := httptest.NewRecorder()

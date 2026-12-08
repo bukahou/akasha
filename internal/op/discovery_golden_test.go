@@ -18,7 +18,7 @@ func TestDiscovery_默认逐字节不变(t *testing.T) {
 	}
 	get := func(d HandlerDeps) []byte {
 		mux := http.NewServeMux()
-		NewHandler(d).Register(mux)
+		newTestHandler(t, d).Register(mux)
 		var out []byte
 		for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
 			w := httptest.NewRecorder()

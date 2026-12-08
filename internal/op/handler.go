@@ -2,6 +2,7 @@ package op
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/bukahou/akasha/internal/client"
@@ -70,7 +71,13 @@ type Handler struct {
 	login         LoginLinks
 }
 
-func NewHandler(d HandlerDeps) *Handler {
+// errMissingLoginLinks 没给登录页地址: 要把人送去登录页时 (每一次授权都要) 才会发现, 所以在构造时就拒绝。
+var errMissingLoginLinks = errors.New("协议端点缺少登录页地址 (HandlerDeps.Login 的 Resume 与 InternalError 都必填)")
+
+func NewHandler(d HandlerDeps) (*Handler, error) {
+	if d.Login.Resume == nil || d.Login.InternalError == "" {
+		return nil, errMissingLoginLinks
+	}
 	resources := d.Resources
 	if resources == nil {
 		resources = resource.NewEmptyRegistry()
@@ -86,7 +93,7 @@ func NewHandler(d HandlerDeps) *Handler {
 		backChannel: backChannel, errorPages: d.ErrorPages,
 		clientMetadataDocuments: d.ClientMetadataDocuments,
 		metadataLog:             ratelimit.NewLogGate(),
-	}
+	}, nil
 }
 
 func setNoStore(w http.ResponseWriter) {

@@ -102,7 +102,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opHandler := op.NewHandler(op.HandlerDeps{
+	opHandler := newOPHandler(t, op.HandlerDeps{
 		Login:   loginLinks(),
 		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: verifier,
 		Consent: gate, Issuer: env.issuer, UILocales: bundle.Supported(),

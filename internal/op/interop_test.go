@@ -83,7 +83,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
-	env.handler = op.NewHandler(op.HandlerDeps{
+	env.handler = newOPHandler(t, op.HandlerDeps{
 		Login:   loginLinks(),
 		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: keySet, Verifier: verifier, Issuer: issuer,
 	})

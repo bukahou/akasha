@@ -10,7 +10,7 @@ import (
 
 // TestDiscovery_两个地址同一份 OIDC Discovery 与 RFC 8414 的地址给的是同一份文档。
 func TestDiscovery_两个地址同一份(t *testing.T) {
-	h := NewHandler(HandlerDeps{Issuer: testIssuer, UILocales: []string{"zh-CN", "ja", "en"}})
+	h := newTestHandler(t, HandlerDeps{Issuer: testIssuer, UILocales: []string{"zh-CN", "ja", "en"}})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	get := func(path string) map[string]any {

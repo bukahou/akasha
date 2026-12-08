@@ -87,7 +87,7 @@ func newResourceFixture(t *testing.T) *resourceFixture {
 	clients := flowClientRegistry(t)
 	res := &swappableResources{reg: loadTestResources(t, testResourcesYAML, clients)}
 	svc := f.handler.svc
-	f.handler = NewHandler(HandlerDeps{
+	f.handler = newTestHandler(t, HandlerDeps{
 		Login:   testLoginLinks(),
 		Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer,
 		Consent: consentedBefore{},
@@ -310,7 +310,7 @@ func TestResourceFlow_sub固定向量(t *testing.T) {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: flowRefreshMaxLifetime,
 	})
-	h := NewHandler(HandlerDeps{Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer,
+	h := newTestHandler(t, HandlerDeps{Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer,
 		Login: testLoginLinks(), Consent: consentedBefore{}})
 	mux := http.NewServeMux()
 	h.Register(mux)

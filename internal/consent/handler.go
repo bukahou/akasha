@@ -137,12 +137,19 @@ type Handler struct {
 	account  *cookieJar
 }
 
-var errMissingDeps = errors.New("同意页缺少依赖")
+var (
+	errMissingDeps = errors.New("同意页缺少依赖")
+	// errMissingLoginLinks 没给登录页地址: 要把人送去登录页时才会发现, 所以在构造时就拒绝
+	errMissingLoginLinks = errors.New("同意页缺少登录页地址 (Deps.Login 的 Resume、InternalError、Banned 都必填)")
+)
 
 func NewHandler(d Deps) (*Handler, error) {
 	if d.Gate == nil || d.Bundle == nil || d.Lookup == nil || d.Grants == nil ||
 		d.OP.Describe == nil || d.OP.Approve == nil || d.OP.Deny == nil {
 		return nil, errMissingDeps
+	}
+	if d.Login.Resume == nil || d.Login.InternalError == "" || d.Login.Banned == "" {
+		return nil, errMissingLoginLinks
 	}
 	pages, err := d.Bundle.ParseTemplates(templateFS, "templates/*.html")
 	if err != nil {

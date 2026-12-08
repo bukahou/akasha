@@ -241,7 +241,7 @@ func main() {
 
 	// handler 层: HTTP 编解码与协议层对响应的决定 (错误回投还是在本站显示、要不要问同意),
 	// 签发与存储交给 service
-	opHandler := op.NewHandler(op.HandlerDeps{
+	opHandler, err := op.NewHandler(op.HandlerDeps{
 		Service:                 opSvc,
 		Clients:                 frontClients,
 		BackChannelClients:      backClients,
@@ -260,6 +260,10 @@ func main() {
 			InternalError: login.PageURL("", login.ReasonInternal),
 		},
 	})
+	if err != nil {
+		slog.Error("初始化协议端点失败", "err", err)
+		os.Exit(1)
+	}
 	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
 	// 撤销时作废令牌的是 op 的授权记录存储
 	consentHandler, err := consent.NewHandler(consent.Deps{

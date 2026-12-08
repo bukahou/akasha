@@ -45,7 +45,7 @@ func newLogoutMux(t *testing.T) *http.ServeMux {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(HandlerDeps{Clients: reg, Verifier: testVerifier{}, Issuer: testIssuer})
+	h := newTestHandler(t, HandlerDeps{Clients: reg, Verifier: testVerifier{}, Issuer: testIssuer})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return mux

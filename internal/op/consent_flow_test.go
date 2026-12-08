@@ -73,7 +73,7 @@ func newConsentFixture(t *testing.T, gate ConsentGate) *consentFixture {
 		Name: "Third Party", RedirectURIs: thirdParty.redirects,
 	})
 	clients := writeClients(t, entries)
-	rf.handler = NewHandler(HandlerDeps{
+	rf.handler = newTestHandler(t, HandlerDeps{
 		Login:   testLoginLinks(),
 		Service: rf.handler.svc, Clients: clients, Resources: rf.resources,
 		Verifier: testVerifier{}, Consent: gate, Issuer: testIssuer,
