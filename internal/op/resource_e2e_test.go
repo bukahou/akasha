@@ -123,7 +123,8 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	mux.HandleFunc("GET /test/account-signin", func(w http.ResponseWriter, r *http.Request) {
 		consentHandler.CompleteSignIn(w, r, consent.AccountPageNext, user.ID)
 	})
-	srv.Config.Handler = server.SecurityHeaders(false, server.CORS(server.LimitBody(mux)))
+	// 与生产相同的全局中间件 (限流不开: 这里测的是协议)
+	srv.Config.Handler = server.Wrap(mux, server.Options{})
 	srv.Start()
 	t.Cleanup(srv.Close)
 	env.srv = srv

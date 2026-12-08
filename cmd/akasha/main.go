@@ -5,12 +5,13 @@
 //
 // # 启动顺序 (每步 fail-fast, 起不来就退出 — 半残状态的 IdP 比不可用更危险)
 //
-//	① 日志: JSON handler (对齐集群日志采集; msg 中文给人读, key 英文给机器解析)
+//	① 日志: JSON handler (对齐集群日志采集; msg 中文给人读, key 英文给机器解析);
+//	   请求里的日志自动带上请求编号与来源地址 (server.NewContextLogHandler)
 //	② 配置: 全量 env → Config struct (缺关键项在这一步就炸)
 //	③ 存储: GORM/MySQL 连接池; 表结构版本低于程序需要的就不启动 (迁移由人执行)
 //	④ 密钥: 加载 RSA 私钥, 公钥登记进 signing_keys (历史), 载入在用公钥集 (/jwks 与验签)
 //	⑤ 装配: 各 feature 组件按依赖方向 new 出来
-//	⑥ 路由: 各 feature 自治 Register(mux)
+//	⑥ 路由: 各 feature 自治 Register(mux); 外面包一层全局中间件 (server.Wrap)
 //	⑦ 后台: 定期删除过期的一次性凭证; 定期刷新在用公钥集; 没取到的上游发现文档接着取
 //	⑧ 运行: 阻塞直到信号, 10s 优雅关停
 //
@@ -29,13 +30,15 @@
 //
 // # 依赖方向 (架构红线, 不允许反向)
 //
-//	op         → keys / client / account / resource / consent   (协议层调所有下层)
+//	op         → keys / client / account / resource / consent / ratelimit   (协议层调所有下层)
 //	consent    → i18n / server             (同意页与同意记录; op 的能力经注入送达)
 //	federation → account                   (上游 broker)
 //	login      → i18n                      (纯渲染器; op 的判据经注入送达)
 //	account    → 无                        (身份权威在最底层, 不知道任何人)
 //	i18n       → 无                        (界面文案与语言协商)
 //	resource   → 无                        (资源登记: 能给哪些应用接口签访问令牌)
+//	server     → ratelimit                 (全局中间件: 请求编号、访问日志、崩溃兜底、按来源地址限流)
+//	ratelimit  → 无                        (按键限流; 进程内实现, 多实例各算各的)
 //
 // op 与 federation 是同一套 OIDC 概念的镜像两侧: op 发 code 给下游 (akasha 当
 // Provider), federation 拿 code 找上游换 (akasha 当 Relying Party), 中间同为
@@ -146,8 +149,9 @@ func main() {
 		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
-	// ① 结构化日志
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	// ① 结构化日志。请求里的日志 (用带 ctx 的写法) 由 NewContextLogHandler 补上请求编号与来源地址
+	logHandler := server.NewContextLogHandler(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(slog.New(logHandler))
 
 	// ② 配置
 	settings, err := loadSettings()
@@ -156,6 +160,11 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := settings.cfg
+	sourceLimits, clientLimiter, err := settings.rateLimits.build()
+	if err != nil {
+		slog.Error("初始化限流失败", "err", err)
+		os.Exit(1)
+	}
 
 	// ③ 存储 — 七张表的唯一连接池, 后面所有 repository 共用这一个 *gorm.DB
 	//    连接参数与日志策略见 storage 包 (装配蓝图不管那些细节)
@@ -249,6 +258,8 @@ func main() {
 		Consent:   consentGate,
 		Issuer:    cfg.Issuer,
 		UILocales: settings.bundle.Supported(),
+		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
+		ClientLimiter: clientLimiter,
 	})
 	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
 	// 撤销时作废令牌的是 op 的授权记录存储
@@ -354,10 +365,14 @@ func main() {
 	fedHandler.Register(mux)
 	healthHandler.Register(mux)
 
-	// 全局 middleware: 安全头 (点击劫持/嗅探/Referer 泄漏防护) + CORS + 请求体上限。
-	// 包在最外层 —— 每一条响应都该带上, 包括 404 与各类错误页。
-	// CORS 只对不依赖 cookie 的端点放行 (见 server.corsAllowedPaths)。
-	handler := server.SecurityHeaders(cfg.IssuerIsHTTPS(), server.CORS(server.LimitBody(mux)))
+	// 全局 middleware (顺序见 server.Wrap): 请求编号与来源地址 → 访问日志 → 安全头 → CORS
+	// → 崩溃兜底 → 按来源地址限流 → 请求体上限 → 路由。每一条响应都经过它们, 包括 404、
+	// 429 与崩溃兜底的 500。CORS 只对不依赖 cookie 的端点放行 (见 server.corsAllowedPaths)。
+	handler := server.Wrap(mux, server.Options{
+		IssuerHTTPS: cfg.IssuerIsHTTPS(),
+		Proxy:       settings.proxy,
+		Limits:      sourceLimits,
+	})
 
 	// ⑦ 后台 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删;
 	//    在用公钥集定期刷新 (数据库为准时, 别的实例登记的新公钥要能出现在本实例的 /jwks);
@@ -370,7 +385,7 @@ func main() {
 	go googleProvider.RunDiscovery(backgroundCtx)
 
 	// ⑧ 运行 — 阻塞直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停 (让在途的 token 兑换跑完)
-	if err := server.Run(cfg.Addr, handler); err != nil {
+	if err := server.Run(cfg.Addr, handler, server.NewErrorLog(logHandler)); err != nil {
 		slog.Error("服务退出", "err", err)
 		os.Exit(1)
 	}
@@ -429,14 +444,17 @@ type settings struct {
 	dbLogLevel storage.LogLevel
 	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale
 	keySource  keys.KeySetSource
+	rateLimits rateLimitRules
+	proxy      *server.TrustedProxy // nil = 来源地址就是连接的对端地址
 }
 
 // loadSettings 读取并校验启动所需的全部配置, 不连接任何外部依赖。
 //
 // 启动与 validate-config 子命令共用这一个函数, 两边的判据不会分叉。
 // 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 默认页面语言的
-// 取值归 i18n 判定 (它知道支持哪些语言), 公钥集来源的取值归 keys 判定, 所以在这里
-// 与 config 的校验接在一起, 而不是让 config 另抄一份取值表。
+// 取值归 i18n 判定 (它知道支持哪些语言), 公钥集来源的取值归 keys 判定, 限流规则归
+// ratelimit 判定, 可信代理的请求头与网段归 server 判定, 所以在这里与 config 的校验接在
+// 一起, 而不是让 config 另抄一份取值表。
 func loadSettings() (*settings, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -454,5 +472,14 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_PUBLIC_KEY_SOURCE: %w", err)
 	}
-	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource}, nil
+	rateLimits, err := rateLimitRulesFrom(cfg.RateLimit)
+	if err != nil {
+		return nil, err
+	}
+	proxy, err := server.NewTrustedProxy(cfg.ProxyHeader, cfg.ProxyNetworks)
+	if err != nil {
+		return nil, fmt.Errorf("AKASHA_TRUSTED_PROXY_HEADER / AKASHA_TRUSTED_PROXY_NETWORKS: %w", err)
+	}
+	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource,
+		rateLimits: rateLimits, proxy: proxy}, nil
 }

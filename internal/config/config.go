@@ -76,6 +76,48 @@ type Config struct {
 	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
+
+	// ---- 限流与来源地址 ----
+	RateLimit
+	Proxy
+}
+
+// RateLimit 应用内限流的阈值。每一类两项: 每秒平均放行数 (可以是小数) 与突发上限
+// (短时间内一次能用掉的上限)。取值由 ratelimit.Rule 判定, 写错拒绝启动。
+//
+// 每个实例各算各的 (见 ratelimit 包): 整体放行量是这里的数乘以实例数。
+// 默认值放得很宽, 只挡明显的刷量, 不挡正常的刷新与登录; 按自己的流量收紧。
+// 各类端点的划分见 server.SourceLimits。
+type RateLimit struct {
+	// RateLimitEnabled 整体开关。关掉后按来源地址与按 client_id 的限流都不做。
+	RateLimitEnabled bool `env:"AKASHA_RATE_LIMIT_ENABLED" envDefault:"true"`
+	// RateLimitMaxKeys 每一类限流表最多记多少个来源地址 (或 client_id); 满了丢掉最久没用的
+	RateLimitMaxKeys int `env:"AKASHA_RATE_LIMIT_MAX_KEYS" envDefault:"10000"`
+
+	// /token 与 /revoke, 每个来源地址。正常流量来自应用后端: 一个后端替它的全部用户换令牌
+	TokenRate  float64 `env:"AKASHA_RATE_LIMIT_TOKEN_RATE"  envDefault:"20"`
+	TokenBurst int     `env:"AKASHA_RATE_LIMIT_TOKEN_BURST" envDefault:"200"`
+	// /token 与 /revoke, 每个 client_id (所有来源合计), 在核对 client_secret 之前
+	ClientRate  float64 `env:"AKASHA_RATE_LIMIT_CLIENT_RATE"  envDefault:"20"`
+	ClientBurst int     `env:"AKASHA_RATE_LIMIT_CLIENT_BURST" envDefault:"200"`
+	// /userinfo, 每个来源地址
+	UserinfoRate  float64 `env:"AKASHA_RATE_LIMIT_USERINFO_RATE"  envDefault:"20"`
+	UserinfoBurst int     `env:"AKASHA_RATE_LIMIT_USERINFO_BURST" envDefault:"200"`
+	// /jwks 与发现文档, 每个来源地址
+	PublicRate  float64 `env:"AKASHA_RATE_LIMIT_PUBLIC_RATE"  envDefault:"50"`
+	PublicBurst int     `env:"AKASHA_RATE_LIMIT_PUBLIC_BURST" envDefault:"500"`
+	// 其余 (浏览器走的登录、同意、账号页等), 每个来源地址
+	BrowserRate  float64 `env:"AKASHA_RATE_LIMIT_BROWSER_RATE"  envDefault:"10"`
+	BrowserBurst int     `env:"AKASHA_RATE_LIMIT_BROWSER_BURST" envDefault:"100"`
+}
+
+// Proxy 部署在反向代理后面时来源地址怎么取 (规则见 server.TrustedProxy)。
+// 两项都配了才读请求头; 只配一项拒绝启动。都不配 = 来源地址就是连接的对端地址。
+type Proxy struct {
+	// ProxyHeader 代理把来源地址写在哪个请求头 (如 X-Forwarded-For、X-Real-IP)
+	ProxyHeader string `env:"AKASHA_TRUSTED_PROXY_HEADER"`
+	// ProxyNetworks 代理所在的网段 (CIDR, 逗号分隔): 只有对端属于这些网段时才读请求头
+	ProxyNetworks []string `env:"AKASHA_TRUSTED_PROXY_NETWORKS" envSeparator:","`
 }
 
 // Signing 签名私钥与在用公钥集 (/jwks 输出、本服务验签认的) 的配置。

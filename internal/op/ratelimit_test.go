@@ -5,9 +5,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/internal/server"
 )
 
 // /token 与 /revoke 按 client_id 限流: 排在核对 secret 之前, 每个请求都计数。
@@ -103,4 +105,38 @@ func TestRevoke_按client限流(t *testing.T) {
 	if w := f.revokeToken(form, &appB); w.Code != http.StatusOK {
 		t.Errorf("别的 client 撤销: %d, 应为 200", w.Code)
 	}
+}
+
+// TestToken_按来源地址限流 真实的 op handler 包在全局中间件 (server.Wrap) 里, /token 按来源
+// 地址限流: 阈值以内照常换到令牌 (200), 超出回 429 (与协议其余错误同形); 别的来源不受影响。
+func TestToken_按来源地址限流(t *testing.T) {
+	const burst = 3
+	f := newFlowFixture(t)
+	lim, err := ratelimit.NewMemory(ratelimit.Rule{Rate: 0.001, Burst: burst}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.Wrap(f.mux, server.Options{Limits: server.SourceLimits{
+		Token: server.SourceLimit{Limiter: lim, Reject: WriteRateLimited},
+	}})
+	exchangeFrom := func(source string) *httptest.ResponseRecorder {
+		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
+		r := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(exchangeForm(code, verifierA, appA.redirect()).Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.SetBasicAuth(appA.id, appA.secret)
+		r.RemoteAddr = source
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for range burst {
+		mustTokenSet(t, exchangeFrom("198.51.100.1:4000"))
+	}
+	w := exchangeFrom("198.51.100.1:4000")
+	mustRateLimited(t, w, "同一来源超出阈值")
+	if w.Header().Get(server.RequestIDHeader) == "" {
+		t.Error("429 应带请求编号")
+	}
+	// 对照: 别的来源照常
+	mustTokenSet(t, exchangeFrom("198.51.100.2:4000"))
 }

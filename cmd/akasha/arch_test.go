@@ -39,8 +39,10 @@ var declaredDeps = map[string][]string{
 	"keys":      {},
 	"ratelimit": {},
 	"resource":  {},
-	"server":    {},
 	"storage":   {},
+
+	// 全局中间件里的按来源地址限流用 ratelimit 的接口
+	"server": {"ratelimit"},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op

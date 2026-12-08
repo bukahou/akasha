@@ -46,12 +46,19 @@ type Health struct {
 
 func NewHealth(checks ...Check) *Health { return &Health{checks: checks} }
 
-func (h *Health) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /healthz", h.live)
-	mux.HandleFunc("GET /readyz", h.ready)
-	// /health 保留为 /healthz 的别名 —— 它在旧文档与部署清单里出现过,
+// 探针的路径。访问日志与限流也认这几个路径 (探针不限流, 成功时不记访问日志)。
+const (
+	pathLive  = "/healthz"
+	pathReady = "/readyz"
+	// pathLiveAlias /healthz 的别名 —— 它在旧文档与部署清单里出现过,
 	// 悄悄消失会让探针配置在某次发版后突然 404
-	mux.HandleFunc("GET /health", h.live)
+	pathLiveAlias = "/health"
+)
+
+func (h *Health) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+pathLive, h.live)
+	mux.HandleFunc("GET "+pathReady, h.ready)
+	mux.HandleFunc("GET "+pathLiveAlias, h.live)
 }
 
 // live 存活: 只要能走到这里, 进程就是活的。刻意不做任何检查。
