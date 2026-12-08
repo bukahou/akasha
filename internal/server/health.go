@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,9 @@ import (
 type Check struct {
 	Name  string
 	Probe func(ctx context.Context) error
+	// Optional 非必需项: 没通过时就绪检查照样返回 200, 只在响应体里标明。
+	// 给只影响部分功能的依赖用 —— 为它把实例摘出负载均衡, 不依赖它的端点也跟着没了。
+	Optional bool
 }
 
 // readinessTimeout 单次就绪检查的上限。
@@ -57,12 +61,21 @@ func (h *Health) live(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// ready 就绪: 全部检查通过才算。任一项失败返回 503 并指名道姓。
+// ready 就绪: 必需项全部通过才算。任一必需项失败返回 503 并指名道姓;
+// 非必需项失败仍返回 200, 响应体写成 "ready (degraded: 项名, …)"。
 func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 	defer cancel()
 
+	var degraded []string
 	for _, c := range h.checks {
+		if c.Optional {
+			if err := c.Probe(ctx); err != nil {
+				slog.Warn("就绪检查的非必需项未通过", "check", c.Name, "err", err)
+				degraded = append(degraded, c.Name)
+			}
+			continue
+		}
 		if err := c.Probe(ctx); err != nil {
 			// 探针失败是运维要看的事件, 但它可能每秒发生一次 —— 用 Warn 而非 Error,
 			// 且把原因带上: "not ready" 三个字对排查毫无帮助
@@ -76,5 +89,9 @@ func (h *Health) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("ready"))
+	body := "ready"
+	if len(degraded) > 0 {
+		body += " (degraded: " + strings.Join(degraded, ", ") + ")"
+	}
+	_, _ = w.Write([]byte(body))
 }
