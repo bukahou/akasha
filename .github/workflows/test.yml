@@ -33,9 +33,9 @@ jobs:
         ports:
           - 4000:4000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           # 跟着 go.mod 的版本走, 不在两处各写一遍版本号
           go-version-file: go.mod
@@ -94,9 +94,9 @@ jobs:
       run:
         working-directory: pkg/oidcrp
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: pkg/oidcrp/go.mod
           cache-dependency-path: pkg/oidcrp/go.sum
@@ -115,7 +115,7 @@ jobs:
   secrets-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0   # 要看全部历史, 不只是最新一次提交
 
@@ -146,7 +146,6 @@ jobs:
         run: |
           # 两处刻意的写法:
           # ① 排除本目录 —— 否则这条规则的模式字符串会匹配到它自己
-          #    (首次运行就是这么失败的: 规则把自身也纳入了检查范围)
           # ② 匹配完整的 PEM 分隔符而非 "BEGIN.*PRIVATE", 既更精确
           #    (真实私钥一定带 -----), 也不会被讨论私钥的注释文字误伤
           private_key='-----BEGIN [A-Z ]*PRIVATE KEY-----'
@@ -199,16 +198,16 @@ jobs:
     # 与 test 并行 —— 它依赖外部漏洞库, 偶尔会慢或抖动, 不该拖住主流程
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
 
       - name: 依赖漏洞扫描
         # govulncheck 只报告【实际被调用到】的漏洞路径, 噪音远低于单纯比对版本号。
-        # 2026-08-16 的审计正是靠它发现 6 个标准库漏洞
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        # 钉具体版本: 漏洞库每次都是最新的, 扫描工具本身不随某天的发布悄悄变化
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: 依赖漏洞扫描 (嵌套模块)
         working-directory: pkg/oidcrp
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
