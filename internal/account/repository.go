@@ -64,6 +64,21 @@ func (r *Repository) CreateUserWithIdentity(ctx context.Context, u *User, fi *Fe
 	})
 }
 
+// UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。
+// 邮箱为空时存 NULL, 与建号时一致。
+func (r *Repository) UpdateProfile(ctx context.Context, userID int64, p Profile) error {
+	var email any = p.Email
+	if p.Email == "" {
+		email = nil
+	}
+	return r.db.WithContext(ctx).Model(&User{}).Where("id = ?", userID).Updates(map[string]any{
+		"email":          email,
+		"email_verified": p.EmailVerified,
+		"name":           p.Name,
+		"avatar_url":     p.AvatarURL,
+	}).Error
+}
+
 func (r *Repository) firstUser(ctx context.Context, query string, args ...any) (*User, error) {
 	var u User
 	err := r.db.WithContext(ctx).Where(query, args...).First(&u).Error

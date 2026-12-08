@@ -55,11 +55,11 @@ func NewService(repo *Repository) *Service {
 //
 // 副产品: 流程从四步缩到三步, 且再无"该认哪个账号"的判断分支。
 func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdentity) (*User, error) {
-	// ① 老门客: 身份已关联
+	// ① 老门客: 身份已关联。资料按这次上游给的刷新 (用户名除外)
 	if fi, err := s.repo.GetIdentity(ctx, id.Provider, id.Subject); err != nil {
 		return nil, err
 	} else if fi != nil {
-		return s.loadActiveUser(ctx, fi.UserID)
+		return s.loadActiveUserWithProfile(ctx, fi.UserID, id)
 	}
 
 	// ② 新面孔一律建号 (不查已有账号, 不认亲)
@@ -67,17 +67,14 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 	if err != nil {
 		return nil, err
 	}
-	name := id.Name
-	if name == "" {
-		name = username
-	}
+	profile := profileFrom(id, username)
 	user := &User{
 		InternalID:    DeriveInternalID(id.Provider, id.Subject),
 		Username:      username,
-		Email:         id.Email,
-		EmailVerified: id.EmailVerified,
-		Name:          name,
-		AvatarURL:     id.AvatarURL,
+		Email:         profile.Email,
+		EmailVerified: profile.EmailVerified,
+		Name:          profile.Name,
+		AvatarURL:     profile.AvatarURL,
 		Status:        StatusActive,
 	}
 	// ③ 建号与建关联在同一个事务里 —— 两步同生共死, 不留孤儿 user 行
@@ -105,13 +102,78 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
 			slog.Info("并发首登, 复用另一请求建好的账号",
 				"provider", id.Provider, "user_id", existing.UserID)
-			return s.loadActiveUser(ctx, existing.UserID)
+			return s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 		}
 		return nil, fmt.Errorf("联邦建号失败: %w", err)
 	}
 	slog.Info("联邦建号", "provider", id.Provider, "user_id", user.ID, "username", username)
 	return user, nil
 }
+
+// Profile users 表里随上游变化的资料。用户名不在其中: 它只在建号时生成一次。
+type Profile struct {
+	Email         string // 空 = 没有 (库里存 NULL)
+	EmailVerified bool
+	Name          string
+	AvatarURL     string
+}
+
+// profileFrom 上游断言 → 写进 users 的资料。建号与之后每次登录用这同一个规则:
+// 资料等于这次上游给的; 上游没给名字时用用户名 (展示名不能是空的), 其余没给的就是空。
+func profileFrom(id UpstreamIdentity, username string) Profile {
+	name := id.Name
+	if name == "" {
+		name = username
+	}
+	return Profile{Email: id.Email, EmailVerified: id.EmailVerified, Name: name, AvatarURL: id.AvatarURL}
+}
+
+// changedProfileFields 与 u 现在的资料相比, p 里不同的列名 (留痕用, 不带值)。
+func changedProfileFields(u *User, p Profile) []string {
+	var changed []string
+	if u.Email != p.Email {
+		changed = append(changed, "email")
+	}
+	if u.EmailVerified != p.EmailVerified {
+		changed = append(changed, "email_verified")
+	}
+	if u.Name != p.Name {
+		changed = append(changed, "name")
+	}
+	if u.AvatarURL != p.AvatarURL {
+		changed = append(changed, "avatar_url")
+	}
+	return changed
+}
+
+// loadActiveUserWithProfile 取用户、校验可用性, 再用这次上游给的资料刷新 (有变化才写)。
+//
+// 刷新失败不让这次登录失败: 身份已经确认, 资料晚一次更新的代价远小于登不进去。
+// 失败留痕, 返回的是库里原来的资料, 下次登录再试。
+func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID int64, id UpstreamIdentity) (*User, error) {
+	u, err := s.loadActiveUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	p := profileFrom(id, u.Username)
+	changed := changedProfileFields(u, p)
+	if len(changed) == 0 {
+		return u, nil
+	}
+	if err := s.repo.UpdateProfile(ctx, u.ID, p); err != nil {
+		slog.Error("刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
+		return u, nil
+	}
+	slog.Info("上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
+	u.Email, u.EmailVerified, u.Name, u.AvatarURL = p.Email, p.EmailVerified, p.Name, p.AvatarURL
+	return u, nil
+}
+
+// 留痕日志的事件名 (固定, 便于检索)。字段里没有资料的值, 也没有任何用户标识。
+const (
+	eventProfileUpdated      = "account.profile_updated"
+	eventProfileUpdateFailed = "account.profile_update_failed"
+)
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。
 func (s *Service) loadActiveUser(ctx context.Context, userID int64) (*User, error) {
