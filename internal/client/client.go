@@ -45,7 +45,8 @@ type Client struct {
 	// 两者语义不同: 一个接收授权码, 一个是给用户看的落地页; 混用会让
 	// "能接收 code 的端点"和"能被登出流程跳到的页面"这两个权限意外等价。
 	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
-	// SkipConsent 部署者自己的应用: 授权时不显示同意页。
+	// SkipConsent 部署者自己的应用: 登录与访问自己的资源 (资源的 sector 是它的 client_id) 时
+	// 不显示同意页; 申请别的应用的资源照样要问 (见 op 的 needsConsent)。
 	//
 	// 不写即为 false —— 没标明的客户端一律要用户点允许, 安全开关默认取安全的一边。
 	SkipConsent bool `yaml:"skip_consent"`

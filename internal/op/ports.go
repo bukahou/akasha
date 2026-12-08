@@ -92,7 +92,7 @@ type ResourceDirectory interface {
 
 // ConsentGate 同意: 这个人同意过没有、没有就去问。
 //
-// 问不问由协议核心决定 (客户端标了 skip_consent 不问; 回调到本机、prompt=consent
+// 问不问由协议核心决定 (客户端标了 skip_consent 且是登录或访问自己的资源时不问; 回调到本机、prompt=consent
 // 每次都问; 其余看 Granted)。实现方负责同意页本身与同意记录。
 type ConsentGate interface {
 	// Granted 同一人、同一客户端、同一资源有仍有效的同意, 且范围包含 scope。

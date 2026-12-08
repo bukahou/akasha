@@ -175,6 +175,66 @@ func TestConsent_谁要问(t *testing.T) {
 	})
 }
 
+// TestConsent_免同意的生效范围 ⭐ 标了 skip_consent 的客户端只在两种情况下不问: 普通登录
+// (不带资源), 与资源的 sector 就是它自己的 client_id。申请别的应用的资源按没标处理:
+// 没同意过就问, 同意过沿用。
+func TestConsent_免同意的生效范围(t *testing.T) {
+	// appA 的 client_id 是资源 A (resAPI) 的 sector; 资源 B (resBare) 的 sector 是 appB
+	t.Run("普通登录: 不问", func(t *testing.T) {
+		f := newConsentFixture(t, &fakeGate{})
+		if w := f.complete(t, authorizeQuery(appA, appA.redirect(), verifierA)); !gotCode(t, w) {
+			t.Errorf("可信客户端登录没有直接拿到授权码: %d %s", w.Code, w.Header().Get("Location"))
+		}
+		if f.gate.checked != 0 || len(f.gate.asked) != 0 {
+			t.Errorf("可信客户端登录查了同意 %d 次、问了 %d 次", f.gate.checked, len(f.gate.asked))
+		}
+	})
+	t.Run("申请自己 sector 的资源: 不问", func(t *testing.T) {
+		f := newConsentFixture(t, &fakeGate{})
+		if w := f.complete(t, resourceQuery(appA, appA.redirect(), verifierA, resAPI, "")); !gotCode(t, w) {
+			t.Errorf("访问自己的资源没有直接拿到授权码: %d %s", w.Code, w.Header().Get("Location"))
+		}
+		if f.gate.checked != 0 || len(f.gate.asked) != 0 {
+			t.Errorf("访问自己的资源查了同意 %d 次、问了 %d 次", f.gate.checked, len(f.gate.asked))
+		}
+	})
+	t.Run("申请别的应用的资源: 没同意过就去同意页", func(t *testing.T) {
+		for name, c := range map[string]flowClient{"另一个登录客户端": appA, "资源 sector 之外的公开客户端": mcpClient} {
+			res := resBare
+			if c.id == mcpClient.id {
+				res = resAPI
+			}
+			f := newConsentFixture(t, &fakeGate{granted: false})
+			w := f.complete(t, resourceQuery(c, c.redirect(), verifierA, res, ""))
+			if !wentToConsent(t, w) {
+				t.Errorf("%s 申请别的应用的资源没去同意页: %d %s", name, w.Code, w.Header().Get("Location"))
+			}
+			if n := len(f.store.codes); n != 0 {
+				t.Errorf("%s: 还没同意就签了 %d 张授权码", name, n)
+			}
+		}
+	})
+	t.Run("申请别的应用的资源: 同意过沿用, 不再问", func(t *testing.T) {
+		f := newConsentFixture(t, &fakeGate{granted: true})
+		if w := f.complete(t, resourceQuery(appA, appA.redirect(), verifierA, resBare, "")); !gotCode(t, w) {
+			t.Errorf("同意过却没拿到授权码: %d %s", w.Code, w.Header().Get("Location"))
+		}
+		if f.gate.checked != 1 || len(f.gate.asked) != 0 {
+			t.Errorf("查了同意 %d 次、问了 %d 次, 期望查 1 次、不问", f.gate.checked, len(f.gate.asked))
+		}
+	})
+	t.Run("申请别的应用的资源且没装配同意页: 授权失败", func(t *testing.T) {
+		f := newConsentFixture(t, nil)
+		if w := f.complete(t, resourceQuery(appA, appA.redirect(), verifierA, resBare, "")); gotCode(t, w) {
+			t.Error("没有同意页却给别的应用的资源签了码")
+		}
+		// 对照: 自己 sector 的资源照常
+		if w := f.complete(t, resourceQuery(appA, appA.redirect(), verifierA, resAPI, "")); !gotCode(t, w) {
+			t.Error("没装配同意页时访问自己的资源也失败了")
+		}
+	})
+}
+
 // TestConsent_允许之后签码 同意页调 ApproveAuthorize: 重新校验停车请求, 签码并回跳。
 func TestConsent_允许之后签码(t *testing.T) {
 	f := newConsentFixture(t, &fakeGate{})

@@ -28,7 +28,7 @@ type HandlerDeps struct {
 	JWKS KeySetPublisher
 	// Verifier /userinfo 与登出验本服务签的令牌
 	Verifier TokenVerifier
-	// Consent 同意页与同意记录; nil 时没标 skip_consent 的客户端一律授权失败
+	// Consent 同意页与同意记录; nil 时需要问的授权一律失败
 	Consent ConsentGate
 	Issuer  string
 	// UILocales 页面支持的界面语言, 发现文档里声明

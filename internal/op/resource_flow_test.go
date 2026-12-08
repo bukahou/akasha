@@ -1,7 +1,9 @@
 package op
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -66,6 +68,18 @@ type resourceFixture struct {
 	resources *swappableResources
 }
 
+// consentedBefore 用户早已同意过一切的同意记录: 给资源的授权 (申请的不是客户端自己 sector
+// 的资源, 要过同意) 在这组测试里直接签码, 测的是签码之后的事。问不问的规则见 consent_flow_test.go。
+type consentedBefore struct{}
+
+func (consentedBefore) Granted(context.Context, int64, string, string, string) (bool, error) {
+	return true, nil
+}
+
+func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, int64) error {
+	return errors.New("同意过的授权不该再去同意页")
+}
+
 func newResourceFixture(t *testing.T) *resourceFixture {
 	t.Helper()
 	store := newMemGrantStore()
@@ -76,6 +90,7 @@ func newResourceFixture(t *testing.T) *resourceFixture {
 	f.handler = NewHandler(HandlerDeps{
 		Login:   testLoginLinks(),
 		Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer,
+		Consent: consentedBefore{},
 	})
 	f.mux = http.NewServeMux()
 	f.handler.Register(f.mux)
@@ -295,7 +310,8 @@ func TestResourceFlow_sub固定向量(t *testing.T) {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: flowRefreshMaxLifetime,
 	})
-	h := NewHandler(HandlerDeps{Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer, Login: testLoginLinks()})
+	h := NewHandler(HandlerDeps{Service: svc, Clients: clients, Resources: res, Verifier: testVerifier{}, Issuer: testIssuer,
+		Login: testLoginLinks(), Consent: consentedBefore{}})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	f := &flowFixture{mux: mux, handler: h, users: users, user: user}

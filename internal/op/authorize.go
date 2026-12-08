@@ -182,19 +182,18 @@ func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next 
 
 // needsConsent 这次授权要不要问用户。
 //
-//   - 客户端标了 skip_consent (部署者自己的应用): 不问
+//   - 客户端标了 skip_consent (部署者自己的应用), 且是普通登录或资源的 sector 就是它自己: 不问
 //   - 回调到本机: 每次都问 —— 证明不了接收方就是这个客户端, 以前同意过也不算 (RFC 8252 §8.6)
 //   - prompt=consent: 每次都问 (OIDC Core §3.1.2.1)
 //   - 其余: 同一人、同一客户端、同一资源同意过且范围没扩大, 就不问
 //
-// 没有装配同意 (ConsentGate 为 nil) 时, 没标 skip_consent 的客户端一律报错 —— 宁可
-// 授权失败, 也不跳过同意。
+// 没有装配同意 (ConsentGate 为 nil) 时, 需要问的授权一律报错 —— 宁可授权失败, 也不跳过同意。
 func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID int64) (bool, error) {
-	if a.client.SkipConsent {
+	if skipsConsent(a) {
 		return false, nil
 	}
 	if h.consent == nil {
-		return false, errors.New("客户端要求同意, 但没有装配同意页")
+		return false, errors.New("这次授权要求同意, 但没有装配同意页")
 	}
 	if client.IsLocalRedirect(a.req.RedirectURI) || hasPrompt(a.req.Prompt, promptConsent) {
 		return true, nil
@@ -207,6 +206,18 @@ func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID int
 		slog.InfoContext(ctx, "沿用已有的同意", "event", eventConsentReused, "client_id", a.req.ClientID, "resource", a.req.Resource)
 	}
 	return !granted, nil
+}
+
+// skipsConsent 标了 skip_consent 的客户端这次可以不问: 普通登录 (把身份交给它自己),
+// 或者要访问的资源属于它自己 (资源的 sector 就是它的 client_id)。
+//
+// 申请别的应用的资源时不免问: 签出的访问令牌里是这个人在那个应用里的 sub, 免问就等于
+// 不经用户同意把两个应用里的同一个人对上 —— 能这样关联的只应是用户亲手授权过的客户端。
+func skipsConsent(a *authorization) bool {
+	if !a.client.SkipConsent {
+		return false
+	}
+	return a.res == nil || a.res.Sector == a.client.ClientID
 }
 
 // issueCode 签授权码并回跳 RP。

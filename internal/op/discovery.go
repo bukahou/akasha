@@ -43,7 +43,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		// 声明 none 是有意义的: 它告诉 RP "静默认证这条路存在但会失败",
 		// RP 据此知道该拿到 login_required 而不是超时。
 		// select_account: 每次都让用户在上游选账号。
-		// consent: 没标 skip_consent 的客户端带上它, 同意过也再问一次。
+		// consent: 需要同意的授权带上它, 同意过也再问一次 (免同意的授权不受它影响)。
 		// 不声明 login: 强制重新输入凭据要上游配合, 上游不支持时本服务做不到;
 		// 带 login 的请求照常受理, 只是不保证用户重新输入过凭据
 		"prompt_values_supported": []string{promptNone, promptSelectAccount, promptConsent},

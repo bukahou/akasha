@@ -54,7 +54,7 @@
 //	     → /federation/{p}/start (state/nonce/next 进签名 cookie) → 上游
 //	     → /federation/{p}/callback (验 state → 换身份 → 裁决账号)
 //	     → op.CompleteAuthorize (就地签 code, 不回跳 /authorize —— 无会话下会死循环)
-//	       (没标 skip_consent 的客户端先去 /consent 让用户点允许, 再由同意页续跑)
+//	       (需要同意的授权先去 /consent 让用户点允许, 再由同意页续跑)
 //	     → 302 回下游 redirect_uri?code=...
 //
 // # 路由表 (这个进程对外的全部表面)
