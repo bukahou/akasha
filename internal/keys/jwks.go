@@ -1,13 +1,11 @@
 package keys
 
 import (
-	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"math/big"
 )
 
@@ -26,36 +24,33 @@ type JWKSet struct {
 	Keys []JWK `json:"keys"`
 }
 
-// JWKS 把 signing_keys 里全部在役公钥序列化成 JWKS (下游应用验签的数据源)。
-func (m *Manager) JWKS(ctx context.Context) (*JWKSet, error) {
-	active, err := m.ActiveKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	set := &JWKSet{Keys: make([]JWK, 0, len(active))}
-	for _, k := range active {
-		pub, err := parsePublicPEM(k.PublicPEM)
-		if err != nil {
-			return nil, fmt.Errorf("解析在役公钥失败 kid=%s: %w", k.Kid, err)
-		}
+// buildJWKSet 把在用公钥集序列化成 JWKS (下游应用验签的数据源), 顺序不变。
+func buildJWKSet(list []PublicKey) *JWKSet {
+	set := &JWKSet{Keys: make([]JWK, 0, len(list))}
+	for _, k := range list {
 		set.Keys = append(set.Keys, JWK{
 			Kty: "RSA",
 			Use: "sig",
 			Alg: "RS256",
 			Kid: k.Kid,
-			N:   base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-			E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+			N:   base64.RawURLEncoding.EncodeToString(k.Key.N.Bytes()),
+			E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.Key.E)).Bytes()),
 		})
 	}
-	return set, nil
+	return set
 }
 
+// parsePublicPEM 解析一把 PKIX PEM 公钥, 必须是 RSA。错误信息不带公钥内容。
 func parsePublicPEM(pemStr string) (*rsa.PublicKey, error) {
 	block, _ := pem.Decode([]byte(pemStr))
 	if block == nil {
 		return nil, errors.New("公钥 PEM 解码失败")
 	}
-	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	return parsePKIXRSAPublicKey(block.Bytes)
+}
+
+func parsePKIXRSAPublicKey(der []byte) (*rsa.PublicKey, error) {
+	parsed, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
 		return nil, err
 	}

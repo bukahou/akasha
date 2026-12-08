@@ -40,7 +40,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	// 签名、算法、exp 由验证方固定校验; iss 与 aud 必须都是本服务 (RFC 9068 §4):
 	// aud 是本服务, 说明这张票是签给 /userinfo 用的, 而不是签给某个 client 的 id_token
 	// 或签给别的资源服务器的票。
-	tok, err := h.verifier.VerifyToken(token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
+	tok, err := h.verifier.VerifyToken(r.Context(), token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
 	if err != nil {
 		slog.Info("userinfo 的 access_token 验证失败", "err", err)
 		writeInvalidToken(w)

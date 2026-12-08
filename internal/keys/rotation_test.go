@@ -3,10 +3,8 @@ package keys
 import (
 	"crypto/rand"
 	"crypto/rsa"
-	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -36,20 +34,29 @@ var secondKey = sync.OnceValue(func() *rsa.PrivateKey {
 })
 
 // newRotatedManager 模拟"刚换过密钥"的状态: 当前私钥是 testKey,
-// 而缓存里还留着上一把 (secondKey) 的公钥 —— 正是 JWKS 会一并输出的那把。
+// 在用公钥集里还留着上一把 (secondKey) 的公钥 —— 正是 /jwks 会一并输出的那把。
+// 公钥集取自挂载的来源, 不碰数据库。
 func newRotatedManager(t *testing.T) (m *Manager, oldKid string, oldPriv *rsa.PrivateKey) {
 	t.Helper()
 	m = newTestManager(t)
 
 	oldPriv = secondKey()
-	oldKid, _, err := fingerprint(&oldPriv.PublicKey)
+	mounted, err := MountedKeySet(&testKey().PublicKey, []*rsa.PublicKey{&oldPriv.PublicKey})
 	if err != nil {
-		t.Fatalf("计算旧 kid 失败: %v", err)
+		t.Fatalf("组装挂载的公钥集失败: %v", err)
 	}
-	m.verifyKeys = map[string]*rsa.PublicKey{oldKid: &oldPriv.PublicKey}
-	// 标成刚刷过, 避免测试里触发查库 (db 为 nil)
-	m.lastRefresh = time.Now()
-	return m, oldKid, oldPriv
+	m.keySet = openKeySet(t, NewPublicKeySource(SourceMounted, nil, mounted, nil))
+	return m, mounted[0].Kid, oldPriv
+}
+
+// openKeySet 载入第一份在用公钥集, 失败即终止测试。
+func openKeySet(t *testing.T, source PublicKeySource) *ActiveKeySet {
+	t.Helper()
+	s, err := OpenActiveKeySet(t.Context(), source, nil)
+	if err != nil {
+		t.Fatalf("载入在用公钥集失败: %v", err)
+	}
+	return s
 }
 
 func mustPublicPEM(t *testing.T, pub *rsa.PublicKey) string {
@@ -77,7 +84,7 @@ func TestVerify_AcceptsPreviousKey(t *testing.T) {
 	m, oldKid, oldPriv := newRotatedManager(t)
 
 	old := signWith(t, oldPriv, oldKid, validClaims())
-	tok, err := m.VerifyToken(old)
+	tok, err := m.VerifyToken(t.Context(), old)
 	if err != nil {
 		t.Fatalf("旧密钥签的 token 验签失败: %v\n"+
 			"  JWKS 已经把这把公钥给了下游, akasha 自己却认不出来 ——\n"+
@@ -88,21 +95,26 @@ func TestVerify_AcceptsPreviousKey(t *testing.T) {
 	}
 }
 
-// TestVerify_CurrentKeyNeedsNoLookup 当前密钥走快路径, 不碰缓存也不碰数据库。
+// TestVerify_CurrentKeyNeedsNoLookup 当前密钥走快路径, 不碰在用公钥集。
 //
 // 绝大多数请求验的都是刚签发的票。这条确保常规路径没有因为轮换支持而
-// 变成"每次验签查一次库"。
+// 变成"每次验签都去公钥集里找、找不到就查一次库"。
 func TestVerify_CurrentKeyNeedsNoLookup(t *testing.T) {
 	m := newTestManager(t)
-	m.verifyKeys = nil // 缓存为空; db 也是 nil —— 一旦走查库路径必然报错
-	m.lastRefresh = time.Time{}
+	source := &scriptedSource{}
+	m.keySet = openKeySet(t, source) // 第一次载入: 空集
+	m.keySet.unknownKidMinAge = 0    // 一旦走到"没见过的 kid"就必然重新载入
+	loadsBefore := source.loadCount()
 
 	tok, err := m.SignClaims("JWT", validClaims())
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)
 	}
-	if _, err := m.VerifyToken(tok); err != nil {
-		t.Errorf("当前密钥签的 token 验签失败: %v —— 快路径应当完全不依赖缓存与数据库", err)
+	if _, err := m.VerifyToken(t.Context(), tok); err != nil {
+		t.Errorf("当前密钥签的 token 验签失败: %v —— 快路径应当完全不依赖在用公钥集", err)
+	}
+	if n := source.loadCount() - loadsBefore; n != 0 {
+		t.Errorf("验当前密钥签的票载入了 %d 次公钥集, 期望 0", n)
 	}
 }
 
@@ -112,7 +124,7 @@ func TestVerify_RejectsUnknownKid(t *testing.T) {
 
 	// 用当前私钥签, 但谎报一个不存在的 kid
 	forged := signWith(t, testKey(), "kid-that-never-existed", validClaims())
-	if _, err := m.VerifyToken(forged); err == nil {
+	if _, err := m.VerifyToken(t.Context(), forged); err == nil {
 		t.Error("未知 kid 的 token 被接受了 —— kid 必须真的用于选 key, 而不是摆设")
 	}
 }
@@ -129,7 +141,7 @@ func TestVerify_ForeignKeyRejected(t *testing.T) {
 	}
 	// 冒用一个我们认得的 kid, 但用完全无关的私钥签
 	forged := signWith(t, foreign, oldKid, validClaims())
-	if _, err := m.VerifyToken(forged); err == nil {
+	if _, err := m.VerifyToken(t.Context(), forged); err == nil {
 		t.Error("外部密钥签的 token 被接受了 —— kid 只是索引, 签名必须仍然算数")
 	}
 }
@@ -148,27 +160,66 @@ func TestVerify_AlgConfusionStillBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造攻击 token 失败: %v", err)
 	}
-	if _, err := m.VerifyToken(forged); err == nil {
+	if _, err := m.VerifyToken(t.Context(), forged); err == nil {
 		t.Error("alg confusion 攻击成功 —— 按 kid 选 key 的改动破坏了算法白名单")
 	}
 }
 
-// TestRefreshVerifyKeys_RateLimited 未知 kid 不该每次都打数据库。
+// TestRotation_挂载模式 挂载模式下的轮换: 换新私钥, 并把旧公钥放进上一把公钥文件。
 //
-// 攻击者伪造一堆随机 kid 就能构成一个廉价的放大面。
-func TestRefreshVerifyKeys_RateLimited(t *testing.T) {
-	m := newTestManager(t)
-	m.verifyKeys = map[string]*rsa.PublicKey{}
-	m.lastRefresh = time.Now() // 刚刷过
+//	轮换前      私钥 A, 文件空          → /jwks [A]
+//	轮换        私钥 B, 文件 [A 的公钥] → /jwks [A, B]; A 签的票 (还没过期的) 仍验得过
+//	收尾        私钥 B, 文件空          → /jwks [B]; A 签的票验不过
+//
+// 不碰数据库 (登记失败只留痕, 挂载模式下不影响签发与验签)。
+func TestRotation_挂载模式(t *testing.T) {
+	a, b := newRSAKey(t), newRSAKey(t)
+	open := func(priv *rsa.PrivateKey, previous ...*rsa.PublicKey) (*Manager, *ActiveKeySet) {
+		t.Helper()
+		s := Settings{PrivateKeyPath: writePrivateKeyFile(t, priv), Source: SourceMounted, Logger: (&logRecorder{}).logger()}
+		if previous != nil {
+			s.PreviousPublicKeysPath = writePublicKeysFile(t, previous...)
+		}
+		m, keySet, err := Open(t.Context(), s)
+		if err != nil {
+			t.Fatalf("打开失败: %v", err)
+		}
+		return m, keySet
+	}
+	kidA, kidB := mustPublicKey(t, &a.PublicKey).Kid, mustPublicKey(t, &b.PublicKey).Kid
 
-	// db 为 nil: 若真的去查库会返回"未配置数据库"的错误; 被限流则返回 nil
-	if err := m.refreshVerifyKeys(t.Context()); err != nil {
-		t.Errorf("距上次刷新不足 %v 时应当直接跳过, 却尝试了查库: %v", verifyKeyRefreshInterval, err)
+	before, beforeSet := open(a)
+	if got := beforeSet.PublishedKids(); len(got) != 1 || got[0] != kidA {
+		t.Fatalf("轮换前 /jwks = %v", got)
+	}
+	tokenA, err := before.SignClaims("JWT", validClaims())
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	// 超过间隔后才真正尝试 (此处 db 为 nil, 预期报"没有库可查" —— 说明它确实去查了)
-	m.lastRefresh = time.Now().Add(-2 * verifyKeyRefreshInterval)
-	if err := m.refreshVerifyKeys(t.Context()); !errors.Is(err, errNoKeyStore) {
-		t.Errorf("超过刷新间隔后应当真正尝试查库 (期望 errNoKeyStore), 得到: %v", err)
+	during, duringSet := open(b, &a.PublicKey)
+	if got := duringSet.PublishedKids(); len(got) != 2 || got[0] != kidA || got[1] != kidB {
+		t.Fatalf("轮换后 /jwks = %v, 期望 [%s %s]", got, kidA, kidB)
+	}
+	if _, err := during.VerifyToken(t.Context(), tokenA); err != nil {
+		t.Errorf("轮换后旧私钥签的票验不过: %v", err)
+	}
+	tokenB, err := during.SignClaims("JWT", validClaims())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok, _, _ := jwt.NewParser().ParseUnverified(tokenB, jwt.MapClaims{}); tok.Header["kid"] != kidB {
+		t.Errorf("轮换后签名用的不是新私钥: kid %v", tok.Header["kid"])
+	}
+
+	after, afterSet := open(b)
+	if got := afterSet.PublishedKids(); len(got) != 1 || got[0] != kidB {
+		t.Fatalf("旧公钥拿掉后 /jwks = %v", got)
+	}
+	if _, err := after.VerifyToken(t.Context(), tokenA); err == nil {
+		t.Error("旧公钥已从文件里拿掉, 旧私钥签的票仍验得过")
+	}
+	if _, err := after.VerifyToken(t.Context(), tokenB); err != nil {
+		t.Errorf("对照: 新私钥签的票验不过: %v", err)
 	}
 }

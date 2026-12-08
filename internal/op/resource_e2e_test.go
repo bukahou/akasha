@@ -57,7 +57,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	ctx := context.Background()
 	db := storagetest.Open(t)
 	tag := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
-	km := newInteropKeys(t, db)
+	km, keySet := newInteropKeys(t, db)
 
 	accountRepo := account.NewRepository(db)
 	user, err := account.NewService(accountRepo).ResolveUpstreamIdentity(ctx, account.UpstreamIdentity{
@@ -103,7 +103,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		t.Fatal(err)
 	}
 	opHandler := op.NewHandler(op.HandlerDeps{
-		Service: svc, Clients: clients, Resources: resources, JWKS: km, Verifier: km,
+		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: km,
 		Consent: gate, Issuer: env.issuer, UILocales: bundle.Supported(),
 	})
 	consentHandler, err := consent.NewHandler(consent.Deps{

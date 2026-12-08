@@ -10,7 +10,6 @@ import (
 	"net/url"
 
 	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/resource"
 )
 
@@ -21,8 +20,8 @@ type HandlerDeps struct {
 	Clients client.Directory
 	// Resources 资源登记 (能给哪些应用接口签访问令牌); nil = 一个都没有
 	Resources ResourceDirectory
-	// JWKS 只用于 /jwks
-	JWKS *keys.Manager
+	// JWKS /jwks 输出的在用公钥集
+	JWKS KeySetPublisher
 	// Verifier /userinfo 与登出验本服务签的令牌
 	Verifier TokenVerifier
 	// Consent 同意页与同意记录; nil 时没标 skip_consent 的客户端一律授权失败
@@ -37,7 +36,7 @@ type Handler struct {
 	svc       *Service
 	clients   client.Directory
 	resources ResourceDirectory
-	km        *keys.Manager
+	keySet    KeySetPublisher
 	verifier  TokenVerifier
 	consent   ConsentGate
 	issuer    string
@@ -51,7 +50,7 @@ func NewHandler(d HandlerDeps) *Handler {
 	}
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
-		km: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
+		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
 	}
 }
 
@@ -132,15 +131,11 @@ var tokenEndpointAuthMethods = []string{"client_secret_post", "client_secret_bas
 // JWKS 中, 旧 token 在自然过期前始终验得过, 缓存过期后新公钥自然被取到。
 const jwksMaxAge = 3600
 
+// jwks 在用公钥集。从进程内的快照取 (见 keys.ActiveKeySet), 不查库, 也就没有失败的分支:
+// 数据库抖动时下游照样拿得到公钥。
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
-	set, err := h.km.JWKS(r.Context())
-	if err != nil {
-		slog.Error("JWKS 序列化失败", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
-		return
-	}
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", jwksMaxAge))
-	writeJSON(w, http.StatusOK, set)
+	writeJSON(w, http.StatusOK, h.keySet.PublishedKeySet())
 }
 
 // authorize 前信道入口。

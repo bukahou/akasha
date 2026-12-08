@@ -54,8 +54,8 @@ func newInteropEnv(t *testing.T) *interopEnv {
 	db := storagetest.Open(t)
 	tag := fmt.Sprintf("interop-%d", time.Now().UnixNano())
 
-	// 签名密钥: 运行时生成, 写进临时文件交给 keys.NewManager (它会把公钥登记进库)
-	km := newInteropKeys(t, db)
+	// 签名密钥: 运行时生成, 写进临时文件交给 keys.Open (它会把公钥登记进库)
+	km, keySet := newInteropKeys(t, db)
 
 	// 用户: 走与联邦回调相同的建号路径
 	accountRepo := account.NewRepository(db)
@@ -84,7 +84,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
 	env.handler = op.NewHandler(op.HandlerDeps{
-		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: km, Verifier: km, Issuer: issuer,
+		Service: svc, Clients: interopRegistry(t, env.clientID, env.redirect), JWKS: keySet, Verifier: km, Issuer: issuer,
 	})
 	mux := http.NewServeMux()
 	env.handler.Register(mux)
@@ -95,7 +95,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 	return env
 }
 
-func newInteropKeys(t *testing.T, db *gorm.DB) *keys.Manager {
+func newInteropKeys(t *testing.T, db *gorm.DB) (*keys.Manager, *keys.ActiveKeySet) {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -109,12 +109,12 @@ func newInteropKeys(t *testing.T, db *gorm.DB) *keys.Manager {
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatalf("写签名密钥失败: %v", err)
 	}
-	km, err := keys.NewManager(path, db)
+	km, keySet, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, DB: db})
 	if err != nil {
 		t.Fatalf("加载签名密钥失败: %v", err)
 	}
 	t.Cleanup(func() { db.Exec("DELETE FROM signing_keys WHERE kid = ?", km.Kid()) })
-	return km
+	return km, keySet
 }
 
 func interopRegistry(t *testing.T, clientID, redirect string) *client.Registry {

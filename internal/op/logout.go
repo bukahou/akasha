@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -49,7 +50,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	// client_id 参数优先; 缺失时从 id_token_hint 的 aud 推断 (规范允许两者其一)。
 	clientID := q.Get("client_id")
 	if clientID == "" {
-		clientID = h.clientFromIDTokenHint(q.Get("id_token_hint"))
+		clientID = h.clientFromIDTokenHint(r.Context(), q.Get("id_token_hint"))
 	}
 	if clientID == "" {
 		slog.Info("登出请求无法确定 client, 不执行回跳")
@@ -92,11 +93,11 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 // 它在这里只用于识别身份来源, 不承担任何授权作用。
 //
 // 任何失败都返回空串: hint 是可选的辅助信息, 坏了就当没提供, 不该让登出失败。
-func (h *Handler) clientFromIDTokenHint(hint string) string {
+func (h *Handler) clientFromIDTokenHint(ctx context.Context, hint string) string {
 	if hint == "" {
 		return ""
 	}
-	tok, err := h.verifier.VerifyTokenIgnoringExpiry(hint)
+	tok, err := h.verifier.VerifyTokenIgnoringExpiry(ctx, hint)
 	if err != nil {
 		slog.Info("id_token_hint 验签失败, 忽略", "err", err)
 		return ""

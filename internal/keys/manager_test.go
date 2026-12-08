@@ -23,8 +23,8 @@ var testKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// newTestManager 构造一个不依赖数据库的 Manager。
-// 签名与验签路径都只用到 private, db 仅在公钥登记与 JWKS 时才需要。
+// newTestManager 构造一个只认当前密钥的 Manager (没有在用公钥集, 不依赖数据库)。
+// 签名与验当前密钥签的票都只用到 private。
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
 	priv := testKey()
@@ -81,7 +81,7 @@ func TestVerifyToken_RejectsAlgConfusion(t *testing.T) {
 		t.Fatalf("构造伪造 token 失败: %v", err)
 	}
 
-	if _, err := m.VerifyToken(forged); err == nil {
+	if _, err := m.VerifyToken(t.Context(), forged); err == nil {
 		t.Fatal("HS256 伪造 token 被接受 —— alg confusion 防护失效, 任何人都可伪造任意身份")
 	}
 }
@@ -94,7 +94,7 @@ func TestVerifyToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		tok, err := m.VerifyToken(signed)
+		tok, err := m.VerifyToken(t.Context(), signed)
 		if err != nil {
 			t.Fatalf("验证自己签发的 token 失败: %v", err)
 		}
@@ -122,7 +122,7 @@ func TestVerifyToken(t *testing.T) {
 		}
 		tampered := parts[0] + "." + strings.Split(other, ".")[1] + "." + parts[2]
 
-		if _, err := m.VerifyToken(tampered); err == nil {
+		if _, err := m.VerifyToken(t.Context(), tampered); err == nil {
 			t.Fatal("篡改 payload 后仍验证通过")
 		}
 	})
@@ -137,7 +137,7 @@ func TestVerifyToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		if _, err := m.VerifyToken(signed); err == nil {
+		if _, err := m.VerifyToken(t.Context(), signed); err == nil {
 			t.Fatal("其他私钥签发的 token 被接受")
 		}
 	})
@@ -149,7 +149,7 @@ func TestVerifyToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		if _, err := m.VerifyToken(signed); err == nil {
+		if _, err := m.VerifyToken(t.Context(), signed); err == nil {
 			t.Fatal("过期 token 被接受")
 		}
 	})
@@ -166,7 +166,7 @@ func TestVerifyTokenIgnoringExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("签名失败: %v", err)
 		}
-		tok, err := m.VerifyTokenIgnoringExpiry(signed)
+		tok, err := m.VerifyTokenIgnoringExpiry(t.Context(), signed)
 		if err != nil {
 			t.Fatalf("过期的 id_token_hint 应当仍可用于识别: %v", err)
 		}
@@ -183,7 +183,7 @@ func TestVerifyTokenIgnoringExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("构造伪造 token 失败: %v", err)
 		}
-		if _, err := m.VerifyTokenIgnoringExpiry(forged); err == nil {
+		if _, err := m.VerifyTokenIgnoringExpiry(t.Context(), forged); err == nil {
 			t.Fatal("宽松路径同样必须拒绝 alg confusion")
 		}
 	})
@@ -205,13 +205,13 @@ func TestVerifyToken_LibraryChecks(t *testing.T) {
 	}
 
 	t.Run("同一把 RSA 密钥、别的 RSA 算法 (RS384) 被拒", func(t *testing.T) {
-		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS384, validClaims())); err == nil {
+		if _, err := m.VerifyToken(t.Context(), sign(jwt.SigningMethodRS384, validClaims())); err == nil {
 			t.Error("RS384 签的令牌被接受 —— 本服务只签 RS256, 别的算法不该验得过")
 		}
-		if _, err := m.VerifyTokenIgnoringExpiry(sign(jwt.SigningMethodRS384, validClaims())); err == nil {
+		if _, err := m.VerifyTokenIgnoringExpiry(t.Context(), sign(jwt.SigningMethodRS384, validClaims())); err == nil {
 			t.Error("宽松路径接受了 RS384 签的令牌")
 		}
-		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS256, validClaims())); err != nil {
+		if _, err := m.VerifyToken(t.Context(), sign(jwt.SigningMethodRS256, validClaims())); err != nil {
 			t.Errorf("对照: RS256 被拒: %v", err)
 		}
 	})
@@ -219,20 +219,20 @@ func TestVerifyToken_LibraryChecks(t *testing.T) {
 	t.Run("不带 exp 的令牌被拒", func(t *testing.T) {
 		claims := validClaims()
 		delete(claims, "exp")
-		if _, err := m.VerifyToken(sign(jwt.SigningMethodRS256, claims)); err == nil {
+		if _, err := m.VerifyToken(t.Context(), sign(jwt.SigningMethodRS256, claims)); err == nil {
 			t.Error("不带 exp 的令牌被接受 —— 等于一张永不过期的票")
 		}
 	})
 
 	t.Run("调用方要求的 iss 与 aud", func(t *testing.T) {
 		tok := sign(jwt.SigningMethodRS256, validClaims())
-		if _, err := m.VerifyToken(tok, jwt.WithIssuer("https://elsewhere.test")); err == nil {
+		if _, err := m.VerifyToken(t.Context(), tok, jwt.WithIssuer("https://elsewhere.test")); err == nil {
 			t.Error("iss 不符的令牌被接受")
 		}
-		if _, err := m.VerifyToken(tok, jwt.WithAudience("other-client")); err == nil {
+		if _, err := m.VerifyToken(t.Context(), tok, jwt.WithAudience("other-client")); err == nil {
 			t.Error("aud 不符的令牌被接受")
 		}
-		if _, err := m.VerifyToken(tok, jwt.WithIssuer("https://akasha.test"), jwt.WithAudience("test-client")); err != nil {
+		if _, err := m.VerifyToken(t.Context(), tok, jwt.WithIssuer("https://akasha.test"), jwt.WithAudience("test-client")); err != nil {
 			t.Errorf("对照: iss 与 aud 都相符却被拒: %v", err)
 		}
 	})
@@ -245,7 +245,7 @@ func TestSignClaims_CarriesType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)
 	}
-	tok, err := m.VerifyToken(signed)
+	tok, err := m.VerifyToken(t.Context(), signed)
 	if err != nil {
 		t.Fatalf("验签失败: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestSignClaims_CarriesType(t *testing.T) {
 
 // TestFingerprint_Deterministic kid 必须由公钥内容决定。
 //
-// upsertPublicKey 靠 kid 去重 —— 若 kid 带随机性, 每次重启都会往 signing_keys
+// RegisterPublicKey 靠 kid 去重 —— 若 kid 带随机性, 每次重启都会往 signing_keys
 // 插一条新记录, JWKS 里堆满同一把公钥的不同 kid, 下游缓存也会失效。
 func TestFingerprint_Deterministic(t *testing.T) {
 	priv := testKey()

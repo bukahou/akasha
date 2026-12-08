@@ -1,4 +1,4 @@
-// Package keys RS256 签名的物理根基: 私钥加载 / kid 指纹 / 签名门面 / 轮换。
+// Package keys RS256 签名的物理根基: 私钥加载 / kid 指纹 / 签名门面 / 在用公钥集。
 //
 // # 为什么必须是 RS256 (非对称) 而不是 HS256 (对称)
 //
@@ -12,16 +12,21 @@
 // JWT header 里的 kid 告诉验签方"这张票用哪把公钥验"。没有 kid, 轮换期间
 // 下游拿到 JWKS 里的多把公钥只能逐个试; 有了 kid 就是精确命中。
 //
-// # 轮换模型
+// # 在用公钥集 (/jwks 输出、本服务验签认的)
 //
-// 当前私钥签新 token; signing_keys 表保存公钥历史, JWKS 输出全部未 retire 的公钥
-// → 旧 token 在自然过期前始终可验。换密钥的正确姿势:
+// 当前私钥签新 token; 旧 token 在自然过期前要靠上一把公钥验 —— 所以在用的是一个
+// 集合。它以哪里为准由部署选 (KeySetSource):
 //
-//	换新 PEM 重启 → 新 kid 自动入表 (新 token 用新 key 签)
-//	→ 等旧 token 全部过期 (最长 = access TTL) → 手动给旧 kid 置 retired_at
-//	→ 下一次 JWKS 请求起旧公钥消失
+//   - 数据库: signing_keys 表里未停用的行
+//   - 比对: 仍以数据库为准, 另与挂载的公钥集比对, 不一致只记告警
+//   - 挂载: 当前私钥推出的公钥 + 随部署挂载的上一把公钥文件; 数据库里的行一概不信
 //
-// 顺序反了 (先 retire 再等) 会让在途 token 集体验签失败。
+// 以数据库为准时, 能写这张表的人插一行自己的公钥就能签出所有下游都认的令牌;
+// 挂载的公钥集只随部署变化, 变更走配置仓的审阅与滚动重启。
+// 不论哪种, 当前公钥都会登记进 signing_keys 留作历史。
+//
+// 集合载入后缓存在进程内 (ActiveKeySet): /jwks 与验签都从缓存取, 后台定期刷新,
+// 请求路径上不查库。
 //
 // # 私钥的物理边界
 //
@@ -39,58 +44,33 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"sync"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"gorm.io/gorm"
 )
 
-// SigningKey 对应 signing_keys 表。
-// 表里**只有公钥** —— 私钥入库等于把保险箱钥匙锁进保险箱里, 一次拖库全线失守。
-type SigningKey struct {
-	ID        int64  `gorm:"column:id;primaryKey"`
-	Kid       string `gorm:"column:kid"`
-	PublicPEM string `gorm:"column:public_pem"`
-}
-
-func (SigningKey) TableName() string { return "signing_keys" }
-
-// Manager 持有当前私钥并提供签名门面。
+// Manager 持有当前私钥并提供签名门面; 验签按 kid 从在用公钥集取公钥。
 // 字段全小写不导出: 私钥不可能被包外代码摸到, 只能经 SignClaims 间接使用。
 type Manager struct {
 	kid     string
 	private *rsa.PrivateKey
-	db      *gorm.DB
-
-	// ---- 验签公钥缓存 (轮换期间验旧票用) ----
-	//
-	// 只有【当前】私钥能签, 但要验的票可能是上一把密钥签的 —— 轮换窗口内
-	// 两者并存。JWKS 早就把全集给了下游, akasha 自己反而只认当前那把,
-	// 结果是"下游验得过、akasha 自己验不过": /userinfo 401、
-	// id_token_hint 验签失败导致登出回跳失效。这个缓存补上那一半。
-	mu          sync.RWMutex
-	verifyKeys  map[string]*rsa.PublicKey
-	lastRefresh time.Time
+	// keySet 在用公钥集: 验上一把密钥签的票时用。nil 时只认当前密钥。
+	keySet *ActiveKeySet
 }
 
-// verifyKeyRefreshInterval 公钥缓存的最小刷新间隔。
-//
-// 收到未知 kid 就查库, 会给出一个廉价的放大面: 攻击者伪造一堆随机 kid
-// 即可让每个请求都打一次数据库。轮换是分钟级的事件, 1 分钟的滞后无关紧要。
-const verifyKeyRefreshInterval = time.Minute
+// NewManager 用已加载的私钥与在用公钥集构造签名门面。装配见 Open。
+func NewManager(private *rsa.PrivateKey, keySet *ActiveKeySet) (*Manager, error) {
+	kid, _, err := fingerprint(&private.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{kid: kid, private: private, keySet: keySet}, nil
+}
 
-// errNoKeyStore 没有配置数据库, 查不了历史公钥。
-var errNoKeyStore = errors.New("未配置数据库, 无法查询历史公钥")
-
-// NewManager 加载私钥 → 算 kid → 把公钥登记进 signing_keys。
-//
-// 必须在 op 之前构造 (main 的 ④ 早于 ⑤): JWKS 端点读的就是这里登记的表。
-// 任何一步失败都返回 error 让 main 退出 —— 没有签名能力的 IdP 毫无意义。
-func NewManager(privateKeyPath string, db *gorm.DB) (*Manager, error) {
-	raw, err := os.ReadFile(privateKeyPath)
+// LoadPrivateKey 读取签名私钥 PEM (PKCS8 或 PKCS1), 必须是 RSA。
+// 错误信息只带原因, 不带文件内容。
+func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取签名私钥失败: %w", err)
 	}
@@ -115,17 +95,7 @@ func NewManager(privateKeyPath string, db *gorm.DB) (*Manager, error) {
 	if !ok {
 		return nil, errors.New("签名私钥不是 RSA 类型")
 	}
-
-	kid, publicPEM, err := fingerprint(&private.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-
-	m := &Manager{kid: kid, private: private, db: db, verifyKeys: map[string]*rsa.PublicKey{}}
-	if err := m.upsertPublicKey(context.Background(), kid, publicPEM); err != nil {
-		return nil, fmt.Errorf("登记签名公钥失败: %w", err)
-	}
-	return m, nil
+	return private, nil
 }
 
 // Kid 当前签名密钥指纹 (启动日志打它, 排查验签问题时对照 JWT header)。
@@ -146,16 +116,18 @@ func (m *Manager) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 // signedAlgorithms 本服务签发令牌用的算法; 验签只认这些。
 var signedAlgorithms = []string{jwt.SigningMethodRS256.Alg()}
 
-// VerifyToken 验证本 Manager 签发的 JWT (内部自检用; 下游应用走 JWKS 各验各的)。
+// VerifyToken 验证本服务签发的 JWT (内部自检用; 下游应用走 JWKS 各验各的)。
 //
 // 固定的校验: 算法只认 RS256; exp 必须存在且未过期 (不带 exp 的令牌不能被当成永不过期)。
 // 其余随用途而定的校验 (iss、aud 等) 由调用方经 opts 指定。返回的令牌含头部与 claims。
-func (m *Manager) VerifyToken(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
+//
+// ctx 约束按 kid 刷新在用公钥集的那次查询 (只在遇到没见过的 kid 时才可能发生)。
+func (m *Manager) VerifyToken(ctx context.Context, tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
 	base := []jwt.ParserOption{
 		jwt.WithValidMethods(signedAlgorithms),
 		jwt.WithExpirationRequired(),
 	}
-	return m.parse(tokenStr, append(base, opts...)...)
+	return m.parse(ctx, tokenStr, append(base, opts...)...)
 }
 
 // VerifyTokenIgnoringExpiry 验签但不检查过期。
@@ -166,11 +138,11 @@ func (m *Manager) VerifyToken(tokenStr string, opts ...jwt.ParserOption) (*jwt.T
 // 但过期必须容忍 (否则正常的登出请求会被拒)。
 //
 // ⚠️ 只能用于识别, 绝不可用于授权判断 —— 一张过期的 token 不代表任何有效权限。
-func (m *Manager) VerifyTokenIgnoringExpiry(tokenStr string) (*jwt.Token, error) {
-	return m.parse(tokenStr, jwt.WithValidMethods(signedAlgorithms), jwt.WithoutClaimsValidation())
+func (m *Manager) VerifyTokenIgnoringExpiry(ctx context.Context, tokenStr string) (*jwt.Token, error) {
+	return m.parse(ctx, tokenStr, jwt.WithValidMethods(signedAlgorithms), jwt.WithoutClaimsValidation())
 }
 
-func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
+func (m *Manager) parse(ctx context.Context, tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
 	claims := jwt.MapClaims{}
 	token, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
 		// 算法类型断言 —— 防 alg confusion 攻击:
@@ -184,7 +156,7 @@ func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, 
 		// kid 决定用哪把公钥。缺 kid 时退回当前密钥 —— 本服务签发的票一律带 kid,
 		// 不带的多半不是我们签的, 让它在签名校验那一步自然失败即可。
 		kid, _ := t.Header["kid"].(string)
-		return m.publicKeyByKid(kid)
+		return m.publicKeyByKid(ctx, kid)
 	}, opts...)
 	if err != nil {
 		return nil, err
@@ -194,83 +166,17 @@ func (m *Manager) parse(tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, 
 
 // publicKeyByKid 按 kid 取验签公钥。
 //
-// 接受范围与 /jwks 输出【完全一致】(全部未 retire 的公钥) —— 两边不一致会让
-// "下游验得过而 akasha 验不过"这类问题以另一种形式回来。已 retire 的密钥不再
-// 参与验签: 按轮换纪律, retire 的前提就是它签的票全都过期了。
-func (m *Manager) publicKeyByKid(kid string) (*rsa.PublicKey, error) {
-	// 快路径: 绝大多数请求验的是刚签发的票, 不必碰缓存更不必碰数据库
+// 接受范围与 /jwks 输出【完全一致】(同一个在用公钥集) —— 两边不一致会让
+// "下游验得过而 akasha 验不过"这类问题以另一种形式回来。
+func (m *Manager) publicKeyByKid(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	// 快路径: 绝大多数请求验的是刚签发的票, 不必碰公钥集
 	if kid == "" || kid == m.kid {
 		return &m.private.PublicKey, nil
 	}
-	if pub := m.cachedVerifyKey(kid); pub != nil {
-		return pub, nil
+	if m.keySet == nil {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
 	}
-	// 未命中可能是"刚轮换过, 缓存还没见过这把" —— 刷新一次再看
-	if err := m.refreshVerifyKeys(context.Background()); err != nil {
-		return nil, fmt.Errorf("刷新验签公钥失败: %w", err)
-	}
-	if pub := m.cachedVerifyKey(kid); pub != nil {
-		return pub, nil
-	}
-	return nil, fmt.Errorf("未知的 kid: %s", kid)
-}
-
-func (m *Manager) cachedVerifyKey(kid string) *rsa.PublicKey {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.verifyKeys[kid]
-}
-
-// refreshVerifyKeys 重载在役公钥集; 距上次刷新不足 verifyKeyRefreshInterval 时跳过。
-func (m *Manager) refreshVerifyKeys(ctx context.Context) error {
-	m.mu.Lock()
-	if time.Since(m.lastRefresh) < verifyKeyRefreshInterval {
-		m.mu.Unlock()
-		return nil // 刚刷过, 这个 kid 就是不存在
-	}
-	m.lastRefresh = time.Now()
-	m.mu.Unlock()
-
-	if m.db == nil {
-		return errNoKeyStore
-	}
-	active, err := m.ActiveKeys(ctx)
-	if err != nil {
-		return err
-	}
-	fresh := make(map[string]*rsa.PublicKey, len(active))
-	for _, k := range active {
-		pub, perr := parsePublicPEM(k.PublicPEM)
-		if perr != nil {
-			// 单把坏掉不该拖垮其余 —— 记下来跳过
-			slog.Error("在役公钥解析失败, 已跳过", "err", perr, "kid", k.Kid)
-			continue
-		}
-		fresh[k.Kid] = pub
-	}
-	m.mu.Lock()
-	m.verifyKeys = fresh
-	m.mu.Unlock()
-	return nil
-}
-
-// ActiveKeys 全部未 retire 的公钥 —— 注意是"全集"不是"当前那一把",
-// 轮换期新旧公钥并存, 少给一把就会让在途的旧 token 验不过。
-func (m *Manager) ActiveKeys(ctx context.Context) ([]SigningKey, error) {
-	var list []SigningKey
-	err := m.db.WithContext(ctx).Where("retired_at IS NULL").Find(&list).Error
-	return list, err
-}
-
-// upsertPublicKey 幂等登记: kid 由公钥内容决定, 同一把密钥反复重启只写一次。
-// (换了密钥 → kid 变 → 自动多一行, 这正是轮换第一步所需的行为)
-func (m *Manager) upsertPublicKey(ctx context.Context, kid, publicPEM string) error {
-	var existing SigningKey
-	err := m.db.WithContext(ctx).Where("kid = ?", kid).First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return m.db.WithContext(ctx).Create(&SigningKey{Kid: kid, PublicPEM: publicPEM}).Error
-	}
-	return err
+	return m.keySet.publicKeyByKid(ctx, kid)
 }
 
 // fingerprint 由公钥内容派生 kid (SHA-256 前 8 字节 = 16 hex) + 导出公钥 PEM。

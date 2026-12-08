@@ -8,10 +8,10 @@
 //	① 日志: JSON handler (对齐集群日志采集; msg 中文给人读, key 英文给机器解析)
 //	② 配置: 全量 env → Config struct (缺关键项在这一步就炸)
 //	③ 存储: GORM/MySQL 连接池; 表结构版本低于程序需要的就不启动 (迁移由人执行)
-//	④ 密钥: 加载 RSA 私钥并把公钥登记进 signing_keys (JWKS 数据源)
+//	④ 密钥: 加载 RSA 私钥, 公钥登记进 signing_keys (历史), 载入在用公钥集 (/jwks 与验签)
 //	⑤ 装配: 各 feature 组件按依赖方向 new 出来
 //	⑥ 路由: 各 feature 自治 Register(mux)
-//	⑦ 清理: 后台 goroutine 定期删除过期的一次性凭证
+//	⑦ 后台: 定期删除过期的一次性凭证; 定期刷新在用公钥集
 //	⑧ 运行: 阻塞直到信号, 10s 优雅关停
 //
 // # 无【会话】设计 (2026-08-16 定案) —— 注意不是"无状态"
@@ -165,14 +165,23 @@ func main() {
 	}
 
 	// ④ 签名密钥 — 整个信任链的锚点: 下游凭什么信 akasha 签的 token, 就凭这把私钥。
-	//    构造时顺带把公钥 upsert 进 signing_keys, 所以必须在 op 之前 (JWKS 要读这张表)。
+	//    当前公钥登记进 signing_keys 留作历史; 在用公钥集 (/jwks 输出、验签认的) 以哪里为准
+	//    由 AKASHA_PUBLIC_KEY_SOURCE 选 (数据库 / 比对 / 挂载), 载入后缓存在进程内。
 	//    私钥只活在内存与挂载文件里, 永不入库、不打日志 — 只打 kid 指纹便于排查验签问题。
-	km, err := keys.NewManager(cfg.SigningKeyPath, db)
+	keysCtx, cancelKeys := context.WithTimeout(context.Background(), keySetupTimeout)
+	km, keySet, err := keys.Open(keysCtx, keys.Settings{
+		PrivateKeyPath:         cfg.SigningKeyPath,
+		PreviousPublicKeysPath: cfg.PreviousPublicKeysFile,
+		Source:                 settings.keySource,
+		DB:                     db,
+	})
+	cancelKeys()
 	if err != nil {
 		slog.Error("初始化签名密钥失败", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("签名密钥就绪", "kid", km.Kid())
+	slog.Info("签名密钥就绪", "kid", km.Kid(), "public_key_source", settings.keySource.String(),
+		"published_kids", keySet.PublishedKids())
 
 	// ⑤ 装配 — 从最底层往上, 顺序即依赖方向
 
@@ -244,7 +253,7 @@ func main() {
 		Service:   opSvc,
 		Clients:   clientReg,
 		Resources: resourceReg,
-		JWKS:      km,
+		JWKS:      keySet,
 		Verifier:  km,
 		Consent:   consentGate,
 		Issuer:    cfg.Issuer,
@@ -329,11 +338,13 @@ func main() {
 	// CORS 只对不依赖 cookie 的端点放行 (见 server.corsAllowedPaths)。
 	handler := server.SecurityHeaders(cfg.IssuerIsHTTPS(), server.CORS(server.LimitBody(mux)))
 
-	// ⑦ 后台清理 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删。
+	// ⑦ 后台 — auth_codes 与 refresh_tokens 只增不减, 过期行需要有人删;
+	//    在用公钥集定期刷新 (数据库为准时, 别的实例登记的新公钥要能出现在本实例的 /jwks)。
 	//    随进程生命周期: server.Run 返回后 cancel 触发, goroutine 自行退出。
-	janitorCtx, stopJanitor := context.WithCancel(context.Background())
-	defer stopJanitor()
-	go op.NewJanitor(opRepo).Run(janitorCtx)
+	backgroundCtx, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
+	go op.NewJanitor(opRepo).Run(backgroundCtx)
+	go keySet.RunRefresh(backgroundCtx)
 
 	// ⑧ 运行 — 阻塞直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停 (让在途的 token 兑换跑完)
 	if err := server.Run(cfg.Addr, handler); err != nil {
@@ -344,6 +355,9 @@ func main() {
 
 // schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
 const schemaCheckTimeout = 10 * time.Second
+
+// keySetupTimeout 启动时登记当前公钥与载入在用公钥集的总时限。
+const keySetupTimeout = 15 * time.Second
 
 // loadResources 加载资源登记; path 为空 (没配) 时返回空登记。
 // 启动与 validate-resources 子命令共用, 判据不会分叉。
@@ -388,14 +402,15 @@ type settings struct {
 	cfg        *config.Config
 	dbLogLevel storage.LogLevel
 	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale
+	keySource  keys.KeySetSource
 }
 
 // loadSettings 读取并校验启动所需的全部配置, 不连接任何外部依赖。
 //
 // 启动与 validate-config 子命令共用这一个函数, 两边的判据不会分叉。
 // 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 默认页面语言的
-// 取值归 i18n 判定 (它知道支持哪些语言), 所以在这里与 config 的校验接在一起,
-// 而不是让 config 另抄一份取值表。
+// 取值归 i18n 判定 (它知道支持哪些语言), 公钥集来源的取值归 keys 判定, 所以在这里
+// 与 config 的校验接在一起, 而不是让 config 另抄一份取值表。
 func loadSettings() (*settings, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -409,5 +424,9 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_DEFAULT_LOCALE: %w", err)
 	}
-	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle}, nil
+	keySource, err := keys.ParseKeySetSource(cfg.PublicKeySource)
+	if err != nil {
+		return nil, fmt.Errorf("AKASHA_PUBLIC_KEY_SOURCE: %w", err)
+	}
+	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource}, nil
 }
