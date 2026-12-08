@@ -1,4 +1,4 @@
-// Package keys RS256 签名的物理根基: 私钥加载 / kid 指纹 / 签名门面 / 在用公钥集。
+// Package keys RS256 签名的物理根基: 私钥加载 / kid 指纹 / 签名 (Signer) / 验签 (Verifier) / 在用公钥集。
 //
 // # 为什么必须是 RS256 (非对称) 而不是 HS256 (对称)
 //
@@ -31,12 +31,11 @@
 // # 私钥的物理边界
 //
 // 只存在于挂载文件 (本地 PEM / 生产 K8s Secret) 与本进程内存。永不入库、
-// 不打日志、不出 Manager —— 对外只暴露 SignClaims 这个签名门面, 调用方
+// 不打日志、不出 Signer —— 对外只暴露 SignClaims 这个签名门面, 调用方
 // 拿不到私钥本身。
 package keys
 
 import (
-	"context"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -49,22 +48,20 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// Manager 持有当前私钥并提供签名门面; 验签按 kid 从在用公钥集取公钥。
+// Signer 持有当前私钥, 是本包唯一的签名出口。
 // 字段全小写不导出: 私钥不可能被包外代码摸到, 只能经 SignClaims 间接使用。
-type Manager struct {
+type Signer struct {
 	kid     string
 	private *rsa.PrivateKey
-	// keySet 在用公钥集: 验上一把密钥签的票时用。nil 时只认当前密钥。
-	keySet *ActiveKeySet
 }
 
-// NewManager 用已加载的私钥与在用公钥集构造签名门面。装配见 Open。
-func NewManager(private *rsa.PrivateKey, keySet *ActiveKeySet) (*Manager, error) {
+// NewSigner 用已加载的私钥构造签名门面。装配见 Open。
+func NewSigner(private *rsa.PrivateKey) (*Signer, error) {
 	kid, _, err := fingerprint(&private.PublicKey)
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{kid: kid, private: private, keySet: keySet}, nil
+	return &Signer{kid: kid, private: private}, nil
 }
 
 // LoadPrivateKey 读取签名私钥 PEM (PKCS8 或 PKCS1), 必须是 RSA。
@@ -99,84 +96,18 @@ func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
 }
 
 // Kid 当前签名密钥指纹 (启动日志打它, 排查验签问题时对照 JWT header)。
-func (m *Manager) Kid() string { return m.kid }
+func (s *Signer) Kid() string { return s.kid }
 
 // SignClaims 用当前私钥签发 RS256 JWT, 头部带 kid 与 typ。
 // 这是本包对外的唯一签名出口 —— claims 由调用方 (op) 组装, 本包只管盖章。
 //
 // typ 是 JOSE 头部的令牌类型 (RFC 7515 §4.1.9): 不同用途的令牌用不同的 typ,
 // 验证方据此拒绝拿错用途的令牌 (RFC 8725 §3.11)。
-func (m *Manager) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
+func (s *Signer) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	token.Header["kid"] = m.kid
+	token.Header["kid"] = s.kid
 	token.Header["typ"] = typ
-	return token.SignedString(m.private)
-}
-
-// signedAlgorithms 本服务签发令牌用的算法; 验签只认这些。
-var signedAlgorithms = []string{jwt.SigningMethodRS256.Alg()}
-
-// VerifyToken 验证本服务签发的 JWT (内部自检用; 下游应用走 JWKS 各验各的)。
-//
-// 固定的校验: 算法只认 RS256; exp 必须存在且未过期 (不带 exp 的令牌不能被当成永不过期)。
-// 其余随用途而定的校验 (iss、aud 等) 由调用方经 opts 指定。返回的令牌含头部与 claims。
-//
-// ctx 约束按 kid 刷新在用公钥集的那次查询 (只在遇到没见过的 kid 时才可能发生)。
-func (m *Manager) VerifyToken(ctx context.Context, tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
-	base := []jwt.ParserOption{
-		jwt.WithValidMethods(signedAlgorithms),
-		jwt.WithExpirationRequired(),
-	}
-	return m.parse(ctx, tokenStr, append(base, opts...)...)
-}
-
-// VerifyTokenIgnoringExpiry 验签但不检查过期。
-//
-// 专供 id_token_hint 使用 (OIDC RP-Initiated Logout §2): 用户点登出时手上那张
-// id_token 往往已经过期 —— 它在这里的作用只是"提示这是谁、来自哪个 client",
-// 不承担授权。因此签名必须验 (否则任何人都能伪造一个 hint 指定登出目标),
-// 但过期必须容忍 (否则正常的登出请求会被拒)。
-//
-// ⚠️ 只能用于识别, 绝不可用于授权判断 —— 一张过期的 token 不代表任何有效权限。
-func (m *Manager) VerifyTokenIgnoringExpiry(ctx context.Context, tokenStr string) (*jwt.Token, error) {
-	return m.parse(ctx, tokenStr, jwt.WithValidMethods(signedAlgorithms), jwt.WithoutClaimsValidation())
-}
-
-func (m *Manager) parse(ctx context.Context, tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
-	claims := jwt.MapClaims{}
-	token, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
-		// 算法类型断言 —— 防 alg confusion 攻击:
-		// 攻击者把 header 改成 alg=HS256, 用我们**公开的**公钥当 HMAC 密钥重签,
-		// 若此处不校验算法类型, 库会拿公钥去做 HMAC 验证并通过, token 随便伪造。
-		// 所以永远不能"信 token 自己声明的 alg"。WithValidMethods 已把算法限定为
-		// RS256; 这里再断言一次类型, 两道各自独立, 漏掉其中一道仍拦得住。
-		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
-			return nil, fmt.Errorf("非预期的签名算法: %v", t.Header["alg"])
-		}
-		// kid 决定用哪把公钥。缺 kid 时退回当前密钥 —— 本服务签发的票一律带 kid,
-		// 不带的多半不是我们签的, 让它在签名校验那一步自然失败即可。
-		kid, _ := t.Header["kid"].(string)
-		return m.publicKeyByKid(ctx, kid)
-	}, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return token, nil
-}
-
-// publicKeyByKid 按 kid 取验签公钥。
-//
-// 接受范围与 /jwks 输出【完全一致】(同一个在用公钥集) —— 两边不一致会让
-// "下游验得过而 akasha 验不过"这类问题以另一种形式回来。
-func (m *Manager) publicKeyByKid(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	// 快路径: 绝大多数请求验的是刚签发的票, 不必碰公钥集
-	if kid == "" || kid == m.kid {
-		return &m.private.PublicKey, nil
-	}
-	if m.keySet == nil {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
-	}
-	return m.keySet.publicKeyByKid(ctx, kid)
+	return token.SignedString(s.private)
 }
 
 // fingerprint 由公钥内容派生 kid (SHA-256 前 8 字节 = 16 hex) + 导出公钥 PEM。

@@ -174,7 +174,7 @@ func TestDiscovery_SubjectTypeMatchesImplementation(t *testing.T) {
 func TestDiscovery_AlgAndPKCEMatchImplementation(t *testing.T) {
 	doc := fetchDiscovery(t)
 
-	// 全项目只签 RS256 (keys.Manager.SignClaims 写死)。声明别的 = 骗 RP
+	// 全项目只签 RS256 (keys.Signer.SignClaims 写死)。声明别的 = 骗 RP
 	assertOnlyValue(t, doc, "id_token_signing_alg_values_supported", "RS256")
 	// ParseAuthorizeRequest 只接受 S256, plain 一律拒
 	assertOnlyValue(t, doc, "code_challenge_methods_supported", "S256")

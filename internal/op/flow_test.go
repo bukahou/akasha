@@ -82,7 +82,7 @@ var flowKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// testSigner ClaimsSigner 的测试实现: 与 keys.Manager 一样签 RS256 并带 kid 与 typ。
+// testSigner ClaimsSigner 的测试实现: 与 keys.Signer 一样签 RS256 并带 kid 与 typ。
 type testSigner struct{}
 
 func (testSigner) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
@@ -92,7 +92,7 @@ func (testSigner) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 	return tok.SignedString(flowKey())
 }
 
-// testVerifier TokenVerifier 的测试实现: 固定校验与 keys.Manager 相同
+// testVerifier TokenVerifier 的测试实现: 固定校验与 keys.Verifier 相同
 // (只认 RS256、exp 必填), 调用方给的 opts 原样交给 golang-jwt。
 type testVerifier struct{}
 

@@ -178,7 +178,7 @@ func main() {
 	//    由 AKASHA_PUBLIC_KEY_SOURCE 选 (数据库 / 比对 / 挂载), 载入后缓存在进程内。
 	//    私钥只活在内存与挂载文件里, 永不入库、不打日志 — 只打 kid 指纹便于排查验签问题。
 	keysCtx, cancelKeys := context.WithTimeout(context.Background(), keySetupTimeout)
-	km, keySet, err := keys.Open(keysCtx, keys.Settings{
+	signer, verifier, keySet, err := keys.Open(keysCtx, keys.Settings{
 		PrivateKeyPath:         cfg.SigningKeyPath,
 		PreviousPublicKeysPath: cfg.PreviousPublicKeysFile,
 		Source:                 settings.keySource,
@@ -189,7 +189,7 @@ func main() {
 		slog.Error("初始化签名密钥失败", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("签名密钥就绪", "kid", km.Kid(), "public_key_source", settings.keySource.String(),
+	slog.Info("签名密钥就绪", "kid", signer.Kid(), "public_key_source", settings.keySource.String(),
 		"published_kids", keySet.PublishedKids())
 
 	// ⑤ 装配 — 从最底层往上, 顺序即依赖方向
@@ -220,9 +220,9 @@ func main() {
 	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
 	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
 	// 它依赖的能力都是接口: opRepo 同时充当授权记录与 pairwise 映射两种存储,
-	// km 负责签名, accountRepo 负责读用户。
+	// signer 负责签名, accountRepo 负责读用户。
 	opRepo := op.NewRepository(db)
-	opSvc := op.NewService(opRepo, opRepo, km, accountRepo, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
+	opSvc := op.NewService(opRepo, opRepo, signer, accountRepo, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
 		IDToken:     cfg.IDTokenTTL,
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,
@@ -245,7 +245,7 @@ func main() {
 		Clients:   clientReg,
 		Resources: resourceReg,
 		JWKS:      keySet,
-		Verifier:  km,
+		Verifier:  verifier,
 		Consent:   consentGate,
 		Issuer:    cfg.Issuer,
 		UILocales: settings.bundle.Supported(),
@@ -336,7 +336,7 @@ func main() {
 			return storage.PingContext(ctx, db)
 		}},
 		server.Check{Name: "signing-key", Probe: func(context.Context) error {
-			if km.Kid() == "" {
+			if signer.Kid() == "" {
 				return errors.New("签名密钥未加载")
 			}
 			return nil

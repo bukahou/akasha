@@ -286,7 +286,7 @@ func TestSigningKeys_数据库里的陌生公钥(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.mode.String(), func(t *testing.T) {
 			logs := &capturedLogs{}
-			km, keySet, err := keys.Open(t.Context(), keys.Settings{
+			signer, verifier, keySet, err := keys.Open(t.Context(), keys.Settings{
 				PrivateKeyPath: keyPath, Source: tc.mode, DB: db, Logger: slog.New(logs),
 			})
 			if err != nil {
@@ -303,10 +303,10 @@ func TestSigningKeys_数据库里的陌生公钥(t *testing.T) {
 			if got := slices.Contains(kids, foreignKey.Kid); got != tc.published {
 				t.Errorf("/jwks 里有没有陌生公钥: %v, 期望 %v (kids %v)", got, tc.published, kids)
 			}
-			if !slices.Contains(kids, km.Kid()) {
+			if !slices.Contains(kids, signer.Kid()) {
 				t.Errorf("/jwks 里没有当前公钥 (kids %v)", kids)
 			}
-			_, err = km.VerifyToken(t.Context(), forgedToken)
+			_, err = verifier.VerifyToken(t.Context(), forgedToken)
 			if verified := err == nil; verified != tc.published {
 				t.Errorf("陌生公钥签的令牌验得过: %v, 期望 %v (%v)", verified, tc.published, err)
 			}

@@ -69,7 +69,8 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 
 	logs := &logRecorder{}
 	path := writePrivateKeyFile(t, cur)
-	m, keySet, err := Open(ctx, Settings{PrivateKeyPath: path, DB: db, Logger: logs.logger()})
+	signer, verifier, keySet, err := Open(ctx, Settings{PrivateKeyPath: path, DB: db, Logger: logs.logger()})
+	m := &testKeys{Signer: signer, Verifier: verifier}
 	if err != nil {
 		t.Fatalf("有坏行时打不开 —— 一行坏数据拖垮了整个公钥集: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *test
 	for i := range instances {
 		wg.Go(func() {
 			<-start
-			_, _, errs[i] = Open(t.Context(), Settings{PrivateKeyPath: path, DB: db, Logger: (&logRecorder{}).logger()})
+			_, _, _, errs[i] = Open(t.Context(), Settings{PrivateKeyPath: path, DB: db, Logger: (&logRecorder{}).logger()})
 		})
 	}
 	close(start)
@@ -166,9 +167,10 @@ func TestOpen_数据库不通(t *testing.T) {
 	previous := writePublicKeysFile(t, &old.PublicKey)
 
 	logs := &logRecorder{}
-	m, keySet, err := Open(t.Context(), Settings{
+	signer, verifier, keySet, err := Open(t.Context(), Settings{
 		PrivateKeyPath: path, PreviousPublicKeysPath: previous, Source: SourceMounted, DB: broken, Logger: logs.logger(),
 	})
+	m := &testKeys{Signer: signer, Verifier: verifier}
 	if err != nil {
 		t.Fatalf("只认挂载的时数据库不通却起不来: %v", err)
 	}
@@ -190,7 +192,7 @@ func TestOpen_数据库不通(t *testing.T) {
 
 	// 对照: 以数据库为准与比对模式, 登记不进去就不启动
 	for _, source := range []KeySetSource{SourceDatabase, SourceCompare} {
-		if _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: broken, Logger: logs.logger()}); err == nil {
+		if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: broken, Logger: logs.logger()}); err == nil {
 			t.Errorf("%v: 数据库不通却启动了", source)
 		}
 	}
@@ -222,12 +224,12 @@ func TestOpen_登记失败(t *testing.T) {
 	path := writePrivateKeyFile(t, newRSAKey(t))
 
 	for _, source := range []KeySetSource{SourceDatabase, SourceCompare} {
-		if _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: db, Logger: (&logRecorder{}).logger()}); err == nil {
+		if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: db, Logger: (&logRecorder{}).logger()}); err == nil {
 			t.Errorf("%v: 当前公钥登记不进去却启动了", source)
 		}
 	}
 	logs := &logRecorder{}
-	if _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: SourceMounted, DB: db, Logger: logs.logger()}); err != nil {
+	if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: SourceMounted, DB: db, Logger: logs.logger()}); err != nil {
 		t.Fatalf("mounted: 登记失败就起不来: %v", err)
 	}
 	if n := len(logs.withEvent(eventKeySetRegisterFailed)); n != 1 {

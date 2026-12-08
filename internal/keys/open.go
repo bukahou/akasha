@@ -30,28 +30,28 @@ type Settings struct {
 // 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
 // 正在用来签名的那把; 只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
 // ctx 约束登记与第一次载入。返回的 ActiveKeySet 要由调用方跑 RunRefresh。
-func Open(ctx context.Context, s Settings) (*Manager, *ActiveKeySet, error) {
+func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, error) {
 	logger := s.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	private, err := LoadPrivateKey(s.PrivateKeyPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	current, err := NewPublicKey(&private.PublicKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var previous []*rsa.PublicKey
 	if s.PreviousPublicKeysPath != "" {
 		if previous, err = LoadPublicKeysFile(s.PreviousPublicKeysPath); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	mounted, err := MountedKeySet(&private.PublicKey, previous)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	registerCtx, cancel := context.WithTimeout(ctx, keySetLoadTimeout)
@@ -59,7 +59,7 @@ func Open(ctx context.Context, s Settings) (*Manager, *ActiveKeySet, error) {
 	cancel()
 	if err != nil {
 		if s.Source.trustsDatabase() {
-			return nil, nil, fmt.Errorf("登记签名公钥失败: %w", err)
+			return nil, nil, nil, fmt.Errorf("登记签名公钥失败: %w", err)
 		}
 		logger.Error("当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
 			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
@@ -67,11 +67,15 @@ func Open(ctx context.Context, s Settings) (*Manager, *ActiveKeySet, error) {
 
 	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.DB, mounted, logger), logger)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	m, err := NewManager(private, keySet)
+	signer, err := NewSigner(private)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return m, keySet, nil
+	verifier, err := NewVerifier(&private.PublicKey, keySet)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return signer, verifier, keySet, nil
 }

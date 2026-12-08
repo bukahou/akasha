@@ -33,12 +33,12 @@ var secondKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// newRotatedManager 模拟"刚换过密钥"的状态: 当前私钥是 testKey,
+// newRotatedKeys 模拟"刚换过密钥"的状态: 当前私钥是 testKey,
 // 在用公钥集里还留着上一把 (secondKey) 的公钥 —— 正是 /jwks 会一并输出的那把。
 // 公钥集取自挂载的来源, 不碰数据库。
-func newRotatedManager(t *testing.T) (m *Manager, oldKid string, oldPriv *rsa.PrivateKey) {
+func newRotatedKeys(t *testing.T) (m *testKeys, oldKid string, oldPriv *rsa.PrivateKey) {
 	t.Helper()
-	m = newTestManager(t)
+	m = newTestKeys(t)
 
 	oldPriv = secondKey()
 	mounted, err := MountedKeySet(&testKey().PublicKey, []*rsa.PublicKey{&oldPriv.PublicKey})
@@ -81,7 +81,7 @@ func signWith(t *testing.T, priv *rsa.PrivateKey, kid string, claims jwt.MapClai
 
 // TestVerify_AcceptsPreviousKey ⭐ 轮换后, 上一把密钥签的票仍然验得过。
 func TestVerify_AcceptsPreviousKey(t *testing.T) {
-	m, oldKid, oldPriv := newRotatedManager(t)
+	m, oldKid, oldPriv := newRotatedKeys(t)
 
 	old := signWith(t, oldPriv, oldKid, validClaims())
 	tok, err := m.VerifyToken(t.Context(), old)
@@ -100,7 +100,7 @@ func TestVerify_AcceptsPreviousKey(t *testing.T) {
 // 绝大多数请求验的都是刚签发的票。这条确保常规路径没有因为轮换支持而
 // 变成"每次验签都去公钥集里找、找不到就查一次库"。
 func TestVerify_CurrentKeyNeedsNoLookup(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	source := &scriptedSource{}
 	m.keySet = openKeySet(t, source) // 第一次载入: 空集
 	m.keySet.unknownKidMinAge = 0    // 一旦走到"没见过的 kid"就必然重新载入
@@ -120,7 +120,7 @@ func TestVerify_CurrentKeyNeedsNoLookup(t *testing.T) {
 
 // TestVerify_RejectsUnknownKid 未知 kid 必须拒绝, 且不能退回"拿当前公钥碰运气"。
 func TestVerify_RejectsUnknownKid(t *testing.T) {
-	m, _, _ := newRotatedManager(t)
+	m, _, _ := newRotatedKeys(t)
 
 	// 用当前私钥签, 但谎报一个不存在的 kid
 	forged := signWith(t, testKey(), "kid-that-never-existed", validClaims())
@@ -133,7 +133,7 @@ func TestVerify_RejectsUnknownKid(t *testing.T) {
 //
 // kid 是索引不是凭证。这条确保按 kid 取到公钥之后, 签名本身依然被验证。
 func TestVerify_ForeignKeyRejected(t *testing.T) {
-	m, oldKid, _ := newRotatedManager(t)
+	m, oldKid, _ := newRotatedKeys(t)
 
 	foreign, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -151,7 +151,7 @@ func TestVerify_ForeignKeyRejected(t *testing.T) {
 // 这是本仓最重要的一条防线: 攻击者把 header 改成 alg=HS256, 拿【公开的】公钥
 // 当 HMAC 密钥重签。改动验签路径时最容易顺手破坏它。
 func TestVerify_AlgConfusionStillBlocked(t *testing.T) {
-	m, oldKid, oldPriv := newRotatedManager(t)
+	m, oldKid, oldPriv := newRotatedKeys(t)
 
 	pubPEM := mustPublicPEM(t, &oldPriv.PublicKey)
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims())
@@ -174,13 +174,14 @@ func TestVerify_AlgConfusionStillBlocked(t *testing.T) {
 // 不碰数据库 (登记失败只留痕, 挂载模式下不影响签发与验签)。
 func TestRotation_挂载模式(t *testing.T) {
 	a, b := newRSAKey(t), newRSAKey(t)
-	open := func(priv *rsa.PrivateKey, previous ...*rsa.PublicKey) (*Manager, *ActiveKeySet) {
+	open := func(priv *rsa.PrivateKey, previous ...*rsa.PublicKey) (*testKeys, *ActiveKeySet) {
 		t.Helper()
 		s := Settings{PrivateKeyPath: writePrivateKeyFile(t, priv), Source: SourceMounted, Logger: (&logRecorder{}).logger()}
 		if previous != nil {
 			s.PreviousPublicKeysPath = writePublicKeysFile(t, previous...)
 		}
-		m, keySet, err := Open(t.Context(), s)
+		signer, verifier, keySet, err := Open(t.Context(), s)
+		m := &testKeys{Signer: signer, Verifier: verifier}
 		if err != nil {
 			t.Fatalf("打开失败: %v", err)
 		}

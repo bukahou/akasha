@@ -23,16 +23,25 @@ var testKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// newTestManager 构造一个只认当前密钥的 Manager (没有在用公钥集, 不依赖数据库)。
-// 签名与验当前密钥签的票都只用到 private。
-func newTestManager(t *testing.T) *Manager {
+// testKeys 测试里同时要签与验的一对: Signer 与 Verifier 各自构造, 共用同一把私钥。
+type testKeys struct {
+	*Signer
+	*Verifier
+}
+
+// newTestKeys 构造只认当前密钥的签名与验签 (没有在用公钥集, 不依赖数据库)。
+func newTestKeys(t *testing.T) *testKeys {
 	t.Helper()
 	priv := testKey()
-	kid, _, err := fingerprint(&priv.PublicKey)
+	s, err := NewSigner(priv)
 	if err != nil {
-		t.Fatalf("计算 kid 失败: %v", err)
+		t.Fatalf("构造 Signer 失败: %v", err)
 	}
-	return &Manager{kid: kid, private: priv}
+	v, err := NewVerifier(&priv.PublicKey, nil)
+	if err != nil {
+		t.Fatalf("构造 Verifier 失败: %v", err)
+	}
+	return &testKeys{Signer: s, Verifier: v}
 }
 
 func validClaims() jwt.MapClaims {
@@ -63,7 +72,7 @@ func validClaims() jwt.MapClaims {
 // 正常】—— 正常 token 照签照验, 没有任何症状 —— 但系统已经彻底洞开。
 // 这正是它必须由测试守住而不能只靠注释的原因。
 func TestVerifyToken_RejectsAlgConfusion(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	priv := testKey()
 
 	// 攻击者能拿到的东西: 公钥的 PEM (就是 /jwks 上那份的等价物)
@@ -87,7 +96,7 @@ func TestVerifyToken_RejectsAlgConfusion(t *testing.T) {
 }
 
 func TestVerifyToken(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 
 	t.Run("正常签发的 token 通过", func(t *testing.T) {
 		signed, err := m.SignClaims("JWT", validClaims())
@@ -157,7 +166,7 @@ func TestVerifyToken(t *testing.T) {
 
 // TestVerifyTokenIgnoringExpiry id_token_hint 专用路径: 容忍过期, 但绝不容忍伪造。
 func TestVerifyTokenIgnoringExpiry(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 
 	t.Run("过期 token 仍可解析", func(t *testing.T) {
 		claims := validClaims()
@@ -192,7 +201,7 @@ func TestVerifyTokenIgnoringExpiry(t *testing.T) {
 // TestVerifyToken_LibraryChecks 验签时由 golang-jwt 执行的几项校验。
 // 每项都配一个只差这一项的对照: 对照通过, 被拒才说明是因为这一项。
 func TestVerifyToken_LibraryChecks(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	sign := func(method jwt.SigningMethod, claims jwt.MapClaims) string {
 		t.Helper()
 		tok := jwt.NewWithClaims(method, claims)
@@ -240,7 +249,7 @@ func TestVerifyToken_LibraryChecks(t *testing.T) {
 
 // TestSignClaims_CarriesType 头部的 typ 由调用方指定, 验签后原样可读。
 func TestSignClaims_CarriesType(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	signed, err := m.SignClaims("at+jwt", validClaims())
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)
@@ -311,7 +320,7 @@ func TestFingerprint_FixedVector(t *testing.T) {
 // TestSignClaims_CarriesKid 下游靠 header 里的 kid 从 JWKS 里精确选公钥。
 // 轮换期间 JWKS 有多把公钥, 没有 kid 就只能逐个试。
 func TestSignClaims_CarriesKid(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	signed, err := m.SignClaims("JWT", validClaims())
 	if err != nil {
 		t.Fatalf("签名失败: %v", err)

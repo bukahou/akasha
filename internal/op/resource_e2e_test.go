@@ -57,7 +57,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	ctx := context.Background()
 	db := storagetest.Open(t)
 	tag := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
-	km, keySet := newInteropKeys(t, db)
+	signer, verifier, keySet := newInteropKeys(t, db)
 
 	accountRepo := account.NewRepository(db)
 	user, err := account.NewService(accountRepo).ResolveUpstreamIdentity(ctx, account.UpstreamIdentity{
@@ -94,7 +94,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	srv := httptest.NewUnstartedServer(nil)
 	env.issuer = "http://" + srv.Listener.Addr().String()
 	repo := op.NewRepository(db)
-	svc := op.NewService(repo, repo, km, accountRepo, env.issuer, e2eSalt, op.TTLConfig{
+	svc := op.NewService(repo, repo, signer, accountRepo, env.issuer, e2eSalt, op.TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
@@ -103,7 +103,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		t.Fatal(err)
 	}
 	opHandler := op.NewHandler(op.HandlerDeps{
-		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: km,
+		Service: svc, Clients: clients, Resources: resources, JWKS: keySet, Verifier: verifier,
 		Consent: gate, Issuer: env.issuer, UILocales: bundle.Supported(),
 	})
 	consentHandler, err := consent.NewHandler(consent.Deps{

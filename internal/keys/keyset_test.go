@@ -255,7 +255,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // TestVerifyToken_ctx传到公钥集 验签遇到没见过的 kid 时, 那次重新载入受调用方的 ctx 约束
 // (两条验签路径都是)。
 func TestVerifyToken_ctx传到公钥集(t *testing.T) {
-	m := newTestManager(t)
+	m := newTestKeys(t)
 	source := &scriptedSource{}
 	clock := newFakeClock()
 	m.keySet = newClockedKeySet(t, source, clock)

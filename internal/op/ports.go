@@ -14,7 +14,7 @@ import (
 
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
 //
-// Service 与 Handler 只认这几个接口, 具体实现由 main 注入: 签名与验签是 keys.Manager,
+// Service 与 Handler 只认这几个接口, 具体实现由 main 注入: 签名是 keys.Signer, 验签是 keys.Verifier,
 // /jwks 的公钥集是 keys.ActiveKeySet, 两种存储是本包的 Repository, 读用户是 account.Repository。
 // 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
 // 存储的内存实现与 Repository 跑同一组契约测试 (grantstore_contract_test.go),
@@ -109,8 +109,8 @@ type UserReader interface {
 // 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,
 // 而不是等到 main 装配时。
 var (
-	_ ClaimsSigner      = (*keys.Manager)(nil)
-	_ TokenVerifier     = (*keys.Manager)(nil)
+	_ ClaimsSigner      = (*keys.Signer)(nil)
+	_ TokenVerifier     = (*keys.Verifier)(nil)
 	_ KeySetPublisher   = (*keys.ActiveKeySet)(nil)
 	_ GrantStore        = (*Repository)(nil)
 	_ PairwiseSubStore  = (*Repository)(nil)
