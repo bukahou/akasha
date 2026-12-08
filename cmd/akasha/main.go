@@ -110,52 +110,18 @@ import (
 )
 
 func main() {
-	// 子命令: akasha validate-clients <path> —— 提交 clients.yaml 前的本地自查。
-	// 与启动共用同一套校验 (NewRegistryFromFile), 不存在"本地过了线上炸"的口径差。
-	// 放在配置加载之前: 校验一个文件不需要 DSN 和盐。
-	if len(os.Args) > 2 && os.Args[1] == "validate-clients" {
-		reg, err := client.NewRegistryFromFile(os.Args[2])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "✗ %v\n", err)
-			os.Exit(1)
+	// 子命令 (见 subcommands): 各自读需要的那几项配置, 不走下面的启动流程
+	if len(os.Args) > 1 {
+		if run, ok := subcommands[os.Args[1]]; ok {
+			os.Exit(run(os.Args[2:], os.Stdout, os.Stderr))
 		}
-		fmt.Printf("✓ %s 合法, %d 个 client\n", os.Args[2], reg.Size())
-		return
-	}
-	// 子命令: akasha validate-resources <resources.yaml> <clients.yaml> —— 资源文件的本地自查。
-	// sector 必须指向 clients 文件里登记过的客户端, 所以两个文件都要给。
-	if len(os.Args) > 1 && os.Args[1] == "validate-resources" {
-		os.Exit(runValidateResources(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	// 子命令: akasha validate-config —— 用与启动相同的校验检查当前环境里的配置。
-	// 只解析与校验: 不连数据库、不访问上游、不读文件。盐与凭证的值不会被输出。
-	if len(os.Args) > 1 && os.Args[1] == "validate-config" {
-		if _, err := loadSettings(); err != nil {
-			fmt.Fprintf(os.Stderr, "✗ %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Println("✓ 配置合法")
-		return
-	}
-
-	// 子命令: akasha migrate <status|up> —— 表结构迁移。只需要数据库连接串。
-	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		os.Exit(runMigrate(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	// 子命令: akasha public-keys diff —— 挂载的公钥集与数据库里在用的对比 (只读)。
-	if len(os.Args) > 1 && os.Args[1] == "public-keys" {
-		os.Exit(runPublicKeys(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	// 子命令: akasha account <find|delete> —— 按邮箱找账号 (只读); 删除一个账号的全部数据
-	// (默认只预览, 加 --confirm 才删)。只需要数据库连接串。
-	if len(os.Args) > 1 && os.Args[1] == "account" {
-		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	// ① 结构化日志。请求里的日志 (用带 ctx 的写法) 由 NewContextLogHandler 补上请求编号与来源地址
 	// (有追踪时再补 trace_id / span_id)
 	logHandler := server.NewContextLogHandler(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(slog.New(logHandler))
+	slog.Info("akasha 启动", "version", version)
 
 	// ② 配置
 	settings, err := loadSettings()
