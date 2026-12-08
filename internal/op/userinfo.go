@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/bukahou/akasha/internal/account"
 )
 
 // # UserInfo 端点 (OIDC Core §5.3)
@@ -72,7 +70,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
-	if u == nil || u.Status != account.StatusActive {
+	if !u.Usable() {
 		// 封禁用户的 access_token 在过期前仍能验签通过 —— userinfo 这里能拦下。
 		// 账号停用后这张票代表的授权已不成立, 等同被撤销: RFC 6750 §3.1 的 invalid_token
 		// ("revoked … or invalid for other reasons")。403 insufficient_scope 说的是

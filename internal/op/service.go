@@ -298,7 +298,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 	}
 	// 封禁用户拿旧 refresh 来刷新时会走到这里。必须是 400 invalid_grant:
 	// 返 500 会让 RP 判定为"akasha 故障"而重试, 正确行为是把用户踢去重新登录。
-	if u == nil || u.Status != account.StatusActive {
+	if !u.Usable() {
 		return nil, ErrUserUnavailable
 	}
 

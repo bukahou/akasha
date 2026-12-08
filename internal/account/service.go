@@ -122,7 +122,7 @@ func (s *Service) loadActiveUser(ctx context.Context, userID int64) (*User, erro
 	if u == nil {
 		return nil, fmt.Errorf("身份关联指向的用户不存在: user_id=%d", userID)
 	}
-	if u.Status == StatusBanned {
+	if !u.Usable() {
 		return nil, ErrUserBanned
 	}
 	return u, nil

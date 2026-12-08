@@ -23,7 +23,7 @@ func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID int
 	if err != nil {
 		return nil, err
 	}
-	if u == nil || u.Status != account.StatusActive {
+	if !u.Usable() {
 		return nil, ErrUserUnavailable
 	}
 	req := a.req
