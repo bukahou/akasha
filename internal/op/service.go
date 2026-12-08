@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/oauth2"
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/resource"
@@ -176,7 +177,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 		// 用常数时间比较而非 != : 联邦侧的 state 与 HMAC 比对已经用了
 		// hmac.Equal 与 subtle.ConstantTimeCompare —— 同一个代码库里凭证比较
 		// 两种写法并存, 迟早有人照抄那个不安全的。统一成一种更省心。
-		if subtle.ConstantTimeCompare([]byte(computeS256(verifier)), []byte(ac.PKCEChallenge)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(oauth2.S256ChallengeFromVerifier(verifier)), []byte(ac.PKCEChallenge)) != 1 {
 			return ErrPKCEMismatch
 		}
 		if ac.Resource != resourceURI(res) {
@@ -630,11 +631,6 @@ func cloneClaims(src jwt.MapClaims) jwt.MapClaims {
 func accessTokenHash(accessToken string) string {
 	sum := sha256.Sum256([]byte(accessToken))
 	return base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2])
-}
-
-func computeS256(verifier string) string {
-	sum := sha256.Sum256([]byte(verifier))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 func randomOpaque() (string, error) {
