@@ -39,7 +39,7 @@ type Client struct {
 	// 有误解, 加载时直接拒绝。
 	SecretHash string `yaml:"secret_hash"`
 	Name       string `yaml:"name"`
-	// RedirectURIs 回调白名单, 精确匹配 (loopback 豁免端口)。
+	// RedirectURIs 回调白名单, 精确匹配 (本机回调豁免端口, 见 ValidateRedirectURI)。
 	RedirectURIs []string `yaml:"redirect_uris"`
 	// PostLogoutRedirectURIs 登出后可回跳的地址, 与 RedirectURIs 分开注册。
 	// 两者语义不同: 一个接收授权码, 一个是给用户看的落地页; 混用会让
@@ -108,10 +108,22 @@ func (r *Registry) Has(clientID string) bool {
 
 // ValidateRedirectURI 回调白名单校验 —— 开放重定向的唯一防线。
 //
-// 默认精确匹配, 不做前缀或通配。唯一的例外是 loopback (见 loopbackMatches),
-// 那是 RFC 8252 §7.3 的硬性要求而非放松。
+// 默认精确匹配, 不做前缀或通配。唯一的例外是本机回调忽略端口 (见 loopbackMatches):
+// 127.0.0.1 / [::1] 对所有客户端 (RFC 8252 §7.3 的硬性要求), localhost 只对公开客户端
+// (见 portFreeHost)。
 func (c *Client) ValidateRedirectURI(redirectURI string) error {
-	return matchURI(c.RedirectURIs, redirectURI)
+	return matchURI(c.RedirectURIs, redirectURI, c.portFreeHost)
+}
+
+// portFreeHost 回调比对时可以忽略端口的主机。
+//
+// IP 字面量 127.0.0.1 / [::1] 对所有客户端都忽略端口。主机名 localhost 只对【公开客户端】
+// 忽略: 桌面与命令行客户端常把回调登记成不带端口的 http://localhost/…, 实际回调用系统
+// 临时分配的端口, 不放宽就登录不了。它要经名字解析 (RFC 8252 §8.3 不建议用), 但把它
+// 指向别处需要改这台机器的配置 —— 能做到的人已经控制了这台机器; 公开客户端的授权码
+// 又绑着 PKCE, 光截到码换不了令牌。机密客户端登记的 localhost 回调仍逐字比对, 行为不变。
+func (c *Client) portFreeHost(host string) bool {
+	return isLoopbackHost(host) || (c.IsPublic() && host == "localhost")
 }
 
 // ValidatePostLogoutRedirectURI 登出回跳白名单校验。
@@ -120,7 +132,7 @@ func (c *Client) ValidateRedirectURI(redirectURI string) error {
 // 端点却只有一个登出落地页, 反之亦然; 更重要的是不该让"能接收授权码"顺带
 // 获得"能被登出流程跳到"的能力。
 func (c *Client) ValidatePostLogoutRedirectURI(uri string) error {
-	return matchURI(c.PostLogoutRedirectURIs, uri)
+	return matchURI(c.PostLogoutRedirectURIs, uri, isLoopbackHost)
 }
 
 // IsLocalRedirect 回调地址是否指向本机 (localhost / 127.0.0.1 / [::1])。
@@ -135,16 +147,17 @@ func IsLocalRedirect(redirectURI string) bool {
 	return isLocalHost(u.Hostname())
 }
 
-func matchURI(uris []string, want string) error {
+func matchURI(uris []string, want string, portFree func(host string) bool) error {
 	for _, u := range uris {
-		if u == want || loopbackMatches(u, want) {
+		if u == want || loopbackMatches(u, want, portFree) {
 			return nil
 		}
 	}
 	return ErrRedirectURIDenied
 }
 
-// loopbackMatches 判定两个 loopback 回调是否视为同一个 (仅端口不同)。
+// loopbackMatches 判定两个本机回调是否视为同一个 (仅端口不同)。portFree 决定哪些主机
+// 可以忽略端口。
 //
 // # 为什么必须放宽
 //
@@ -157,14 +170,16 @@ func matchURI(uris []string, want string) error {
 // 127.0.0.1 / [::1] 只能被本机进程监听。攻击者要利用它, 前提是已经能在用户
 // 机器上跑代码 —— 那时他有比劫持回调更直接的手段。
 //
-// 严格限制: 只认 IP 字面量 127.0.0.1 与 [::1]。"localhost" 【不】豁免, 因为它
-// 要经过 DNS 解析, 可被 hosts 文件或 DNS 投毒指向别处 (RFC 8252 §8.3 明确建议
-// 用 IP 字面量而非 localhost)。scheme 与路径仍须逐字相同。
+// "localhost" 只对公开客户端豁免 (见 Client.portFreeHost): 它要经过名字解析, 可被
+// hosts 文件改指向别处 (RFC 8252 §8.3 建议用 IP 字面量)。
 //
-// 豁免只放宽端口这一项: 带 fragment 或用户名部分的请求一律不走豁免 ——
-// 注册值在加载时已禁止 fragment, 请求值若带上它, 就不是"同一个回调换了端口"。
-// 判 "#" 看原串而不是解析结果: "...#" 解析后 Fragment 为空, 但它确实带了 fragment。
-func loopbackMatches(registered, given string) bool {
+// # 只放宽端口这一项
+//
+// 两边去掉端口之后的原串必须逐字节相同: 协议、主机 (含大小写)、路径 (含百分号编码的写法)、
+// 查询串都不做任何规整。带 fragment 或用户名部分的请求一律不走豁免 —— 注册值在加载时
+// 已禁止 fragment, 请求值若带上它, 就不是"同一个回调换了端口"。判 "#" 看原串而不是
+// 解析结果: "...#" 解析后 Fragment 为空, 但它确实带了 fragment。
+func loopbackMatches(registered, given string, portFree func(host string) bool) bool {
 	if strings.Contains(given, "#") {
 		return false
 	}
@@ -176,20 +191,45 @@ func loopbackMatches(registered, given string) bool {
 	if err != nil {
 		return false
 	}
-	if !isLoopbackHost(ru.Hostname()) || !isLoopbackHost(gu.Hostname()) {
+	if !portFree(ru.Hostname()) || !portFree(gu.Hostname()) {
 		return false
 	}
 	if ru.User != nil || gu.User != nil {
 		return false
 	}
-	// 端口之外的一切必须完全一致: scheme / host / path / query
-	return ru.Scheme == gu.Scheme &&
-		ru.Hostname() == gu.Hostname() &&
-		ru.Path == gu.Path &&
-		ru.RawQuery == gu.RawQuery
+	rs, ok := withoutPort(registered, ru)
+	if !ok {
+		return false
+	}
+	gs, ok := withoutPort(given, gu)
+	return ok && rs == gs
 }
 
-// isLoopbackHost 享受端口豁免的主机: 只认 IP 字面量。
+// withoutPort 原串去掉 authority 里的端口, 其余字节原样:
+// "http://localhost:8080/cb" → "http://localhost/cb"。
+//
+// authority 的原文必须与解析出的 Host 逐字相同 (百分号编码的主机等写法不处理, 返回 false)。
+func withoutPort(raw string, u *url.URL) (string, bool) {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return "", false
+	}
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	authority := rest[:end]
+	if authority != u.Host {
+		return "", false
+	}
+	host := authority
+	if port := u.Port(); port != "" {
+		host = strings.TrimSuffix(authority, ":"+port)
+	}
+	return scheme + "://" + host + rest[end:], true
+}
+
+// isLoopbackHost 对所有客户端都忽略端口的主机: 只认 IP 字面量。
 func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1"
 }
@@ -198,7 +238,7 @@ func isLoopbackHost(host string) bool {
 //
 // 比 isLoopbackHost 多一个主机名 localhost: 这里管的是"授权码会不会在网络上
 // 明文传输", 而 localhost 按标准解析到回环地址 (RFC 6761 §6.3), 能把它改指向
-// 别处的人已经控制了这台机器。它不享受端口豁免另有原因, 见 loopbackMatches。
+// 别处的人已经控制了这台机器。它的端口豁免只给公开客户端, 见 Client.portFreeHost。
 func isLocalHost(host string) bool {
 	return host == "localhost" || isLoopbackHost(host)
 }
