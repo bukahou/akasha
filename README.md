@@ -129,7 +129,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `GET /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权） |
 | `POST /token` | 令牌端点（`authorization_code` / `refresh_token`） |
 | `GET`、`POST /userinfo` | 用 access_token 换用户资料 |
-| `GET`、`POST /end_session` | RP 发起的登出：只负责把人送回登记过的地址 |
+| `GET`、`POST /end_session` | RP 发起的登出：只负责把人送回登记过的地址；不回跳时显示已登出页（按 `ui_locales` 挑语言） |
 | `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009） |
 | `GET /federation/{provider}/start`、`/callback` | 上游联邦往返 |
 | `GET`、`POST /consent` | 同意页 |
@@ -179,6 +179,8 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 - `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
+- 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
+  有意改了页面之后用 `AKASHA_UPDATE_GOLDEN=1 go test ./internal/<包> -run TestPages_基准` 重写，再看 `git diff`。
 
 ## 技术选型
 
