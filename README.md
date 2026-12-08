@@ -1,86 +1,82 @@
 # Akasha
 
-自研 **OpenID Connect Provider**（第一方身份联邦中枢），用 Go 实现。
+自研的 **OpenID Connect Provider / OAuth 2.0 授权服务器**，用 Go 实现。一个部署服务一个组织。
 
-为一组自有应用提供第三方登录聚合与 SSO：对下游应用扮演 IdP，对上游（Google 等）扮演联邦 broker。
+它做两件事：
+
+1. **登录**：为部署者自己的应用提供第三方登录聚合与跨应用的统一身份编号。对下游应用它是 IdP，对上游（Google）它是联邦 broker。
+2. **授权**：用户可以允许一个外部程序（例如 MCP 客户端）代表自己调用某个应用的接口；akasha 签一张只能用在那个应用上的访问令牌（RFC 8707 的 `resource`）。
 
 > 名字取自「阿卡夏记录」——记载一切存在的档案。
 
-## 为什么造这个
-
-多个应用各接一遍 Google、各维护一套 OAuth 回调，是重复劳动也是风险面。
-把上游联邦收敛到一个中枢后：应用只实现一次标准 OIDC RP，
-新增登录方式（GitHub / Passkey / MFA）全在中枢完成，应用零改动。
-
-同时这是一个**训练项目**：亲手实现 OIDC 协议的两侧（Provider 与 Relying Party），
-而不是部署一个 Keycloak 了事。
-
-### 边界：它是增强，不是唯一入口
+## 边界
 
 akasha **不做本地密码认证**——没有注册页，没有找回密码，认证入口只有上游联邦。
 接入的应用保留各自完整的本地账号体系，akasha 是它们登录页上的一个额外按钮。
 
-因此 akasha 的用户表只承担一个职责：**跨应用的统一身份编号**。
-同一个上游账号对应同一个 akasha 账号；签给每个应用的 `sub` 各不相同（pairwise），
-应用之间不能凭 `sub` 认出同一个人。申请了邮箱（`email` scope）的应用之间，仍可按邮箱比对。
+akasha **不保留登录态**：没有会话 cookie，也就没有单点登录。每一次 `/authorize` 都重新走一遍上游认证
+（上游自己的会话通常让这一步只是一次选账号）。
 
-## 状态
-
-**核心协议链路已跑通并验证**。
-
-| 里程碑 | 内容 | 状态 |
-|---|---|---|
-| M1 | discovery / JWKS / authorize / token | ✅ 代码完成 |
-| M1.5 | 运行时验收（完整授权码流程 + 外部验签） | ✅ 通过 |
-| M2 | Google 上游联邦 / 落地页 / 移除临时密码登录 | ✅ 完成 |
-
-协议两侧已双向打通：既能作为 Provider 给下游签发身份，也能作为 Relying Party
-向上游（Google）换取身份。
+用户表只承担一个职责：**跨应用的统一身份编号**。同一个上游账号对应同一个 akasha 账号；
+签给每个应用的 `sub` 各不相同（pairwise），应用之间不能凭 `sub` 认出同一个人。
+申请了邮箱（`email` scope）的应用之间，仍可按邮箱比对。
 
 ## 设计要点
 
-- **RS256 非对称签名**：中枢独占私钥签发，下游经 `/jwks` 取公钥各自验签——任一应用被攻破也伪造不出 token
-- **强制 PKCE**：即使是机密客户端也要求 `S256`，防前信道授权码截获
-- **授权码原子消费**：`UPDATE ... WHERE consumed = 0` 靠受影响行数判定，并发双兑无解
-- **回调白名单精确匹配**：不做前缀或通配，堵死开放重定向
-- **不透明凭证只存哈希**：会话 token / 授权码 / refresh token 入库前一律 SHA-256
+- **RS256 非对称签名**：中枢独占私钥签发，下游经 `/jwks` 取公钥各自验签。在用的公钥集可以以数据库为准，也可以只认随部署挂载的公钥
+- **强制 PKCE**：所有客户端都要求 `S256`，防前信道授权码截获
+- **授权码与 refresh token 原子消费**：靠受影响行数判定；重放时整条令牌链一起作废
+- **回调白名单精确匹配**：不做前缀或通配；本机回调（RFC 8252）只放宽端口
+- **不透明凭证只存哈希**：授权码与 refresh token 入库前一律 SHA-256
+- **客户端名单是文件**：随部署挂载、启动时校验，运行时没有写入它的路径
 - **零凭证入库**：私钥只存挂载文件，配置全走环境变量
+- **同意页**：没标 `skip_consent` 的客户端，用户点「允许」之后才签码；同意可以在「已授权的应用」页撤销
 
 ## 架构
 
+`cmd/akasha` 是装配处：按依赖顺序把各包拼起来，函数经注入在包之间传递。`internal/` 下的包与它们之间的依赖：
+
 ```
-internal/
-├── op/          OIDC 协议核心 (authorize / token / discovery / jwks)
-├── keys/        RS256 密钥管理 + JWKS 发布 + 轮换
-├── client/      RP 注册表 (谁有资格请求身份)
-├── session/     中枢会话 — SSO 的载体
-├── account/     用户库 = 身份权威 (联邦认亲 / 自动建号 / 统一身份编号)
-├── login/       托管登录页 (服务端渲染, 无前端框架)
-├── federation/  上游 broker (provider 抽象 + 各上游实现)
-├── config/      环境变量配置
-└── server/      HTTP 生命周期
+op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
+            → account / client / consent / keys / ratelimit / resource
+consent     同意页与同意记录、「已授权的应用」页          → i18n / server
+federation  上游 broker (akasha 当 RP; 协议部分用 pkg/oidcrp) → account
+login       登录页、说明页、隐私政策 (纯渲染器)            → i18n
+clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → client / ratelimit
+server      HTTP 生命周期、全局中间件、健康探针              → ratelimit
+telemetry   OpenTelemetry 追踪 (只读标准 OTEL_*)           → ratelimit / server
+account     用户库 = 身份权威                               (不依赖任何内部包)
+client      客户端名单                                      (同上)
+config      环境变量配置                                    (同上)
+i18n        界面文案与语言协商                              (同上)
+keys        签名、验签、在用公钥集                          (同上)
+ratelimit   按键限流 (进程内)                               (同上)
+resource    资源登记 (能给哪些应用接口签访问令牌)           (同上)
+storage     数据库连接与表结构迁移                          (同上)
 ```
 
-依赖方向单向：`op → keys/client/session/account`，`login → session/account/federation`，
-`federation → account`，`account` 不依赖任何人。
-
+依赖方向单向，由 `cmd/akasha/arch_test.go` 在测试里比对。
 `op` 与 `federation` 是同一套 OIDC 概念的镜像两侧：前者发授权码给下游（当 Provider），
 后者拿授权码找上游换（当 Relying Party），中间同为 `account` 裁决身份。
+
+`pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，下游应用与 akasha 自己的联邦登录都用它。
 
 ### 一次登录的流程
 
 ```
-应用 → 302 /authorize → 无会话则 302 /login → 验证身份 → 种中枢会话 cookie
-    → 302 回 /authorize → 签发一次性授权码 → 302 回应用
-应用后端 → POST /token (授权码 + PKCE verifier + client 凭证) → id_token / access_token / refresh_token
+应用 → 302 /authorize → 校验后停车, 原请求带进 /login?next=...
+     → /federation/{provider}/start → 上游 → /federation/{provider}/callback
+     → (需要时) /consent → 签发一次性授权码 → 302 回应用
+应用后端 → POST /token (授权码 + PKCE verifier + 客户端凭证) → id_token / access_token
+                                                               (+ 申请了 offline_access 时的 refresh_token)
 ```
 
-关键在于**前信道**（浏览器跳转，只传一次性授权码）与**后信道**（服务器直连，传凭证与令牌）的分离：
-秘密永不踏上浏览器可见的路径。
+**前信道**（浏览器跳转，只传一次性授权码）与**后信道**（服务器直连，传凭证与令牌）分开：
+秘密不经过浏览器可见的路径。
 
 ## 快速开始
 
-需要 Go 1.24+ 与 MySQL 8+。
+需要的 Go 版本以 `go.mod` 为准；数据库用 MySQL 协议（TiDB 或 MySQL 8）。
 
 ```bash
 # 1. 建库并执行表结构迁移 (账号要有建表、改表权限)
@@ -94,34 +90,99 @@ AKASHA_DB_DSN="..." go run ./cmd/akasha migrate up    # 查看状态: migrate st
 cp .env.example .env && vim .env        # 填齐必填项 (见文件内注释)
 set -a && source .env && set +a
 
-# 4. 注册一个下游应用 (RP 注册表是文件, 不是数据库表)
+# 4. 登记一个下游应用 (客户端名单是文件, 不是数据库表)
 cp scripts/clients.example.yaml ./clients.yaml
-go run ./scripts/bcryptgen "your-client-secret"   # 输出的 bcrypt 填进 secret_hash
-vim ./clients.yaml                                 # 填 client_id / name / redirect_uris
+openssl rand -hex 32 > secret.txt                   # client_secret: 交给下游应用
+go run ./scripts/secrethash < secret.txt            # 输出填进 secret_hash (人编的短 secret 改用 scripts/bcryptgen)
+vim ./clients.yaml                                  # 填 client_id / name / redirect_uris
 go run ./cmd/akasha validate-clients ./clients.yaml # 与启动同一套校验, 先自查
-go run ./cmd/akasha validate-config                 # 同上, 检查当前环境里的配置
+go run ./cmd/akasha validate-config                 # 检查当前环境里的配置
 
 # 5. 运行
 go run ./cmd/akasha
 curl -s localhost:9100/.well-known/openid-configuration | jq
 ```
 
+## 子命令
+
+| 子命令 | 说明 |
+|---|---|
+| `akasha` | 启动服务 |
+| `akasha version` | 打印版本号（构建时由 `-ldflags "-X main.version=…"` 注入，没注入时是 `dev`） |
+| `akasha validate-config` | 用与启动相同的校验检查当前环境里的配置（不连库、不访问上游） |
+| `akasha validate-clients <clients.yaml>` | 校验客户端名单 |
+| `akasha validate-resources <resources.yaml> <clients.yaml>` | 校验资源登记 |
+| `akasha migrate <status\|up>` | 表结构迁移：查看状态 / 执行未执行的迁移（服务启动时只核对版本，不自动迁移） |
+| `akasha public-keys diff` | 对比挂载的公钥集与数据库里在用的公钥（只读） |
+| `akasha account <find\|delete>` | 按邮箱找账号（只读）；删除一个账号的全部数据（默认只预览，加 `--confirm` 才删） |
+
+参数个数不对时退出码 2 并打印用法。
+
 ## 端点
 
 | 端点 | 说明 |
 |---|---|
 | `GET /.well-known/openid-configuration` | 发现文档 |
-| `GET /jwks` | 公钥集（下游验签用） |
-| `GET /authorize` | 授权入口（code + PKCE） |
+| `GET /.well-known/oauth-authorization-server` | 同一份元数据（RFC 8414 的地址） |
+| `GET /jwks` | 在用公钥集（下游验签用） |
+| `GET /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权） |
 | `POST /token` | 令牌端点（`authorization_code` / `refresh_token`） |
+| `GET`、`POST /userinfo` | 用 access_token 换用户资料 |
+| `GET`、`POST /end_session` | RP 发起的登出：只负责把人送回登记过的地址 |
+| `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009） |
 | `GET /federation/{provider}/start`、`/callback` | 上游联邦往返 |
-| `GET /login`、`POST /logout`、`GET /` | 托管登录页 / 登出 / 落地页 |
-| `GET /health` | 存活探针 |
+| `GET`、`POST /consent` | 同意页 |
+| `GET /account/authorized-apps`、`POST …/revoke` | 已授权的应用：查看与撤销 |
+| `GET /`、`GET /login`、`GET /privacy` | 说明页 / 登录入口 / 隐私政策 |
+| `GET /healthz`、`GET /readyz` | 存活探针（不查依赖）/ 就绪探针（查数据库与签名公钥；上游没就绪只标明，不算未就绪） |
+
+## 配置
+
+全部经环境变量，`.env.example` 有逐项说明。必填项缺失、为空或只有空白字符都会拒绝启动。
+
+| 变量 | 含义 | 默认值 |
+|---|---|---|
+| `AKASHA_ISSUER` | 写进每张令牌的 `iss`，上线后不可更改 | 必填 |
+| `AKASHA_DB_DSN` | 数据库连接串 | 必填 |
+| `AKASHA_CLIENTS_FILE` | 客户端名单 | 必填 |
+| `AKASHA_PAIRWISE_SALT` | 计算 pairwise `sub` 的密钥，至少 32 字节；丢了或换了，所有下游的用户关联失效 | 必填 |
+| `AKASHA_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | Google 上游的客户端凭证 | 必填 |
+| `AKASHA_ADDR` | 监听地址 | `:9100` |
+| `AKASHA_RESOURCES_FILE` | 资源登记 | 不配 = 没有资源 |
+| `AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES` | 按网址认客户端时信任的网址前缀（逗号分隔） | 不配 = 不按网址认 |
+| `AKASHA_DEFAULT_LOCALE` | 页面语言都认不出时用的语言 | `en` |
+| `AKASHA_SIGNING_KEY_PATH` | 签名私钥（PEM） | `./signing-key.pem` |
+| `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted` | `database` |
+| `AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE` | 附加公钥文件：除当前私钥的公钥之外还要公布并认可的公钥（轮换的上一把或下一把） | 不配 = 没有 |
+| `AKASHA_FEDERATION_TTL` | 一次上游往返的有效期 | `10m` |
+| `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期 | `10m` / `1h` / `720h` / `60s` |
+| `AKASHA_REFRESH_MAX_LIFETIME` | 一条 refresh 链从第一次签发起的总寿命 | `2160h` |
+| `AKASHA_RATE_LIMIT_ENABLED` | 应用内限流的总开关 | `true` |
+| `AKASHA_RATE_LIMIT_MAX_KEYS` | 每一类限流表最多记多少个键 | `10000` |
+| `AKASHA_RATE_LIMIT_{TOKEN,CLIENT,USERINFO,PUBLIC,BROWSER}_{RATE,BURST}` | 各类端点的每秒平均放行数与突发上限（每个实例各算各的） | 见 `.env.example` |
+| `AKASHA_TRUSTED_PROXY_HEADER` / `_NETWORKS` | 在反向代理后面时：来源地址在哪个请求头、代理在哪些网段（两项都配才读请求头） | 不配 = 用连接的对端地址 |
+| `AKASHA_DB_LOG_LEVEL` | 数据库日志级别：`silent` / `error` / `warn` / `info` | `warn` |
+| `OTEL_*` | 追踪按 OpenTelemetry 的标准环境变量配置；没配导出端点时不启用 | 不启用 |
+
+## 测试
+
+```bash
+go test -short ./...                 # 只跑不需要数据库的测试
+AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
+(cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
+```
+
+- 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
+- `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
+  表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
+- 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 
 ## 技术选型
 
-标准库 `net/http` + `html/template`；GORM（MySQL）；`golang-jwt/v5`；`caarlos0/env`；`log/slog`。
-散件组合，不用框架全家桶。表结构用带版本号的迁移文件管理（`internal/storage/migrations/`，goose 执行，`akasha migrate up` 由人触发；服务启动时只核对版本，不调用 `AutoMigrate`）。`scripts/schema.sql` 是迁移之后的结构抄本，只供阅读。
+标准库 `net/http` + `html/template`；GORM（MySQL 协议）；`golang-jwt/v5`；`coreos/go-oidc` + `x/oauth2`（上游一侧）；
+`caarlos0/env`；`log/slog`；goose（表结构迁移）；OpenTelemetry（追踪）。散件组合，不用框架全家桶。
+表结构用带版本号的迁移文件管理（`internal/storage/migrations/`），`akasha migrate up` 由人执行，
+服务启动时只核对版本，不调用 `AutoMigrate`。`scripts/schema.sql` 是迁移之后的结构抄本，只供阅读。
 
 ## License
 
