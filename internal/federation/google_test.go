@@ -1,140 +1,176 @@
 package federation
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
-
-	"golang.org/x/oauth2"
+	"time"
 )
 
-// newTestGoogleProvider 不走 NewGoogleProvider —— 那个构造函数会去拉 Google 的
-// discovery 文档 (需要网络)。这里只测 URL 组装, 直接填 oauth 配置即可。
-func newTestGoogleProvider() *googleProvider {
-	return &googleProvider{
-		oauth: &oauth2.Config{
-			ClientID:    "test-client-id",
-			RedirectURL: "https://akasha.test/federation/google/callback",
-			Endpoint:    oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth"},
-			Scopes:      []string{"openid", "email", "profile"},
-		},
+// TestGooglePrompt 发给 Google 的 prompt。
+//
+// 这个函数的行为直接决定用户【能不能换 Google 账号】——
+// 返回空串或不带 prompt 时, 浏览器里登着单个 Google 账号会被静默返回,
+// 用户连选择器都看不到。无会话定案宣称的"随时能换上游账号"就落不了地。
+func TestGooglePrompt(t *testing.T) {
+	if got := googlePrompt(false); got != "select_account" {
+		t.Errorf("默认 prompt = %q, 期望 select_account —— 下游没要求时也要给选择器", got)
+	}
+	if got := googlePrompt(true); got != "login" {
+		t.Errorf("要求重新验证时 prompt = %q, 期望 login (比选账号更强)", got)
 	}
 }
 
-// TestGoogleAuthCodeURL_CarriesPrompt ⭐ prompt 必须真的进到给 Google 的 URL 里。
+// TestStart_PromptReachesUpstream ⭐ 发给上游授权页的 prompt 取决于停车的请求要不要重新验证。
 //
-// # 这条测试补得晚了
-//
-// 2026-08-18 提交 prompt 透传后做变异测试, 把 AuthCodeURL 里的 prompt 分支
-// 改成永不执行 —— 全部测试照样通过。upstreamPrompt 有测试, 但没有任何断言
-// 检查它的返回值是否真的到达了上游 URL。
-//
-// 而整个改动的目的 (让用户看到账号选择器) 恰恰依赖这最后一步。
-// 中间函数算得再对, 值没传出去就等于没做。
-func TestGoogleAuthCodeURL_CarriesPrompt(t *testing.T) {
-	g := newTestGoogleProvider()
-
-	cases := []string{"select_account", "login"}
-	for _, prompt := range cases {
-		raw := g.AuthCodeURL(AuthRequest{State: "st4te", Nonce: "n0nce", Prompt: prompt})
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatalf("生成的授权地址不是合法 URL: %q", raw)
+// 中间函数算得再对, 值没传到上游授权页地址里就等于没做 —— 所以从 start 一路测到
+// 授权页地址。同一趟必须带上的 state、nonce、PKCE 一并核对。
+func TestStart_PromptReachesUpstream(t *testing.T) {
+	for _, c := range []struct {
+		reauth bool
+		want   string
+	}{{false, "select_account"}, {true, "login"}} {
+		f := newFedHandler(t, nil)
+		if err := f.provider.Discover(t.Context()); err != nil {
+			t.Fatal(err)
 		}
-		q := u.Query()
-
-		if got := q.Get("prompt"); got != prompt {
-			t.Errorf("prompt = %q, 期望 %q\n"+
-				"  没传到上游 = 用户看不到账号选择器, 整个透传改动等于没做\n"+
-				"  完整地址: %s", got, prompt, raw)
+		f.spy.reauth = c.reauth
+		f.start(t, fixtureNext)
+		q := f.authURL
+		if q.Get("prompt") != c.want {
+			t.Errorf("reauthenticate=%v: prompt = %q, 期望 %q", c.reauth, q.Get("prompt"), c.want)
 		}
-		// 同一趟必须带上的另外两个: 少哪个都会让流程在回调时失败
-		if q.Get("state") != "st4te" {
-			t.Errorf("state = %q, 期望原样带上 (CSRF 防线)", q.Get("state"))
+		for _, name := range []string{"state", "nonce", "code_challenge"} {
+			if q.Get(name) == "" {
+				t.Errorf("授权页地址缺 %s", name)
+			}
 		}
-		if q.Get("nonce") != "n0nce" {
-			t.Errorf("nonce = %q, 期望原样带上 (防 id_token 重放)", q.Get("nonce"))
+		if q.Get("redirect_uri") != "https://akasha.example.test/federation/fake/callback" {
+			t.Errorf("redirect_uri = %q", q.Get("redirect_uri"))
 		}
 	}
 }
 
-// TestGoogleAuthCodeURL_OmitsEmptyPrompt 没有 prompt 时不该发一个空参数。
-//
-// prompt= (空值) 与不发这个参数在上游看来未必等价, 别给它机会。
-func TestGoogleAuthCodeURL_OmitsEmptyPrompt(t *testing.T) {
-	raw := newTestGoogleProvider().AuthCodeURL(AuthRequest{State: "s", Nonce: "n"})
-	u, _ := url.Parse(raw)
-	if u.Query().Has("prompt") {
-		t.Errorf("Prompt 为空时仍写了 prompt= 参数: %s", raw)
+// TestCombinedBridge_ReauthenticateReachesUpstream 合成的 bridge: 停车的授权请求要求重新验证
+// 时发 login; 「已授权的应用」页那一类没有 Reauthenticate, 发默认的 select_account。
+func TestCombinedBridge_ReauthenticateReachesUpstream(t *testing.T) {
+	up := newFakeUpstream(t)
+	bridge := CombineBridges(
+		OPBridge{SafeNext: spySafeNext, Reauthenticate: func(next string) bool { return strings.Contains(next, "prompt=login") }},
+		OPBridge{SafeNext: func(n string) bool { return n == "/account/x" }},
+	)
+	p := newTestProvider(t, up, bridge.SafeNext, false)
+	if err := p.Discover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	NewHandler(NewRegistry(p), nil, bridge).Register(mux)
+	for next, want := range map[string]string{
+		"/authorize?prompt=login": "login",
+		"/authorize?x=1":          "select_account",
+		"/account/x":              "select_account",
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/federation/fake/start?next="+url.QueryEscape(next), nil))
+		loc, _ := url.Parse(w.Header().Get("Location"))
+		if got := loc.Query().Get("prompt"); got != want {
+			t.Errorf("next=%q: prompt = %q, 期望 %q", next, got, want)
+		}
 	}
 }
 
-// TestGoogleAuthCodeURL_EndToEndDefault 从 upstreamPrompt 到最终 URL 的整条链。
-//
-// 分开测两截各自正确, 不代表接起来是通的 —— 上面那次变异漏检就是断在接缝处。
-func TestGoogleAuthCodeURL_EndToEndDefault(t *testing.T) {
-	// RP 没有要求 prompt 时, 默认也必须让用户看到账号选择器
-	raw := newTestGoogleProvider().AuthCodeURL(AuthRequest{
-		State: "s", Nonce: "n", Prompt: upstreamPrompt(""),
-	})
-	u, _ := url.Parse(raw)
-	if got := u.Query().Get("prompt"); got != "select_account" {
-		t.Errorf("默认链路上的 prompt = %q, 期望 select_account\n"+
-			"  这是无会话定案「用户随时能换上游账号」真正落地的那一步", got)
+// TestStart_StateCookie akasha 的联邦状态 cookie: 名字、作用域与属性本身就是防护的一部分。
+func TestStart_StateCookie(t *testing.T) {
+	for _, secure := range []bool{true, false} {
+		up := newFakeUpstream(t)
+		p := newTestProvider(t, up, spySafeNext, secure)
+		if err := p.Discover(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		if _, err := p.Begin(w, fixtureNext, false); err != nil {
+			t.Fatal(err)
+		}
+		c := w.Result().Cookies()[0]
+		if !strings.HasPrefix(c.Name, "akasha_fed_") {
+			t.Errorf("cookie 名 = %q, 期望 akasha_fed_ 开头", c.Name)
+		}
+		if c.Path != "/federation/" {
+			t.Errorf("Path = %q, 应限定在 /federation/ 以免污染其他请求", c.Path)
+		}
+		if !c.HttpOnly {
+			t.Error("缺 HttpOnly —— 页面脚本可读走联邦状态")
+		}
+		if c.SameSite != http.SameSiteLaxMode {
+			// Strict 会掐掉从上游跳回时的 cookie, 联邦登录直接失效; None 则放宽到任意跨站请求
+			t.Errorf("SameSite = %v, 必须是 Lax", c.SameSite)
+		}
+		if c.MaxAge <= 0 {
+			t.Error("未设置 MaxAge —— 废弃的状态 cookie 会一直堆在浏览器里")
+		}
+		if c.Secure != secure {
+			t.Errorf("cookieSecure=%v 时 cookie 的 Secure=%v", secure, c.Secure)
+		}
 	}
 }
 
-// TestGoogleAuthCodeURL_CarriesPKCE ⭐ akasha 当 RP 时也要用 PKCE。
-//
-// # 为什么这里也需要
-//
-// akasha 对下游【强制】PKCE S256, 自己向上游却一直不带 —— 一个把"亲手实现
-// 协议两侧"写进定位的项目, 这处不对称格外显眼。RFC 9700 建议所有 client
-// (含能保管 secret 的 confidential) 都用: 它防的是回调阶段 code 被截获,
-// 而那与 client 能不能保管 secret 无关。
-//
-// verifier 本身留在签名 cookie 里, 发出去的只有 S256(verifier)。
-func TestGoogleAuthCodeURL_CarriesPKCE(t *testing.T) {
-	const verifier = "test-verifier-0123456789012345678901234567890123456789"
-
-	raw := newTestGoogleProvider().AuthCodeURL(AuthRequest{
-		State: "s", Nonce: "n", Prompt: "select_account", Verifier: verifier,
-	})
-	u, err := url.Parse(raw)
+// TestNewGoogleProvider 构造不访问网络; 凭证或 cookie 密钥为空在构造时就失败;
+// 回调地址由 issuer 生成。
+func TestNewGoogleProvider(t *testing.T) {
+	ok := GoogleSettings{
+		ClientID: "id", ClientSecret: "secret", Issuer: "https://akasha.example.test",
+		CookieSecret: testCookieSecret, FlowTTL: 10 * time.Minute, SafeNext: spySafeNext,
+	}
+	p, err := NewGoogleProvider(ok)
 	if err != nil {
-		t.Fatalf("授权地址不是合法 URL: %q", raw)
+		t.Fatalf("合法配置被拒: %v", err)
 	}
-	q := u.Query()
+	if p.Name() != "google" {
+		t.Errorf("Name = %q", p.Name())
+	}
+	if p.cfg.IssuerURL != GoogleIssuer {
+		t.Errorf("上游 issuer = %q", p.cfg.IssuerURL)
+	}
+	if p.cfg.RedirectURL != "https://akasha.example.test/federation/google/callback" {
+		t.Errorf("回调地址 = %q", p.cfg.RedirectURL)
+	}
+	// 还没取发现文档: 不可用, 但构造成功
+	if !errors.Is(p.Ready(), ErrUpstreamUnavailable) {
+		t.Errorf("没取发现文档时 Ready = %v", p.Ready())
+	}
+	if _, err := p.Begin(httptest.NewRecorder(), fixtureNext, false); !errors.Is(err, ErrUpstreamUnavailable) {
+		t.Errorf("没取发现文档时 Begin = %v", err)
+	}
 
-	if q.Get("code_challenge_method") != "S256" {
-		t.Errorf("code_challenge_method = %q, 期望 S256（plain 等于没有防护）", q.Get("code_challenge_method"))
-	}
-	challenge := q.Get("code_challenge")
-	if challenge == "" {
-		t.Fatal("没有发送 code_challenge —— 上游侧 PKCE 没生效")
-	}
-
-	// challenge 必须是 verifier 的 S256, 且【不等于 verifier 本身】——
-	// 后者是最典型的实现错误: 把原文当挑战发出去, PKCE 直接失效
-	want := base64.RawURLEncoding.EncodeToString(func() []byte {
-		sum := sha256.Sum256([]byte(verifier))
-		return sum[:]
-	}())
-	if challenge != want {
-		t.Errorf("code_challenge = %q, 期望 S256(verifier) = %q", challenge, want)
-	}
-	if challenge == verifier {
-		t.Error("把 verifier 原文当作 challenge 发出去了 —— 截获它的人可直接兑换")
+	for name, change := range map[string]func(s *GoogleSettings){
+		"client id 为空":     func(s *GoogleSettings) { s.ClientID = "" },
+		"client secret 为空": func(s *GoogleSettings) { s.ClientSecret = "" },
+		"cookie 密钥为空":      func(s *GoogleSettings) { s.CookieSecret = "" },
+		"缺回跳判据":            func(s *GoogleSettings) { s.SafeNext = nil },
+	} {
+		s := ok
+		change(&s)
+		if _, err := NewGoogleProvider(s); err == nil {
+			t.Errorf("%s: 应在构造时被拒", name)
+		}
 	}
 }
 
-// TestGoogleAuthCodeURL_OmitsEmptyVerifier 没有 verifier 时不发 challenge。
-// 留给将来不支持 PKCE 的上游 —— 发一个空 challenge 会让它直接报错。
-func TestGoogleAuthCodeURL_OmitsEmptyVerifier(t *testing.T) {
-	raw := newTestGoogleProvider().AuthCodeURL(AuthRequest{State: "s", Nonce: "n"})
-	u, _ := url.Parse(raw)
-	if u.Query().Has("code_challenge") {
-		t.Errorf("Verifier 为空时仍发了 code_challenge: %s", raw)
+// TestCallbackURL 回调地址与路由出自同一处: 生成的地址正好落在回调路由上。
+func TestCallbackURL(t *testing.T) {
+	got, err := CallbackURL("https://akasha.example.test", "google")
+	if err != nil || got != "https://akasha.example.test/federation/google/callback" {
+		t.Fatalf("CallbackURL = %q, %v", got, err)
+	}
+	u, _ := url.Parse(got)
+	mux := http.NewServeMux()
+	hit := ""
+	mux.HandleFunc(routeCallback, func(_ http.ResponseWriter, r *http.Request) { hit = r.PathValue("provider") })
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, u.Path, nil))
+	if hit != "google" {
+		t.Errorf("生成的回调地址 %q 没有落在回调路由上", u.Path)
 	}
 }

@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -81,7 +82,7 @@ var flowKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
-// testSigner ClaimsSigner 的测试实现: 与 keys.Manager 一样签 RS256 并带 kid 与 typ。
+// testSigner ClaimsSigner 的测试实现: 与 keys.Signer 一样签 RS256 并带 kid 与 typ。
 type testSigner struct{}
 
 func (testSigner) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
@@ -91,16 +92,16 @@ func (testSigner) SignClaims(typ string, claims jwt.MapClaims) (string, error) {
 	return tok.SignedString(flowKey())
 }
 
-// testVerifier TokenVerifier 的测试实现: 固定校验与 keys.Manager 相同
+// testVerifier TokenVerifier 的测试实现: 固定校验与 keys.Verifier 相同
 // (只认 RS256、exp 必填), 调用方给的 opts 原样交给 golang-jwt。
 type testVerifier struct{}
 
-func (testVerifier) VerifyToken(token string, opts ...jwt.ParserOption) (*jwt.Token, error) {
+func (testVerifier) VerifyToken(_ context.Context, token string, opts ...jwt.ParserOption) (*jwt.Token, error) {
 	base := []jwt.ParserOption{jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired()}
 	return jwt.ParseWithClaims(token, jwt.MapClaims{}, flowPublicKey, append(base, opts...)...)
 }
 
-func (testVerifier) VerifyTokenIgnoringExpiry(token string) (*jwt.Token, error) {
+func (testVerifier) VerifyTokenIgnoringExpiry(_ context.Context, token string) (*jwt.Token, error) {
 	return jwt.ParseWithClaims(token, jwt.MapClaims{}, flowPublicKey,
 		jwt.WithValidMethods([]string{"RS256"}), jwt.WithoutClaimsValidation())
 }
@@ -136,9 +137,9 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest) *flowFixture {
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: flowRefreshMaxLifetime,
 	})
-	// 签名密钥管理器传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
+	// 公钥集传 nil: 它只服务 /jwks。签名走 Service 的 ClaimsSigner,
 	// /userinfo 与登出的验签走 TokenVerifier, 两者都是测试实现。
-	h := NewHandler(svc, flowRegistry(t), nil, testVerifier{}, testIssuer)
+	h := NewHandler(HandlerDeps{Service: svc, Clients: flowRegistry(t), Verifier: testVerifier{}, Issuer: testIssuer})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	return &flowFixture{mux: mux, handler: h, users: users, user: user}
@@ -156,6 +157,7 @@ func flowRegistry(t *testing.T) *client.Registry {
 		entries = append(entries, client.Client{
 			ClientID: c.id, ClientType: client.TypeConfidential, SecretHash: string(hash),
 			Name: c.id, RedirectURIs: c.redirects,
+			SkipConsent: true, // 部署者自己的应用: 登录不经同意页 (与现有的登录客户端相同)
 		})
 	}
 	raw, err := yaml.Marshal(map[string][]client.Client{"clients": entries})

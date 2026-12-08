@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/oauth2"
+
 	"github.com/bukahou/akasha/internal/account"
 )
 
@@ -125,15 +127,15 @@ func TestAccessTokenHash(t *testing.T) {
 	}
 }
 
-// TestComputeS256 PKCE 的 challenge 计算 (RFC 7636 §4.2)。
-// 用规范附录 B 给出的官方测试向量 —— 这是能拿到的最权威断言。
-func TestComputeS256(t *testing.T) {
+// TestS256Challenge PKCE 的 challenge 计算 (RFC 7636 §4.2) 用 x/oauth2 自带的函数。
+// 用规范附录 B 给出的官方测试向量 —— 这是能拿到的最权威断言; 库的行为变了这里先红。
+func TestS256Challenge(t *testing.T) {
 	const (
 		verifier  = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 		challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 	)
-	if got := computeS256(verifier); got != challenge {
-		t.Errorf("computeS256(%q) = %q, RFC 7636 附录 B 给出的是 %q", verifier, got, challenge)
+	if got := oauth2.S256ChallengeFromVerifier(verifier); got != challenge {
+		t.Errorf("S256ChallengeFromVerifier(%q) = %q, RFC 7636 附录 B 给出的是 %q", verifier, got, challenge)
 	}
 }
 

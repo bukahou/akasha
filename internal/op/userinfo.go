@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/bukahou/akasha/internal/account"
 )
 
 // # UserInfo 端点 (OIDC Core §5.3)
@@ -40,7 +38,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	// 签名、算法、exp 由验证方固定校验; iss 与 aud 必须都是本服务 (RFC 9068 §4):
 	// aud 是本服务, 说明这张票是签给 /userinfo 用的, 而不是签给某个 client 的 id_token
 	// 或签给别的资源服务器的票。
-	tok, err := h.verifier.VerifyToken(token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
+	tok, err := h.verifier.VerifyToken(r.Context(), token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
 	if err != nil {
 		slog.Info("userinfo 的 access_token 验证失败", "err", err)
 		writeInvalidToken(w)
@@ -72,7 +70,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
-	if u == nil || u.Status != account.StatusActive {
+	if !u.Usable() {
 		// 封禁用户的 access_token 在过期前仍能验签通过 —— userinfo 这里能拦下。
 		// 账号停用后这张票代表的授权已不成立, 等同被撤销: RFC 6750 §3.1 的 invalid_token
 		// ("revoked … or invalid for other reasons")。403 insufficient_scope 说的是

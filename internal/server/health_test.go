@@ -95,3 +95,36 @@ func TestHealth_NoStore(t *testing.T) {
 		}
 	}
 }
+
+// TestReadiness_OptionalCheck 非必需项没通过: 仍是 200, 响应体标明是哪一项;
+// 必需项没通过照旧 503 (非必需项不会把它盖住)。
+func TestReadiness_OptionalCheck(t *testing.T) {
+	ok := func(context.Context) error { return nil }
+	down := func(context.Context) error { return errors.New("上游不可达") }
+
+	w := get(healthMux(
+		Check{Name: "database", Probe: ok},
+		Check{Name: "upstream-google", Optional: true, Probe: down},
+	), "/readyz")
+	if w.Code != http.StatusOK || w.Body.String() != "ready (degraded: upstream-google)" {
+		t.Errorf("非必需项未通过: %d %q, 期望 200 并标明 upstream-google", w.Code, w.Body.String())
+	}
+
+	// 阳性对照: 非必需项通过时与没有它一样
+	w = get(healthMux(
+		Check{Name: "database", Probe: ok},
+		Check{Name: "upstream-google", Optional: true, Probe: ok},
+	), "/readyz")
+	if w.Code != http.StatusOK || w.Body.String() != "ready" {
+		t.Errorf("全部通过: %d %q", w.Code, w.Body.String())
+	}
+
+	// 必需项未通过: 503, 不因为非必需项排在前面而被忽略
+	w = get(healthMux(
+		Check{Name: "upstream-google", Optional: true, Probe: down},
+		Check{Name: "database", Probe: down},
+	), "/readyz")
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "database") {
+		t.Errorf("必需项未通过: %d %q, 期望 503 并指出 database", w.Code, w.Body.String())
+	}
+}

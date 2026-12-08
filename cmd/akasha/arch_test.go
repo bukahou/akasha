@@ -33,23 +33,29 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":  {},
-	"config":  {},
-	"keys":    {},
-	"server":  {},
-	"storage": {},
+	"client":   {},
+	"config":   {},
+	"i18n":     {},
+	"keys":     {},
+	"resource": {},
+	"server":   {},
+	"storage":  {},
 
-	// 协议层调所有下层
-	"op": {"account", "client", "keys"},
+	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
+	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
+	"op": {"account", "client", "consent", "keys", "resource"},
+
+	// 同意页与同意记录: 页面文案来自 i18n, 页面的 CSP 来自 server
+	"consent": {"i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
 	"federation": {"account"},
 
-	// 托管页是纯渲染器, 不依赖任何内部包。
+	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入 ——
 	// 曾经这里直接 import 了 op (计划外偏差), 2026-08-18 拍板改为注入。
-	"login": {},
+	"login": {"i18n"},
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"

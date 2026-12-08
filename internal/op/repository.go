@@ -27,6 +27,9 @@ type AuthCode struct {
 	// AuthTime 用户完成认证的时刻 (OIDC Core §2 auth_time)。
 	// nil = 这一列出现之前签发的授权码, 时刻未知。
 	AuthTime *time.Time `gorm:"column:auth_time"`
+	// Resource 给哪个资源的授权 (RFC 8707)。空 = 普通登录;
+	// 这一列出现之前签发的 (库里是 NULL) 读出来也是空串。
+	Resource string `gorm:"column:resource"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -51,6 +54,8 @@ type RefreshToken struct {
 	// FamilyStartedAt 这条链第一次签发的时刻, 滚动刷新时原样继承; 总寿命从它算起。
 	// nil = 这一列出现之前签发的, 起始时间未知。
 	FamilyStartedAt *time.Time `gorm:"column:family_started_at"`
+	// Resource 这条链给哪个资源 (RFC 8707), 滚动刷新时原样继承。空 = 普通登录 (含库里的 NULL)。
+	Resource string `gorm:"column:resource"`
 }
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }
@@ -241,6 +246,55 @@ func (r *Repository) RevokeFamily(ctx context.Context, familyID string) (int64, 
 		Where("family_id = ? AND revoked = 0", familyID).
 		Update("revoked", true)
 	return res.RowsAffected, res.Error
+}
+
+// ExpireGrant 让 (用户, client, 资源) 仍有效的 refresh 与未兑换的授权码立即过期 (契约见 GrantStore)。
+//
+// 过期时刻截到秒: 列只存到秒, 带小数写进去会被进位成下一秒, 那一秒里凭证还算有效。
+// 过期的行照常由 Janitor 在保留期后清掉。
+func (r *Repository) ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
+	at := now.Truncate(time.Second)
+	refresh := r.db.WithContext(ctx).Model(&RefreshToken{}).
+		Where("user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?", userID, clientID, at)
+	res := whereResource(refresh, resource).Update("expires_at", at)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	codes := r.db.WithContext(ctx).Model(&AuthCode{}).
+		Where("user_id = ? AND client_id = ? AND consumed = 0 AND expires_at > ?", userID, clientID, at)
+	if err := whereResource(codes, resource).Update("expires_at", at).Error; err != nil {
+		return 0, err
+	}
+	return res.RowsAffected, nil
+}
+
+// RevokeRefreshFamily 撤销接口用 (契约见 GrantStore)。
+func (r *Repository) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+	rt, err := r.findRefresh(ctx, hashOpaque(token))
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := verify(rt); err != nil {
+		return nil, 0, err
+	}
+	at := now.Truncate(time.Second)
+	q := r.db.WithContext(ctx).Model(&RefreshToken{}).Where("revoked = 0 AND expires_at > ?", at)
+	if rt.FamilyID != "" {
+		q = q.Where("family_id = ?", rt.FamilyID)
+	} else {
+		// 没有家族标识的老记录: 只动它自己, 不波及别的同样没有标识的行
+		q = q.Where("token_hash = ?", rt.TokenHash)
+	}
+	res := q.Update("expires_at", at)
+	return rt, res.RowsAffected, res.Error
+}
+
+// whereResource 按资源过滤; 空串同时认 NULL (加列之前、以及旧版本程序写的行)。
+func whereResource(q *gorm.DB, resource string) *gorm.DB {
+	if resource == "" {
+		return q.Where("(resource = '' OR resource IS NULL)")
+	}
+	return q.Where("resource = ?", resource)
 }
 
 // PairwiseSubRecord 对应 pairwise_subs 表 —— sub 的反查映射。

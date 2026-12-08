@@ -2,9 +2,6 @@ package federation
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,34 +16,12 @@ import (
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
-// 复用 state.go 里同款的解码方式, 免得测试自己再引一遍 encoding 包。
-func b64Decode(s string) ([]byte, error)  { return base64.RawURLEncoding.DecodeString(s) }
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
-
-// callback 是整个登录流程里分支最多的一处: 上游取消 / state 失效 / 缺 code /
-// 换票失败 / 账号被封 / 正常完成, 六条路各有各的归宿。此前完全没有测试 ——
-// 而"归宿对不对"正是 2026-08-18 走查里问题最集中的地方 (取消丢 next、
-// 封禁不回投都在这里)。
+// callback 是整个登录流程里分支最多的一处: 上游取消 / 上游报错 / state 失效 / 缺 code /
+// 换票失败 / 账号被封 / 正常完成, 各条路各有各的归宿。
 //
-// 好消息是: 六条里有五条【走不到 account】, 因此不需要数据库。
+// 上游用本地的假 OIDC 服务 (fakeUpstream), 协议部分走真实的 pkg/oidcrp ——
+// 状态 cookie、PKCE、nonce 都是真的。走不到 account 的几条不需要数据库;
 // 只有"正常完成"与"账号被封"要真实用户, 那两条需要数据库。
-
-// fakeProvider 可控的上游: 想让它成功就给 identity, 想让它失败就给 err。
-type fakeProvider struct {
-	identity account.UpstreamIdentity
-	err      error
-	lastReq  ExchangeRequest // 记下收到了什么, 用于断言 verifier/nonce 确实传下去了
-}
-
-func (f *fakeProvider) Name() string                   { return "fake" }
-func (f *fakeProvider) AuthCodeURL(AuthRequest) string { return "https://upstream.test/auth" }
-func (f *fakeProvider) Exchange(_ context.Context, req ExchangeRequest) (account.UpstreamIdentity, error) {
-	f.lastReq = req
-	if f.err != nil {
-		return account.UpstreamIdentity{}, f.err
-	}
-	return f.identity, nil
-}
 
 // spyBridge 记录 op 侧被怎么调用 —— 认证的最终归宿就体现在这两个回调上。
 type spyBridge struct {
@@ -54,7 +29,11 @@ type spyBridge struct {
 	denied     []string // Deny 拿到的 errCode
 	deniedDesc []string // Deny 拿到的说明 (会进协议字段 error_description)
 	lastNext   string
+	// reauth Reauthenticate 的回答
+	reauth bool
 }
+
+func spySafeNext(n string) bool { return strings.HasPrefix(n, "/authorize?") }
 
 func (s *spyBridge) bridge() OPBridge {
 	return OPBridge{
@@ -67,67 +46,65 @@ func (s *spyBridge) bridge() OPBridge {
 			s.deniedDesc = append(s.deniedDesc, desc)
 			s.lastNext = next
 		},
-		SafeNext: func(n string) bool { return strings.HasPrefix(n, "/authorize?") },
-		Prompt:   func(string) string { return "" },
+		SafeNext:       spySafeNext,
+		Reauthenticate: func(string) bool { return s.reauth },
 	}
 }
 
 // fedFixture 一套可用的 handler + 走完 start 拿到的 state/cookie。
 type fedFixture struct {
 	mux      *http.ServeMux
-	provider *fakeProvider
+	upstream *fakeUpstream
+	provider *OIDCProvider
 	spy      *spyBridge
 	state    string
+	authURL  url.Values // 发往上游授权页的参数
 	cookies  []*http.Cookie
 }
 
+const fixtureNext = "/authorize?client_id=geass"
+
 func newFedFixture(t *testing.T, accounts *account.Service) *fedFixture {
 	t.Helper()
-	provider := &fakeProvider{}
-	spy := &spyBridge{}
-	keeper, err := NewStateKeeper("test-salt-not-a-real-secret", 10*time.Minute, false)
-	if err != nil {
-		t.Fatalf("构造 StateKeeper 失败: %v", err)
+	f := newFedHandler(t, accounts)
+	if err := f.provider.Discover(t.Context()); err != nil {
+		t.Fatalf("取假上游的发现文档失败: %v", err)
 	}
-	mux := http.NewServeMux()
-	NewHandler(NewRegistry(provider), accounts, keeper, spy.bridge()).Register(mux)
-
-	// 走一遍 start, 拿到 state 与 cookie —— 与真实浏览器同样的往返
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
-		"/federation/fake/start?next="+url.QueryEscape("/authorize?client_id=geass"), nil))
-	if w.Code != http.StatusFound {
-		t.Fatalf("start 返回 %d, 期望 302", w.Code)
-	}
-	f := &fedFixture{mux: mux, provider: provider, spy: spy, cookies: w.Result().Cookies()}
-	if len(f.cookies) == 0 {
-		t.Fatal("start 没有设置联邦状态 cookie")
-	}
-	// cookie 名是 akasha_fed_ + state 前 8 位; state 本身要从 Location 之外拿 ——
-	// 这里直接解出保存在 cookie 里的那个
-	f.state = f.stateFromCookie(t)
+	f.start(t, fixtureNext)
 	return f
 }
 
-func (f *fedFixture) stateFromCookie(t *testing.T) string {
+// newFedHandler 装好 handler, 但不取发现文档、不走 start。
+func newFedHandler(t *testing.T, accounts *account.Service) *fedFixture {
 	t.Helper()
-	// cookie 值是 base64(payload).sig, payload 里就有 state
-	for _, c := range f.cookies {
-		payload, _, ok := strings.Cut(c.Value, ".")
-		if !ok {
-			continue
-		}
-		raw, err := b64Decode(payload)
-		if err != nil {
-			continue
-		}
-		var fs flowState
-		if err := jsonUnmarshal(raw, &fs); err == nil && fs.State != "" {
-			return fs.State
-		}
+	up := newFakeUpstream(t)
+	spy := &spyBridge{}
+	provider := newTestProvider(t, up, spySafeNext, false)
+	mux := http.NewServeMux()
+	NewHandler(NewRegistry(provider), accounts, spy.bridge()).Register(mux)
+	return &fedFixture{mux: mux, upstream: up, provider: provider, spy: spy}
+}
+
+// start 走一遍 start: 浏览器被送去上游授权页, 带着状态 cookie。
+func (f *fedFixture) start(t *testing.T, next string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+		"/federation/fake/start?next="+url.QueryEscape(next), nil))
+	if w.Code != http.StatusFound {
+		t.Fatalf("start 返回 %d, 期望 302", w.Code)
 	}
-	t.Fatal("无法从 cookie 中取出 state")
-	return ""
+	loc := w.Header().Get("Location")
+	if !strings.HasPrefix(loc, f.upstream.srv.URL+"/auth?") {
+		t.Fatalf("start 没有送去上游授权页: %q", loc)
+	}
+	f.authURL = f.upstream.sawAuthURL(t, loc)
+	f.state = f.authURL.Get("state")
+	f.cookies = w.Result().Cookies()
+	if len(f.cookies) != 1 {
+		t.Fatalf("start 写了 %d 个 cookie, 期望 1 个联邦状态 cookie", len(f.cookies))
+	}
+	return w
 }
 
 // callback 发起一次回调请求, 带上 start 阶段拿到的 cookie。
@@ -150,7 +127,7 @@ func locationOf(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
 	return u
 }
 
-// TestCallback_UpstreamCancel ⭐ 用户取消 → 回登录页且【保住 next】。
+// TestCallback_UpstreamCancel ⭐ 用户取消 → 回登录页且【保住 next】; 状态 cookie 不动。
 func TestCallback_UpstreamCancel(t *testing.T) {
 	f := newFedFixture(t, nil)
 
@@ -160,15 +137,33 @@ func TestCallback_UpstreamCancel(t *testing.T) {
 	if u.Path != "/login" {
 		t.Errorf("回跳到 %s, 期望 /login", u.Path)
 	}
-	if u.Query().Get("error") != "cancelled" {
+	if u.Query().Get("error") != ReasonCancelled {
 		t.Errorf("原因码 = %q, 期望 cancelled", u.Query().Get("error"))
 	}
-	if next := u.Query().Get("next"); !strings.Contains(next, "client_id=geass") {
+	if next := u.Query().Get("next"); next != fixtureNext {
 		t.Errorf("next = %q, 期望保住停车的授权请求\n"+
 			"  丢了它, 用户重试成功后也回不到原应用", next)
 	}
 	if len(f.spy.completed) != 0 {
 		t.Error("取消却调用了 Complete —— 未认证的人拿到了授权码")
+	}
+	// 取消不消费状态: cookie 留着自然过期 (与 pkg/oidcrp 的 Flow 同一种做法)
+	if n := len(w.Result().Cookies()); n != 0 {
+		t.Errorf("取消时写了 %d 个 cookie, 期望不动状态 cookie", n)
+	}
+}
+
+// TestCallback_UpstreamError 上游报告 access_denied 以外的错误 → 上游失败 (可重试), 不是"已取消"。
+func TestCallback_UpstreamError(t *testing.T) {
+	for _, code := range []string{"server_error", "temporarily_unavailable", "invalid_request"} {
+		f := newFedFixture(t, nil)
+		u := locationOf(t, f.callback("error="+code+"&state="+f.state))
+		if u.Query().Get("error") != ReasonUpstream {
+			t.Errorf("error=%s: 原因码 = %q, 期望 upstream", code, u.Query().Get("error"))
+		}
+		if u.Query().Get("next") != fixtureNext {
+			t.Errorf("error=%s: 没保住 next", code)
+		}
 	}
 }
 
@@ -180,7 +175,7 @@ func TestCallback_StateFailure(t *testing.T) {
 	w := f.callback("code=xyz&state=totally-different-state")
 	u := locationOf(t, w)
 
-	if u.Query().Get("error") != "state" {
+	if u.Query().Get("error") != ReasonState {
 		t.Errorf("原因码 = %q, 期望 state", u.Query().Get("error"))
 	}
 	if u.Query().Has("next") {
@@ -189,6 +184,26 @@ func TestCallback_StateFailure(t *testing.T) {
 	if len(f.spy.completed) != 0 {
 		t.Error("state 校验失败却调用了 Complete —— CSRF 防线失效")
 	}
+	if _, token := f.upstream.hits(); token != 0 {
+		t.Error("state 校验失败却去上游换了票 —— state 必须先于 code")
+	}
+}
+
+// TestCallback_MissingCookie ⭐ 登录 CSRF: 回调带着合法的 state, 浏览器里却没有那个 cookie。
+//
+// 攻击者用自己的账号走完上游授权, 拿到回调 URL 但不访问, 转而诱导受害者点击。
+// 受害者的浏览器里【没有】对应的 cookie —— 若此处放行, 受害者就会被登入攻击者的账号。
+func TestCallback_MissingCookie(t *testing.T) {
+	f := newFedFixture(t, nil)
+	f.cookies = nil
+
+	u := locationOf(t, f.callback("code=xyz&state="+f.state))
+	if u.Query().Get("error") != ReasonState {
+		t.Errorf("原因码 = %q, 期望 state", u.Query().Get("error"))
+	}
+	if _, token := f.upstream.hits(); token != 0 {
+		t.Error("没有状态 cookie 却去上游换了票")
+	}
 }
 
 // TestCallback_MissingCode 上游没给 code。
@@ -196,10 +211,10 @@ func TestCallback_MissingCode(t *testing.T) {
 	f := newFedFixture(t, nil)
 
 	u := locationOf(t, f.callback("state="+f.state))
-	if u.Query().Get("error") != "upstream" {
+	if u.Query().Get("error") != ReasonUpstream {
 		t.Errorf("原因码 = %q, 期望 upstream", u.Query().Get("error"))
 	}
-	if !strings.Contains(u.Query().Get("next"), "client_id=geass") {
+	if u.Query().Get("next") != fixtureNext {
 		t.Error("缺 code 时应保住 next —— 这是可重试的失败")
 	}
 }
@@ -207,35 +222,46 @@ func TestCallback_MissingCode(t *testing.T) {
 // TestCallback_ExchangeFailure 换票失败同样可重试, next 要留着。
 func TestCallback_ExchangeFailure(t *testing.T) {
 	f := newFedFixture(t, nil)
-	f.provider.err = errors.New("上游 500")
+	f.upstream.set(func(u *fakeUpstream) { u.tokenFails = true })
 
 	u := locationOf(t, f.callback("code=xyz&state="+f.state))
-	if u.Query().Get("error") != "upstream" {
+	if u.Query().Get("error") != ReasonUpstream {
 		t.Errorf("原因码 = %q, 期望 upstream", u.Query().Get("error"))
 	}
-	if !strings.Contains(u.Query().Get("next"), "client_id=geass") {
+	if u.Query().Get("next") != fixtureNext {
 		t.Error("换票失败时应保住 next")
 	}
 }
 
-// TestCallback_PassesPKCEAndNonce ⭐ verifier 与 nonce 必须真的传给 provider。
+// TestCallback_PassesPKCE ⭐ 兑换时出示的 verifier 必须与授权时发出的 challenge 对得上。
 //
-// 它们生成在 start、保管在签名 cookie、使用在 callback —— 中间隔着一整个
-// 上游往返。传丢了不会报错: 上游照样返回 token, 只是 PKCE 与重放校验双双失效。
-func TestCallback_PassesPKCEAndNonce(t *testing.T) {
+// verifier 生成在 start、保管在状态 cookie、使用在 callback —— 中间隔着一整个
+// 上游往返。传丢了上游会拒绝兑换 (假上游按 RFC 7636 核对)。
+func TestCallback_PassesPKCE(t *testing.T) {
 	f := newFedFixture(t, nil)
-	f.provider.err = errors.New("到此为止即可, 我们只看它收到了什么")
+	f.upstream.set(func(u *fakeUpstream) { u.tokenFails = true }) // 核对完 PKCE 再拒, 不必走到建号
 
+	if f.authURL.Get("code_challenge_method") != "S256" || f.authURL.Get("code_challenge") == "" {
+		t.Fatalf("授权页地址没带 S256 的 PKCE: %v", f.authURL)
+	}
 	f.callback("code=xyz&state=" + f.state)
+	if !f.upstream.lastVerifierMatched() {
+		t.Error("兑换时出示的 verifier 与授权时的 challenge 对不上 —— 上游侧 PKCE 失效")
+	}
+}
 
-	if f.provider.lastReq.Code != "xyz" {
-		t.Errorf("provider 收到的 code = %q", f.provider.lastReq.Code)
+// TestCallback_NonceMismatch ⭐ 上游 id_token 里的 nonce 与本次流程发出的不一致 → 拒绝。
+// 少了这一步, 一张从别处拿到的上游 id_token 就能拿来冒充该用户登录。
+func TestCallback_NonceMismatch(t *testing.T) {
+	f := newFedFixture(t, nil)
+	f.upstream.set(func(u *fakeUpstream) { u.wrongNonce = true })
+
+	u := locationOf(t, f.callback("code=xyz&state="+f.state))
+	if u.Query().Get("error") != ReasonUpstream {
+		t.Errorf("原因码 = %q, 期望 upstream", u.Query().Get("error"))
 	}
-	if f.provider.lastReq.Verifier == "" {
-		t.Error("provider 没收到 verifier —— 上游侧 PKCE 静默失效")
-	}
-	if f.provider.lastReq.Nonce == "" {
-		t.Error("provider 没收到 nonce —— id_token 重放校验静默失效")
+	if len(f.spy.completed) != 0 {
+		t.Error("nonce 对不上却调用了 Complete")
 	}
 }
 
@@ -243,12 +269,12 @@ func TestCallback_PassesPKCEAndNonce(t *testing.T) {
 func TestCallback_UnknownProvider(t *testing.T) {
 	f := newFedFixture(t, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/federation/nonexistent/callback?code=x", nil)
-	w := httptest.NewRecorder()
-	f.mux.ServeHTTP(w, r)
-
-	if w.Code != http.StatusNotFound {
-		t.Errorf("未注册的 provider 返回 %d, 期望 404", w.Code)
+	for _, path := range []string{"/federation/nonexistent/callback?code=x", "/federation/nonexistent/start"} {
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s 返回 %d, 期望 404", path, w.Code)
+		}
 	}
 }
 
@@ -260,41 +286,48 @@ func accountsForTest(t *testing.T) (*account.Service, *gorm.DB) {
 	return account.NewService(account.NewRepository(db)), db
 }
 
-// upstreamFor 造一个本次运行独有的上游身份, 并登记清理。
-func upstreamFor(t *testing.T, db *gorm.DB) account.UpstreamIdentity {
+// uniqueSubject 给假上游一个本次运行独有的 subject, 并登记清理。
+func uniqueSubject(t *testing.T, db *gorm.DB, up *fakeUpstream) account.UpstreamIdentity {
 	t.Helper()
 	subject := fmt.Sprintf("fed-cb-%d", time.Now().UnixNano())
-	id := account.UpstreamIdentity{
-		Provider: "fake", Subject: subject,
-		Email: subject + "@example.test", EmailVerified: true, Name: "Callback Test",
-	}
-	internalID := account.DeriveInternalID(id.Provider, id.Subject)
+	up.set(func(u *fakeUpstream) { u.identity.subject = subject })
+	internalID := account.DeriveInternalID("fake", subject)
 	t.Cleanup(func() {
 		db.Exec("DELETE fi FROM federated_identities fi JOIN users u ON fi.user_id = u.id WHERE u.internal_id = ?", internalID)
 		db.Exec("DELETE FROM users WHERE internal_id = ?", internalID)
 	})
-	return id
+	return account.UpstreamIdentity{
+		Provider: "fake", Subject: subject,
+		Email: up.identity.email, EmailVerified: true, Name: up.identity.name, AvatarURL: up.identity.picture,
+	}
 }
 
-// TestCallback_Success ⭐ 认证成功 → 调 Complete, 并把停车的 next 原样交回去。
+// TestCallback_Success ⭐ 认证成功 → 调 Complete, 并把停车的 next 原样交回去; 状态 cookie 清掉。
 func TestCallback_Success(t *testing.T) {
 	accounts, db := accountsForTest(t)
 	f := newFedFixture(t, accounts)
-	f.provider.identity = upstreamFor(t, db)
+	uniqueSubject(t, db, f.upstream)
 
-	f.callback("code=xyz&state=" + f.state)
+	w := f.callback("code=xyz&state=" + f.state)
 
 	if len(f.spy.completed) != 1 {
-		t.Fatalf("Complete 被调用 %d 次, 期望 1 次", len(f.spy.completed))
+		t.Fatalf("Complete 被调用 %d 次, 期望 1 次 (回跳到 %q)", len(f.spy.completed), w.Header().Get("Location"))
 	}
 	if f.spy.completed[0] == 0 {
 		t.Error("Complete 拿到的 user_id 是 0 —— 身份裁决没落实")
 	}
-	if !strings.Contains(f.spy.lastNext, "client_id=geass") {
+	if f.spy.lastNext != fixtureNext {
 		t.Errorf("Complete 拿到的 next = %q, 期望是停车的那个授权请求", f.spy.lastNext)
 	}
 	if len(f.spy.denied) != 0 {
 		t.Error("成功路径却调用了 Deny")
+	}
+	cleared := false
+	for _, c := range w.Result().Cookies() {
+		cleared = cleared || (strings.HasPrefix(c.Name, cookiePrefix) && c.MaxAge < 0)
+	}
+	if !cleared {
+		t.Error("成功之后没有清除状态 cookie")
 	}
 }
 
@@ -305,8 +338,7 @@ func TestCallback_Success(t *testing.T) {
 func TestCallback_BannedGoesBackToRP(t *testing.T) {
 	accounts, db := accountsForTest(t)
 	f := newFedFixture(t, accounts)
-	id := upstreamFor(t, db)
-	f.provider.identity = id
+	id := uniqueSubject(t, db, f.upstream)
 
 	// 先建号, 再封禁
 	u, err := accounts.ResolveUpstreamIdentity(context.Background(), id)
@@ -327,7 +359,7 @@ func TestCallback_BannedGoesBackToRP(t *testing.T) {
 	if len(f.spy.completed) != 0 {
 		t.Error("⚠️ 被封禁的账号仍然拿到了授权码")
 	}
-	if !strings.Contains(f.spy.lastNext, "client_id=geass") {
+	if f.spy.lastNext != fixtureNext {
 		t.Errorf("Deny 拿到的 next = %q, 回投需要它才知道往哪送", f.spy.lastNext)
 	}
 	// 说明会原样进 error_description: RFC 6749 §4.1.2.1 只允许 ASCII 可打印字符 (不含 " 与 \)

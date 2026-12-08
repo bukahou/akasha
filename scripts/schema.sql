@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   -- 允许为空: 加列之前签发的授权码没有这个值 (迁移 00002)
   auth_time      DATETIME     NULL     COMMENT '用户完成认证的时刻 (auth_time)',
+  -- 允许为空: 普通登录没有资源; 加列之前签发的没有这个值 (迁移 00005)
+  resource       VARCHAR(512) NULL     COMMENT '给哪个资源的授权 (RFC 8707); 空 = 普通登录',
   UNIQUE KEY uk_code_hash (code_hash)
 ) COMMENT '事务①的断点快照 (停车场)';
 
@@ -115,6 +117,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   auth_time  DATETIME    NULL     COMMENT '这条链最初那次认证的时刻, 刷新时沿用',
   -- 允许为空: 加列之前签发的 refresh 没有这个值, 按已到期处理 (迁移 00004)
   family_started_at DATETIME NULL COMMENT '令牌链第一次签发的时刻, 总寿命从它算起',
+  -- 允许为空: 普通登录没有资源; 加列之前签发的没有这个值 (迁移 00006)
+  resource   VARCHAR(512) NULL COMMENT '这条链给哪个资源 (RFC 8707); 空 = 普通登录',
   UNIQUE KEY uk_token_hash (token_hash),
   KEY idx_family (family_id),
   KEY idx_user_client (user_id, client_id)
@@ -147,3 +151,18 @@ CREATE TABLE IF NOT EXISTS signing_keys (
   retired_at DATETIME NULL,
   UNIQUE KEY uk_kid (kid)
 ) COMMENT 'JWKS 数据源';
+
+-- 同意记录 (同意页点「允许」一次记一行)
+--
+-- 不删行: 撤销只写 revoked_at, 再次同意新开一行 —— 这张表本身就是完整记录。
+-- 部署者标明 skip_consent 的客户端不经过同意页, 这里没有它们的行。
+CREATE TABLE IF NOT EXISTS consents (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id    BIGINT       NOT NULL,
+  client_id  VARCHAR(64)  NOT NULL,
+  resource   VARCHAR(512) NOT NULL DEFAULT '' COMMENT '允许访问的资源 (RFC 8707); 空 = 只是登录',
+  scope      VARCHAR(255) NOT NULL DEFAULT '' COMMENT '允许的范围, 空格分隔',
+  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同意的时刻',
+  revoked_at DATETIME     NULL COMMENT '撤销的时刻; NULL = 仍有效',
+  KEY idx_user_client (user_id, client_id)
+) COMMENT '同意记录; 不删行, 撤销只写 revoked_at';

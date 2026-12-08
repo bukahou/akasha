@@ -99,8 +99,10 @@ func TestRevokeFamily_ScopedToFamily(t *testing.T) {
 //
 // 守卫真正防的是"库里存在 family_id 为空的行"这种情形 (历史数据 / 手工插入 /
 // 将来某条路径漏传)。要测它, 就必须让那种行真的存在。
+//
+// 在本测试独占的临时库里跑: 守卫一旦失效, 这条语句会改掉整张表里 family_id 为空的行。
 func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
-	db := storagetest.Open(t)
+	db := storagetest.OpenMigratedScratchDatabase(t)
 	repo := NewRepository(db)
 	_, _, tag := seedFixture(t, db, repo)
 
@@ -123,5 +125,96 @@ func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
 	}
 	if got := countRevoked(t, db, tag); got != 0 {
 		t.Errorf("空 family_id 波及了正常家族: %d 条", got)
+	}
+}
+
+// TestRepository_旧版本写的行没有资源 旧版本程序不写 resource 列 (库里是 NULL);
+// 新版本读出来是空串, 当作普通登录, 不报错。回退镜像再升回来时就会遇到这种行。
+func TestRepository_旧版本写的行没有资源(t *testing.T) {
+	db := storagetest.Open(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-null")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+
+	code := tag + "-code"
+	if err := db.Exec("INSERT INTO auth_codes (code_hash, client_id, user_id, redirect_uri, pkce_challenge, expires_at) VALUES (?, ?, 7, 'https://app.example.test/cb', 'c', ?)",
+		hashOpaque(code), tag, time.Now().Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ac, err := repo.ConsumeCode(ctx, code, acceptCode)
+	if err != nil || ac.Resource != "" {
+		t.Fatalf("NULL 资源的授权码: %v, 资源 = %q", err, resourceOf(ac))
+	}
+	token := tag + "-refresh"
+	if err := db.Exec("INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, expires_at, family_started_at) VALUES (?, 'f', 7, ?, ?, ?)",
+		hashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	rt, err := repo.ConsumeRefresh(ctx, token, acceptRefresh)
+	if err != nil || rt.Resource != "" {
+		t.Fatalf("NULL 资源的 refresh: %v, %+v", err, rt)
+	}
+	// 对照: 这两行确实是 NULL (不是空串) —— 测的是读 NULL 的路径
+	var nulls int64
+	if err := db.Raw("SELECT COUNT(*) FROM auth_codes WHERE client_id = ? AND resource IS NULL", tag).Scan(&nulls).Error; err != nil || nulls != 1 {
+		t.Errorf("装置不对: resource 为 NULL 的授权码 %d 行 (%v)", nulls, err)
+	}
+}
+
+// TestRepository_撤销同意也作废旧版本写的行 旧版本写的登录 refresh 资源是 NULL;
+// 按「资源为空」撤销时它也要算进去。
+func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
+	db := storagetest.Open(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-expire")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+
+	token := tag + "-refresh"
+	if err := db.Exec("INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, expires_at, family_started_at) VALUES (?, 'f', 7, ?, ?, ?)",
+		hashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 对照: 按某个资源撤销, 不动它
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now()); err != nil || n != 0 {
+		t.Fatalf("按资源撤销动了 NULL 行: %d (%v)", n, err)
+	}
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "", time.Now()); err != nil || n != 1 {
+		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
+	}
+	if _, err := repo.ConsumeRefresh(ctx, token, acceptRefresh); err != ErrRefreshInvalid {
+		t.Errorf("作废后再用: %v", err)
+	}
+}
+
+// TestRepository_撤销后的行由清理任务删掉 撤销 (让它立即过期) 的行照常在保留期后被清理。
+// 清理按时间删整张表, 所以在本测试独占的临时库里跑。
+func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
+	db := storagetest.OpenMigratedScratchDatabase(t)
+	repo := NewRepository(db)
+	tag := uniqueTag("repo-purge")
+	t.Cleanup(func() { deleteTaggedRows(t, db, tag) })
+	ctx := context.Background()
+	started := time.Now()
+	for _, name := range []string{"revoked", "kept"} {
+		if err := repo.InsertRefresh(ctx, &RefreshToken{
+			TokenHash: hashOpaque(tag + name), FamilyID: tag + name, UserID: 7, ClientID: tag,
+			ExpiresAt: time.Now().Add(30 * 24 * time.Hour), FamilyStartedAt: &started, Resource: map[string]string{"revoked": "https://api.example.test/mcp", "kept": ""}[name],
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 撤销的时刻放在保留期之前, 清理用真实的「现在」
+	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now().Add(-refreshRetention-time.Hour)); err != nil || n != 1 {
+		t.Fatalf("撤销: %d (%v)", n, err)
+	}
+	if _, _, err := repo.PurgeExpired(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	db.Model(&RefreshToken{}).Where("client_id = ?", tag).Pluck("family_id", &left)
+	if len(left) != 1 || left[0] != tag+"kept" {
+		t.Errorf("清理后剩下 %v, 期望只剩没撤销的那条", left)
 	}
 }

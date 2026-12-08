@@ -36,9 +36,17 @@ type Config struct {
 	// ClientsFile RP 注册表 yaml 路径 (K8s 经 Secret 挂载, 本地开发指向自己的文件)。
 	// 无默认值: clients 是登录的第一道门, 忘配时启动即炸优于"默默加载了空表"。
 	ClientsFile string `env:"AKASHA_CLIENTS_FILE,required,notEmpty"`
+	// ResourcesFile 资源登记 yaml 路径: 可以给哪些应用接口签访问令牌 (RFC 8707)。
+	// 可选: 不配 = 一个资源都没有, 带 resource 的授权请求一律 invalid_target, 登录不受影响。
+	ResourcesFile string `env:"AKASHA_RESOURCES_FILE"`
+
+	// ---- 页面 ----
+	// DefaultLocale 页面语言都认不出时 (请求没带 ui_locales, 浏览器语言也不在支持之列)
+	// 用的语言, BCP 47 标签。取值由 i18n 判定 (支持哪些语言它才知道), 写错拒绝启动。
+	DefaultLocale string `env:"AKASHA_DEFAULT_LOCALE" envDefault:"en"`
 
 	// ---- 签名 ----
-	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"` // RSA 私钥 PEM (永不入库/入 git)
+	Signing
 
 	// PairwiseSalt pairwise sub 计算的密钥 (HMAC key), 也是联邦 cookie 密钥的派生源。
 	//
@@ -68,6 +76,20 @@ type Config struct {
 	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
+}
+
+// Signing 签名私钥与在用公钥集 (/jwks 输出、本服务验签认的) 的配置。
+// 公钥比对子命令只读这一组与 Database, 不要求其余配置。
+type Signing struct {
+	// SigningKeyPath RSA 私钥 PEM (永不入库/入 git)
+	SigningKeyPath string `env:"AKASHA_SIGNING_KEY_PATH" envDefault:"./signing-key.pem"`
+	// PublicKeySource 在用公钥集以哪里为准: database (signing_keys 表, 默认) / compare
+	// (仍以数据库为准, 另与挂载的公钥集比对, 不一致只记告警) / mounted (只认挂载的:
+	// 当前私钥推出的公钥 + 上一把公钥文件)。取值由 keys.ParseKeySetSource 判定, 写错拒绝启动。
+	PublicKeySource string `env:"AKASHA_PUBLIC_KEY_SOURCE" envDefault:"database"`
+	// PreviousPublicKeysFile 上一把公钥文件: 零到多个 PEM 公钥 (PUBLIC KEY), 按时间从旧到新。
+	// 可选: 不配 = 没有上一把。配了就读并校验 (任何模式), 文件不合规拒绝启动。
+	PreviousPublicKeysFile string `env:"AKASHA_PREVIOUS_PUBLIC_KEYS_FILE"`
 }
 
 // Database 连接数据库所需的配置。表结构迁移子命令只读这一组, 不要求其余配置。
@@ -144,6 +166,19 @@ func loadDatabaseFrom(environ map[string]string) (*Database, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// LoadSigningConfig 只读取签名与公钥集的配置 (公钥比对子命令用)。
+func LoadSigningConfig() (*Signing, error) {
+	return loadSigningFrom(env.ToMap(os.Environ()))
+}
+
+func loadSigningFrom(environ map[string]string) (*Signing, error) {
+	s := &Signing{}
+	if err := env.ParseWithOptions(s, env.Options{Environment: environ}); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // validateNotBlank 必填项去掉首尾空白后不能为空。

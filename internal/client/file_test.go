@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -48,10 +49,10 @@ func TestLoadFile_合法文件(t *testing.T) {
 	if err != nil || c.Name != "应用一" {
 		t.Fatalf("app1 查找失败: %v %+v", err, c)
 	}
-	if err := r.ValidateRedirectURI(c, "https://app1.example/cb"); err != nil {
+	if err := c.ValidateRedirectURI("https://app1.example/cb"); err != nil {
 		t.Errorf("白名单内地址被拒: %v", err)
 	}
-	if err := r.ValidateRedirectURI(c, "https://evil.example/cb"); err == nil {
+	if err := c.ValidateRedirectURI("https://evil.example/cb"); err == nil {
 		t.Error("白名单外地址被放行")
 	}
 	if _, err := r.FindByClientID(t.Context(), "ghost"); err == nil {
@@ -280,13 +281,38 @@ func TestLoadFile_公开客户端认证语义(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Authenticate(t.Context(), "cli1", ""); err != nil {
+	if _, err := Authenticate(t.Context(), r, "cli1", ""); err != nil {
 		t.Errorf("public 无 secret 应通过: %v", err)
 	}
-	if _, err := r.Authenticate(t.Context(), "cli1", "sneaky"); err == nil {
+	if _, err := Authenticate(t.Context(), r, "cli1", "sneaky"); err == nil {
 		t.Error("public 带 secret 应被拒")
 	}
-	if _, err := r.Authenticate(t.Context(), "app1", "wrong"); err == nil {
+	if _, err := Authenticate(t.Context(), r, "app1", "wrong"); err == nil {
 		t.Error("confidential 错 secret 应被拒")
+	}
+}
+
+// TestIsBcryptHash secret_hash 的格式检查就是 bcrypt 读哈希的那一步: 明文与 bcrypt 读不了的
+// 哈希被拒, 三种版本前缀的合法哈希都收。
+func TestIsBcryptHash(t *testing.T) {
+	body := devBcrypt[len("$2a$10$"):] // 53 个字符的盐与哈希
+	for _, h := range []string{devBcrypt, "$2b$10$" + body, "$2y$10$" + body, "$2a$04$" + body, "$2a$31$" + body} {
+		if !isBcryptHash(h) {
+			t.Errorf("合法的 bcrypt 哈希被拒: %q", h)
+		}
+	}
+	for name, h := range map[string]string{
+		"明文":         "my-plaintext-secret-oops",
+		"64 位十六进制明文": strings.Repeat("ab", 32),
+		"截短了一个字符":    devBcrypt[:len(devBcrypt)-2],
+		"cost 太小":    "$2a$03$" + body,
+		"cost 太大":    "$2a$32$" + body,
+		"cost 不是数字":  "$2a$1x$" + body,
+		"版本太新":       "$3a$10$" + body,
+		"不以 $ 开头":    "x2a$10$" + body + "x",
+	} {
+		if isBcryptHash(h) {
+			t.Errorf("%s: 被当成了 bcrypt 哈希: %q", name, h)
+		}
 	}
 }

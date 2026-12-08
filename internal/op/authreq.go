@@ -21,6 +21,14 @@ type AuthorizeRequest struct {
 	Prompt string
 	// LoginHint 用户名提示, 透传给上游预填账号
 	LoginHint string
+	// UILocales 应用希望的界面语言, 空格分隔、按偏好排序 (OIDC Core §3.1.2.1)
+	UILocales string
+	// Resource 要访问的资源 (RFC 8707), 空 = 普通登录。
+	//
+	// 带它的请求是「外部程序代用户调某个应用的接口」: 不要求 openid、不签 id_token,
+	// 访问令牌的 aud 是这个资源。Scope 经资源登记换算成实际授予的范围
+	// (见 Handler.validateAuthorizeRequest)。
+	Resource string
 }
 
 // AuthorizeError 可回投给 RP 的 authorize 错误 (RFC 6749 §4.1.2.1)。
@@ -46,9 +54,12 @@ const (
 	ErrCodeAccessDenied        = "access_denied"
 	ErrCodeRequestNotSupported = "request_not_supported"
 	ErrCodeRequestURINotSupp   = "request_uri_not_supported"
-	promptNone                 = "none"
-	promptLogin                = "login"
-	promptSelectAccount        = "select_account"
+	// ErrCodeInvalidTarget 资源没登记、一次要了不止一个资源, 或兑换与刷新时与授权时不一致 (RFC 8707 §2)
+	ErrCodeInvalidTarget = "invalid_target"
+	promptNone           = "none"
+	promptLogin          = "login"
+	promptSelectAccount  = "select_account"
+	promptConsent        = "consent"
 )
 
 func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc: desc} }
@@ -57,6 +68,7 @@ func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc:
 var authorizeParams = []string{
 	"response_type", "client_id", "redirect_uri", "scope", "state", "nonce",
 	"code_challenge", "code_challenge_method", "prompt", "login_hint", "request", "request_uri",
+	"ui_locales",
 }
 
 // repeatedParam 找出出现了不止一次的参数 (RFC 6749 §3.1 / §3.2: 请求参数不得重复)。
@@ -96,6 +108,11 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	if name, repeated := repeatedParam(q, authorizeParams); repeated {
 		return nil, authErr(ErrCodeInvalidRequest, "parameter "+name+" must not be repeated")
 	}
+	// RFC 8707 允许一次要多个资源; 本服务一次授权只给一个 (签出的令牌只能用在一个应用),
+	// 多个时回 invalid_target 而不是 invalid_request: 请求本身合规, 只是这个目标给不了
+	if len(q["resource"]) > 1 {
+		return nil, authErr(ErrCodeInvalidTarget, "only one resource may be requested per authorization")
+	}
 	// 不支持请求对象 (OIDC Core §6.1 / §6.2): 用了就明确拒绝, 不能静默忽略 ——
 	// 忽略的话, RP 以为放在请求对象里的参数生效了。空值等同未提供 (RFC 6749 §3.1)。
 	if q.Get("request") != "" {
@@ -123,9 +140,15 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		CodeChallenge: q.Get("code_challenge"),
 		Prompt:        q.Get("prompt"),
 		LoginHint:     q.Get("login_hint"),
+		UILocales:     q.Get("ui_locales"),
+		Resource:      q.Get("resource"),
 	}
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
+	}
+	// 带资源的请求不是 OIDC 登录: 不要求 openid, 范围由资源登记换算 (那需要查登记, 不在这里)
+	if req.Resource != "" {
+		return req, nil
 	}
 	if req.Scope == "" {
 		req.Scope = "openid email profile"
@@ -171,17 +194,31 @@ func hasScope(scope, want string) bool {
 	return false
 }
 
-// PromptFromNext 从停车的 "/authorize?..." 请求中取出 prompt 值。
+// ReauthenticationRequested 停车的 "/authorize?..." 请求是否要求用户重新验证身份
+// (prompt 里有 login, OIDC Core §3.1.2.1)。
 //
-// federation 需要它把 RP 的意图透传给上游 —— 但不该为此依赖 op 的类型,
-// 所以由 op 导出这个纯函数, 经 main 注入 (与 SafeLocalNext 同一模式)。
-// 解析失败返回空串: prompt 是可选的辅助信息, 坏了当没提供, 不该让登录失败。
-func PromptFromNext(next string) string {
+// federation 据此决定让上游怎么对待用户 —— 但 prompt 的取值归 op 解读, federation
+// 不该为此依赖 op 的类型, 所以由 op 导出这个纯函数, 经 main 注入 (与 SafeLocalNext
+// 同一模式)。多值时只要含 login 就算。解析失败返回 false: prompt 是可选的辅助信息,
+// 坏了当没提供, 不该让登录失败。
+func ReauthenticationRequested(next string) bool {
+	u, err := url.Parse(next)
+	if err != nil {
+		return false
+	}
+	return hasPrompt(u.Query().Get("prompt"), promptLogin)
+}
+
+// UILocalesFromNext 从停车的 "/authorize?..." 请求中取出 ui_locales (页面挑语言用)。
+//
+// 与 ReauthenticationRequested 同一模式: 托管页需要它, 但不该为此依赖 op 的类型。
+// 解析失败返回空串: 语言偏好是辅助信息, 坏了当没提供。
+func UILocalesFromNext(next string) string {
 	u, err := url.Parse(next)
 	if err != nil {
 		return ""
 	}
-	return u.Query().Get("prompt")
+	return u.Query().Get("ui_locales")
 }
 
 // RedirectWithError 把错误回投给 RP (RFC 6749 §4.1.2.1)。
@@ -189,7 +226,9 @@ func PromptFromNext(next string) string {
 // ⚠️ 调用前【必须】已经确认 redirect_uri 属于该 client 的白名单。
 // 次序反了就是开放重定向漏洞: 任何人都能构造一个指向自己站点的 redirect_uri,
 // 让 akasha 把用户送过去 —— 而地址栏全程显示的是可信域名。
-func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state string) error {
+//
+// issuer 作为 iss 参数带上 (RFC 9207), 与成功的回跳一样。
+func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state, issuer string) error {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return fmt.Errorf("redirect_uri 解析失败: %w", err)
@@ -203,6 +242,7 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 	if state != "" {
 		q.Set("state", state)
 	}
+	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 	return nil
@@ -219,7 +259,11 @@ func SafeLocalNext(next string) bool {
 // 但"可信来源"不等于"格式合法": 一个手滑写坏的白名单值会让 url.Parse 返回 nil,
 // 紧接着的 u.Query() 就是 nil 解引用 panic, 整个 IdP 随之崩溃。
 // 触发概率低而代价是全线不可用, 所以这里必须把 error 收上来。
-func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state string) error {
+//
+// iss (RFC 9207): 告诉客户端这个响应来自哪个授权服务器。同时接了几个授权服务器的
+// 客户端靠它识破「把别处的授权码混进来」(mix-up 攻击); 不认它的客户端按 RFC 6749
+// 忽略不认识的参数, 不受影响。
+func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state, issuer string) error {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return fmt.Errorf("redirect_uri 解析失败: %w", err)
@@ -229,6 +273,7 @@ func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code,
 	if state != "" {
 		q.Set("state", state)
 	}
+	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 	return nil

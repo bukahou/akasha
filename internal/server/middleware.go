@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 )
 
 // # 为什么 IdP 尤其需要这组头
@@ -23,13 +24,46 @@ const (
 	//	form-action 'self'    表单只能提交回本站 —— 挡住"注入一个指向外部的 form"
 	//	frame-ancestors 'none' 任何站点都不能 iframe 本页 (点击劫持防线)
 	//	base-uri 'none'       禁 <base> 改写相对 URL 的注入手法
-	cspPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; " +
-		"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	cspPolicyHead = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'self'"
+	cspPolicyTail = "; frame-ancestors 'none'; base-uri 'none'"
 
 	// hstsPolicy 一年 + 子域。仅在 issuer 为 https 时发送 ——
 	// 明文 HTTP 下浏览器会忽略它, 发了只是噪音。
 	hstsPolicy = "max-age=31536000; includeSubDomains"
 )
+
+// ContentSecurityPolicy 全站的 CSP; formTargets 是表单提交后还要放行的外部来源
+// (scheme://host[:port])。
+//
+// 为什么要放行: 浏览器对表单提交之后的重定向同样执行 form-action —— 同意页的表单
+// 提交到本站, 本站再 302 回应用的回调地址, 那个地址不在 'self' 里就会被拦下。
+// 只有同意页这样做, 放行的只是这一次的回调来源。不像来源的值 (含空白、引号、分号
+// 等会改变策略结构的字符) 一律丢弃 —— 丢了顶多那一跳被浏览器拦下, 不会放宽别的指令。
+func ContentSecurityPolicy(formTargets ...string) string {
+	policy := cspPolicyHead
+	for _, origin := range formTargets {
+		if isPlainOrigin(origin) {
+			policy += " " + origin
+		}
+	}
+	return policy + cspPolicyTail
+}
+
+// isPlainOrigin 形如 scheme://host[:port] 的来源, 只含 CSP 来源表达式里安全的字符。
+func isPlainOrigin(s string) bool {
+	scheme, rest, ok := strings.Cut(s, "://")
+	if !ok || (scheme != "https" && scheme != "http") || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		b := rest[i]
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
+			b == '.' || b == '-' || b == ':' || b == '[' || b == ']') {
+			return false
+		}
+	}
+	return true
+}
 
 // SecurityHeaders 给所有响应加上浏览器侧防护头。
 //
@@ -39,7 +73,7 @@ const (
 func SecurityHeaders(issuerHTTPS bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", cspPolicy)
+		h.Set("Content-Security-Policy", ContentSecurityPolicy())
 		// X-Frame-Options 是 frame-ancestors 的老浏览器回退, 两者并存是通行做法
 		h.Set("X-Frame-Options", "DENY")
 		// 禁 MIME 嗅探: 防止把 JSON 响应当成 HTML/JS 执行
@@ -101,9 +135,11 @@ func CORS(next http.Handler) http.Handler {
 // /end_session 也不需要 —— 它是浏览器顶级导航, 不是 XHR。
 var corsAllowedPaths = map[string]bool{
 	"/token":                            true, // code + PKCE verifier 认证
+	"/revoke":                           true, // 与 /token 相同的客户端认证
 	"/userinfo":                         true, // Authorization: Bearer 认证
 	"/jwks":                             true, // 公开数据
 	"/.well-known/openid-configuration": true, // 公开数据
+	"/.well-known/oauth-authorization-server": true, // 公开数据 (同一份)
 }
 
 // maxRequestBody 请求体上限 (64KB)。

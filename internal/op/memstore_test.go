@@ -129,6 +129,53 @@ func (m *memGrantStore) revokeFamilyLocked(familyID string) {
 	}
 }
 
+// ExpireGrant 对应 Repository.ExpireGrant。
+func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := now.Truncate(time.Second)
+	var n int64
+	for _, rt := range m.refreshes {
+		if rt.UserID == userID && rt.ClientID == clientID && rt.Resource == resource && !rt.Revoked && rt.ExpiresAt.After(at) {
+			rt.ExpiresAt = at
+			n++
+		}
+	}
+	for _, ac := range m.codes {
+		if ac.UserID == userID && ac.ClientID == clientID && ac.Resource == resource && !ac.Consumed && ac.ExpiresAt.After(at) {
+			ac.ExpiresAt = at
+		}
+	}
+	return n, nil
+}
+
+// RevokeRefreshFamily 对应 Repository.RevokeRefreshFamily。
+func (m *memGrantStore) RevokeRefreshFamily(_ context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt, ok := m.refreshes[hashOpaque(token)]
+	if !ok {
+		return nil, 0, ErrRefreshInvalid
+	}
+	snapshot := *rt
+	if err := verify(&snapshot); err != nil {
+		return nil, 0, err
+	}
+	at := now.Truncate(time.Second)
+	var n int64
+	for _, other := range m.refreshes {
+		same := other.FamilyID == rt.FamilyID
+		if rt.FamilyID == "" {
+			same = other.TokenHash == rt.TokenHash
+		}
+		if same && !other.Revoked && other.ExpiresAt.After(at) {
+			other.ExpiresAt = at
+			n++
+		}
+	}
+	return &snapshot, n, nil
+}
+
 func (m *memGrantStore) RecordPairwiseSub(_ context.Context, clientID, sub string, userID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

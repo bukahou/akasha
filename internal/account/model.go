@@ -32,6 +32,10 @@ const (
 	StatusBanned = "banned"
 )
 
+// Usable 这个用户现在能不能用: 存在且状态正常。登录、签发令牌、/userinfo、同意页
+// 都用这一个判据。u 为 nil (查不到) 时返回 false。
+func (u *User) Usable() bool { return u != nil && u.Status == StatusActive }
+
 // FederatedIdentity 对应 federated_identities 表 — 上游身份 → users 多对一。
 type FederatedIdentity struct {
 	ID        int64     `gorm:"column:id;primaryKey"`

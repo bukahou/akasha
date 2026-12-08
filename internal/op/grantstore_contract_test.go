@@ -447,6 +447,127 @@ func runGrantStoreContract(t *testing.T, newEnv newContractEnv) {
 			t.Errorf("查不到时得到 (%d, %v), 期望 (0, nil)", got, err)
 		}
 	})
+
+	t.Run("资源: 授权码与 refresh 记下的资源原样取回", func(t *testing.T) {
+		e := newEnv(t)
+		const res = "https://api.example.test/mcp"
+		code := e.tag + "-code-res"
+		if err := e.store.InsertCode(ctx, &AuthCode{
+			CodeHash: hashOpaque(code), ClientID: e.tag, UserID: 7, RedirectURI: "https://app.example.test/cb",
+			Scope: "api.read", PKCEChallenge: "c", ExpiresAt: later(), Resource: res,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ac, err := e.store.ConsumeCode(ctx, code, func(ac *AuthCode) error {
+			if ac.Resource != res {
+				return fmt.Errorf("核对拿到的资源 = %q", ac.Resource)
+			}
+			return nil
+		})
+		if err != nil || ac.Resource != res {
+			t.Fatalf("消费授权码: %v, 资源 = %q", err, resourceOf(ac))
+		}
+		token := e.tag + "-refresh-res"
+		started := contractAuthTime
+		if err := e.store.InsertRefresh(ctx, &RefreshToken{
+			TokenHash: hashOpaque(token), FamilyID: "f-res", UserID: 7, ClientID: e.tag,
+			Scope: "api.read", ExpiresAt: later(), FamilyStartedAt: &started, Resource: res,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rt, err := e.store.ConsumeRefresh(ctx, token, acceptRefresh)
+		if err != nil || rt.Resource != res {
+			t.Fatalf("消费 refresh: %v, 资源 = %+v", err, rt)
+		}
+		// 对照: 不带资源的记录取回空串
+		plain, err := e.store.ConsumeCode(ctx, e.insertCode(t, "plain", later()), acceptCode)
+		if err != nil || plain.Resource != "" {
+			t.Errorf("普通登录的授权码: %v, 资源 = %q", err, resourceOf(plain))
+		}
+	})
+
+	t.Run("撤销同意: (用户, client, 资源) 的 refresh 与未兑换的授权码过期, 不算重放, 别的不动", func(t *testing.T) {
+		e := newEnv(t)
+		const res = "https://api.example.test/mcp"
+		started := contractAuthTime
+		insertR := func(name string, userID int64, resource string) string {
+			token := e.tag + "-refresh-" + name
+			if err := e.store.InsertRefresh(ctx, &RefreshToken{
+				TokenHash: hashOpaque(token), FamilyID: "f-" + name, UserID: userID, ClientID: e.tag,
+				ExpiresAt: later(), FamilyStartedAt: &started, Resource: resource,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return token
+		}
+		target := insertR("target", 7, res)
+		login := insertR("login", 7, "")
+		otherUser := insertR("other-user", 8, res)
+		code := e.tag + "-code-target"
+		if err := e.store.InsertCode(ctx, &AuthCode{
+			CodeHash: hashOpaque(code), ClientID: e.tag, UserID: 7, RedirectURI: "https://app.example.test/cb",
+			PKCEChallenge: "c", ExpiresAt: later(), Resource: res,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		n, err := e.store.ExpireGrant(ctx, 7, e.tag, res, time.Now())
+		if err != nil || n != 1 {
+			t.Fatalf("作废了 %d 条 refresh (%v), 期望 1", n, err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, target, acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("作废的 refresh 再用: %v, 期望 ErrRefreshInvalid (不是重放)", err)
+		}
+		if _, err := e.store.ConsumeCode(ctx, code, acceptCode); !errors.Is(err, ErrCodeInvalid) {
+			t.Errorf("作废的授权码再用: %v, 期望 ErrCodeInvalid", err)
+		}
+		e.mustConsumeRefresh(t, login, "同一人同一 client 的登录 refresh")
+		e.mustConsumeRefresh(t, otherUser, "别人的 refresh")
+		// 再撤一次: 没有可作废的
+		if n, err := e.store.ExpireGrant(ctx, 7, e.tag, res, time.Now()); err != nil || n != 0 {
+			t.Errorf("再撤一次作废了 %d 条 (%v)", n, err)
+		}
+		// 资源为空串: 作废登录的授权
+		fresh := insertR("login-2", 7, "")
+		if n, err := e.store.ExpireGrant(ctx, 7, e.tag, "", time.Now()); err != nil || n != 1 {
+			t.Errorf("作废登录授权: %d 条 (%v), 期望 1", n, err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, fresh, acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("作废的登录 refresh 再用: %v", err)
+		}
+	})
+
+	t.Run("撤销接口: 核对归属后作废整个家族 (含已滚动掉的那张交来的情况), 不算重放", func(t *testing.T) {
+		e := newEnv(t)
+		old := e.insertRefreshWith(t, "old", "fam", later(), true) // 已滚动掉
+		current := e.insertRefresh(t, "cur", "fam", later())
+		other := e.insertRefresh(t, "other", "fam-other", later())
+
+		if _, _, err := e.store.RevokeRefreshFamily(ctx, old, func(*RefreshToken) error { return errVerifyRejected }, time.Now()); !errors.Is(err, errVerifyRejected) {
+			t.Fatalf("核对不通过: %v", err)
+		}
+		e.mustConsumeRefresh(t, current, "核对不通过时同家族的 refresh")
+		next := e.insertRefresh(t, "next", "fam", later())
+
+		rt, n, err := e.store.RevokeRefreshFamily(ctx, old, acceptRefresh, time.Now())
+		if err != nil || n != 1 || rt == nil || rt.FamilyID != "fam" {
+			t.Fatalf("撤销: %+v, %d 条 (%v), 期望作废家族里仍有效的 1 条", rt, n, err)
+		}
+		if _, err := e.store.ConsumeRefresh(ctx, next, acceptRefresh); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("作废后再用: %v, 期望 ErrRefreshInvalid (不是重放)", err)
+		}
+		e.mustConsumeRefresh(t, other, "别的家族")
+		if _, _, err := e.store.RevokeRefreshFamily(ctx, e.tag+"-never", acceptRefresh, time.Now()); !errors.Is(err, ErrRefreshInvalid) {
+			t.Errorf("查不到: %v", err)
+		}
+	})
+}
+
+func resourceOf(ac *AuthCode) string {
+	if ac == nil {
+		return "<nil>"
+	}
+	return ac.Resource
 }
 
 // countSuccesses 让 n 个 goroutine 同时调用 call, 返回成功 (nil) 的次数。

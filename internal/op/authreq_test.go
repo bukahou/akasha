@@ -200,7 +200,7 @@ func TestRedirectWithError(t *testing.T) {
 	r := httptest.NewRequest("GET", "/authorize", nil)
 	ae := &AuthorizeError{Code: ErrCodeLoginRequired, Desc: "需要交互"}
 
-	if err := RedirectWithError(w, r, "https://geass.test/cb?keep=1", ae, "state-xyz"); err != nil {
+	if err := RedirectWithError(w, r, "https://geass.test/cb?keep=1", ae, "state-xyz", testIssuer); err != nil {
 		t.Fatalf("回投失败: %v", err)
 	}
 	if w.Code != 302 {
@@ -229,7 +229,7 @@ func TestRedirectWithError_MalformedURI(t *testing.T) {
 	ae := &AuthorizeError{Code: ErrCodeServerError, Desc: "x"}
 
 	// 畸形地址必须返回 error 而不是 panic —— 这是 2026-08-10 修过的缺陷
-	if err := RedirectWithError(w, r, "http://a b.com/cb", ae, ""); err == nil {
+	if err := RedirectWithError(w, r, "http://a b.com/cb", ae, "", testIssuer); err == nil {
 		t.Fatal("畸形 redirect_uri 应当返回 error")
 	}
 }
@@ -238,7 +238,7 @@ func TestRedirectWithCode(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/authorize", nil)
 
-	if err := RedirectWithCode(w, r, "https://geass.test/cb", "the-code", "st"); err != nil {
+	if err := RedirectWithCode(w, r, "https://geass.test/cb", "the-code", "st", testIssuer); err != nil {
 		t.Fatalf("回跳失败: %v", err)
 	}
 	loc, _ := url.Parse(w.Header().Get("Location"))

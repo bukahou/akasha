@@ -1,7 +1,6 @@
 package federation
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,38 +8,6 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 )
-
-// TestUpstreamPrompt 往上游发什么 prompt (2026-08-18 定案 B)。
-//
-// 这个函数的行为直接决定用户【能不能换 Google 账号】——
-// 返回空串或不带 prompt 时, 浏览器里登着单个 Google 账号会被静默返回,
-// 用户连选择器都看不到。无会话定案宣称的"随时能换上游账号"就落不了地。
-func TestUpstreamPrompt(t *testing.T) {
-	cases := []struct {
-		requested string
-		want      string
-		why       string
-	}{
-		{"", "select_account", "RP 没要求时也要给选择器 —— 这是默认带上的理由"},
-		{"select_account", "select_account", "RP 要的就是它"},
-		{"login", "login", "step-up: 要求重新证明身份, 比选账号更强"},
-		{"login select_account", "login", "多值时取更强的那个"},
-		{"consent", "select_account", "未识别的值不改变默认行为"},
-		{"none", "select_account", "prompt=none 在 /authorize 就已被拒, 走不到这里"},
-	}
-	for _, c := range cases {
-		if got := upstreamPrompt(c.requested); got != c.want {
-			t.Errorf("upstreamPrompt(%q) = %q, 期望 %q —— %s", c.requested, got, c.want, c.why)
-		}
-	}
-
-	// 绝不返回空串: 空串意味着不带 prompt 参数, 即静默返回上次那个账号
-	for _, in := range []string{"", "consent", "garbage", "  "} {
-		if upstreamPrompt(in) == "" {
-			t.Errorf("upstreamPrompt(%q) 返回空串 —— 不带 prompt 会让上游静默返回单一账号", in)
-		}
-	}
-}
 
 // TestFailBack_PreservesNext 失败回登录页时必须把 next 带上。
 //
@@ -88,8 +55,20 @@ func TestRegistryNames_Sorted(t *testing.T) {
 // stubProvider 只为测注册表, 不实现真实交互。
 type stubProvider string
 
-func (s stubProvider) Name() string                   { return string(s) }
-func (s stubProvider) AuthCodeURL(AuthRequest) string { return "" }
-func (s stubProvider) Exchange(context.Context, ExchangeRequest) (account.UpstreamIdentity, error) {
-	return account.UpstreamIdentity{}, nil
+func (s stubProvider) Name() string { return string(s) }
+func (s stubProvider) Begin(http.ResponseWriter, string, bool) (string, error) {
+	return "", nil
+}
+func (s stubProvider) Complete(http.ResponseWriter, *http.Request) (account.UpstreamIdentity, string, error) {
+	return account.UpstreamIdentity{}, "", nil
+}
+func (s stubProvider) Ready() error { return nil }
+
+// TestFailBack_地址形状 回登录页的地址: error 在前、next 在后, 两者都按查询参数编码。
+func TestFailBack_地址形状(t *testing.T) {
+	w := httptest.NewRecorder()
+	failBack(w, httptest.NewRequest(http.MethodGet, "/x", nil), "cancelled", "/authorize?client_id=a&state=b c")
+	if got, want := w.Header().Get("Location"), "/login?error=cancelled&next=%2Fauthorize%3Fclient_id%3Da%26state%3Db+c"; got != want {
+		t.Errorf("Location = %q, 期望 %q", got, want)
+	}
 }

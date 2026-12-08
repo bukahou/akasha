@@ -55,12 +55,17 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 
 // authCodeURL 组装授权页地址。
 //
-// 发出去的是 S256(verifier), verifier 本身留在签名 cookie 里。
-func (p *provider) authCodeURL(fs *flowState) string {
-	return p.oauth.AuthCodeURL(fs.State,
+// 发出去的是 S256(verifier), verifier 本身留在状态 cookie 里。
+// opts 里没给的参数不发 (不发空的 prompt=: 空值与不带在 provider 看来未必等价)。
+func (p *provider) authCodeURL(fs *flowState, opts AuthOptions) string {
+	params := []oauth2.AuthCodeOption{
 		oidc.Nonce(fs.Nonce),
 		oauth2.S256ChallengeOption(fs.Verifier),
-	)
+	}
+	if opts.Prompt != "" {
+		params = append(params, oauth2.SetAuthURLParam("prompt", opts.Prompt))
+	}
+	return p.oauth.AuthCodeURL(fs.State, params...)
 }
 
 // exchange 后信道换票: code → provider 的 token → 验 id_token → 翻译成 Identity。

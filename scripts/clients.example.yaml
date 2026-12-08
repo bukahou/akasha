@@ -15,6 +15,9 @@ clients:
       - https://example-app.example.com/api/auth/oidc/callback
     post_logout_redirect_uris:         # 可省略 = 登出不放行任何回跳
       - https://example-app.example.com/
+    # 部署者自己的应用: 授权时不显示同意页。不写 = false: 授权前要用户在同意页点允许
+    # (回调是固定 https 地址的, 同意一次后记住, 直到用户撤销; 回调到本机的每次都问)。
+    skip_consent: true
 
   - client_id: example-cli
     client_type: public                # public 不配 secret_hash (配了会被拒)

@@ -84,6 +84,7 @@ var endpointFields = map[string]string{
 	"jwks_uri":               http.MethodGet,
 	"userinfo_endpoint":      http.MethodGet,
 	"end_session_endpoint":   http.MethodGet,
+	"revocation_endpoint":    http.MethodPost,
 }
 
 // TestDiscovery_DeclaredEndpointsAreRouted 声明的每个端点都必须真的能路由到。
@@ -132,6 +133,7 @@ func TestDiscovery_RoutedEndpointsAreDeclared(t *testing.T) {
 		"/jwks":        "jwks_uri",
 		"/userinfo":    "userinfo_endpoint",
 		"/end_session": "end_session_endpoint",
+		"/revoke":      "revocation_endpoint",
 	}
 
 	for path, field := range routeToField {
@@ -172,7 +174,7 @@ func TestDiscovery_SubjectTypeMatchesImplementation(t *testing.T) {
 func TestDiscovery_AlgAndPKCEMatchImplementation(t *testing.T) {
 	doc := fetchDiscovery(t)
 
-	// 全项目只签 RS256 (keys.Manager.SignClaims 写死)。声明别的 = 骗 RP
+	// 全项目只签 RS256 (keys.Signer.SignClaims 写死)。声明别的 = 骗 RP
 	assertOnlyValue(t, doc, "id_token_signing_alg_values_supported", "RS256")
 	// ParseAuthorizeRequest 只接受 S256, plain 一律拒
 	assertOnlyValue(t, doc, "code_challenge_methods_supported", "S256")
@@ -539,7 +541,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	const known = 7 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt
+	const known = 8 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt / Resource
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+
@@ -547,18 +549,35 @@ func TestTokenGrant_AllFieldsMapped(t *testing.T) {
 	}
 }
 
-// TestPromptFromNext 从停车的 authorize 请求里取 prompt (供 federation 透传给上游)。
-func TestPromptFromNext(t *testing.T) {
-	cases := map[string]string{
-		"/authorize?client_id=geass&prompt=login": "login",
-		"/authorize?prompt=select_account":        "select_account",
-		"/authorize?client_id=geass":              "",
-		"":                                        "",
-		"://malformed":                            "", // 解析失败当没提供, 不该让登录失败
+// TestReauthenticationRequested 停车的 authorize 请求要不要用户重新验证身份
+// (federation 据此决定让上游怎么对待用户)。
+func TestReauthenticationRequested(t *testing.T) {
+	cases := map[string]bool{
+		"/authorize?client_id=geass&prompt=login":        true,
+		"/authorize?prompt=login+select_account":         true, // 多值时只要含 login
+		"/authorize?prompt=select_account+login+consent": true,
+		"/authorize?prompt=select_account":               false,
+		"/authorize?prompt=consent":                      false,
+		"/authorize?prompt=none":                         false,
+		"/authorize?prompt=logins":                       false, // 整词比对, 不是前缀
+		"/authorize?client_id=geass":                     false,
+		"":                                               false,
+		"://malformed":                                   false, // 解析失败当没提供, 不该让登录失败
 	}
 	for next, want := range cases {
-		if got := PromptFromNext(next); got != want {
-			t.Errorf("PromptFromNext(%q) = %q, 期望 %q", next, got, want)
+		if got := ReauthenticationRequested(next); got != want {
+			t.Errorf("ReauthenticationRequested(%q) = %v, 期望 %v", next, got, want)
 		}
+	}
+}
+
+// TestGrantMapping_资源随授权码与refresh传递 资源丢了, 刷新出的令牌 aud 就变了 (或干脆签成登录令牌)。
+func TestGrantMapping_资源随授权码与refresh传递(t *testing.T) {
+	const res = "https://api.example.test/mcp"
+	if g := grantFromCode(&AuthCode{Resource: res}, time.Unix(1700000000, 0)); g.Resource != res {
+		t.Errorf("grantFromCode 丢了资源: %+v", g)
+	}
+	if g := grantFromRefresh(&RefreshToken{Resource: res}); g.Resource != res {
+		t.Errorf("grantFromRefresh 丢了资源: %+v", g)
 	}
 }

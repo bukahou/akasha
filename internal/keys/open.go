@@ -1,0 +1,81 @@
+package keys
+
+import (
+	"context"
+	"crypto/rsa"
+	"fmt"
+	"log/slog"
+
+	"gorm.io/gorm"
+)
+
+// Settings 签名私钥与在用公钥集的部署设置。
+type Settings struct {
+	// PrivateKeyPath 当前签名私钥 (PEM)
+	PrivateKeyPath string
+	// PreviousPublicKeysPath 上一把公钥文件 (见 LoadPublicKeysFile); 空 = 没有。
+	// 配了就读并校验, 不论哪种模式 —— 文件坏了在哪种模式下都是配置错误
+	PreviousPublicKeysPath string
+	// Source 在用公钥集以哪里为准; 零值是数据库
+	Source KeySetSource
+	// DB signing_keys 所在的库
+	DB *gorm.DB
+	// Logger nil 时用 slog.Default()
+	Logger *slog.Logger
+}
+
+// Open 装配签名与验签: 加载私钥与挂载的公钥集 → 把当前公钥登记进 signing_keys →
+// 按 Source 建在用公钥集并载入第一份。
+//
+// 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
+// 正在用来签名的那把; 只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
+// ctx 约束登记与第一次载入。返回的 ActiveKeySet 要由调用方跑 RunRefresh。
+func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, error) {
+	logger := s.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	private, err := LoadPrivateKey(s.PrivateKeyPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	current, err := NewPublicKey(&private.PublicKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var previous []*rsa.PublicKey
+	if s.PreviousPublicKeysPath != "" {
+		if previous, err = LoadPublicKeysFile(s.PreviousPublicKeysPath); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	mounted, err := MountedKeySet(&private.PublicKey, previous)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	registerCtx, cancel := context.WithTimeout(ctx, keySetLoadTimeout)
+	err = RegisterPublicKey(registerCtx, s.DB, current)
+	cancel()
+	if err != nil {
+		if s.Source.trustsDatabase() {
+			return nil, nil, nil, fmt.Errorf("登记签名公钥失败: %w", err)
+		}
+		logger.Error("当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
+			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
+	}
+
+	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.DB, mounted, logger), logger)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	signer, err := NewSigner(private)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	verifier, err := NewVerifier(&private.PublicKey, keySet)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return signer, verifier, keySet, nil
+}
