@@ -33,13 +33,14 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":   {},
-	"config":   {},
-	"i18n":     {},
-	"keys":     {},
-	"resource": {},
-	"server":   {},
-	"storage":  {},
+	"client":    {},
+	"config":    {},
+	"i18n":      {},
+	"keys":      {},
+	"ratelimit": {},
+	"resource":  {},
+	"server":    {},
+	"storage":   {},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
