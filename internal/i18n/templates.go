@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"embed"
 	"errors"
 	"fmt"
 	"html/template"
@@ -31,12 +32,21 @@ var templateFuncNames = map[string]bool{"t": true, "tf": true, "th": true, "thf"
 
 var errMissingKey = errors.New("模板用到的文案键不存在")
 
+// partialFiles 各页面共用的片段 (样式), 解析任何一组页面时都带上。
+//
+//go:embed partials/*.html
+var partialFiles embed.FS
+
 // ParseTemplates 解析 fsys 里符合 patterns 的模板, 每种语言一份。
+// 共用片段 (partials/) 先解析, 页面模板可以直接 {{template "…"}} 引用它们。
 func (b *Bundle) ParseTemplates(fsys fs.FS, patterns ...string) (*Templates, error) {
 	ts := &Templates{byTag: map[string]*template.Template{}}
 	for _, l := range b.langs {
-		tmpl, err := template.New("").Funcs(funcsFor(l)).ParseFS(fsys, patterns...)
+		tmpl, err := template.New("").Funcs(funcsFor(l)).ParseFS(partialFiles, "partials/*.html")
 		if err != nil {
+			return nil, err
+		}
+		if tmpl, err = tmpl.ParseFS(fsys, patterns...); err != nil {
 			return nil, err
 		}
 		if err := checkKeys(tmpl, l); err != nil {
