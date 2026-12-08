@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // 加载 clients.yaml 时各条校验规则的错误。错误信息会进启动日志, 人靠它定位;

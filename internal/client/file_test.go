@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // devBcrypt 测试用哈希 (bcrypt("x"), cost 10) —— 只求格式合法, 无真实意义。
@@ -142,6 +142,19 @@ clients:
     client_type: public
     name: x
     redirect_uri: ["https://a.example/cb"]`, nil}, // 未知字段: 由 yaml 库报 *yaml.TypeError, 见下
+		{"同一个字段写了两次", `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: ["https://a.example/cb"]
+    redirect_uris: ["https://evil.example/cb"]`, nil}, // 后一个不能悄悄盖掉前一个
+		{"字段类型不对", `
+clients:
+  - client_id: a
+    client_type: public
+    name: x
+    redirect_uris: "https://a.example/cb"`, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

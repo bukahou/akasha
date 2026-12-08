@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
-	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"

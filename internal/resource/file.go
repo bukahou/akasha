@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // 加载资源文件时各条校验规则的错误。错误信息进启动日志, 人靠它定位;
