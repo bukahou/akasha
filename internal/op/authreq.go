@@ -255,7 +255,7 @@ func SafeLocalNext(next string) bool {
 
 // RedirectWithCode 把 code(+state) 送回 RP 回调 (前信道, 只带非机密)。
 //
-// redirectURI 已过白名单精确匹配, 值来自管理员写进 clients 表的配置 ——
+// redirectURI 已过白名单精确匹配, 值来自部署者写进客户端名单的配置 ——
 // 但"可信来源"不等于"格式合法": 一个手滑写坏的白名单值会让 url.Parse 返回 nil,
 // 紧接着的 u.Query() 就是 nil 解引用 panic, 整个 IdP 随之崩溃。
 // 触发概率低而代价是全线不可用, 所以这里必须把 error 收上来。

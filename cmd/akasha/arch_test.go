@@ -62,8 +62,7 @@ var declaredDeps = map[string][]string{
 	"federation": {"account"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
-	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入 ——
-	// 曾经这里直接 import 了 op (计划外偏差), 2026-08-18 拍板改为注入。
+	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
 	"login": {"i18n"},
 }
 

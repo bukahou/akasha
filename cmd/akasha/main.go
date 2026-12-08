@@ -15,10 +15,11 @@
 //	⑦ 后台: 定期删除过期的一次性凭证; 定期刷新在用公钥集; 没取到的上游发现文档接着取
 //	⑧ 运行: 阻塞直到信号, 10s 优雅关停
 //
-// # 无【会话】设计 (2026-08-16 定案) —— 注意不是"无状态"
+// # 无【会话】设计 —— 注意不是"无状态"
 //
 // akasha 【不保留任何登录态】—— 没有 sessions 表, 没有登录 cookie, 没有登出。
-// 但它【有状态】: 七张表, 其中 clients / signing_keys / users 都是长期数据。
+// 但它【有状态】: 七张表, 其中 users / federated_identities / pairwise_subs / signing_keys
+// 都是长期数据; 客户端名单是随部署挂载的文件。
 // 两者混为一谈会产生"既然无状态, 为什么还要注册 client"这类困惑 ——
 // 注册解决的是"code 该送到哪、谁在要身份", 与有没有登录态无关。
 // 每一次 /authorize 都意味着重新走一遍上游认证。
@@ -238,7 +239,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// handler 层: 只做 HTTP 编解码 + 调 service, 不含业务判断
+	// handler 层: HTTP 编解码与协议层对响应的决定 (错误回投还是在本站显示、要不要问同意),
+	// 签发与存储交给 service
 	opHandler := op.NewHandler(op.HandlerDeps{
 		Service:                 opSvc,
 		Clients:                 frontClients,
