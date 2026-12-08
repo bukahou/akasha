@@ -73,13 +73,18 @@ func TestLoadPublicKeysFile_不合规的文件被拒(t *testing.T) {
 	pkcs1 := pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&testKey().PublicKey)})
 	der, _ := x509.MarshalPKIXPublicKey(&testKey().PublicKey)
 	withHeader := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Headers: map[string]string{"Comment": "x"}, Bytes: der})
+	privDER, err := x509.MarshalPKCS8PrivateKey(testKey())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cases := map[string]string{
 		"块前有说明文字":            "这是上一把公钥\n" + good,
 		"块后有杂物":              good + "trailing",
 		"写坏的 BEGIN 行后面跟一把好的": strings.Replace(good, "-----BEGIN", "----BEGIN", 1) + good,
 		"块没写完":               good[:len(good)/2],
-		"私钥块":                string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte(body)})),
+		"私钥块":                string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})),
+		"块类型不对 (内容是合法的公钥)":   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		"PKCS1 公钥":           string(pkcs1),
 		"不是 RSA":             string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecDER})),
 		"1024 位":             string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: smallDER})),

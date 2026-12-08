@@ -208,3 +208,29 @@ func unreachableDB(t *testing.T) *gorm.DB {
 	}
 	return db
 }
+
+// TestOpen_登记失败 库能读、但当前公钥登记不进去 (例如账号没有写权限): 以数据库为准与比对模式
+// 不启动 —— /jwks 里会没有正在签名的那把; 只认挂载的照常启动, 只留痕。
+// 共用的开发库, 插入在发出之前就被拦下, 什么都不写。
+func TestOpen_登记失败(t *testing.T) {
+	db := storagetest.Open(t)
+	if err := db.Callback().Create().Before("gorm:create").Register("test:refuse_insert", func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("测试: 拒绝写入"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := writePrivateKeyFile(t, newRSAKey(t))
+
+	for _, source := range []KeySetSource{SourceDatabase, SourceCompare} {
+		if _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: db, Logger: (&logRecorder{}).logger()}); err == nil {
+			t.Errorf("%v: 当前公钥登记不进去却启动了", source)
+		}
+	}
+	logs := &logRecorder{}
+	if _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: SourceMounted, DB: db, Logger: logs.logger()}); err != nil {
+		t.Fatalf("mounted: 登记失败就起不来: %v", err)
+	}
+	if n := len(logs.withEvent(eventKeySetRegisterFailed)); n != 1 {
+		t.Errorf("mounted: 登记失败的留痕 %d 条, 期望 1", n)
+	}
+}
