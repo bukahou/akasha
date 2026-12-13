@@ -45,6 +45,11 @@ type Target struct {
 	// 页面不是同意页时, 钩子让测试失败。
 	Consent func(t *testing.T, b *Browser, page *http.Response, allow bool) *http.Response
 
+	// RevokeConsent 用户在被测服务上收回自己对 clientID 的授权 (resource 空 = 登录的授权, 否则是
+	// 给那个资源的授权)。b 是新开的浏览器, 需要确认身份时宿主用 user 去确认; 撤销没成功时钩子让
+	// 测试失败。nil = 不测这一项。
+	RevokeConsent func(t *testing.T, b *Browser, user TestUser, clientID, resource string)
+
 	// InternalIDs 宿主内部用来认这个人、绝不能出现在令牌与 /userinfo 里的值 (例如用户表的
 	// 主键、内部稳定键)。套件在 user 至少确认过一次身份之后调它。nil = 不查这一项
 	// (仍然查令牌里没有约定之外的 claim)。

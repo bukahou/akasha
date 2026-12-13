@@ -44,6 +44,35 @@ func (s *suite) testConsent(t *testing.T) {
 		mustConsentPage(t, s.authorize(t, s.newBrowser(t), next, user), "拒绝之后再授权")
 	})
 
+	t.Run("用户撤销之后: refresh 作废, 再授权要再问", func(t *testing.T) {
+		if s.target.RevokeConsent == nil {
+			t.Skip("Target.RevokeConsent 为 nil")
+		}
+		user := s.newUser("revoke-consent")
+		req := s.loginRequest(t, third, fullScope)
+		b := s.newBrowser(t)
+		page := mustConsentPage(t, s.authorize(t, b, req, user), "首次授权")
+		code := s.mustCode(t, s.consent(t, b, page, true, req.redirect()), req)
+		ts := mustLoginTokens(t, s.exchange(t, code, req, authDefault), "同意之后换令牌")
+		// 同一个人给别的客户端的授权
+		other, _ := s.loginAndExchange(t, s.target.Login, fullScope, user)
+
+		s.target.RevokeConsent(t, s.newBrowser(t), user, third.ID, "")
+		mustTokenError(t, s.refresh(t, ts.RefreshToken, third, ""), http.StatusBadRequest, "invalid_grant", "用户撤销之后刷新")
+		mustLoginTokens(t, s.refresh(t, other.RefreshToken, s.target.Login, ""), "别的客户端的授权")
+		mustConsentPage(t, s.authorize(t, s.newBrowser(t), s.loginRequest(t, third, fullScope), user), "撤销之后再授权")
+
+		// 给资源的授权同样可以撤销
+		res := s.resourceRequest(t, s.target.Public)
+		b = s.newBrowser(t)
+		page = mustConsentPage(t, s.authorize(t, b, res, user), "公开客户端申请资源")
+		code = s.mustCode(t, s.consent(t, b, page, true, res.redirect()), res)
+		resTS := mustTokens(t, s.exchange(t, code, res, authDefault), "资源的授权换令牌")
+		s.target.RevokeConsent(t, s.newBrowser(t), user, s.target.Public.ID, s.target.Resource.URI)
+		mustTokenError(t, s.refresh(t, resTS.RefreshToken, s.target.Public, s.target.Resource.URI),
+			http.StatusBadRequest, "invalid_grant", "用户撤销资源的授权之后刷新")
+	})
+
 	t.Run("免同意的客户端", func(t *testing.T) {
 		user := s.newUser("skip-consent")
 		// 登录: 不问

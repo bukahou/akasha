@@ -171,8 +171,48 @@ func startAkasha(t *testing.T) *akashaHost {
 	host := &akashaHost{target: target, upstream: upstream, db: db}
 	host.target.SignIn = host.signIn
 	host.target.Consent = consentOnPage
+	host.target.RevokeConsent = host.revokeConsent
 	host.target.InternalIDs = host.internalIDs
 	return host
+}
+
+// revokeConsent 「已授权的应用」页: 经上游登录 → 在 (clientID, resource) 那一行点撤销。
+func (h *akashaHost) revokeConsent(t *testing.T, b *conformance.Browser, user conformance.TestUser, clientID, resource string) {
+	t.Helper()
+	resp := h.signIn(t, b, b.Get(t, h.target.Issuer+"/account/authorized-apps"), user)
+	for hops := 0; resp.StatusCode != http.StatusOK; hops++ {
+		if hops == 5 {
+			t.Fatalf("登录之后没回到「已授权的应用」页: %d %s", resp.StatusCode, resp.Request.URL)
+		}
+		resp = b.Follow(t, resp)
+	}
+	if resp.Request.URL.Path != "/account/authorized-apps" {
+		t.Fatalf("登录之后到了 %s, 期望「已授权的应用」页", resp.Request.URL)
+	}
+	// 每一行一个表单: 隐藏字段 csrf、client_id、resource
+	type revokeForm struct {
+		action string
+		fields url.Values
+	}
+	var forms []revokeForm
+	for _, el := range htmlStartTags(t, conformance.Body(t, resp)) {
+		switch {
+		case el.Name.Local == "form" && strings.EqualFold(attrOf(el, "method"), http.MethodPost):
+			forms = append(forms, revokeForm{action: attrOf(el, "action"), fields: url.Values{}})
+		case el.Name.Local == "input" && attrOf(el, "type") == "hidden" && len(forms) > 0:
+			forms[len(forms)-1].fields.Set(attrOf(el, "name"), attrOf(el, "value"))
+		}
+	}
+	for _, f := range forms {
+		if f.fields.Get("client_id") == clientID && f.fields.Get("resource") == resource {
+			done := conformance.MustLocation(t, b.PostForm(t, resolveRef(t, resp.Request.URL, f.action), f.fields))
+			if done.Query().Get("revoked") != "1" {
+				t.Fatalf("撤销之后跳到了 %s", done)
+			}
+			return
+		}
+	}
+	t.Fatalf("「已授权的应用」页上没有 (%s, %q) 这一行: %s", clientID, resource, conformance.Body(t, resp))
 }
 
 // signIn 登录页 → 点「用 Google 登录」→ 假上游 (这一趟登录 user) → akasha 的联邦回调。
