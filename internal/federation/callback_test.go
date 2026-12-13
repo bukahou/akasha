@@ -12,8 +12,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // callback 是整个登录流程里分支最多的一处: 上游取消 / 上游报错 / state 失效 / 缺 code /
@@ -280,7 +281,7 @@ func TestCallback_UnknownProvider(t *testing.T) {
 func accountsForTest(t *testing.T) (*account.Service, *gorm.DB) {
 	t.Helper()
 	db := storagetest.Open(t)
-	return account.NewService(account.NewRepository(db)), db
+	return account.NewService(storage.NewAccountStore(db)), db
 }
 
 // uniqueSubject 给假上游一个本次运行独有的 subject, 并登记清理。

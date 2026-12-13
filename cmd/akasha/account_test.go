@@ -12,8 +12,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestRunAccount_用法 参数不对一律退出码 2, 不连库。
@@ -42,7 +43,7 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	t.Setenv("AKASHA_DB_DSN", scratchDSN(t, db))
 	t.Setenv("AKASHA_DB_LOG_LEVEL", "silent")
 
-	svc := account.NewService(account.NewRepository(db))
+	svc := account.NewService(storage.NewAccountStore(db))
 	u, err := svc.ResolveUpstreamIdentity(t.Context(), account.UpstreamIdentity{
 		Provider: "testprovider", Subject: "cli-erase", Email: "cli@example.test", Name: "CLI",
 	})

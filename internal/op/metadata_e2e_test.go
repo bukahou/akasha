@@ -22,13 +22,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
@@ -93,7 +94,7 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 	db := storagetest.Open(t)
 	tag := fmt.Sprintf("e2e-meta-%d", time.Now().UnixNano())
 	signer, verifier, keySet := newInteropKeys(t, db)
-	accountRepo := account.NewRepository(db)
+	accountRepo := storage.NewAccountStore(db)
 	user, err := account.NewService(accountRepo).ResolveUpstreamIdentity(ctx, account.UpstreamIdentity{
 		Provider: "e2e", Subject: tag, Email: tag + "@example.test", EmailVerified: true, Name: "E2E Meta",
 	})

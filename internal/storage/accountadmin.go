@@ -1,4 +1,4 @@
-package account
+package storage
 
 import (
 	"context"
@@ -8,13 +8,15 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // # 运维对账号的操作
 //
 // 按请求删除一个账号 (隐私政策承诺的那一项), 以及删除前按邮箱找到它。
 // 只给 akasha account 子命令用: 登录、签发等路径不经过这里 —— 按邮箱查用户
-// 不能成为身份裁决的一部分 (见 Repository 里关于邮箱的说明)。
+// 不能成为身份裁决的一部分 (见 account.Store 里关于邮箱的说明)。
 
 // ErrUserNotFound 按表内主键找不到这个账号。
 var ErrUserNotFound = errors.New("账号不存在")
@@ -41,8 +43,8 @@ type TableRows struct {
 	Rows  int64
 }
 
-// Summary 按邮箱找账号时列出的内容 (给运维核对是不是要删的那一个)。
-type Summary struct {
+// AccountSummary 按邮箱找账号时列出的内容 (给运维核对是不是要删的那一个)。
+type AccountSummary struct {
 	ID        int64
 	Status    string
 	CreatedAt time.Time
@@ -50,35 +52,35 @@ type Summary struct {
 	Providers []string
 }
 
-// Admin 运维对账号的操作。
-type Admin struct {
+// AccountAdmin 运维对账号的操作。
+type AccountAdmin struct {
 	db *gorm.DB
 }
 
-func NewAdmin(db *gorm.DB) *Admin { return &Admin{db: db} }
+func NewAccountAdmin(db *gorm.DB) *AccountAdmin { return &AccountAdmin{db: db} }
 
 // FindByEmail 只读: 邮箱等于 email 的账号。邮箱不是身份键 (不同上游的两个账号可以相同),
 // 所以可能有多个, 也可能一个都没有。
-func (a *Admin) FindByEmail(ctx context.Context, email string) ([]Summary, error) {
-	var users []User
+func (a *AccountAdmin) FindByEmail(ctx context.Context, email string) ([]AccountSummary, error) {
+	var users []account.User
 	if err := a.db.WithContext(ctx).Where("email = ?", email).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
-	out := make([]Summary, 0, len(users))
+	out := make([]AccountSummary, 0, len(users))
 	for _, u := range users {
 		var providers []string
-		if err := a.db.WithContext(ctx).Model(&FederatedIdentity{}).Where("user_id = ?", u.ID).
+		if err := a.db.WithContext(ctx).Model(&account.FederatedIdentity{}).Where("user_id = ?", u.ID).
 			Order("provider").Pluck("provider", &providers).Error; err != nil {
 			return nil, err
 		}
-		out = append(out, Summary{ID: u.ID, Status: u.Status, CreatedAt: u.CreatedAt, Providers: providers})
+		out = append(out, AccountSummary{ID: u.ID, Status: u.Status, CreatedAt: u.CreatedAt, Providers: providers})
 	}
 	return out, nil
 }
 
 // CountUserData 只读: 这个账号在各表里有多少行 (删除前预览), users 在最前。
 // 账号不存在返回 ErrUserNotFound。
-func (a *Admin) CountUserData(ctx context.Context, userID int64) ([]TableRows, error) {
+func (a *AccountAdmin) CountUserData(ctx context.Context, userID int64) ([]TableRows, error) {
 	db := a.db.WithContext(ctx)
 	if err := requireUser(db, userID); err != nil {
 		return nil, err
@@ -100,7 +102,7 @@ func (a *Admin) CountUserData(ctx context.Context, userID int64) ([]TableRows, e
 //
 // 删掉之后同一个上游账号再登录, 会按同样的算法得到同样的 internal_id —— 于是各应用里
 // 的 sub 也与删除前相同, 只是 akasha 这边重新建号。
-func (a *Admin) DeleteUser(ctx context.Context, userID int64) ([]TableRows, error) {
+func (a *AccountAdmin) DeleteUser(ctx context.Context, userID int64) ([]TableRows, error) {
 	var out []TableRows
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := requireUser(tx, userID); err != nil {
@@ -114,7 +116,7 @@ func (a *Admin) DeleteUser(ctx context.Context, userID int64) ([]TableRows, erro
 			}
 			out = append(out, TableRows{Table: table, Rows: res.RowsAffected})
 		}
-		res := tx.Where("id = ?", userID).Delete(&User{})
+		res := tx.Where("id = ?", userID).Delete(&account.User{})
 		if res.Error != nil {
 			return fmt.Errorf("删除 %s 失败: %w", usersTable, res.Error)
 		}
@@ -134,7 +136,7 @@ func (a *Admin) DeleteUser(ctx context.Context, userID int64) ([]TableRows, erro
 // requireUser 账号存在才继续。
 func requireUser(db *gorm.DB, userID int64) error {
 	var n int64
-	if err := db.Model(&User{}).Where("id = ?", userID).Count(&n).Error; err != nil {
+	if err := db.Model(&account.User{}).Where("id = ?", userID).Count(&n).Error; err != nil {
 		return err
 	}
 	if n == 0 {

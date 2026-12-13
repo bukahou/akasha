@@ -7,7 +7,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 令牌头部的 typ (RFC 7515 §4.1.9)。

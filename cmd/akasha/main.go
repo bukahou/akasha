@@ -100,7 +100,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/consent"
@@ -110,6 +109,7 @@ import (
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/telemetry"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/keys"
@@ -276,10 +276,10 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 
 	// ⑤ 装配 — 从最底层往上, 顺序即依赖方向
 
-	// account: 身份权威。repo 给 op 直连 (签 token 时取用户 claims),
+	// account: 身份权威。存储 (users 与 federated_identities) 给 op 直连 (签 token 时取用户 claims),
 	// svc 给 federation 用 (上游身份裁决 + 建号) — 两个消费者要的粒度不同, 故都暴露。
-	accountRepo := account.NewRepository(db)
-	accountSvc := account.NewService(accountRepo)
+	accountStore := storage.NewAccountStore(db)
+	accountSvc := account.NewService(accountStore)
 
 	// client: RP 注册表。谁能来要身份、能回跳到哪, 由它说了算 (开放重定向的唯一防线)。
 	// 来源是随部署挂载的 yaml (clients 是配置不是状态, 变更走 git + 滚动重启);
@@ -300,9 +300,9 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
 	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
 	// 它依赖的能力都是接口: opRepo 同时充当授权记录与 pairwise 映射两种存储,
-	// signer 负责签名, accountRepo 负责读用户。
+	// signer 负责签名, accountStore 负责读用户。
 	opRepo := op.NewRepository(db)
-	opSvc := op.NewService(opRepo, opRepo, signer, accountRepo, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
+	opSvc := op.NewService(opRepo, opRepo, signer, accountStore, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
 		IDToken:     cfg.IDTokenTTL,
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,

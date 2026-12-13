@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 联邦端点的路径。路由、给上游登记的回调地址与状态 cookie 的作用域都从这里来,

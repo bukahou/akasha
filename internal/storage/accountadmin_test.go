@@ -1,4 +1,4 @@
-package account
+package storage_test
 
 import (
 	"errors"
@@ -10,7 +10,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 删除账号要对整张表下结论 (删干净、别人的不动), 所以在独占的临时库里跑
@@ -29,19 +31,19 @@ func TestUserDataTables_与库结构一致(t *testing.T) {
 	if !slices.Contains(tables, "federated_identities") {
 		t.Fatalf("information_schema 里没查到 federated_identities: %v", tables)
 	}
-	want := slices.Clone(userDataTables)
+	want := slices.Clone(storage.UserDataTables)
 	sort.Strings(want)
 	if !slices.Equal(tables, want) {
 		t.Errorf("带 user_id 的表 = %v\n  删账号的清单 = %v", tables, want)
 	}
 }
 
-// seedUser 在临时库里建一个账号, 并在 userDataTables 的每张表里给它写一行。
+// seedUser 在临时库里建一个账号, 并在 storage.UserDataTables 的每张表里给它写一行。
 // 返回表内主键。每张表都必须有写法, 清单里新加了表而这里没跟上会直接失败。
 func seedUser(t *testing.T, db *gorm.DB, tag string) int64 {
 	t.Helper()
-	svc := NewService(NewRepository(db))
-	u, err := svc.ResolveUpstreamIdentity(t.Context(), UpstreamIdentity{
+	svc := account.NewService(storage.NewAccountStore(db))
+	u, err := svc.ResolveUpstreamIdentity(t.Context(), account.UpstreamIdentity{
 		Provider: "testprovider", Subject: "erase-" + tag,
 		Email: "shared@example.test", Name: "Erase " + tag,
 	})
@@ -70,7 +72,7 @@ func seedUser(t *testing.T, db *gorm.DB, tag string) int64 {
 			return db.Exec("INSERT INTO consents (user_id, client_id, scope) VALUES (?, ?, ?)", u.ID, "client-"+tag, "openid").Error
 		},
 	}
-	for _, table := range userDataTables {
+	for _, table := range storage.UserDataTables {
 		insert, ok := seed[table]
 		if !ok {
 			t.Fatalf("测试没有给 %s 写一行的写法: 清单加了表, 这里也要跟上", table)
@@ -87,9 +89,9 @@ func rowsOf(t *testing.T, db *gorm.DB, userID int64) map[string]int64 {
 	t.Helper()
 	out := map[string]int64{}
 	var n int64
-	db.Table(usersTable).Where("id = ?", userID).Count(&n)
-	out[usersTable] = n
-	for _, table := range userDataTables {
+	db.Table(storage.UsersTable).Where("id = ?", userID).Count(&n)
+	out[storage.UsersTable] = n
+	for _, table := range storage.UserDataTables {
 		var m int64
 		if err := db.Table(table).Where("user_id = ?", userID).Count(&m).Error; err != nil {
 			t.Fatal(err)
@@ -102,7 +104,7 @@ func rowsOf(t *testing.T, db *gorm.DB, userID int64) map[string]int64 {
 // TestDeleteUser_删干净且不动别人 ⭐ 一个事务里删掉这个账号在每张表里的行; 另一个账号的行一行不少。
 func TestDeleteUser_删干净且不动别人(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
-	admin := NewAdmin(db)
+	admin := storage.NewAccountAdmin(db)
 	victim, other := seedUser(t, db, "a"), seedUser(t, db, "b")
 	otherBefore := rowsOf(t, db, other)
 
@@ -110,7 +112,7 @@ func TestDeleteUser_删干净且不动别人(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(preview) != 1+len(userDataTables) || preview[0].Table != usersTable {
+	if len(preview) != 1+len(storage.UserDataTables) || preview[0].Table != storage.UsersTable {
 		t.Fatalf("预览 = %+v", preview)
 	}
 	for _, r := range preview {
@@ -118,7 +120,7 @@ func TestDeleteUser_删干净且不动别人(t *testing.T) {
 			t.Errorf("预览: %s 有 %d 行, 期望 1", r.Table, r.Rows)
 		}
 	}
-	if got := rowsOf(t, db, victim); got[usersTable] != 1 {
+	if got := rowsOf(t, db, victim); got[storage.UsersTable] != 1 {
 		t.Fatal("预览就把账号删了")
 	}
 
@@ -141,10 +143,10 @@ func TestDeleteUser_删干净且不动别人(t *testing.T) {
 	}
 
 	// 再删一次: 不存在
-	if _, err := admin.DeleteUser(t.Context(), victim); !errors.Is(err, ErrUserNotFound) {
+	if _, err := admin.DeleteUser(t.Context(), victim); !errors.Is(err, storage.ErrUserNotFound) {
 		t.Errorf("删不存在的账号: %v, 期望 ErrUserNotFound", err)
 	}
-	if _, err := admin.CountUserData(t.Context(), victim); !errors.Is(err, ErrUserNotFound) {
+	if _, err := admin.CountUserData(t.Context(), victim); !errors.Is(err, storage.ErrUserNotFound) {
 		t.Errorf("预览不存在的账号: %v, 期望 ErrUserNotFound", err)
 	}
 }
@@ -154,11 +156,11 @@ func TestDeleteUser_删干净且不动别人(t *testing.T) {
 func TestDeleteUser_同一上游再登录(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
 	userID := seedUser(t, db, "again")
-	before, _ := NewRepository(db).GetUserByID(t.Context(), userID)
-	if _, err := NewAdmin(db).DeleteUser(t.Context(), userID); err != nil {
+	before, _ := storage.NewAccountStore(db).GetUserByID(t.Context(), userID)
+	if _, err := storage.NewAccountAdmin(db).DeleteUser(t.Context(), userID); err != nil {
 		t.Fatal(err)
 	}
-	again, err := NewService(NewRepository(db)).ResolveUpstreamIdentity(t.Context(), UpstreamIdentity{
+	again, err := account.NewService(storage.NewAccountStore(db)).ResolveUpstreamIdentity(t.Context(), account.UpstreamIdentity{
 		Provider: "testprovider", Subject: "erase-again", Email: "shared@example.test",
 	})
 	if err != nil {
@@ -169,7 +171,7 @@ func TestDeleteUser_同一上游再登录(t *testing.T) {
 			userID, again.ID, again.InternalID == before.InternalID)
 	}
 	rows := rowsOf(t, db, again.ID)
-	for _, table := range userDataTables[1:] {
+	for _, table := range storage.UserDataTables[1:] {
 		if rows[table] != 0 {
 			t.Errorf("新账号在 %s 里有 %d 行旧数据", table, rows[table])
 		}
@@ -180,26 +182,26 @@ func TestDeleteUser_同一上游再登录(t *testing.T) {
 func TestFindByEmail(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
 	a, b := seedUser(t, db, "fa"), seedUser(t, db, "fb")
-	if _, err := NewService(NewRepository(db)).ResolveUpstreamIdentity(t.Context(), UpstreamIdentity{
+	if _, err := account.NewService(storage.NewAccountStore(db)).ResolveUpstreamIdentity(t.Context(), account.UpstreamIdentity{
 		Provider: "testprovider", Subject: "erase-other-mail", Email: "other@example.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := NewAdmin(db).FindByEmail(t.Context(), "shared@example.test")
+	got, err := storage.NewAccountAdmin(db).FindByEmail(t.Context(), "shared@example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].ID != a || got[1].ID != b {
 		t.Fatalf("FindByEmail = %+v, 期望 %d 与 %d", got, a, b)
 	}
-	if !slices.Equal(got[0].Providers, []string{"testprovider"}) || got[0].Status != StatusActive {
+	if !slices.Equal(got[0].Providers, []string{"testprovider"}) || got[0].Status != account.StatusActive {
 		t.Errorf("列出的内容 = %+v", got[0])
 	}
-	if none, err := NewAdmin(db).FindByEmail(t.Context(), "nobody@example.test"); err != nil || len(none) != 0 {
+	if none, err := storage.NewAccountAdmin(db).FindByEmail(t.Context(), "nobody@example.test"); err != nil || len(none) != 0 {
 		t.Errorf("没有的邮箱: %+v, %v", none, err)
 	}
 	// 只读: 什么都没删
-	if rowsOf(t, db, a)[usersTable] != 1 {
+	if rowsOf(t, db, a)[storage.UsersTable] != 1 {
 		t.Error("FindByEmail 改了库")
 	}
 }

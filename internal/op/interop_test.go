@@ -21,10 +21,10 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/keys"
 )
@@ -59,7 +59,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 	signer, verifier, keySet := newInteropKeys(t, db)
 
 	// 用户: 走与联邦回调相同的建号路径
-	accountRepo := account.NewRepository(db)
+	accountRepo := storage.NewAccountStore(db)
 	user, err := account.NewService(accountRepo).ResolveUpstreamIdentity(ctx, account.UpstreamIdentity{
 		Provider: "interop", Subject: tag,
 		Email: tag + "@example.test", EmailVerified: true, Name: "Interop Test",

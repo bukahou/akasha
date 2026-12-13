@@ -32,14 +32,11 @@ import (
 //
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
-	// 身份权威在最底层, 不知道任何人
-	"account": {},
-
-	// 以下几个是自足的基础设施, 不依赖任何内部包
+	// 环境变量配置: 自足, 不依赖任何内部包
 	"config": {},
 
-	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (公钥登记簿)
-	"storage": {"idp/keys"},
+	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (账号存储、公钥登记簿)
+	"storage": {"idp/account", "idp/keys"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
@@ -55,14 +52,14 @@ var declaredDeps = map[string][]string{
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "consent", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource"},
+	"op": {"consent", "idp/account", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"idp/i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
-	"federation": {"account"},
+	"federation": {"idp/account"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
@@ -126,18 +123,6 @@ func TestDependencyDirection(t *testing.T) {
 	}
 }
 
-// TestAccountIsLeaf 单独立一条: 身份权威必须是依赖图的叶子。
-//
-// 这是整个架构最重要的一条约束 —— account 一旦依赖别人, 就意味着"谁是用户"
-// 这件事开始受协议层或传输层影响。它值得一个独立的、名字自解释的测试,
-// 而不是淹没在上面那张表里。
-func TestAccountIsLeaf(t *testing.T) {
-	deps := internalImportsOf(t, filepath.Join("..", "..", "internal", "account"))
-	if len(deps) != 0 {
-		t.Errorf("account 依赖了 %v —— 身份权威必须在最底层, 不依赖任何内部包", deps)
-	}
-}
-
 // internalImportsOf 解析一个包目录, 返回它 import 的内部包名与库里的包名 (后者带 idp/ 前缀; 去重排序)。
 // 排除 _test.go: 测试文件为了构造场景可以 import 更多东西, 不代表生产依赖。
 func internalImportsOf(t *testing.T, dir string) []string {
@@ -167,7 +152,7 @@ func internalImportsOf(t *testing.T, dir string) []string {
 				if !strings.HasPrefix(path, internalPrefix) {
 					continue
 				}
-				// internal/account/password → account (只看顶层包)
+				// internal/storage/storagetest → storage (只看顶层包)
 				rest := strings.TrimPrefix(path, internalPrefix)
 				set[strings.SplitN(rest, "/", 2)[0]] = true
 			}

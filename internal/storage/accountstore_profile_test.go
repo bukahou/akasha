@@ -1,4 +1,4 @@
-package account
+package storage_test
 
 import (
 	"fmt"
@@ -7,24 +7,26 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 每次登录用上游给的最新资料覆盖本地的 (用户名除外)。需要真实数据库; 用户按本次运行
 // 独有的上游 subject 建, 结束按 internal_id 删。
 
 // profileFixture 一个刚建好的账号。
-func profileFixture(t *testing.T) (*Service, *gorm.DB, UpstreamIdentity) {
+func profileFixture(t *testing.T) (*account.Service, *gorm.DB, account.UpstreamIdentity) {
 	t.Helper()
 	db := storagetest.Open(t)
-	svc := NewService(NewRepository(db))
+	svc := account.NewService(storage.NewAccountStore(db))
 	subject := fmt.Sprintf("profile-%d", time.Now().UnixNano())
-	id := UpstreamIdentity{
+	id := account.UpstreamIdentity{
 		Provider: "testprovider", Subject: subject,
 		Email: subject + "@example.test", EmailVerified: false,
 		Name: "Old Name", AvatarURL: "https://img.example.test/old.png",
 	}
-	internalID := DeriveInternalID(id.Provider, id.Subject)
+	internalID := account.DeriveInternalID(id.Provider, id.Subject)
 	t.Cleanup(func() {
 		db.Exec("DELETE fi FROM federated_identities fi JOIN users u ON fi.user_id = u.id WHERE u.internal_id = ?", internalID)
 		db.Exec("DELETE FROM users WHERE internal_id = ?", internalID)
@@ -36,9 +38,9 @@ func profileFixture(t *testing.T) (*Service, *gorm.DB, UpstreamIdentity) {
 }
 
 // storedUser 从库里重新读 (不信 Resolve 返回的内存对象)。
-func storedUser(t *testing.T, db *gorm.DB, id UpstreamIdentity) *User {
+func storedUser(t *testing.T, db *gorm.DB, id account.UpstreamIdentity) *account.User {
 	t.Helper()
-	u, err := NewRepository(db).firstUser(t.Context(), "internal_id = ?", DeriveInternalID(id.Provider, id.Subject))
+	u, err := storage.NewAccountStore(db).FirstUser(t.Context(), "internal_id = ?", account.DeriveInternalID(id.Provider, id.Subject))
 	if err != nil || u == nil {
 		t.Fatalf("读用户失败: %v", err)
 	}
@@ -98,26 +100,15 @@ func TestLogin_上游没给的资料(t *testing.T) {
 func TestLogin_封禁的账号不刷新资料(t *testing.T) {
 	svc, db, id := profileFixture(t)
 	before := storedUser(t, db, id)
-	if err := db.Table("users").Where("id = ?", before.ID).Update("status", StatusBanned).Error; err != nil {
+	if err := db.Table("users").Where("id = ?", before.ID).Update("status", account.StatusBanned).Error; err != nil {
 		t.Fatal(err)
 	}
 	id.Name = "Changed While Banned"
-	if _, err := svc.ResolveUpstreamIdentity(t.Context(), id); err != ErrUserBanned {
+	if _, err := svc.ResolveUpstreamIdentity(t.Context(), id); err != account.ErrUserBanned {
 		t.Fatalf("封禁账号登录: %v, 期望 ErrUserBanned", err)
 	}
 	if after := storedUser(t, db, id); after.Name != before.Name {
 		t.Errorf("封禁的账号资料被改了: %q", after.Name)
-	}
-}
-
-// TestProfileFrom 建号与登录共用的规则 (纯函数)。
-func TestProfileFrom(t *testing.T) {
-	p := profileFrom(UpstreamIdentity{Email: "a@example.test", EmailVerified: true, Name: "A", AvatarURL: "https://img.example.test/a"}, "user_a")
-	if p != (Profile{Email: "a@example.test", EmailVerified: true, Name: "A", AvatarURL: "https://img.example.test/a"}) {
-		t.Errorf("profileFrom = %+v", p)
-	}
-	if p := profileFrom(UpstreamIdentity{}, "user_a"); p != (Profile{Name: "user_a"}) {
-		t.Errorf("什么都没给时 = %+v, 期望只有名字 (用用户名)", p)
 	}
 }
 
@@ -126,13 +117,13 @@ func TestLogin_只改了一项也更新(t *testing.T) {
 	svc, db, id := profileFixture(t)
 	steps := []struct {
 		field  string
-		change func(*UpstreamIdentity)
-		check  func(*User) bool
+		change func(*account.UpstreamIdentity)
+		check  func(*account.User) bool
 	}{
-		{"email", func(i *UpstreamIdentity) { i.Email = "only-email-" + i.Email }, func(u *User) bool { return u.Email == "only-email-"+id.Email }},
-		{"email_verified", func(i *UpstreamIdentity) { i.EmailVerified = true }, func(u *User) bool { return u.EmailVerified }},
-		{"name", func(i *UpstreamIdentity) { i.Name = "Only Name" }, func(u *User) bool { return u.Name == "Only Name" }},
-		{"avatar_url", func(i *UpstreamIdentity) { i.AvatarURL = "https://img.example.test/only.png" }, func(u *User) bool { return u.AvatarURL == "https://img.example.test/only.png" }},
+		{"email", func(i *account.UpstreamIdentity) { i.Email = "only-email-" + i.Email }, func(u *account.User) bool { return u.Email == "only-email-"+id.Email }},
+		{"email_verified", func(i *account.UpstreamIdentity) { i.EmailVerified = true }, func(u *account.User) bool { return u.EmailVerified }},
+		{"name", func(i *account.UpstreamIdentity) { i.Name = "Only Name" }, func(u *account.User) bool { return u.Name == "Only Name" }},
+		{"avatar_url", func(i *account.UpstreamIdentity) { i.AvatarURL = "https://img.example.test/only.png" }, func(u *account.User) bool { return u.AvatarURL == "https://img.example.test/only.png" }},
 	}
 	cur := id
 	for _, s := range steps {

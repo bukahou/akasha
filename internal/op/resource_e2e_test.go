@@ -23,11 +23,12 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/resource"
@@ -59,7 +60,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	tag := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
 	signer, verifier, keySet := newInteropKeys(t, db)
 
-	accountRepo := account.NewRepository(db)
+	accountRepo := storage.NewAccountStore(db)
 	user, err := account.NewService(accountRepo).ResolveUpstreamIdentity(ctx, account.UpstreamIdentity{
 		Provider: "e2e", Subject: tag, Email: tag + "@example.test", EmailVerified: true, Name: "E2E Test",
 	})

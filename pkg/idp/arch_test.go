@@ -29,6 +29,9 @@ import (
 //
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
+	// 账号规则在最底层, 不知道任何人 (见 TestAccountIsLeaf); 存储经 account.Store 由调用方实现
+	"account": {},
+
 	// 以下几个是自足的基础设施, 不依赖库里任何别的包
 	"client":    {}, // 客户端名单
 	"i18n":      {}, // 界面文案与语言协商
@@ -81,6 +84,21 @@ func TestDependencyDirection(t *testing.T) {
 		if _, ok := actual[pkg]; !ok {
 			t.Errorf("declaredDeps 中登记了 %q, 但本模块下不存在该包 (包已删除? 请同步清理声明)", pkg)
 		}
+	}
+}
+
+// TestAccountIsLeaf 单独立一条: 账号规则必须是依赖图的叶子。
+//
+// 这是整个架构最重要的一条约束 —— account 一旦依赖别人, 就意味着"谁是用户"
+// 这件事开始受协议层或传输层影响。它值得一个独立的、名字自解释的测试,
+// 而不是淹没在上面那张表里。
+func TestAccountIsLeaf(t *testing.T) {
+	deps, ok := moduleImports(t)["account"]
+	if !ok {
+		t.Fatal("本模块下没有 account 包")
+	}
+	if len(deps) != 0 {
+		t.Errorf("account 依赖了 %v —— 账号规则必须在最底层, 不依赖库里任何别的包", deps)
 	}
 }
 

@@ -1,4 +1,4 @@
-package account
+package storage_test
 
 import (
 	"bytes"
@@ -9,17 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestResolve_建号日志不带用户名 建号的日志不写用户名 (由邮箱前缀生成, 可能就是邮箱的一部分)。
 // 用测试独有的上游 subject 建号, 结束按 internal_id 删。
 func TestResolve_建号日志不带用户名(t *testing.T) {
 	db := storagetest.Open(t)
-	svc := NewService(NewRepository(db))
+	svc := account.NewService(storage.NewAccountStore(db))
 	subject := fmt.Sprintf("logtest-%d", time.Now().UnixNano())
-	id := UpstreamIdentity{Provider: "testprovider", Subject: subject, Email: "distinctive" + subject + "@example.test", Name: "Some One"}
-	internalID := DeriveInternalID(id.Provider, id.Subject)
+	id := account.UpstreamIdentity{Provider: "testprovider", Subject: subject, Email: "distinctive" + subject + "@example.test", Name: "Some One"}
+	internalID := account.DeriveInternalID(id.Provider, id.Subject)
 	t.Cleanup(func() {
 		db.Exec("DELETE fi FROM federated_identities fi JOIN users u ON fi.user_id = u.id WHERE u.internal_id = ?", internalID)
 		db.Exec("DELETE FROM users WHERE internal_id = ?", internalID)

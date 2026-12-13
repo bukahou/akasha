@@ -1,24 +1,28 @@
-package account
+package storage
 
 import (
 	"context"
 	"errors"
 
 	"gorm.io/gorm"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
-// Repository users + federated_identities 两表访问。
-type Repository struct {
+// AccountStore 账号存储 (account.Store) 的实现: users + federated_identities 两表访问。
+type AccountStore struct {
 	db *gorm.DB
 }
 
-func NewRepository(db *gorm.DB) *Repository {
-	return &Repository{db: db}
+func NewAccountStore(db *gorm.DB) *AccountStore {
+	return &AccountStore{db: db}
 }
+
+var _ account.Store = (*AccountStore)(nil)
 
 // ---- users ----
 
-func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
+func (r *AccountStore) GetUserByID(ctx context.Context, id int64) (*account.User, error) {
 	return r.firstUser(ctx, "id = ?", id)
 }
 
@@ -29,9 +33,9 @@ func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 // 不留作"以后可能有用": 一个现成的按邮箱查用户的方法, 就是在给恢复邮箱认亲留门。
 // email 在本表是参考信息, 不是身份键。
 
-func (r *Repository) ExistsUsername(ctx context.Context, username string) (bool, error) {
+func (r *AccountStore) ExistsUsername(ctx context.Context, username string) (bool, error) {
 	var n int64
-	err := r.db.WithContext(ctx).Model(&User{}).Where("username = ?", username).Count(&n).Error
+	err := r.db.WithContext(ctx).Model(&account.User{}).Where("username = ?", username).Count(&n).Error
 	return n > 0, err
 }
 
@@ -45,7 +49,7 @@ func (r *Repository) ExistsUsername(ctx context.Context, username string) (bool,
 // 同一个上游身份登录还会再建一条新的。唯一索引挡住了重复关联, 挡不住这个。
 //
 // 事务让这两步同生共死: identity 建不成, user 也不留。
-func (r *Repository) CreateUserWithIdentity(ctx context.Context, u *User, fi *FederatedIdentity) error {
+func (r *AccountStore) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		userTx := tx
 		if u.Email == "" {
@@ -66,12 +70,12 @@ func (r *Repository) CreateUserWithIdentity(ctx context.Context, u *User, fi *Fe
 
 // UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。
 // 邮箱为空时存 NULL, 与建号时一致。
-func (r *Repository) UpdateProfile(ctx context.Context, userID int64, p Profile) error {
+func (r *AccountStore) UpdateProfile(ctx context.Context, userID int64, p account.Profile) error {
 	var email any = p.Email
 	if p.Email == "" {
 		email = nil
 	}
-	return r.db.WithContext(ctx).Model(&User{}).Where("id = ?", userID).Updates(map[string]any{
+	return r.db.WithContext(ctx).Model(&account.User{}).Where("id = ?", userID).Updates(map[string]any{
 		"email":          email,
 		"email_verified": p.EmailVerified,
 		"name":           p.Name,
@@ -79,8 +83,8 @@ func (r *Repository) UpdateProfile(ctx context.Context, userID int64, p Profile)
 	}).Error
 }
 
-func (r *Repository) firstUser(ctx context.Context, query string, args ...any) (*User, error) {
-	var u User
+func (r *AccountStore) firstUser(ctx context.Context, query string, args ...any) (*account.User, error) {
+	var u account.User
 	err := r.db.WithContext(ctx).Where(query, args...).First(&u).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -93,8 +97,8 @@ func (r *Repository) firstUser(ctx context.Context, query string, args ...any) (
 
 // ---- federated_identities ----
 
-func (r *Repository) GetIdentity(ctx context.Context, provider, subject string) (*FederatedIdentity, error) {
-	var fi FederatedIdentity
+func (r *AccountStore) GetIdentity(ctx context.Context, provider, subject string) (*account.FederatedIdentity, error) {
+	var fi account.FederatedIdentity
 	err := r.db.WithContext(ctx).
 		Where("provider = ? AND subject = ?", provider, subject).
 		First(&fi).Error

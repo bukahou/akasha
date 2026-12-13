@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestPairwiseSub_IsolatesClients pairwise 的全部价值: 同一个人在不同应用拿到

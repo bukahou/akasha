@@ -10,7 +10,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestAccessTokenSubject 已验证的令牌能不能当 access_token 用, 以及反查用哪两个值。

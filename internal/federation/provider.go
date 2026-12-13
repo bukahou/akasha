@@ -24,7 +24,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // Provider 一个上游 IdP: 一次往返的两端。

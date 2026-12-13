@@ -32,10 +32,10 @@ type UpstreamIdentity struct {
 
 // Service 身份权威门面。
 type Service struct {
-	repo *Repository
+	repo Store
 }
 
-func NewService(repo *Repository) *Service {
+func NewService(repo Store) *Service {
 	return &Service{repo: repo}
 }
 

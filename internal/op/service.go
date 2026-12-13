@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TTLConfig token 生命周期配置 (config 注入)。

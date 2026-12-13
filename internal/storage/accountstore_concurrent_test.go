@@ -1,4 +1,4 @@
-package account
+package storage_test
 
 import (
 	"context"
@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 并发建号的正确性没法用纯函数验证 —— 它的判据是"数据库里最后剩下什么"。
@@ -28,19 +30,19 @@ import (
 // 而是【库里最后剩下几条 user】。
 func TestConcurrentFirstLogin(t *testing.T) {
 	db := storagetest.Open(t)
-	repo := NewRepository(db)
-	svc := NewService(repo)
+	repo := storage.NewAccountStore(db)
+	svc := account.NewService(repo)
 
 	// 用时间戳造一个本次运行独有的上游身份, 避免与历史数据串味
 	subject := fmt.Sprintf("test-subject-%d", time.Now().UnixNano())
-	id := UpstreamIdentity{
+	id := account.UpstreamIdentity{
 		Provider:      "testprovider",
 		Subject:       subject,
 		Email:         fmt.Sprintf("concurrent-%d@example.test", time.Now().UnixNano()),
 		EmailVerified: true,
 		Name:          "Concurrent Test",
 	}
-	internalID := DeriveInternalID(id.Provider, id.Subject)
+	internalID := account.DeriveInternalID(id.Provider, id.Subject)
 
 	t.Cleanup(func() {
 		db.Exec("DELETE fi FROM federated_identities fi JOIN users u ON fi.user_id = u.id WHERE u.internal_id = ?", internalID)
@@ -49,7 +51,7 @@ func TestConcurrentFirstLogin(t *testing.T) {
 
 	const racers = 8
 	var wg sync.WaitGroup
-	results := make([]*User, racers)
+	results := make([]*account.User, racers)
 	errs := make([]error, racers)
 	start := make(chan struct{})
 

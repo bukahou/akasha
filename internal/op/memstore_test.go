@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // memGrantStore GrantStore 与 PairwiseSubStore 的内存实现, 只给测试用。
