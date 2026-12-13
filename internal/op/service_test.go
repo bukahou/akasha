@@ -44,7 +44,9 @@ func TestPairwiseSub_IsolatesClients(t *testing.T) {
 // 这条不会。sub 是各下游认人的依据, 算法、输入拼法或输出编码变了一个字节,
 // 所有下游的用户关联都会失效 —— 这条红了就不能合并。
 // 输入是虚构的; internal_id 取自 account.DeriveInternalID 的固定向量,
-// 连起来就是从上游身份到 sub 的整条推导。
+// 连起来就是从上游身份到 sub 的整条推导。期望值可以不经被测代码复算, 例如:
+//
+//	python3 -c 'import hashlib, hmac; i = hashlib.sha256(b"example-provider\x00000000000000000000001").hexdigest(); print(hmac.new(b"0" * 64, b"example-client-a\x00" + i.encode(), hashlib.sha256).hexdigest())'
 func TestPairwiseSub_FixedVectors(t *testing.T) {
 	const salt = "0000000000000000000000000000000000000000000000000000000000000000"
 	internalID := account.DeriveInternalID("example-provider", "000000000000000000001")

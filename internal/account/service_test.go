@@ -36,7 +36,9 @@ func TestDeriveInternalID(t *testing.T) {
 // 上面那条拿独立实现比对, 两边若被同时改动会一起变、照样通过;
 // 这里的字面量不会跟着变。internal_id 是 pairwise sub 的输入, 算法或输入拼法
 // 变了一个字节, 所有下游的用户关联都会失效 —— 这条红了就不能合并。
-// 输入是虚构的。
+// 输入是虚构的。期望值可以不经被测代码复算, 例如:
+//
+//	python3 -c 'import hashlib; print(hashlib.sha256(b"google\x00123456789012345678901").hexdigest())'
 func TestDeriveInternalID_FixedVectors(t *testing.T) {
 	cases := []struct {
 		provider, subject, want string
