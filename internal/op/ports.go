@@ -9,7 +9,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 

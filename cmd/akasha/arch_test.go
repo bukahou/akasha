@@ -36,9 +36,10 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"config":  {},
-	"keys":    {},
-	"storage": {},
+	"config": {},
+
+	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (公钥登记簿)
+	"storage": {"idp/keys"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
@@ -54,7 +55,7 @@ var declaredDeps = map[string][]string{
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "consent", "idp/client", "idp/ratelimit", "idp/resource", "keys"},
+	"op": {"account", "consent", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"idp/i18n", "server"},

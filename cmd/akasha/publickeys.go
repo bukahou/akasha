@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/internal/config"
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/storage"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 )
 
 // publicKeysTimeout 一次对比的时限 (一条只读查询)。
@@ -81,7 +81,7 @@ func runPublicKeys(args []string, stdout, stderr io.Writer) int {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), publicKeysTimeout)
 	defer cancel()
-	database, invalid, err := keys.ReadActivePublicKeys(ctx, db)
+	database, invalid, err := keys.ReadActivePublicKeys(ctx, storage.NewSigningKeyStore(db))
 	if err != nil {
 		fmt.Fprintf(stderr, "✗ 读取 signing_keys 失败: %v\n", err)
 		return 1

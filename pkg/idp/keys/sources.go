@@ -7,16 +7,14 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 // NewPublicKeySource 按模式建在用公钥集的来源 (三种来源只在这里分派; 模式另一处差别是
 // 登记失败怎么办, 见 KeySetSource.trustsDatabase)。
 //
-// mounted 是挂载的公钥集 (见 MountedKeySet): 挂载模式直接用它, 比对模式拿它与数据库比。
-// logger 为 nil 时用 slog.Default()。
-func NewPublicKeySource(mode KeySetSource, db *gorm.DB, mounted []PublicKey, logger *slog.Logger) PublicKeySource {
+// registry 是公钥登记簿 (数据库为准与比对模式从它读); mounted 是挂载的公钥集 (见 MountedKeySet):
+// 挂载模式直接用它, 比对模式拿它与数据库比。logger 为 nil 时用 slog.Default()。
+func NewPublicKeySource(mode KeySetSource, registry KeyRegistry, mounted []PublicKey, logger *slog.Logger) PublicKeySource {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -25,13 +23,13 @@ func NewPublicKeySource(mode KeySetSource, db *gorm.DB, mounted []PublicKey, log
 		return mountedKeySource{keys: slices.Clone(mounted)}
 	case SourceCompare:
 		return &comparingKeySource{
-			database: newDatabaseKeySource(db, logger),
+			database: newDatabaseKeySource(registry, logger),
 			mounted:  slices.Clone(mounted),
 			logger:   logger,
 			now:      time.Now,
 		}
 	default:
-		return newDatabaseKeySource(db, logger)
+		return newDatabaseKeySource(registry, logger)
 	}
 }
 
@@ -54,22 +52,22 @@ func (g *repeatGate) due(content string, now time.Time) bool {
 	return true
 }
 
-// databaseKeySource 以 signing_keys 表里未停用的行为准。坏行跳过并留痕 (ReadActivePublicKeys)。
+// databaseKeySource 以公钥登记簿 (signing_keys 表) 里未停用的登记为准。坏行跳过并留痕 (ReadActivePublicKeys)。
 type databaseKeySource struct {
-	db     *gorm.DB
-	logger *slog.Logger
-	now    func() time.Time
+	registry KeyRegistry
+	logger   *slog.Logger
+	now      func() time.Time
 
 	mu      sync.Mutex
 	invalid repeatGate
 }
 
-func newDatabaseKeySource(db *gorm.DB, logger *slog.Logger) *databaseKeySource {
-	return &databaseKeySource{db: db, logger: logger, now: time.Now}
+func newDatabaseKeySource(registry KeyRegistry, logger *slog.Logger) *databaseKeySource {
+	return &databaseKeySource{registry: registry, logger: logger, now: time.Now}
 }
 
 func (d *databaseKeySource) LoadActivePublicKeys(ctx context.Context) ([]PublicKey, error) {
-	valid, invalid, err := ReadActivePublicKeys(ctx, d.db)
+	valid, invalid, err := ReadActivePublicKeys(ctx, d.registry)
 	if err != nil {
 		return nil, err
 	}

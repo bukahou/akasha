@@ -1,4 +1,4 @@
-package keys
+package storage_test
 
 import (
 	"crypto/ecdsa"
@@ -13,32 +13,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 )
 
-// signing_keys 的读写对着真实数据库验。开库规则见 storagetest (没配库就失败, -short 才跳过)。
+// signing_keys 的读写对着真实数据库验: 公钥登记簿的规则 (keys) 加上它的实现 (SigningKeyStore)。
+// 开库规则见 storagetest (没配库就失败, -short 才跳过)。
 
 func insertKeyRow(t *testing.T, db *gorm.DB, kid, publicPEM string) {
 	t.Helper()
 	if err := db.Exec("INSERT INTO signing_keys (kid, public_pem) VALUES (?, ?)", kid, publicPEM).Error; err != nil {
 		t.Fatalf("插入 %s 失败: %v", kid, err)
 	}
-}
-
-func signedWith(t *testing.T, priv any, kid string) string {
-	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, validClaims())
-	tok.Header["kid"] = kid
-	s, err := tok.SignedString(priv)
-	if err != nil {
-		t.Fatalf("签名失败: %v", err)
-	}
-	return s
 }
 
 // TestReadActivePublicKeys_坏行跳过 坏行的处理只有一处: 跳过并留痕。/jwks 与验签
@@ -48,7 +37,7 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 	ctx := t.Context()
 	a, b, retired, cur := newRSAKey(t), newRSAKey(t), newRSAKey(t), newRSAKey(t)
 
-	if err := RegisterPublicKey(ctx, db, mustPublicKey(t, &a.PublicKey)); err != nil {
+	if err := keys.RegisterPublicKey(ctx, storage.NewSigningKeyStore(db), mustPublicKey(t, &a.PublicKey)); err != nil {
 		t.Fatal(err)
 	}
 	insertKeyRow(t, db, "badpem0000000001", "这不是 PEM")
@@ -60,7 +49,7 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 	ecDER, _ := x509.MarshalPKIXPublicKey(&ec.PublicKey)
 	insertKeyRow(t, db, "ec00000000000001", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecDER})))
 	retiredKey := mustPublicKey(t, &retired.PublicKey)
-	if err := RegisterPublicKey(ctx, db, retiredKey); err != nil {
+	if err := keys.RegisterPublicKey(ctx, storage.NewSigningKeyStore(db), retiredKey); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("UPDATE signing_keys SET retired_at = NOW() WHERE kid = ?", retiredKey.Kid).Error; err != nil {
@@ -69,7 +58,7 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 
 	logs := &logRecorder{}
 	path := writePrivateKeyFile(t, cur)
-	signer, verifier, keySet, err := Open(ctx, Settings{PrivateKeyPath: path, DB: db, Logger: logs.logger()})
+	signer, verifier, keySet, err := keys.Open(ctx, keys.Settings{PrivateKeyPath: path, Registry: storage.NewSigningKeyStore(db), Logger: logs.logger()})
 	m := &testKeys{Signer: signer, Verifier: verifier}
 	if err != nil {
 		t.Fatalf("有坏行时打不开 —— 一行坏数据拖垮了整个公钥集: %v", err)
@@ -128,7 +117,7 @@ func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *test
 	for i := range instances {
 		wg.Go(func() {
 			<-start
-			_, _, _, errs[i] = Open(t.Context(), Settings{PrivateKeyPath: path, DB: db, Logger: (&logRecorder{}).logger()})
+			_, _, _, errs[i] = keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, Registry: storage.NewSigningKeyStore(db), Logger: (&logRecorder{}).logger()})
 		})
 	}
 	close(start)
@@ -148,7 +137,7 @@ func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *test
 	if err := db.Exec("UPDATE signing_keys SET retired_at = ? WHERE kid = ?", time.Now().UTC(), k.Kid).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterPublicKey(t.Context(), db, k); err != nil {
+	if err := keys.RegisterPublicKey(t.Context(), storage.NewSigningKeyStore(db), k); err != nil {
 		t.Fatalf("再次登记失败: %v", err)
 	}
 	var retired int64
@@ -156,59 +145,6 @@ func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *test
 	if retired != 1 {
 		t.Error("再次登记把停用的行恢复了")
 	}
-}
-
-// TestOpen_数据库不通 只认挂载的时, 数据库不通不影响 /jwks 与验签 (登记失败只留痕);
-// 以数据库为准时起不来 (对照)。库是一个连不上的地址, 每条语句都会报错。
-func TestOpen_数据库不通(t *testing.T) {
-	broken := unreachableDB(t)
-	cur, old := newRSAKey(t), newRSAKey(t)
-	path := writePrivateKeyFile(t, cur)
-	previous := writePublicKeysFile(t, &old.PublicKey)
-
-	logs := &logRecorder{}
-	signer, verifier, keySet, err := Open(t.Context(), Settings{
-		PrivateKeyPath: path, AdditionalPublicKeysPath: previous, Source: SourceMounted, DB: broken, Logger: logs.logger(),
-	})
-	m := &testKeys{Signer: signer, Verifier: verifier}
-	if err != nil {
-		t.Fatalf("只认挂载的时数据库不通却起不来: %v", err)
-	}
-	if n := len(logs.withEvent(eventKeySetRegisterFailed)); n != 1 {
-		t.Errorf("登记失败的留痕 %d 条, 期望 1", n)
-	}
-	oldKid := mustPublicKey(t, &old.PublicKey).Kid
-	if got := keySet.PublishedKids(); !slices.Equal(got, []string{oldKid, m.Kid()}) {
-		t.Errorf("在用公钥集 = %v", got)
-	}
-	if _, err := m.VerifyToken(t.Context(), signedWith(t, old, oldKid)); err != nil {
-		t.Errorf("数据库不通时上一把公钥签的票验不过: %v", err)
-	}
-	// 没见过的 kid: 重新载入的是挂载的来源, 不碰数据库, 也就不会因为数据库报错
-	keySet.unknownKidMinAge = 0
-	if _, err := m.VerifyToken(t.Context(), signedWith(t, newRSAKey(t), "never-seen")); !errors.Is(err, ErrUnknownKid) {
-		t.Errorf("没见过的 kid 应判未知, 得到: %v", err)
-	}
-
-	// 对照: 以数据库为准与比对模式, 登记不进去就不启动
-	for _, source := range []KeySetSource{SourceDatabase, SourceCompare} {
-		if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: broken, Logger: logs.logger()}); err == nil {
-			t.Errorf("%v: 数据库不通却启动了", source)
-		}
-	}
-}
-
-// unreachableDB 一个连不上的库: 地址是本机不监听的端口, 每条语句都报错。不需要测试数据库。
-func unreachableDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(gormmysql.New(gormmysql.Config{
-		DSN:                       "nobody:nothing@tcp(127.0.0.1:1)/akasha?timeout=1s",
-		SkipInitializeWithVersion: true,
-	}), &gorm.Config{DisableAutomaticPing: true, Logger: gormlogger.Discard})
-	if err != nil {
-		t.Fatalf("构造连不上的库失败: %v", err)
-	}
-	return db
 }
 
 // TestOpen_登记失败 库能读、但当前公钥登记不进去 (例如账号没有写权限): 以数据库为准与比对模式
@@ -223,13 +159,13 @@ func TestOpen_登记失败(t *testing.T) {
 	}
 	path := writePrivateKeyFile(t, newRSAKey(t))
 
-	for _, source := range []KeySetSource{SourceDatabase, SourceCompare} {
-		if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: source, DB: db, Logger: (&logRecorder{}).logger()}); err == nil {
+	for _, source := range []keys.KeySetSource{keys.SourceDatabase, keys.SourceCompare} {
+		if _, _, _, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, Source: source, Registry: storage.NewSigningKeyStore(db), Logger: (&logRecorder{}).logger()}); err == nil {
 			t.Errorf("%v: 当前公钥登记不进去却启动了", source)
 		}
 	}
 	logs := &logRecorder{}
-	if _, _, _, err := Open(t.Context(), Settings{PrivateKeyPath: path, Source: SourceMounted, DB: db, Logger: logs.logger()}); err != nil {
+	if _, _, _, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, Source: keys.SourceMounted, Registry: storage.NewSigningKeyStore(db), Logger: logs.logger()}); err != nil {
 		t.Fatalf("mounted: 登记失败就起不来: %v", err)
 	}
 	if n := len(logs.withEvent(eventKeySetRegisterFailed)); n != 1 {

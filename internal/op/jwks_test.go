@@ -24,9 +24,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 )
 
 // /jwks: 在用公钥集从进程内取。三种模式 (数据库 / 比对 / 挂载) 在同一组公钥下输出逐字节相同,
@@ -121,7 +122,7 @@ func TestJWKS_三种模式与改动前逐字节相同(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := keys.RegisterPublicKey(t.Context(), db, k); err != nil {
+		if err := keys.RegisterPublicKey(t.Context(), storage.NewSigningKeyStore(db), k); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -147,7 +148,7 @@ func TestJWKS_三种模式与改动前逐字节相同(t *testing.T) {
 
 	for _, mode := range []keys.KeySetSource{keys.SourceDatabase, keys.SourceCompare, keys.SourceMounted} {
 		t.Run(mode.String(), func(t *testing.T) {
-			keySet, err := keys.OpenActiveKeySet(t.Context(), keys.NewPublicKeySource(mode, db, mounted, discardLogger()), discardLogger())
+			keySet, err := keys.OpenActiveKeySet(t.Context(), keys.NewPublicKeySource(mode, storage.NewSigningKeyStore(db), mounted, discardLogger()), discardLogger())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -190,10 +191,10 @@ func TestJWKS_请求路径上不查库(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keys.RegisterPublicKey(t.Context(), db, k); err != nil {
+	if err := keys.RegisterPublicKey(t.Context(), storage.NewSigningKeyStore(db), k); err != nil {
 		t.Fatal(err)
 	}
-	source := &countingSource{inner: keys.NewPublicKeySource(keys.SourceDatabase, db, nil, discardLogger())}
+	source := &countingSource{inner: keys.NewPublicKeySource(keys.SourceDatabase, storage.NewSigningKeyStore(db), nil, discardLogger())}
 	keySet, err := keys.OpenActiveKeySet(t.Context(), source, discardLogger())
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +209,7 @@ func TestJWKS_请求路径上不查库(t *testing.T) {
 
 	// 数据库断了: /jwks 不受影响 (公钥集从进程内的快照取)
 	closeDB(t, db)
-	if _, err := keys.NewPublicKeySource(keys.SourceDatabase, db, nil, discardLogger()).LoadActivePublicKeys(t.Context()); err == nil {
+	if _, err := keys.NewPublicKeySource(keys.SourceDatabase, storage.NewSigningKeyStore(db), nil, discardLogger()).LoadActivePublicKeys(t.Context()); err == nil {
 		t.Fatal("装置不对: 关掉连接之后查库仍然成功")
 	}
 	rec := serveJWKS(t, keySet)
@@ -287,7 +288,7 @@ func TestSigningKeys_数据库里的陌生公钥(t *testing.T) {
 		t.Run(tc.mode.String(), func(t *testing.T) {
 			logs := &capturedLogs{}
 			signer, verifier, keySet, err := keys.Open(t.Context(), keys.Settings{
-				PrivateKeyPath: keyPath, Source: tc.mode, DB: db, Logger: slog.New(logs),
+				PrivateKeyPath: keyPath, Source: tc.mode, Registry: storage.NewSigningKeyStore(db), Logger: slog.New(logs),
 			})
 			if err != nil {
 				t.Fatal(err)

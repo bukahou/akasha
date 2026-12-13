@@ -22,10 +22,11 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 )
 
 // 互操作: 用通用的第三方 RP 库 (coreos/go-oidc + x/oauth2) 当一个守规范的下游,
@@ -110,7 +111,7 @@ func newInteropKeys(t *testing.T, db *gorm.DB) (*keys.Signer, *keys.Verifier, *k
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatalf("写签名密钥失败: %v", err)
 	}
-	signer, verifier, keySet, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, DB: db})
+	signer, verifier, keySet, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, Registry: storage.NewSigningKeyStore(db)})
 	if err != nil {
 		t.Fatalf("加载签名密钥失败: %v", err)
 	}

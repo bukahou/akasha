@@ -5,8 +5,6 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"log/slog"
-
-	"gorm.io/gorm"
 )
 
 // Settings 签名私钥与在用公钥集的部署设置。
@@ -18,13 +16,14 @@ type Settings struct {
 	AdditionalPublicKeysPath string
 	// Source 在用公钥集以哪里为准; 零值是数据库
 	Source KeySetSource
-	// DB signing_keys 所在的库
-	DB *gorm.DB
+	// Registry 公钥登记簿 (akasha 是 signing_keys 表): 当前公钥登记进去; 以数据库为准与比对时
+	// 从这里读在用的公钥
+	Registry KeyRegistry
 	// Logger nil 时用 slog.Default()
 	Logger *slog.Logger
 }
 
-// Open 装配签名与验签: 加载私钥与挂载的公钥集 → 把当前公钥登记进 signing_keys →
+// Open 装配签名与验签: 加载私钥与挂载的公钥集 → 把当前公钥登记进登记簿 →
 // 按 Source 建在用公钥集并载入第一份。
 //
 // 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
@@ -55,7 +54,7 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 	}
 
 	registerCtx, cancel := context.WithTimeout(ctx, keySetLoadTimeout)
-	err = RegisterPublicKey(registerCtx, s.DB, current)
+	err = RegisterPublicKey(registerCtx, s.Registry, current)
 	cancel()
 	if err != nil {
 		if s.Source.trustsDatabase() {
@@ -65,7 +64,7 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
 	}
 
-	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.DB, mounted, logger), logger)
+	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)
 	if err != nil {
 		return nil, nil, nil, err
 	}

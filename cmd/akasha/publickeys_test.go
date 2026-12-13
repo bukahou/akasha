@@ -15,8 +15,9 @@ import (
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/keys"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 )
 
 func TestRunPublicKeys_用法(t *testing.T) {
@@ -107,7 +108,7 @@ func TestRunPublicKeys_只读对比(t *testing.T) {
 
 	// 按登记先后放进库里: 一致, 顺序也相同
 	for _, k := range []keys.PublicKey{prevKey, curKey} {
-		if err := keys.RegisterPublicKey(t.Context(), db, k); err != nil {
+		if err := keys.RegisterPublicKey(t.Context(), storage.NewSigningKeyStore(db), k); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +118,7 @@ func TestRunPublicKeys_只读对比(t *testing.T) {
 
 	// 库里多一把别人的: 不一致, 指出是哪把
 	stray, _ := keys.NewPublicKey(&newKey(t).PublicKey)
-	if err := keys.RegisterPublicKey(t.Context(), db, stray); err != nil {
+	if err := keys.RegisterPublicKey(t.Context(), storage.NewSigningKeyStore(db), stray); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := run(); code != 1 || !strings.Contains(out, "只在数据库里: "+stray.Kid) {

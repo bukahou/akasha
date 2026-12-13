@@ -105,7 +105,6 @@ import (
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/federation"
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
@@ -113,6 +112,7 @@ import (
 	"github.com/bukahou/akasha/internal/telemetry"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
@@ -265,7 +265,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 		PrivateKeyPath:           cfg.SigningKeyPath,
 		AdditionalPublicKeysPath: cfg.AdditionalPublicKeysFile,
 		Source:                   settings.keySource,
-		DB:                       db,
+		Registry:                 storage.NewSigningKeyStore(db),
 	})
 	cancelKeys()
 	if err != nil {

@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/internal/federation"
-	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
