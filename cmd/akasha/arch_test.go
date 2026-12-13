@@ -41,6 +41,9 @@ var declaredDeps = map[string][]string{
 	"resource":  {},
 	"storage":   {},
 
+	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
+	"conformance": {},
+
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口
 	"server": {"ratelimit"},
 
