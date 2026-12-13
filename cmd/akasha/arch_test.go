@@ -47,9 +47,6 @@ var declaredDeps = map[string][]string{
 	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
 	"telemetry": {"idp/ratelimit", "server"},
 
-	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
-	"clientmeta": {"idp/client", "idp/ratelimit"},
-
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处

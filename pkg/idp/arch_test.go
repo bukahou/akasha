@@ -42,6 +42,9 @@ var declaredDeps = map[string][]string{
 
 	// 页面的安全响应头 (CSP): 库里的页面与外壳的全局中间件用同一份
 	"securityheaders": {},
+
+	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
+	"clientmeta": {"client", "ratelimit"},
 }
 
 // modulePath 本模块的路径。

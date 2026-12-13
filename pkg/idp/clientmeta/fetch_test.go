@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/clientmeta/clientmetatest"
+	"github.com/bukahou/akasha/pkg/idp/clientmeta/clientmetatest"
 )
 
 func newTestFetcher(srv *clientmetatest.Server, timeout time.Duration) *fetcher {

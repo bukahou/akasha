@@ -40,7 +40,6 @@
 //	consent     → idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
 //	federation  → idp/account / idp/rp      (上游 broker; 协议部分用 rp)
 //	login       → idp/i18n                  (纯渲染器; op 的判据经注入送达)
-//	clientmeta  → idp/client / idp/ratelimit (按网址认客户端: 取说明文档; 功能默认关着)
 //	server      → idp/ratelimit / idp/securityheaders (全局中间件: 请求编号、访问日志、安全头、崩溃兜底、按来源地址限流)
 //	telemetry   → server / idp/ratelimit    (追踪: 服务端 span, 只读标准 OTEL_*; 没配端点时不启用)
 //	storage     → idp/account / idp/keys    (连接与迁移; 账号存储与公钥登记簿的 GORM 实现)
@@ -103,7 +102,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/federation"
@@ -114,6 +112,7 @@ import (
 	"github.com/bukahou/akasha/internal/telemetry"
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/clientmeta"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
