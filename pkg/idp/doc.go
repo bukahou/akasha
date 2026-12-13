@@ -1,0 +1,13 @@
+// Package idp 是 akasha 的身份内核, 做成别的 Go 程序也能导入的库
+// (独立模块 github.com/bukahou/akasha/pkg/idp)。
+//
+// 子包各管一件事: 签名、验签与在用公钥集 (keys)、客户端名单 (client)、资源登记 (resource)、
+// 账号规则 (account)、界面文案与语言协商 (i18n)、按键限流 (ratelimit)、RP 一侧的协议 (rp)。
+// 各子包之间的依赖方向由本目录的 arch_test.go 比对。
+//
+// 库不读环境变量、不连数据库、不带数据库驱动与迁移工具: 要持久化的东西经子包里的小接口
+// (如 account.Store、keys.KeyRegistry) 交给调用方实现。akasha 服务自己就是「库 + 外壳」:
+// 外壳负责配置、数据库、表结构与进程, 用的是同一套接口。
+//
+// 本模块不引用 akasha 主模块; 依赖方向单向, 主模块用本模块。
+package idp

@@ -1,0 +1,174 @@
+package idp
+
+import (
+	"bufio"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// 库内各子包之间依赖方向的【声明】。键与值都是本模块下的顶层包名; 子目录 (如 i18n/i18ntest)
+// 算进它所在的顶层包。
+//
+// # 为什么这个测试存在
+//
+// 「单向且无环」不等于「符合声明的架构」: 一条计划外的依赖可以不成环、不破坏单向,
+// 却从没出现在设计里。机器不会看漏, 也不会因为"上次看过了"而跳过。
+//
+// # 怎么维护
+//
+// 新增一条依赖时, 这里会红。两种正确反应:
+//
+//	① 这条依赖不该有 → 改代码 (经函数或接口注入避开)
+//	② 这条依赖是设计的一部分 → 同时更新此表
+//
+// 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
+var declaredDeps = map[string][]string{}
+
+// modulePath 本模块的路径。
+const modulePath = "github.com/bukahou/akasha/pkg/idp"
+
+// hostModulePrefix akasha 主模块 (外壳) 的路径前缀。外壳依赖库, 库不能反过来引用外壳。
+const hostModulePrefix = "github.com/bukahou/akasha/"
+
+// forbiddenModules 库的 go.mod 里 (含间接依赖) 不得出现的模块: 数据库、表结构迁移、
+// 读环境变量、追踪的 SDK 与导出器都属于外壳。它们一旦进来, 每个导入本库的程序都得跟着带上。
+var forbiddenModules = []string{
+	"gorm.io/",
+	"github.com/go-sql-driver/mysql",
+	"github.com/pressly/goose",
+	"github.com/caarlos0/env",
+	"go.opentelemetry.io/otel/sdk",
+	"go.opentelemetry.io/otel/exporters",
+}
+
+func TestDependencyDirection(t *testing.T) {
+	actual := moduleImports(t)
+
+	for pkg, deps := range actual {
+		want, declared := declaredDeps[pkg]
+		if !declared {
+			t.Errorf("包 %q 未在 declaredDeps 中登记 —— 新增包时必须同时声明它的依赖", pkg)
+			continue
+		}
+		for _, dep := range deps {
+			if !slices.Contains(want, dep) {
+				t.Errorf("未声明的依赖: %s → %s\n"+
+					"  若这条依赖是有意引入的, 需同时更新 declaredDeps;\n"+
+					"  若是无意引入的, 考虑经函数或接口注入避开", pkg, dep)
+			}
+		}
+		// 声明了却实际没有的依赖 —— 说明声明过时了, 同样要报
+		for _, d := range want {
+			if !slices.Contains(deps, d) {
+				t.Errorf("声明了但实际不存在的依赖: %s → %s (声明已过时, 请清理)", pkg, d)
+			}
+		}
+	}
+	for pkg := range declaredDeps {
+		if _, ok := actual[pkg]; !ok {
+			t.Errorf("declaredDeps 中登记了 %q, 但本模块下不存在该包 (包已删除? 请同步清理声明)", pkg)
+		}
+	}
+}
+
+// TestModuleRequirements_不含外壳的依赖 库的 go.mod 里没有 forbiddenModules 中的任何一个。
+func TestModuleRequirements_不含外壳的依赖(t *testing.T) {
+	f, err := os.Open("go.mod")
+	if err != nil {
+		t.Fatalf("读取 go.mod 失败: %v", err)
+	}
+	defer f.Close()
+	var requires int
+	inBlock := false
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		var path string
+		switch {
+		case line == "require (":
+			inBlock = true
+		case inBlock && line == ")":
+			inBlock = false
+		case inBlock && line != "" && !strings.HasPrefix(line, "//"):
+			path = strings.Fields(line)[0]
+		case strings.HasPrefix(line, "require "):
+			path = strings.Fields(line)[1]
+		}
+		if path == "" {
+			continue
+		}
+		requires++
+		for _, bad := range forbiddenModules {
+			if strings.HasPrefix(path, bad) {
+				t.Errorf("go.mod 里有 %s —— 它属于外壳, 不能成为库的依赖", path)
+			}
+		}
+		if strings.HasPrefix(path, hostModulePrefix) {
+			t.Errorf("go.mod 里有 %s —— 库不能依赖 akasha 的其他模块", path)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("go.mod 里共 %d 个依赖", requires)
+}
+
+// moduleImports 本模块下每个顶层包 (含其子目录) 的非测试文件引用的本模块内其他顶层包,
+// 去重排序。引用了 akasha 主模块的任何包时直接报错。
+// 排除 _test.go: 测试文件为了构造场景可以 import 更多东西, 不代表生产依赖。
+func moduleImports(t *testing.T) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); path != "." && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		top, _, nested := strings.Cut(filepath.ToSlash(path), "/")
+		if !nested {
+			return nil // 模块根目录 (本包) 只有说明与测试
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		if _, ok := out[top]; !ok {
+			out[top] = nil
+		}
+		for _, imp := range f.Imports {
+			ip := strings.Trim(imp.Path.Value, `"`)
+			if rest, ok := strings.CutPrefix(ip, modulePath+"/"); ok {
+				dep, _, _ := strings.Cut(rest, "/")
+				if dep != top && !slices.Contains(out[top], dep) {
+					out[top] = append(out[top], dep)
+				}
+				continue
+			}
+			if strings.HasPrefix(ip, hostModulePrefix) {
+				t.Errorf("%s 引用了 %s —— 库不能引用 akasha 主模块", path, ip)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("遍历本模块失败: %v", err)
+	}
+	for _, deps := range out {
+		slices.Sort(deps)
+	}
+	return out
+}
