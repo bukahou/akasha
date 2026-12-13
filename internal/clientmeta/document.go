@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // 说明文档的限制。

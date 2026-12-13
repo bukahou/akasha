@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 func baseQuery() url.Values {

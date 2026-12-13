@@ -24,12 +24,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/internal/conformance"
 	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/internal/telemetry"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // TestConformance ⭐ HTTP 黑盒测试 (conformance.Run) 对着进程内起的完整 akasha 跑: 与生产相同的

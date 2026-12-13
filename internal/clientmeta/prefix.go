@@ -17,7 +17,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // TrustedPrefixes 部署者列出的可信网址前缀: 只有落在这些前缀下的 client_id 才会被按网址认。

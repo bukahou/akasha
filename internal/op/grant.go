@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // RFC 7636 §4.1: code_verifier 是 43-128 个字符的高熵随机串。

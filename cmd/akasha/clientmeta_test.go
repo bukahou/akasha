@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // TestLoadSettings_按网址认客户端 默认关着; 写错的前缀拒绝启动并指出变量名; 开着时两种视图都先查名单。

@@ -22,10 +22,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // 互操作: 用通用的第三方 RP 库 (coreos/go-oidc + x/oauth2) 当一个守规范的下游,

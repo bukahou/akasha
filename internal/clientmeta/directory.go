@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 

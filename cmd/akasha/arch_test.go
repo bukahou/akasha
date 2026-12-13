@@ -36,12 +36,10 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":   {},
-	"config":   {},
-	"i18n":     {},
-	"keys":     {},
-	"resource": {},
-	"storage":  {},
+	"config":  {},
+	"i18n":    {},
+	"keys":    {},
+	"storage": {},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
@@ -53,11 +51,11 @@ var declaredDeps = map[string][]string{
 	"telemetry": {"idp/ratelimit", "server"},
 
 	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
-	"clientmeta": {"client", "idp/ratelimit"},
+	"clientmeta": {"idp/client", "idp/ratelimit"},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "client", "consent", "idp/ratelimit", "keys", "resource"},
+	"op": {"account", "consent", "idp/client", "idp/ratelimit", "idp/resource", "keys"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"i18n", "server"},

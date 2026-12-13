@@ -9,7 +9,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // issueTokens 逐级重签的落点: 用 akasha 私钥为该用户签发令牌。

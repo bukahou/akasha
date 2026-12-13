@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // version 程序的版本号, 构建时注入: go build -ldflags "-X main.version=v1.2.3"。

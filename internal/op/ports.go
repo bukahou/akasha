@@ -10,7 +10,7 @@ import (
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/keys"
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。

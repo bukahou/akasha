@@ -22,8 +22,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // 完整流程测试: 真实的 Handler 与 Service, 只把存储、读用户、签名换成内存实现。

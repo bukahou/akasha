@@ -101,7 +101,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/consent"
@@ -110,11 +109,12 @@ import (
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/resource"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/telemetry"
+	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 func main() {

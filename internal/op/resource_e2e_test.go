@@ -24,13 +24,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/resource"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // 端到端, 资源服务器的视角: 进程内起 akasha (真实的协议核心、同意页、签名密钥与数据库),

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 	"github.com/bukahou/akasha/pkg/oidcrp"
 )
 

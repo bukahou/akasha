@@ -13,9 +13,9 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 const (

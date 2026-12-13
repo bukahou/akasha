@@ -23,7 +23,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/clientmeta"
 	"github.com/bukahou/akasha/internal/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/internal/consent"
@@ -31,6 +30,7 @@ import (
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 

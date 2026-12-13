@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/bukahou/akasha/internal/account"
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/consent"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // 同意页需要协议核心提供的东西 (经 main 注入给 consent 包, 它不依赖本包):

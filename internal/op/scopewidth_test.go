@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/bukahou/akasha/internal/resource"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // TestScopeColumns_与长度上限一致 授权记录里每个 scope 列的宽度都等于 resource.MaxScopeLength:

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 const testDocURL = "https://client.example.test/oauth/doc"

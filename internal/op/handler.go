@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // HandlerDeps 协议端点的全部依赖, 由装配方注入。
