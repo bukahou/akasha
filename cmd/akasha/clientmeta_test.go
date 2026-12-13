@@ -20,7 +20,7 @@ func TestLoadSettings_按网址认客户端(t *testing.T) {
 		t.Error("不配时开着")
 	}
 	reg := client.Registry{}
-	front, back, err := newClientDirectories(&reg, s)
+	front, back, err := newClientDirectories(&reg, s, clientMetadataTransport{})
 	if err != nil || front != client.Directory(&reg) || back != client.Directory(&reg) {
 		t.Errorf("功能关着时应当只有固定名单: %T %T %v", front, back, err)
 	}
@@ -37,7 +37,7 @@ func TestLoadSettings_按网址认客户端(t *testing.T) {
 	if err != nil || !s.clientMetadataPrefixes.Enabled() || len(s.clientMetadataPrefixes.Strings()) != 2 {
 		t.Fatalf("两个前缀: %v %v", s, err)
 	}
-	front, back, err = newClientDirectories(&reg, s)
+	front, back, err = newClientDirectories(&reg, s, clientMetadataTransport{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,23 +49,24 @@ type GoogleSettings struct {
 // 凭证为空在这里就返回错误。凭证【错了】这里验证不出来 —— 发现文档是公开的,
 // 拿错凭证也照样取得到; 要到第一次换票才暴露。
 func NewGoogleProvider(s GoogleSettings) (*OIDCProvider, error) {
-	redirectURL, err := CallbackURL(s.Issuer, googleName)
-	if err != nil {
-		return nil, err
-	}
-	return newOIDCProvider(oidcSettings{
-		name:         googleName,
-		issuerURL:    GoogleIssuer,
-		redirectURL:  redirectURL,
-		clientID:     s.ClientID,
-		clientSecret: s.ClientSecret,
+	return NewOIDCProvider(s.OIDC())
+}
+
+// OIDC Google 上游作为一个标准 OIDC 上游的完整参数 (名字、issuer、范围、prompt 都是 Google 的)。
+func (s GoogleSettings) OIDC() OIDCSettings {
+	return OIDCSettings{
+		Name:         googleName,
+		IssuerURL:    GoogleIssuer,
+		ClientID:     s.ClientID,
+		ClientSecret: s.ClientSecret,
 		// openid 拿 id_token; email/profile 换取邮箱与展示名。
 		// 不多要 —— 请求越多权限, 用户越可能在同意页放弃。
-		scopes:       []string{"openid", "email", "profile"},
-		prompt:       googlePrompt,
-		cookieSecret: s.CookieSecret,
-		cookieSecure: s.CookieSecure,
-		flowTTL:      s.FlowTTL,
-		safeNext:     s.SafeNext,
-	})
+		Scopes:       []string{"openid", "email", "profile"},
+		Prompt:       googlePrompt,
+		Issuer:       s.Issuer,
+		CookieSecret: s.CookieSecret,
+		CookieSecure: s.CookieSecure,
+		FlowTTL:      s.FlowTTL,
+		SafeNext:     s.SafeNext,
+	}
 }

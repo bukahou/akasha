@@ -69,6 +69,52 @@ type oidcSettings struct {
 	safeNext     func(next string) bool
 }
 
+// OIDCSettings 一个标准 OIDC 上游的部署参数。
+type OIDCSettings struct {
+	// Name 上游在 URL 路径与 federated_identities.provider 列里的名字 (见 Provider.Name)
+	Name string
+	// IssuerURL 上游的 issuer; 它的发现文档据此取得
+	IssuerURL    string
+	ClientID     string
+	ClientSecret string
+	// Scopes 向上游要的范围
+	Scopes []string
+	// Prompt 发给上游授权页的 prompt (空 = 不带)
+	Prompt string
+	// Issuer akasha 自己的 issuer; 给上游登记的回调地址由它与 Name 生成 (见 CallbackURL)
+	Issuer string
+	// CookieSecret 往返状态 cookie 的签名密钥 (经 HKDF 派生后才使用)
+	CookieSecret string
+	// CookieSecure 状态 cookie 是否只走 https
+	CookieSecure bool
+	// FlowTTL 一次往返的有效期
+	FlowTTL time.Duration
+	// SafeNext 回跳目标的判据, 与 Handler 用的是同一个
+	SafeNext func(next string) bool
+}
+
+// NewOIDCProvider 构造一个标准 OIDC 上游。不访问网络 (发现文档由 Discover / RunDiscovery 去取);
+// 配置错误在这里就返回。
+func NewOIDCProvider(s OIDCSettings) (*OIDCProvider, error) {
+	redirectURL, err := CallbackURL(s.Issuer, s.Name)
+	if err != nil {
+		return nil, err
+	}
+	return newOIDCProvider(oidcSettings{
+		name:         s.Name,
+		issuerURL:    s.IssuerURL,
+		redirectURL:  redirectURL,
+		clientID:     s.ClientID,
+		clientSecret: s.ClientSecret,
+		scopes:       s.Scopes,
+		prompt:       s.Prompt,
+		cookieSecret: s.CookieSecret,
+		cookieSecure: s.CookieSecure,
+		flowTTL:      s.FlowTTL,
+		safeNext:     s.SafeNext,
+	})
+}
+
 // newOIDCProvider 校验配置并构造; 不访问网络。配置错误 (凭证、cookie 密钥为空) 在这里
 // 就返回 —— 那种错误重试多少次也不会好, 应当让启动失败。
 func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
