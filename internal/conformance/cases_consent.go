@@ -109,6 +109,14 @@ func (s *suite) testResource(t *testing.T) {
 
 	// 回调到本机: 同意过也再问 (证明不了接收方就是这个客户端, RFC 8252 §8.6)
 	mustConsentPage(t, s.authorize(t, s.newBrowser(t), s.resourceRequest(t, public), user), "回调到本机的第二次授权")
+
+	// 登录客户端申请自己 sector 的资源: 令牌的 client_id 与 sub 都与它登录时拿到的相同, 只有 aud
+	// 不同 —— /userinfo 仍然不认 (只认 aud 是 issuer 的)
+	own := s.resourceRequest(t, s.target.Login)
+	ownCode := s.loginCode(t, s.newBrowser(t), own, user)
+	ownTS := mustTokens(t, s.exchange(t, ownCode, own, authDefault), "登录客户端换自己 sector 的资源令牌")
+	s.mustResourceToken(t, "登录客户端自己 sector 的资源令牌", ownTS.AccessToken, s.target.Login.ID, sectorSub)
+	mustUnauthorizedBearer(t, s.userinfo(t, http.MethodGet, ownTS.AccessToken), "拿登录客户端自己 sector 的资源令牌调 /userinfo")
 }
 
 // mustResourceToken 资源服务器的视角: 只用公钥集离线验, 再核对 RFC 9068 §2.2 的各项。
