@@ -34,32 +34,45 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 
 ## 架构
 
-`cmd/akasha` 是装配处：按依赖顺序把各包拼起来，函数经注入在包之间传递。`internal/` 下的包与它们之间的依赖：
+`cmd/akasha` 是装配处：按依赖顺序把各包拼起来，函数经注入在包之间传递。
+不依赖数据库与进程的基础部分在 `pkg/idp`（一个单独的 Go 模块，见下），其余在 `internal/` 下。
+
+`internal/` 下的包与它们之间的依赖（`idp/` 开头的是 `pkg/idp` 里的包）：
 
 ```
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
-            → account / client / consent / keys / ratelimit / resource
-consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → i18n / server
-federation  上游 broker (akasha 当 RP; 协议部分用 pkg/oidcrp) → account
-login       登录页、说明页、隐私政策 (纯渲染器)            → i18n
-clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → client / ratelimit
-server      HTTP 生命周期、全局中间件、健康探针              → ratelimit
-telemetry   OpenTelemetry 追踪 (只读标准 OTEL_*)           → ratelimit / server
-account     用户库 = 身份权威                               (不依赖任何内部包)
-client      客户端名单                                      (同上)
-config      环境变量配置                                    (同上)
-i18n        界面文案与语言协商                              (同上)
-keys        签名、验签、在用公钥集                          (同上)
-ratelimit   按键限流 (进程内)                               (同上)
-resource    资源登记 (能给哪些应用接口签访问令牌)           (同上)
-storage     数据库连接与表结构迁移                          (同上)
+            → consent / idp/account / idp/client / idp/keys / idp/ratelimit / idp/resource / idp/rp
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → idp/i18n / server
+federation  上游 broker (akasha 当 RP; 协议部分用 idp/rp)    → idp/account / idp/rp
+login       登录页、说明页、隐私政策 (纯渲染器)            → idp/i18n
+clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → idp/client / idp/ratelimit
+server      HTTP 生命周期、全局中间件、健康探针              → idp/ratelimit
+telemetry   OpenTelemetry 追踪 (只读标准 OTEL_*)           → idp/ratelimit / server
+storage     数据库连接、表结构迁移、账号与公钥登记簿的存储   → idp/account / idp/keys
+config      环境变量配置                                    (不依赖任何内部包)
 ```
 
-依赖方向单向，由 `cmd/akasha/arch_test.go` 在测试里比对。
+`pkg/idp` 里的包互相不依赖：
+
+```
+account     账号规则 = 身份权威 (存储经接口 account.Store 由调用方实现)
+client      客户端名单
+i18n        界面文案与语言协商
+keys        签名、验签、在用公钥集 (公钥登记簿经接口 keys.KeyRegistry 由调用方实现)
+ratelimit   按键限流 (进程内)
+resource    资源登记 (能给哪些应用接口签访问令牌)
+rp          RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
+```
+
+依赖方向单向，由 `cmd/akasha/arch_test.go` 与 `pkg/idp/arch_test.go` 在测试里比对。
 `op` 与 `federation` 是同一套 OIDC 概念的镜像两侧：前者发授权码给下游（当 Provider），
 后者拿授权码找上游换（当 Relying Party），中间同为 `account` 裁决身份。
 
-`pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，下游应用与 akasha 自己的联邦登录都用它。
+`pkg/idp`（`github.com/bukahou/akasha/pkg/idp`）不从环境变量读配置、不连数据库，也不带数据库驱动与迁移工具；
+要持久化的东西经小接口交给调用方。akasha 服务在它上面加配置、数据库（`internal/storage` 里的实现）与 HTTP 服务。
+
+`pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
+akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
 
 ### 一次登录的流程
 
@@ -172,6 +185,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 ```bash
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
+(cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
