@@ -41,8 +41,8 @@ var declaredDeps = map[string][]string{
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
 
-	// 全局中间件里的按来源地址限流用 ratelimit 的接口
-	"server": {"idp/ratelimit"},
+	// 全局中间件里的按来源地址限流用 ratelimit 的接口; 安全头里的 CSP 来自 securityheaders (与同意页同一个出处)
+	"server": {"idp/ratelimit", "idp/securityheaders"},
 
 	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
 	"telemetry": {"idp/ratelimit", "server"},
@@ -55,8 +55,8 @@ var declaredDeps = map[string][]string{
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
 	"op": {"consent", "idp/account", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource", "idp/rp"},
 
-	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
-	"consent": {"idp/i18n", "server"},
+	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
+	"consent": {"idp/i18n", "idp/securityheaders"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
 
 //go:embed templates/*.html
@@ -205,8 +205,8 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	slog.InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
-	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 server.ContentSecurityPolicy)
-	w.Header().Set("Content-Security-Policy", server.ContentSecurityPolicy(originOf(p.RedirectURI)))
+	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 securityheaders.ContentSecurityPolicy)
+	w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(p.RedirectURI)))
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "consent.html", consentPageData{
 		Ticket:        id,

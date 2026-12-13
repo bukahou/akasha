@@ -39,6 +39,9 @@ var declaredDeps = map[string][]string{
 	"ratelimit": {}, // 按键限流 (进程内)
 	"resource":  {}, // 资源登记
 	"rp":        {}, // RP 一侧的协议 (跟任意 OIDC 上游走一遍登录)
+
+	// 页面的安全响应头 (CSP): 库里的页面与外壳的全局中间件用同一份
+	"securityheaders": {},
 }
 
 // modulePath 本模块的路径。

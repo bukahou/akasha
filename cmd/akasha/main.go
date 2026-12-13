@@ -37,11 +37,11 @@
 // 带 idp/ 的是身份内核库 pkg/idp 里的包 (独立模块; 库内各包之间的方向见 pkg/idp/arch_test.go)。
 //
 //	op          → consent / idp/keys / idp/client / idp/account / idp/resource / idp/ratelimit / idp/rp   (协议层调所有下层)
-//	consent     → idp/i18n / server         (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
+//	consent     → idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
 //	federation  → idp/account / idp/rp      (上游 broker; 协议部分用 rp)
 //	login       → idp/i18n                  (纯渲染器; op 的判据经注入送达)
 //	clientmeta  → idp/client / idp/ratelimit (按网址认客户端: 取说明文档; 功能默认关着)
-//	server      → idp/ratelimit             (全局中间件: 请求编号、访问日志、崩溃兜底、按来源地址限流)
+//	server      → idp/ratelimit / idp/securityheaders (全局中间件: 请求编号、访问日志、安全头、崩溃兜底、按来源地址限流)
 //	telemetry   → server / idp/ratelimit    (追踪: 服务端 span, 只读标准 OTEL_*; 没配端点时不启用)
 //	storage     → idp/account / idp/keys    (连接与迁移; 账号存储与公钥登记簿的 GORM 实现)
 //	idp/account → 无                        (身份权威在最底层, 不知道任何人; 存储经 account.Store 注入)
