@@ -1,5 +1,6 @@
 // Package storage 数据库连接的装配与日志策略、表结构迁移, 以及身份内核库 (pkg/idp)
-// 里存储接口的 GORM 实现 (账号存储 AccountStore、公钥登记簿 SigningKeyStore)。
+// 里存储接口的 GORM 实现 (授权记录与 pairwise 映射 GrantStore、同意记录 ConsentStore、
+// 账号存储 AccountStore、公钥登记簿 SigningKeyStore)。
 //
 // # 存在理由
 //

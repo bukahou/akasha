@@ -35,33 +35,46 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 ## 架构
 
 `cmd/akasha` 是装配处：按依赖顺序把各包拼起来，函数经注入在包之间传递。
-不依赖数据库与进程的基础部分在 `pkg/idp`（一个单独的 Go 模块，见下），其余在 `internal/` 下。
+身份协议本身（发证、收证、同意、登录页）在 `pkg/idp`（一个单独的 Go 模块，见下）；
+`internal/` 下是 akasha 服务的外壳：配置、数据库、HTTP 服务与追踪。
 
-`internal/` 下的包与它们之间的依赖（`idp/` 开头的是 `pkg/idp` 里的包）：
+`pkg/idp` 里的包与它们之间的依赖：
 
 ```
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
-            → consent / idp/account / idp/client / idp/keys / idp/ratelimit / idp/resource / idp/rp
-consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → idp/i18n / server
-federation  上游 broker (akasha 当 RP; 协议部分用 idp/rp)    → idp/account / idp/rp
-login       登录页、说明页、隐私政策 (纯渲染器)            → idp/i18n
-clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → idp/client / idp/ratelimit
-server      HTTP 生命周期、全局中间件、健康探针              → idp/ratelimit
-telemetry   OpenTelemetry 追踪 (只读标准 OTEL_*)           → idp/ratelimit / server
-storage     数据库连接、表结构迁移、账号与公钥登记簿的存储   → idp/account / idp/keys
-config      环境变量配置                                    (不依赖任何内部包)
+            → consent / account / client / keys / ratelimit / resource / rp
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → i18n / securityheaders
+federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / rp
+login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
+clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
 ```
 
-`pkg/idp` 里的包互相不依赖：
+以下几个不依赖库里别的包：
 
 ```
-account     账号规则 = 身份权威 (存储经接口 account.Store 由调用方实现)
-client      客户端名单
-i18n        界面文案与语言协商
-keys        签名、验签、在用公钥集 (公钥登记簿经接口 keys.KeyRegistry 由调用方实现)
-ratelimit   按键限流 (进程内)
-resource    资源登记 (能给哪些应用接口签访问令牌)
-rp          RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
+account          账号规则 = 身份权威 (存储经接口 account.Store 由调用方实现)
+client           客户端名单
+i18n             界面文案与语言协商
+keys             签名、验签、在用公钥集 (公钥登记簿经接口 keys.KeyRegistry 由调用方实现)
+ratelimit        按键限流 (进程内)
+resource         资源登记 (能给哪些应用接口签访问令牌)
+rp               RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
+securityheaders  页面的安全响应头 (CSP)
+```
+
+`op` 的授权记录与 pairwise 映射（`op.GrantStore`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
+同样经接口由调用方实现；任何实现都要跑的存储契约测试在 `op/optest` 与 `consent/consenttest`。
+
+`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
+
+```
+storage      数据库连接、表结构迁移, 以及库里各存储接口的 GORM 实现
+             → idp/account / idp/consent / idp/keys / idp/op
+server       HTTP 生命周期、全局中间件、健康探针              → idp/ratelimit / idp/securityheaders
+telemetry    OpenTelemetry 追踪 (只读标准 OTEL_*)           → idp/ratelimit / server
+config       环境变量配置                                    (不依赖任何内部包)
+conformance  HTTP 黑盒测试 (只经 HTTP 观察被测服务)          (不依赖任何内部包)
+integration  只有测试: 库与外壳拼在一起、连真实数据库的端到端测试
 ```
 
 依赖方向单向，由 `cmd/akasha/arch_test.go` 与 `pkg/idp/arch_test.go` 在测试里比对。
@@ -194,7 +207,7 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
-  有意改了页面之后用 `AKASHA_UPDATE_GOLDEN=1 go test ./internal/<包> -run TestPages_基准` 重写，再看 `git diff`。
+  有意改了页面之后用 `(cd pkg/idp && AKASHA_UPDATE_GOLDEN=1 go test ./<包> -run TestPages_基准)` 重写，再看 `git diff`。
 
 ## 技术选型
 
