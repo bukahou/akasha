@@ -6,8 +6,8 @@ import (
 	"net/http"
 
 	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // HandlerDeps 协议端点的全部依赖, 由装配方注入。

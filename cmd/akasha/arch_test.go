@@ -12,6 +12,9 @@ import (
 
 // 依赖方向的【声明】—— 须与本包 doc 注释一致。
 //
+// 键是 internal/ 下的包; 值里不带前缀的是 internal/ 下的包, 带 idp/ 前缀的是
+// 身份内核库 pkg/idp 里的包 (库内各包之间的方向由 pkg/idp/arch_test.go 管)。
+//
 // # 为什么这个测试存在
 //
 // 「单向且无环」不等于「符合声明的架构」: 一条计划外的依赖可以不成环、
@@ -33,29 +36,28 @@ var declaredDeps = map[string][]string{
 	"account": {},
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":    {},
-	"config":    {},
-	"i18n":      {},
-	"keys":      {},
-	"ratelimit": {},
-	"resource":  {},
-	"storage":   {},
+	"client":   {},
+	"config":   {},
+	"i18n":     {},
+	"keys":     {},
+	"resource": {},
+	"storage":  {},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
 
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口
-	"server": {"ratelimit"},
+	"server": {"idp/ratelimit"},
 
 	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
-	"telemetry": {"ratelimit", "server"},
+	"telemetry": {"idp/ratelimit", "server"},
 
 	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
-	"clientmeta": {"client", "ratelimit"},
+	"clientmeta": {"client", "idp/ratelimit"},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
 	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},
+	"op": {"account", "client", "consent", "idp/ratelimit", "keys", "resource"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"i18n", "server"},
@@ -70,6 +72,9 @@ var declaredDeps = map[string][]string{
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"
+
+// idpPrefix 身份内核库的包路径前缀; 它下面的包在声明里记作 "idp/<包名>"。
+const idpPrefix = "github.com/bukahou/akasha/pkg/idp/"
 
 func TestDependencyDirection(t *testing.T) {
 	root := filepath.Join("..", "..", "internal")
@@ -135,7 +140,7 @@ func TestAccountIsLeaf(t *testing.T) {
 	}
 }
 
-// internalImportsOf 解析一个包目录, 返回它 import 的内部包名 (去重排序)。
+// internalImportsOf 解析一个包目录, 返回它 import 的内部包名与库里的包名 (后者带 idp/ 前缀; 去重排序)。
 // 排除 _test.go: 测试文件为了构造场景可以 import 更多东西, 不代表生产依赖。
 func internalImportsOf(t *testing.T, dir string) []string {
 	t.Helper()
@@ -156,6 +161,11 @@ func internalImportsOf(t *testing.T, dir string) []string {
 		for _, f := range p.Files {
 			for _, imp := range f.Imports {
 				path := strings.Trim(imp.Path.Value, `"`)
+				// pkg/idp/i18n/i18ntest → idp/i18n (只看顶层包)
+				if rest, ok := strings.CutPrefix(path, idpPrefix); ok {
+					set["idp/"+strings.SplitN(rest, "/", 2)[0]] = true
+					continue
+				}
 				if !strings.HasPrefix(path, internalPrefix) {
 					continue
 				}

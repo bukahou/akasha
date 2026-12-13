@@ -12,7 +12,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/clientmeta/clientmetatest"
-	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // fakeClock 测试里的时钟。

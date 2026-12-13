@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // 留痕日志的事件名 (固定, 便于检索)。每一条都对应一次真正向外发出的请求, 而向外发请求的

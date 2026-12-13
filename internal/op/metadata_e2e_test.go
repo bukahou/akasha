@@ -29,9 +29,9 @@ import (
 	"github.com/bukahou/akasha/internal/consent"
 	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // 按网址认的客户端, 端到端: 进程内起 akasha (真实的协议核心、同意页、签名密钥与数据库), 客户端的

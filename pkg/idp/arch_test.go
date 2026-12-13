@@ -28,7 +28,10 @@ import (
 //	② 这条依赖是设计的一部分 → 同时更新此表
 //
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
-var declaredDeps = map[string][]string{}
+var declaredDeps = map[string][]string{
+	// 按键限流 (进程内); 不依赖库里任何别的包
+	"ratelimit": {},
+}
 
 // modulePath 本模块的路径。
 const modulePath = "github.com/bukahou/akasha/pkg/idp"

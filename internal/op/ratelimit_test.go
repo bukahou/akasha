@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // /token 与 /revoke 按 client_id 限流: 排在核对 secret 之前, 每个请求都计数。

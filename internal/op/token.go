@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/internal/client"
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/resource"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // tokenParams /token 读取的参数。每个最多出现一次 (RFC 6749 §3.2)。

@@ -10,7 +10,7 @@ import (
 	"github.com/bukahou/akasha/internal/federation"
 	"github.com/bukahou/akasha/internal/keys"
 	"github.com/bukahou/akasha/internal/login"
-	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // setValidEnv 一份能通过全部校验的环境 (占位值, 一眼即假)。

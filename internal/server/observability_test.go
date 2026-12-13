@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // captureLogs 把 slog 的默认 logger 换成写进缓冲区的 JSON (经 NewContextLogHandler),
