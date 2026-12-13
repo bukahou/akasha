@@ -45,7 +45,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 	authTime := time.Now().Truncate(time.Second)
 	ac := &AuthCode{
 		AuthTime:      &authTime,
-		CodeHash:      hashOpaque(code),
+		CodeHash:      HashOpaque(code),
 		ClientID:      req.ClientID,
 		UserID:        userID,
 		RedirectURI:   req.RedirectURI,

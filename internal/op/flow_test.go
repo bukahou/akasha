@@ -34,7 +34,7 @@ import (
 // 每个"必须被拒"的用例都配一个"必须通过"的对照: 对照通过, 才说明被拒的原因
 // 确实是用例改动的那一项, 而不是装置本身坏了。
 //
-// 内存存储与 Repository 跑同一组契约测试 (grantstore_contract_test.go)。
+// 内存存储与数据库实现跑同一组契约测试 (optest 包)。
 
 // flowSalt 测试用的 pairwise 盐, 一眼即假。
 const flowSalt = "flow-test-salt-not-a-secret-0000000000000000"
@@ -713,13 +713,13 @@ func TestFlow_auth_time(t *testing.T) {
 
 	before := time.Now().Truncate(time.Second)
 	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
-	recorded := store.codes[hashOpaque(code)].AuthTime
+	recorded := store.codes[HashOpaque(code)].AuthTime
 	if recorded == nil || recorded.Before(before) || recorded.After(time.Now()) {
 		t.Fatalf("签发授权码时记下的认证时刻 = %v, 期望在登录前后之间", recorded)
 	}
 
 	authTime := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
-	store.codes[hashOpaque(code)].AuthTime = &authTime
+	store.codes[HashOpaque(code)].AuthTime = &authTime
 	ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
 	if got := verifiedClaims(t, ts.IDToken)["auth_time"]; got != float64(authTime.Unix()) {
 		t.Errorf("兑换签出的 auth_time = %v, 期望登记的 %d", got, authTime.Unix())
@@ -738,7 +738,7 @@ func TestFlow_认证时刻未知时不下发auth_time(t *testing.T) {
 	store := newMemGrantStore()
 	f := newFlowFixtureWith(t, store)
 	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
-	store.codes[hashOpaque(code)].AuthTime = nil
+	store.codes[HashOpaque(code)].AuthTime = nil
 
 	ts := mustTokenSet(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA))
 	if v, ok := verifiedClaims(t, ts.IDToken)["auth_time"]; ok {
@@ -787,7 +787,7 @@ func TestFlow_只在申请offline_access时签refresh(t *testing.T) {
 func TestFlow_refresh总寿命(t *testing.T) {
 	store := newMemGrantStore()
 	f := newFlowFixtureWith(t, store)
-	record := func(token string) *RefreshToken { return store.refreshes[hashOpaque(token)] }
+	record := func(token string) *RefreshToken { return store.refreshes[HashOpaque(token)] }
 	ago := func(d time.Duration) *time.Time { at := time.Now().Add(-d).Truncate(time.Second); return &at }
 
 	ts := f.loginAndExchange(t, appA, f.user.ID)

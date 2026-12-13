@@ -9,10 +9,16 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
+// grantStoreUnderTest 流程测试要的存储能力 = 两个存储接口之和。
+type grantStoreUnderTest interface {
+	GrantStore
+	PairwiseSubStore
+}
+
 // memGrantStore GrantStore 与 PairwiseSubStore 的内存实现, 只给测试用。
 //
-// 语义以 Repository 为准, 两者跑同一组契约测试 (grantstore_contract_test.go)。
-// 这里的每个判断都对应 Repository 里的一步, 改其中一边时两边一起改,
+// 语义以数据库实现 (akasha 外壳的 storage.GrantStore) 为准, 两者跑同一组契约测试 (optest 包)。
+// 这里的每个判断都对应数据库实现里的一步, 改其中一边时两边一起改,
 // 契约测试会指出哪里不一致。
 type memGrantStore struct {
 	mu        sync.Mutex
@@ -56,7 +62,7 @@ func (m *memGrantStore) InsertCode(_ context.Context, ac *AuthCode) error {
 // ConsumeCode 与 Repository 同序: 查不到 → 已消费 (重放) → 已过期 → 核对 → 消费。
 // 整个过程持锁, 所以并发时恰好一个成功。
 func (m *memGrantStore) ConsumeCode(_ context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
-	hash := hashOpaque(code)
+	hash := HashOpaque(code)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ac, ok := m.codes[hash]
@@ -94,7 +100,7 @@ func (m *memGrantStore) InsertRefresh(_ context.Context, rt *RefreshToken) error
 
 // ConsumeRefresh 与 ConsumeCode 同序, 见上。
 func (m *memGrantStore) ConsumeRefresh(_ context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error) {
-	hash := hashOpaque(token)
+	hash := HashOpaque(token)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rt, ok := m.refreshes[hash]
@@ -153,7 +159,7 @@ func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, r
 func (m *memGrantStore) RevokeRefreshFamily(_ context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rt, ok := m.refreshes[hashOpaque(token)]
+	rt, ok := m.refreshes[HashOpaque(token)]
 	if !ok {
 		return nil, 0, ErrRefreshInvalid
 	}

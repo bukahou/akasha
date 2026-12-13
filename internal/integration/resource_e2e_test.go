@@ -1,4 +1,4 @@
-package op_test
+package integration_test
 
 import (
 	"context"
@@ -94,12 +94,12 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 
 	srv := httptest.NewUnstartedServer(nil)
 	env.issuer = "http://" + srv.Listener.Addr().String()
-	repo := op.NewRepository(db)
+	repo := storage.NewGrantStore(db)
 	svc := op.NewService(repo, repo, signer, accountRepo, env.issuer, e2eSalt, op.TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,
 	})
-	gate, err := consent.NewGate(consent.NewRepository(db), e2eSalt, false)
+	gate, err := consent.NewGate(storage.NewConsentStore(db), e2eSalt, false)
 	if err != nil {
 		t.Fatal(err)
 	}

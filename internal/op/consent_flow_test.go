@@ -249,7 +249,7 @@ func TestConsent_允许之后签码(t *testing.T) {
 		t.Fatalf("允许之后没拿到授权码: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	code := locationOf(t, w).Query().Get("code")
-	stored := f.store.codes[hashOpaque(code)]
+	stored := f.store.codes[HashOpaque(code)]
 	if stored == nil || stored.Resource != resAPI || stored.Scope != "api.read api.write" || stored.ClientID != thirdParty.id {
 		t.Errorf("签出的授权码记录不对: %+v", stored)
 	}

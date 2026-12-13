@@ -1,4 +1,4 @@
-package op
+package storage_test
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 )
 
@@ -23,7 +25,7 @@ import (
 // "删掉的条数对不对"。条数对而删错行, 是这类 bug 最典型的形态。
 func TestPurgeExpired(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
-	repo := NewRepository(db)
+	repo := storage.NewGrantStore(db)
 
 	now := time.Now()
 	tag := fmt.Sprintf("purge-test-%d", now.UnixNano())
@@ -34,10 +36,10 @@ func TestPurgeExpired(t *testing.T) {
 		expires time.Time
 		purged  bool
 	}{
-		{"code-live", now.Add(time.Minute), false},                        // 还没过期
-		{"code-just-expired", now.Add(-time.Minute), false},               // 刚过期, 排查还用得上
-		{"code-within-retention", now.Add(-authCodeRetention / 2), false}, // 保留期内
-		{"code-past-retention", now.Add(-authCodeRetention - time.Minute), true},
+		{"code-live", now.Add(time.Minute), false},                           // 还没过期
+		{"code-just-expired", now.Add(-time.Minute), false},                  // 刚过期, 排查还用得上
+		{"code-within-retention", now.Add(-op.AuthCodeRetention / 2), false}, // 保留期内
+		{"code-past-retention", now.Add(-op.AuthCodeRetention - time.Minute), true},
 	}
 	refreshes := []struct {
 		name    string
@@ -45,15 +47,15 @@ func TestPurgeExpired(t *testing.T) {
 		revoked bool
 		purged  bool
 	}{
-		{"refresh-live", now.Add(24 * time.Hour), false, false},                    // 在用
-		{"refresh-revoked-live", now.Add(24 * time.Hour), true, false},             // 已撤销但没过期: 仍须挡重放
-		{"refresh-within-retention", now.Add(-refreshRetention / 2), false, false}, // 过期但在保留期内
-		{"refresh-past-retention", now.Add(-refreshRetention - time.Hour), false, true},
-		{"refresh-revoked-past", now.Add(-refreshRetention - time.Hour), true, true}, // 撤销记录也有保留期
+		{"refresh-live", now.Add(24 * time.Hour), false, false},                       // 在用
+		{"refresh-revoked-live", now.Add(24 * time.Hour), true, false},                // 已撤销但没过期: 仍须挡重放
+		{"refresh-within-retention", now.Add(-op.RefreshRetention / 2), false, false}, // 过期但在保留期内
+		{"refresh-past-retention", now.Add(-op.RefreshRetention - time.Hour), false, true},
+		{"refresh-revoked-past", now.Add(-op.RefreshRetention - time.Hour), true, true}, // 撤销记录也有保留期
 	}
 
 	for i, c := range codes {
-		if err := repo.InsertCode(context.Background(), &AuthCode{
+		if err := repo.InsertCode(context.Background(), &op.AuthCode{
 			CodeHash: fmt.Sprintf("%s-%d", tag, i), ClientID: tag, UserID: 1,
 			RedirectURI: "https://example.test/cb", Scope: "openid", ExpiresAt: c.expires,
 		}); err != nil {
@@ -61,7 +63,7 @@ func TestPurgeExpired(t *testing.T) {
 		}
 	}
 	for i, rt := range refreshes {
-		if err := repo.InsertRefresh(context.Background(), &RefreshToken{
+		if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
 			TokenHash: fmt.Sprintf("%s-r%d", tag, i), FamilyID: tag, UserID: 1,
 			ClientID: tag, Scope: "openid", ExpiresAt: rt.expires, Revoked: rt.revoked,
 		}); err != nil {
@@ -69,8 +71,8 @@ func TestPurgeExpired(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		db.Where("client_id = ?", tag).Delete(&AuthCode{})
-		db.Where("client_id = ?", tag).Delete(&RefreshToken{})
+		db.Where("client_id = ?", tag).Delete(&op.AuthCode{})
+		db.Where("client_id = ?", tag).Delete(&op.RefreshToken{})
 	})
 
 	if _, _, err := repo.PurgeExpired(context.Background(), now); err != nil {
@@ -80,7 +82,7 @@ func TestPurgeExpired(t *testing.T) {
 	// 逐行核对去留 —— 条数对而删错行是这类 bug 最典型的形态
 	for i, c := range codes {
 		var n int64
-		db.Model(&AuthCode{}).Where("code_hash = ?", fmt.Sprintf("%s-%d", tag, i)).Count(&n)
+		db.Model(&op.AuthCode{}).Where("code_hash = ?", fmt.Sprintf("%s-%d", tag, i)).Count(&n)
 		if gone := n == 0; gone != c.purged {
 			verb := map[bool]string{true: "被删了", false: "还在"}
 			t.Errorf("%s %s, 期望%s", c.name, verb[gone], verb[c.purged])
@@ -88,7 +90,7 @@ func TestPurgeExpired(t *testing.T) {
 	}
 	for i, rt := range refreshes {
 		var n int64
-		db.Model(&RefreshToken{}).Where("token_hash = ?", fmt.Sprintf("%s-r%d", tag, i)).Count(&n)
+		db.Model(&op.RefreshToken{}).Where("token_hash = ?", fmt.Sprintf("%s-r%d", tag, i)).Count(&n)
 		if gone := n == 0; gone != rt.purged {
 			verb := map[bool]string{true: "被删了", false: "还在"}
 			t.Errorf("%s %s, 期望%s\n  删掉在用的 refresh = 所有用户下次刷新时被静默登出", rt.name, verb[gone], verb[rt.purged])
@@ -102,7 +104,7 @@ func TestPurgeExpired(t *testing.T) {
 // 删掉等于让老用户的 userinfo 永久失效 (sub 是单向哈希, 反推不回来)。
 func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
-	repo := NewRepository(db)
+	repo := storage.NewGrantStore(db)
 	ctx := context.Background()
 
 	tag := fmt.Sprintf("purge-sub-%d", time.Now().UnixNano())
@@ -110,19 +112,19 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 		t.Fatalf("登记映射失败: %v", err)
 	}
 	// 映射登记于十年前: 按时间判断去留的清理, 对它也会成立
-	if err := db.Model(&PairwiseSubRecord{}).Where("client_id = ?", tag).
+	if err := db.Model(&op.PairwiseSubRecord{}).Where("client_id = ?", tag).
 		Update("created_at", time.Now().Add(-10*365*24*time.Hour)).Error; err != nil {
 		t.Fatalf("改登记时刻失败: %v", err)
 	}
 	// 对照: 同一库里还有一条授权码与一条 refresh, 下面的清理必须把它们删掉 ——
 	// 否则"映射还在"可能只是因为清理什么都没做
-	if err := repo.InsertCode(ctx, &AuthCode{
+	if err := repo.InsertCode(ctx, &op.AuthCode{
 		CodeHash: tag + "-code", ClientID: tag, UserID: 1,
 		RedirectURI: "https://example.test/cb", Scope: "openid", ExpiresAt: time.Now().Add(time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.InsertRefresh(ctx, &RefreshToken{
+	if err := repo.InsertRefresh(ctx, &op.RefreshToken{
 		TokenHash: tag + "-refresh", FamilyID: tag, UserID: 1, ClientID: tag,
 		Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 	}); err != nil {
@@ -140,7 +142,7 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	}
 
 	var n int64
-	db.Model(&PairwiseSubRecord{}).Where("client_id = ?", tag).Count(&n)
+	db.Model(&op.PairwiseSubRecord{}).Where("client_id = ?", tag).Count(&n)
 	if n != 1 {
 		t.Error("pairwise_subs 的行被清理了 —— 老用户的 /userinfo 将永久失效")
 	}

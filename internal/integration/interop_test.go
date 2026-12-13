@@ -1,4 +1,4 @@
-package op_test
+package integration_test
 
 import (
 	"context"
@@ -79,7 +79,7 @@ func newInteropEnv(t *testing.T) *interopEnv {
 	srv := httptest.NewUnstartedServer(nil)
 	issuer := "http://" + srv.Listener.Addr().String()
 
-	repo := op.NewRepository(db)
+	repo := storage.NewGrantStore(db)
 	svc := op.NewService(repo, repo, signer, accountRepo, issuer, "interop-test-salt-not-a-secret-000000000000", op.TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
 		RefreshMaxLifetime: 90 * 24 * time.Hour,

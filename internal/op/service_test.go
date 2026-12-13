@@ -161,14 +161,14 @@ func TestRandomOpaque(t *testing.T) {
 func TestHashOpaque(t *testing.T) {
 	// 凭证入库前一律哈希: 拖库者拿到的是哈希, 无法还原出可用的 token
 	const plain = "some-refresh-token"
-	h := hashOpaque(plain)
+	h := HashOpaque(plain)
 	if h == plain {
-		t.Fatal("hashOpaque 返回了原文")
+		t.Fatal("HashOpaque 返回了原文")
 	}
 	if len(h) != 64 {
 		t.Errorf("长度 = %d, 期望 64", len(h))
 	}
-	if hashOpaque(plain) != h {
+	if HashOpaque(plain) != h {
 		t.Error("同一输入两次得到不同哈希")
 	}
 }

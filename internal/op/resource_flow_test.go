@@ -272,7 +272,7 @@ func TestResourceFlow_兑换与刷新(t *testing.T) {
 	if next.IDToken != "" {
 		t.Error("刷新签了 id_token")
 	}
-	stored := f.store.refreshes[hashOpaque(next.RefreshToken)]
+	stored := f.store.refreshes[HashOpaque(next.RefreshToken)]
 	if stored == nil || stored.Resource != resAPI || stored.FamilyStartedAt == nil {
 		t.Errorf("refresh 没有绑定资源或链起点: %+v", stored)
 	}
@@ -485,12 +485,12 @@ func TestResourceFlow_refresh总寿命(t *testing.T) {
 	code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierA, resAPI, ""), f.user.ID)
 	ts := mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierA, mcpClient.redirect(), resAPI), nil))
 	old := time.Now().Add(-flowRefreshMaxLifetime - time.Minute)
-	f.store.refreshes[hashOpaque(ts.RefreshToken)].FamilyStartedAt = &old
+	f.store.refreshes[HashOpaque(ts.RefreshToken)].FamilyStartedAt = &old
 	mustInvalidGrant(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil), "超过总寿命的资源 refresh")
 	// 对照: 差一小时到期的照常刷新
 	code = f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierB, resAPI, ""), f.user.ID)
 	ts = mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierB, mcpClient.redirect(), resAPI), nil))
 	recent := time.Now().Add(-flowRefreshMaxLifetime + time.Hour)
-	f.store.refreshes[hashOpaque(ts.RefreshToken)].FamilyStartedAt = &recent
+	f.store.refreshes[HashOpaque(ts.RefreshToken)].FamilyStartedAt = &recent
 	mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil))
 }

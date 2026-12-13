@@ -35,8 +35,8 @@ var declaredDeps = map[string][]string{
 	// 环境变量配置: 自足, 不依赖任何内部包
 	"config": {},
 
-	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (账号存储、公钥登记簿)
-	"storage": {"idp/account", "idp/keys"},
+	// 数据库连接、表结构迁移, 以及存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
+	"storage": {"consent", "idp/account", "idp/keys", "op"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},

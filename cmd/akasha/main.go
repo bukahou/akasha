@@ -42,7 +42,7 @@
 //	login       → idp/i18n                  (纯渲染器; op 的判据经注入送达)
 //	server      → idp/ratelimit / idp/securityheaders (全局中间件: 请求编号、访问日志、安全头、崩溃兜底、按来源地址限流)
 //	telemetry   → server / idp/ratelimit    (追踪: 服务端 span, 只读标准 OTEL_*; 没配端点时不启用)
-//	storage     → idp/account / idp/keys    (连接与迁移; 账号存储与公钥登记簿的 GORM 实现)
+//	storage     → op / consent / idp/account / idp/keys (连接与迁移; 授权记录、同意记录、账号存储与公钥登记簿的 GORM 实现)
 //	idp/account → 无                        (身份权威在最底层, 不知道任何人; 存储经 account.Store 注入)
 //	idp/i18n    → 无                        (界面文案与语言协商)
 //	idp/resource → 无                       (资源登记: 能给哪些应用接口签访问令牌)
@@ -301,10 +301,10 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 
 	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
 	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
-	// 它依赖的能力都是接口: opRepo 同时充当授权记录与 pairwise 映射两种存储,
+	// 它依赖的能力都是接口: grantStore 同时充当授权记录与 pairwise 映射两种存储,
 	// signer 负责签名, accountStore 负责读用户。
-	opRepo := op.NewRepository(db)
-	opSvc := op.NewService(opRepo, opRepo, signer, accountStore, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
+	grantStore := storage.NewGrantStore(db)
+	opSvc := op.NewService(grantStore, grantStore, signer, accountStore, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
 		IDToken:     cfg.IDTokenTTL,
 		AccessToken: cfg.AccessTokenTTL,
 		Refresh:     cfg.RefreshTTL,
@@ -315,7 +315,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 
 	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
 	// 凭证 cookie 的密钥由 pairwise salt 派生, Secure 跟着 issuer 走 (与联邦 cookie 同理)
-	consentGate, err := consent.NewGate(consent.NewRepository(db), cfg.PairwiseSalt, cfg.IssuerIsHTTPS())
+	consentGate, err := consent.NewGate(storage.NewConsentStore(db), cfg.PairwiseSalt, cfg.IssuerIsHTTPS())
 	if err != nil {
 		return nil, failStartup("初始化同意页失败", err)
 	}
@@ -368,7 +368,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 			Deny:     opHandler.DenyAuthorize,
 		},
 		Lookup:       opHandler,
-		Grants:       opRepo,
+		Grants:       grantStore,
 		PairwiseSalt: cfg.PairwiseSalt,
 		CookieSecure: cfg.IssuerIsHTTPS(),
 		Login: consent.LoginLinks{
@@ -486,7 +486,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	return &app{
 		handler: handler,
 		background: []func(ctx context.Context){
-			op.NewJanitor(opRepo).Run,
+			op.NewJanitor(grantStore).Run,
 			keySet.RunRefresh,
 			googleProvider.RunDiscovery,
 		},

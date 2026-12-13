@@ -151,7 +151,7 @@ func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, 
 		expiresAt = end
 	}
 	if err := s.grants.InsertRefresh(ctx, &RefreshToken{
-		TokenHash: hashOpaque(refresh),
+		TokenHash: HashOpaque(refresh),
 		FamilyID:  familyID,
 		UserID:    userID,
 		ClientID:  g.ClientID,

@@ -34,7 +34,7 @@ func TestRevoke(t *testing.T) {
 	}
 	mustInvalidGrant(t, f.token(resourceRefreshForm(mcpClient, second.RefreshToken, resAPI), nil), "撤销后用同家族的新 refresh")
 	for _, rt := range f.store.refreshes {
-		if rt.ClientID == mcpClient.id && rt.TokenHash == hashOpaque(second.RefreshToken) && rt.Revoked {
+		if rt.ClientID == mcpClient.id && rt.TokenHash == HashOpaque(second.RefreshToken) && rt.Revoked {
 			t.Error("撤销被记成了吊销 (再出现会被当成重放)")
 		}
 	}

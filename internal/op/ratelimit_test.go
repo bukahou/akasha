@@ -1,21 +1,12 @@
 package op
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/bukahou/akasha/internal/server"
-	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
@@ -111,81 +102,5 @@ func TestRevoke_按client限流(t *testing.T) {
 	// 对照: 别的 client 照常 (查不到的令牌按 RFC 7009 回 200)
 	if w := f.revokeToken(form, &appB); w.Code != http.StatusOK {
 		t.Errorf("别的 client 撤销: %d, 应为 200", w.Code)
-	}
-}
-
-// TestToken_按来源地址限流 真实的 op handler 包在全局中间件 (server.Wrap) 里, /token 按来源
-// 地址限流: 阈值以内照常换到令牌 (200), 超出回 429 (与协议其余错误同形); 别的来源不受影响。
-func TestToken_按来源地址限流(t *testing.T) {
-	const burst = 3
-	f := newFlowFixture(t)
-	lim, err := ratelimit.NewMemory(ratelimit.Rule{Rate: 0.001, Burst: burst}, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := server.Wrap(f.mux, server.Options{Routes: server.Routes{tokenPath: {Class: server.ClassToken}}, Limits: server.SourceLimits{
-		Token: server.SourceLimit{Limiter: lim, Reject: WriteRateLimited},
-	}})
-	exchangeFrom := func(source string) *httptest.ResponseRecorder {
-		code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
-		r := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(exchangeForm(code, verifierA, appA.redirect()).Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.SetBasicAuth(appA.id, appA.secret)
-		r.RemoteAddr = source
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		return w
-	}
-	for range burst {
-		mustTokenSet(t, exchangeFrom("198.51.100.1:4000"))
-	}
-	w := exchangeFrom("198.51.100.1:4000")
-	mustRateLimited(t, w, "同一来源超出阈值")
-	if w.Header().Get(server.RequestIDHeader) == "" {
-		t.Error("429 应带请求编号")
-	}
-	// 对照: 别的来源照常
-	mustTokenSet(t, exchangeFrom("198.51.100.2:4000"))
-}
-
-// TestReplay_安全事件带请求上下文 重放这类安全事件 (记在存储层) 用的是请求的 ctx:
-// 经全局中间件后带上这次请求的编号与来源地址。用真实的 Repository (dev 库, 行带测试标记)。
-func TestReplay_安全事件带请求上下文(t *testing.T) {
-	e := repositoryEnv(storagetest.Open(t))(t)
-	token := e.insertRefresh(t, "replay-ctx", "family-replay-ctx", time.Now().Add(time.Hour))
-	e.mustConsumeRefresh(t, token, "第一次")
-
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(server.NewContextLogHandler(slog.NewJSONHandler(&buf, nil))))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
-	var replayErr error
-	h := server.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, replayErr = e.store.ConsumeRefresh(r.Context(), token, acceptRefresh)
-	}), server.Options{})
-	r := httptest.NewRequest(http.MethodPost, "/token", nil)
-	r.RemoteAddr = "198.51.100.66:1"
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if !errors.Is(replayErr, ErrRefreshReplayed) {
-		t.Fatalf("第二次应判为重放: %v", replayErr)
-	}
-
-	var event map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		var m map[string]any
-		if json.Unmarshal([]byte(line), &m) == nil && strings.Contains(fmt.Sprint(m["msg"]), "重放") {
-			event = m
-		}
-	}
-	if event == nil {
-		t.Fatalf("没有重放的安全事件日志: %s", buf.String())
-	}
-	if event["request_id"] != w.Header().Get(server.RequestIDHeader) || event["client_ip"] != "198.51.100.66" {
-		t.Errorf("重放事件应带这次请求的编号与来源: %v", event)
-	}
-	if strings.Contains(buf.String(), token) {
-		t.Error("日志里出现了 refresh 令牌")
 	}
 }

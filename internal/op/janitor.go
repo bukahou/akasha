@@ -22,12 +22,12 @@ import (
 // 它是 /userinfo 的反查表, 与 token 的生命周期无关 —— 删掉等于让老用户的
 // userinfo 永久失效。这张表的增长是按【用户 × client】而非按次数, 量级完全不同。
 const (
-	// authCodeRetention code 过期后再保留多久。TTL 只有 60 秒, 一小时足够排查。
-	authCodeRetention = time.Hour
-	// refreshRetention refresh 过期后再保留多久。
+	// AuthCodeRetention code 过期后再保留多久。TTL 只有 60 秒, 一小时足够排查。
+	AuthCodeRetention = time.Hour
+	// RefreshRetention refresh 过期后再保留多久。
 	// 已撤销的行有审计价值 (它记录了一次重放检测), 但那件事发生时已经打了
 	// Warn 日志, 行本身留 7 天足够回溯。
-	refreshRetention = 7 * 24 * time.Hour
+	RefreshRetention = 7 * 24 * time.Hour
 	// janitorInterval 清理间隔。这不是一个需要及时的任务, 一小时一次即可。
 	janitorInterval = time.Hour
 )
@@ -37,10 +37,16 @@ const (
 // 多副本部署时每个副本都会跑它 —— 这是安全的: DELETE 是幂等的, 谁先跑到
 // 谁删掉, 后到的拿到 0 行。为此引入选主机制不值得。
 type Janitor struct {
-	repo *Repository
+	repo ExpiredPurger
 }
 
-func NewJanitor(repo *Repository) *Janitor { return &Janitor{repo: repo} }
+// ExpiredPurger 清理的存储: 删掉过期超过保留期 (AuthCodeRetention、RefreshRetention) 的
+// 授权码与 refresh, 返回两类各删了多少条。now 由调用方传入。
+type ExpiredPurger interface {
+	PurgeExpired(ctx context.Context, now time.Time) (codes, refreshes int64, err error)
+}
+
+func NewJanitor(repo ExpiredPurger) *Janitor { return &Janitor{repo: repo} }
 
 // Run 阻塞运行直到 ctx 取消。启动时先跑一次, 之后按间隔重复。
 //
