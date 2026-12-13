@@ -25,11 +25,11 @@ import (
 
 	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 

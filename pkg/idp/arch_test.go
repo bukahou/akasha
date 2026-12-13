@@ -31,6 +31,7 @@ import (
 var declaredDeps = map[string][]string{
 	// 以下几个是自足的基础设施, 不依赖库里任何别的包
 	"client":    {}, // 客户端名单
+	"i18n":      {}, // 界面文案与语言协商
 	"ratelimit": {}, // 按键限流 (进程内)
 	"resource":  {}, // 资源登记
 }

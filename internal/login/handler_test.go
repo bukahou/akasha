@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/internal/federation"
-	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 func newTestHandler(t *testing.T, deps Deps) *Handler {

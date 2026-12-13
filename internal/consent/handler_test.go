@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 const testSalt = "consent-test-salt-not-a-secret-000000000000"

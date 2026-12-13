@@ -37,7 +37,6 @@ var declaredDeps = map[string][]string{
 
 	// 以下几个是自足的基础设施, 不依赖任何内部包
 	"config":  {},
-	"i18n":    {},
 	"keys":    {},
 	"storage": {},
 
@@ -58,7 +57,7 @@ var declaredDeps = map[string][]string{
 	"op": {"account", "consent", "idp/client", "idp/ratelimit", "idp/resource", "keys"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
-	"consent": {"i18n", "server"},
+	"consent": {"idp/i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
@@ -66,7 +65,7 @@ var declaredDeps = map[string][]string{
 
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
-	"login": {"i18n"},
+	"login": {"idp/i18n"},
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"

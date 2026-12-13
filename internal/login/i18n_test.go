@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/i18n"
-	"github.com/bukahou/akasha/internal/i18n/i18ntest"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/i18n/i18ntest"
 )
 
 // goldenCases 页面基准: 这些请求下的完整输出存在 testdata/golden/<名字>.<语言>.html

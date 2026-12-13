@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 //go:embed templates/*.html

@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/i18n"
-	"github.com/bukahou/akasha/internal/i18n/i18ntest"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/i18n/i18ntest"
 )
 
 // TestPages_基准 协议核心显示给人看的页面 (与装配处一样由 consent 的提示页渲染): 已登出页,

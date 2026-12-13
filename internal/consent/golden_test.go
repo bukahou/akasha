@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/i18n/i18ntest"
+	"github.com/bukahou/akasha/pkg/idp/i18n/i18ntest"
 )
 
 // 页面基准: 下面这些请求的完整输出存在 testdata/golden/<名字>.<语言>.html (比对与改写见 i18ntest)。

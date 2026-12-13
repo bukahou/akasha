@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 // NoticePages 只能在本站显示的提示页 (多语言, 模板 message.html): 一句说明, 可带一行细节。

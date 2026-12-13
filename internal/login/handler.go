@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/bukahou/akasha/internal/i18n"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 const (

@@ -14,8 +14,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/i18n"
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 
 const (
