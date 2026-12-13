@@ -24,7 +24,7 @@ var logMethods = map[string]bool{
 	"Log": true, "LogAttrs": true, "With": true, "WithGroup": true, "AddAttrs": true,
 }
 
-// TestLogCalls_不带表内主键 internal 下的日志调用里不许出现 forbiddenLogKeys 里的字段名
+// TestLogCalls_不带表内主键 internal 下与 pkg/idp 里的日志调用里不许出现 forbiddenLogKeys 里的字段名
 // (直接作为键, 或包在 slog.Int64 / slog.Group 之类里)。
 func TestLogCalls_不带表内主键(t *testing.T) {
 	// 阳性对照: 两种写法各一处, 扫描必须都找到
@@ -41,23 +41,24 @@ func f(l *slog.Logger) {
 		t.Fatalf("阳性对照: 期望找到 2 处, 实际 %v —— 扫描失效", hits)
 	}
 
-	root := filepath.Join("..", "..", "internal")
 	scanned := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+	for _, root := range logScanRoots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			scanned++
+			for _, hit := range forbiddenLogKeysIn(t, path, nil) {
+				t.Errorf("%s: 日志带了表内主键字段", hit)
+			}
 			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		scanned++
-		for _, hit := range forbiddenLogKeysIn(t, path, nil) {
-			t.Errorf("%s: 日志带了表内主键字段", hit)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if scanned == 0 {
 		t.Fatal("一个源文件都没扫到 —— 路径不对")
