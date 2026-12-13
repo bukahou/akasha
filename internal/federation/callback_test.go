@@ -10,10 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
-
-	"github.com/bukahou/akasha/internal/storage"
-	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
@@ -21,8 +17,8 @@ import (
 // 换票失败 / 账号被封 / 正常完成, 各条路各有各的归宿。
 //
 // 上游用本地的假 OIDC 服务 (fakeUpstream), 协议部分走真实的 pkg/idp/rp ——
-// 状态 cookie、PKCE、nonce 都是真的。走不到 account 的几条不需要数据库;
-// 只有"正常完成"与"账号被封"要真实用户, 那两条需要数据库。
+// 状态 cookie、PKCE、nonce 都是真的。走不到 account 的几条不需要账号;
+// 只有"正常完成"与"账号被封"要真实用户: 走真实的 account.Service, 存放用内存实现 (memAccounts)。
 
 // spyBridge 记录 op 侧被怎么调用 —— 认证的最终归宿就体现在这两个回调上。
 type spyBridge struct {
@@ -276,24 +272,19 @@ func TestCallback_UnknownProvider(t *testing.T) {
 	}
 }
 
-// ---- 以下两条需要真实用户, 因此需要数据库 (开库规则见 storagetest 包) ----
+// ---- 以下几条需要真实用户: 真实的 account.Service, 存放用内存实现 ----
 
-func accountsForTest(t *testing.T) (*account.Service, *gorm.DB) {
+func accountsForTest(t *testing.T) (*account.Service, *memAccounts) {
 	t.Helper()
-	db := storagetest.Open(t)
-	return account.NewService(storage.NewAccountStore(db)), db
+	store := newMemAccounts()
+	return account.NewService(store), store
 }
 
-// uniqueSubject 给假上游一个本次运行独有的 subject, 并登记清理。
-func uniqueSubject(t *testing.T, db *gorm.DB, up *fakeUpstream) account.UpstreamIdentity {
+// uniqueSubject 给假上游一个本次运行独有的 subject。
+func uniqueSubject(t *testing.T, up *fakeUpstream) account.UpstreamIdentity {
 	t.Helper()
 	subject := fmt.Sprintf("fed-cb-%d", time.Now().UnixNano())
 	up.set(func(u *fakeUpstream) { u.identity.subject = subject })
-	internalID := account.DeriveInternalID("fake", subject)
-	t.Cleanup(func() {
-		db.Exec("DELETE fi FROM federated_identities fi JOIN users u ON fi.user_id = u.id WHERE u.internal_id = ?", internalID)
-		db.Exec("DELETE FROM users WHERE internal_id = ?", internalID)
-	})
 	return account.UpstreamIdentity{
 		Provider: "fake", Subject: subject,
 		Email: up.identity.email, EmailVerified: true, Name: up.identity.name, AvatarURL: up.identity.picture,
@@ -302,9 +293,9 @@ func uniqueSubject(t *testing.T, db *gorm.DB, up *fakeUpstream) account.Upstream
 
 // TestCallback_Success ⭐ 认证成功 → 调 Complete, 并把停车的 next 原样交回去; 状态 cookie 清掉。
 func TestCallback_Success(t *testing.T) {
-	accounts, db := accountsForTest(t)
+	accounts, _ := accountsForTest(t)
 	f := newFedFixture(t, accounts)
-	uniqueSubject(t, db, f.upstream)
+	uniqueSubject(t, f.upstream)
 
 	w := f.callback("code=xyz&state=" + f.state)
 
@@ -332,7 +323,7 @@ func TestCallback_Success(t *testing.T) {
 // TestCallback_SuccessWithoutNext 认证成功但没有任何应用在等 (在登录页没有 next 就点了上游):
 // 去注入的说明页地址, 不调 Complete。
 func TestCallback_SuccessWithoutNext(t *testing.T) {
-	accounts, db := accountsForTest(t)
+	accounts, _ := accountsForTest(t)
 	up := newFakeUpstream(t)
 	spy := &spyBridge{}
 	provider := newTestProvider(t, up, spySafeNext, false)
@@ -344,7 +335,7 @@ func TestCallback_SuccessWithoutNext(t *testing.T) {
 		AuthenticatedURL: "/notice-for-test?verified=1"}).Register(mux)
 	f := &fedFixture{mux: mux, upstream: up, provider: provider, spy: spy}
 	f.start(t, "")
-	uniqueSubject(t, db, f.upstream)
+	uniqueSubject(t, f.upstream)
 
 	w := f.callback("code=xyz&state=" + f.state)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/notice-for-test?verified=1" {
@@ -360,19 +351,16 @@ func TestCallback_SuccessWithoutNext(t *testing.T) {
 // 重试没有意义, 换个 provider 也进不去 —— 把人留在 akasha 的裸页面上,
 // RP 永远不知道发生了什么。
 func TestCallback_BannedGoesBackToRP(t *testing.T) {
-	accounts, db := accountsForTest(t)
+	accounts, store := accountsForTest(t)
 	f := newFedFixture(t, accounts)
-	id := uniqueSubject(t, db, f.upstream)
+	id := uniqueSubject(t, f.upstream)
 
 	// 先建号, 再封禁
 	u, err := accounts.ResolveUpstreamIdentity(context.Background(), id)
 	if err != nil {
 		t.Fatalf("预置用户失败: %v", err)
 	}
-	if err := db.Table("users").Where("id = ?", u.ID).
-		Update("status", account.StatusBanned).Error; err != nil {
-		t.Fatalf("封禁失败: %v", err)
-	}
+	store.setStatus(u.ID, account.StatusBanned)
 
 	f.callback("code=xyz&state=" + f.state)
 

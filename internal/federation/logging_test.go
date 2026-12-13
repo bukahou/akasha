@@ -8,20 +8,19 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/bukahou/akasha/internal/server"
 )
 
 // TestCallback_没走完的回调留痕带请求上下文 回调没走完时记一条固定事件名的日志, 带上请求编号与
-// 来源地址 (经全局中间件与日志 handler); state 校验失败记 Warn。日志里没有 code 与 state 的值。
+// 来源地址 (经全局中间件与日志 handler; 两者在外壳, 这里用替身, 见 hoststandins_test.go);
+// state 校验失败记 Warn。日志里没有 code 与 state 的值。
 func TestCallback_没走完的回调留痕带请求上下文(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
-	slog.SetDefault(slog.New(server.NewContextLogHandler(slog.NewJSONHandler(&buf, nil))))
+	slog.SetDefault(slog.New(ctxLogHandler{next: slog.NewJSONHandler(&buf, nil)}))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	f := newFedFixture(t, nil)
-	h := server.Wrap(f.mux, server.Options{})
+	h := withRequestInfo(f.mux)
 	callback := func(query string, withCookie bool) string {
 		r := httptest.NewRequest(http.MethodGet, "/federation/fake/callback?"+query, nil)
 		r.RemoteAddr = "198.51.100.4:5000"
@@ -32,7 +31,7 @@ func TestCallback_没走完的回调留痕带请求上下文(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		return w.Header().Get(server.RequestIDHeader)
+		return w.Header().Get(requestIDHeader)
 	}
 	const code = "code-value-not-for-logs"
 	stateID := callback("code="+code+"&state="+f.state, false) // 缺 cookie: 登录 CSRF 的形态

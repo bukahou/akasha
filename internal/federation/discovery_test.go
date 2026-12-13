@@ -10,8 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/bukahou/akasha/internal/server"
 )
 
 // 上游的发现文档在后台取: 取不到时服务照常运行, 只有用这个上游登录不可用;
@@ -27,16 +25,6 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-// readiness 用与 main 相同的方式挂上就绪检查: 数据库 (必需, 这里恒通过) + 上游 (非必需)。
-func readiness(p *OIDCProvider) *http.ServeMux {
-	mux := http.NewServeMux()
-	server.NewHealth(
-		server.Check{Name: "database", Probe: func(context.Context) error { return nil }},
-		server.Check{Name: "upstream-" + p.Name(), Optional: true, Probe: func(context.Context) error { return p.Ready() }},
-	).Register(mux)
-	return mux
 }
 
 func probe(mux *http.ServeMux) (int, string) {
