@@ -3,9 +3,9 @@ package integration_test
 import (
 	"testing"
 
-	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/login"
-	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/login"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // loginLinks 与装配处相同: 登录页的地址由 login 包生成。

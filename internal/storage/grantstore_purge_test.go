@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // PurgeExpired 是本仓唯一的 DELETE。WHERE 写错不会报错, 只会把还在用的

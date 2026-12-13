@@ -21,12 +21,12 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // 互操作: 用通用的第三方 RP 库 (coreos/go-oidc + x/oauth2) 当一个守规范的下游,

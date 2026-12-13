@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/consent"
+	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
 // Run 对 newEnv 造出的存储跑全部契约用例; 每个子测试调一次 newEnv。

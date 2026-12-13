@@ -3,8 +3,8 @@ package op_test
 import (
 	"testing"
 
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/op/optest"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // 授权记录存储的契约 (optest 包): 内存实现与数据库实现 (akasha 外壳的 storage.GrantStore)

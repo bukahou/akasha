@@ -35,8 +35,8 @@ var declaredDeps = map[string][]string{
 	// 环境变量配置: 自足, 不依赖任何内部包
 	"config": {},
 
-	// 数据库连接、表结构迁移, 以及存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
-	"storage": {"consent", "idp/account", "idp/keys", "op"},
+	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
+	"storage": {"idp/account", "idp/consent", "idp/keys", "idp/op"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
 	"conformance": {},
@@ -46,22 +46,6 @@ var declaredDeps = map[string][]string{
 
 	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
 	"telemetry": {"idp/ratelimit", "server"},
-
-	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
-	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op。
-	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	"op": {"consent", "idp/account", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource", "idp/rp"},
-
-	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
-	"consent": {"idp/i18n", "idp/securityheaders"},
-
-	// 上游 broker。刻意【不】依赖 op ——
-	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
-	"federation": {"idp/account", "idp/rp"},
-
-	// 托管页是纯渲染器, 只依赖界面文案。
-	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
-	"login": {"idp/i18n"},
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"

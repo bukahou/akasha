@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/pkg/idp/login"
 )
 
 // TestCombineBridges 每个 next 交给认领它的那一类; 都不认领的不跳。

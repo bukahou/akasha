@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/op/optest"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // TestReplay_安全事件带请求上下文 重放这类安全事件 (记在存储层) 用的是请求的 ctx:

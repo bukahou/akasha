@@ -24,10 +24,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // /jwks: 在用公钥集从进程内取。三种模式 (数据库 / 比对 / 挂载) 在同一组公钥下输出逐字节相同,

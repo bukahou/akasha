@@ -45,6 +45,22 @@ var declaredDeps = map[string][]string{
 
 	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
 	"clientmeta": {"client", "ratelimit"},
+
+	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
+	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
+	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
+	"op": {"account", "client", "consent", "keys", "ratelimit", "resource", "rp"},
+
+	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
+	"consent": {"i18n", "securityheaders"},
+
+	// 上游 broker。刻意【不】依赖 op ——
+	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由调用方注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
+	"federation": {"account", "rp"},
+
+	// 托管页是纯渲染器, 只依赖界面文案。
+	// 它需要的 SafeLocalNext 与 federation 一样由调用方注入, 不 import op。
+	"login": {"i18n"},
 }
 
 // modulePath 本模块的路径。

@@ -3,7 +3,7 @@ package op
 import (
 	"testing"
 
-	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/pkg/idp/login"
 )
 
 // newTestHandler 构造协议端点; 没给登录页地址时用 testLoginLinks。

@@ -42,7 +42,7 @@
 //
 // ① 本模块【永不】import akasha 主模块。依赖方向单向: akasha 反过来用本包
 //
-//	(internal/federation 经 Client 跟上游 provider 走登录), 反向则把 gorm/mysql 整套
+//	(pkg/idp/federation 经 Client 跟上游 provider 走登录), 反向则把 gorm/mysql 整套
 //	拖进每个消费者的 go.sum —— 嵌套模块存在的意义就没了。
 //
 // ② 应用特有常量【不进】本包。原生回调 scheme (geass://...)、cookie 前缀、

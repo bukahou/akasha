@@ -9,9 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/op/optest"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // 存储出故障、或核对与消费之间被别的请求抢先时的行为。

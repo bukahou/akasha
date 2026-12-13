@@ -26,8 +26,7 @@ func TestStyles_类与页面对得上(t *testing.T) {
 	}
 
 	var pages []string
-	// 用这份样式的 login 与 consent 两个包还在 akasha 主模块的 internal/ 下, 它们的模板按仓库里的相对位置读
-	for _, pattern := range []string{"../../../internal/login/templates/*.html", "../../../internal/consent/templates/*.html", "messages/*.yaml"} {
+	for _, pattern := range []string{"../login/templates/*.html", "../consent/templates/*.html", "messages/*.yaml"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
 			t.Fatalf("%s 下没有文件 (%v)", pattern, err)

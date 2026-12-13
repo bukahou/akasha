@@ -5,10 +5,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/op/optest"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // 授权记录存储的契约 (optest 包): 内存实现与 GrantStore (真实数据库) 跑同一组测试。

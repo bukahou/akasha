@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/bukahou/akasha/internal/config"
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 

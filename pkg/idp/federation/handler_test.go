@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/login"
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/login"
 )
 
 // newTestHandler 构造联邦端点; 没给的地址用与装配处相同的 (由 login 包生成)。

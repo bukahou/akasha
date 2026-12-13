@@ -8,10 +8,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/op/optest"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // GrantStore 独有的方法 (RevokeFamily 的返回条数) 对着真实数据库验。

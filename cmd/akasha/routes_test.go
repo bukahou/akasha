@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/federation"
-	"github.com/bukahou/akasha/internal/login"
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/login"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 

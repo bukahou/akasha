@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // maxCookieBytes 浏览器对单个 cookie (名字 + 值) 的上限是 4096 字节; 留出余量。

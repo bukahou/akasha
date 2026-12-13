@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/federation"
+	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 )
 

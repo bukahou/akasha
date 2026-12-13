@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/consent/consenttest"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/consent/consenttest"
 )
 
 // 同意记录存储的契约 (consenttest 包): 内存实现与 ConsentStore (真实数据库) 跑同一组断言。

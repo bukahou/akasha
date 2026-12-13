@@ -6,7 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/consent"
+	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
 // ConsentStore consent.Store 的 GORM 实现: consents 表的访问。

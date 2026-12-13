@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // Store 被测对象要提供的全部能力 = 两个存储接口之和。

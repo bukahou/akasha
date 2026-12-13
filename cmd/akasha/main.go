@@ -34,19 +34,21 @@
 //
 // # 依赖方向 (架构红线, 不允许反向)
 //
-// 带 idp/ 的是身份内核库 pkg/idp 里的包 (独立模块; 库内各包之间的方向见 pkg/idp/arch_test.go)。
+// 带 idp/ 的是身份内核库 pkg/idp 里的包 (独立模块; 库内各包之间的方向见 pkg/idp/arch_test.go,
+// 本进程内各包的方向见 cmd/akasha/arch_test.go)。外壳 (internal/) 依赖库, 库不引用外壳。
 //
-//	op          → consent / idp/keys / idp/client / idp/account / idp/resource / idp/ratelimit / idp/rp   (协议层调所有下层)
-//	consent     → idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
-//	federation  → idp/account / idp/rp      (上游 broker; 协议部分用 rp)
-//	login       → idp/i18n                  (纯渲染器; op 的判据经注入送达)
+//	storage     → idp/op / idp/consent / idp/account / idp/keys (连接与迁移; 授权记录、同意记录、账号存储与公钥登记簿的 GORM 实现)
 //	server      → idp/ratelimit / idp/securityheaders (全局中间件: 请求编号、访问日志、安全头、崩溃兜底、按来源地址限流)
 //	telemetry   → server / idp/ratelimit    (追踪: 服务端 span, 只读标准 OTEL_*; 没配端点时不启用)
-//	storage     → op / consent / idp/account / idp/keys (连接与迁移; 授权记录、同意记录、账号存储与公钥登记簿的 GORM 实现)
-//	idp/account → 无                        (身份权威在最底层, 不知道任何人; 存储经 account.Store 注入)
-//	idp/i18n    → 无                        (界面文案与语言协商)
-//	idp/resource → 无                       (资源登记: 能给哪些应用接口签访问令牌)
-//	idp/ratelimit → 无                      (按键限流; 进程内实现, 多实例各算各的)
+//	config      → 无                        (环境变量 → 配置)
+//
+//	idp/op         → idp/consent / idp/keys / idp/client / idp/account / idp/resource / idp/ratelimit / idp/rp (协议层调所有下层)
+//	idp/consent    → idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
+//	idp/federation → idp/account / idp/rp   (上游 broker; 协议部分用 rp)
+//	idp/login      → idp/i18n               (纯渲染器; op 的判据经注入送达)
+//	idp/clientmeta → idp/client / idp/ratelimit (按网址认客户端: 取说明文档; 功能默认关着)
+//	idp/account    → 无                     (身份权威在最底层, 不知道任何人; 存储经 account.Store 注入)
+//	idp/i18n、idp/keys、idp/client、idp/resource、idp/ratelimit、idp/rp、idp/securityheaders → 无
 //
 // op 与 federation 是同一套 OIDC 概念的镜像两侧: op 发 code 给下游 (akasha 当
 // Provider), federation 拿 code 找上游换 (akasha 当 Relying Party), 中间同为
@@ -103,18 +105,18 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/config"
-	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/federation"
-	"github.com/bukahou/akasha/internal/login"
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/telemetry"
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
+	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/login"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )

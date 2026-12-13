@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // GrantStore op.GrantStore 与 op.PairwiseSubStore 的 GORM 实现: auth_codes / refresh_tokens

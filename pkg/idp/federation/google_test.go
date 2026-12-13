@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/internal/login"
+	"github.com/bukahou/akasha/pkg/idp/login"
 )
 
 // TestStart_PromptReachesUpstream ⭐ 发给上游授权页的 prompt 总是 select_account,

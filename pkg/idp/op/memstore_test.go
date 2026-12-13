@@ -59,7 +59,7 @@ func (m *memGrantStore) InsertCode(_ context.Context, ac *AuthCode) error {
 	return nil
 }
 
-// ConsumeCode 与 Repository 同序: 查不到 → 已消费 (重放) → 已过期 → 核对 → 消费。
+// ConsumeCode 与数据库实现 (storage.GrantStore) 同序: 查不到 → 已消费 (重放) → 已过期 → 核对 → 消费。
 // 整个过程持锁, 所以并发时恰好一个成功。
 func (m *memGrantStore) ConsumeCode(_ context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
 	hash := HashOpaque(code)
@@ -135,7 +135,7 @@ func (m *memGrantStore) revokeFamilyLocked(familyID string) {
 	}
 }
 
-// ExpireGrant 对应 Repository.ExpireGrant。
+// ExpireGrant 对应 storage.GrantStore.ExpireGrant。
 func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -155,7 +155,7 @@ func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, r
 	return n, nil
 }
 
-// RevokeRefreshFamily 对应 Repository.RevokeRefreshFamily。
+// RevokeRefreshFamily 对应 storage.GrantStore.RevokeRefreshFamily。
 func (m *memGrantStore) RevokeRefreshFamily(_ context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

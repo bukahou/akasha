@@ -7,7 +7,7 @@
 // 有意改了页面之后, 设上 AKASHA_UPDATE_GOLDEN=1 跑一遍那个测试, 基准被改写成当前输出,
 // 再看 git diff 核对改动是不是想要的:
 //
-//	AKASHA_UPDATE_GOLDEN=1 go test ./internal/login -run TestPages_基准
+//	cd pkg/idp && AKASHA_UPDATE_GOLDEN=1 go test ./login -run TestPages_基准
 package i18ntest
 
 import (
