@@ -20,7 +20,7 @@ import (
 // callback 是整个登录流程里分支最多的一处: 上游取消 / 上游报错 / state 失效 / 缺 code /
 // 换票失败 / 账号被封 / 正常完成, 各条路各有各的归宿。
 //
-// 上游用本地的假 OIDC 服务 (fakeUpstream), 协议部分走真实的 pkg/oidcrp ——
+// 上游用本地的假 OIDC 服务 (fakeUpstream), 协议部分走真实的 pkg/idp/rp ——
 // 状态 cookie、PKCE、nonce 都是真的。走不到 account 的几条不需要数据库;
 // 只有"正常完成"与"账号被封"要真实用户, 那两条需要数据库。
 
@@ -145,7 +145,7 @@ func TestCallback_UpstreamCancel(t *testing.T) {
 	if len(f.spy.completed) != 0 {
 		t.Error("取消却调用了 Complete —— 未认证的人拿到了授权码")
 	}
-	// 取消不消费状态: cookie 留着自然过期 (与 pkg/oidcrp 的 Flow 同一种做法)
+	// 取消不消费状态: cookie 留着自然过期 (与 pkg/idp/rp 的 Flow 同一种做法)
 	if n := len(w.Result().Cookies()); n != 0 {
 		t.Errorf("取消时写了 %d 个 cookie, 期望不动状态 cookie", n)
 	}

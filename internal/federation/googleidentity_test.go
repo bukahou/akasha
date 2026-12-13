@@ -14,7 +14,7 @@ import (
 // 上游的 access token 等), 每个人的 internal_id 都会变, 各下游的 sub 随之全变。
 //
 // 用的是 Google 的完整参数 (GoogleSettings.OIDC(): 名字、范围、prompt), 只有上游的 issuer 换成
-// 本地的假 OIDC 服务; 状态 cookie、PKCE、nonce、验 id_token 都走真实的 pkg/oidcrp。
+// 本地的假 OIDC 服务; 状态 cookie、PKCE、nonce、验 id_token 都走真实的 pkg/idp/rp。
 func TestGoogleUpstream_身份(t *testing.T) {
 	up := newFakeUpstream(t)
 	// 虚构的 21 位数字 (Google sub 的形态)

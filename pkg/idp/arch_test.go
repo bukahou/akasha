@@ -38,6 +38,7 @@ var declaredDeps = map[string][]string{
 	"keys":      {}, // 签名、验签、在用公钥集; 公钥登记簿经 KeyRegistry 由调用方实现
 	"ratelimit": {}, // 按键限流 (进程内)
 	"resource":  {}, // 资源登记
+	"rp":        {}, // RP 一侧的协议 (跟任意 OIDC 上游走一遍登录)
 }
 
 // modulePath 本模块的路径。

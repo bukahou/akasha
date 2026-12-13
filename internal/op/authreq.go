@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/resource"
-	"github.com/bukahou/akasha/pkg/oidcrp"
+	"github.com/bukahou/akasha/pkg/idp/rp"
 )
 
 // AuthorizeRequest /authorize 的已解析参数。
@@ -238,12 +238,12 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 
 // SafeLocalNext 登录后要续跑的断点必须是本站的 /authorize 请求 (防开放重定向)。
 //
-// 先解析再判, 不比字符串开头: 先过 oidcrp.DefaultSafeNext 的判据 (不含控制字符与
+// 先解析再判, 不比字符串开头: 先过 rp.DefaultSafeNext 的判据 (不含控制字符与
 // 反斜杠、是本站绝对路径、解析后没有 scheme 与 host), 再要求原样的路径正好是
 // /authorize、带查询串、不带片段。停车时的断点是 "/authorize?" 加原请求的查询串,
 // 浏览器不会把片段发给服务端, 所以合法的断点都满足这几条。
 func SafeLocalNext(next string) bool {
-	if !oidcrp.DefaultSafeNext(next) || strings.Contains(next, "#") {
+	if !rp.DefaultSafeNext(next) || strings.Contains(next, "#") {
 		return false
 	}
 	u, err := url.Parse(next)

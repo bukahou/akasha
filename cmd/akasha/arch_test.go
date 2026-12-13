@@ -51,15 +51,16 @@ var declaredDeps = map[string][]string{
 	"clientmeta": {"idp/client", "idp/ratelimit"},
 
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
-	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"consent", "idp/account", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource"},
+	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op。
+	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
+	"op": {"consent", "idp/account", "idp/client", "idp/keys", "idp/ratelimit", "idp/resource", "idp/rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
 	"consent": {"idp/i18n", "server"},
 
 	// 上游 broker。刻意【不】依赖 op ——
-	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
-	"federation": {"idp/account"},
+	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
+	"federation": {"idp/account", "idp/rp"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。

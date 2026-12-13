@@ -8,7 +8,7 @@
 //
 // 同一组概念 (code / nonce / PKCE / state) 在两个角色里镜像出现, 但责任相反:
 // 作为 OP, state 只需原样回传, 保管是下游的事; 作为 RP, state 得自己保管、
-// 自己校验。RP 这一侧的协议 (状态 cookie、换票、验 id_token) 由 pkg/oidcrp 完成,
+// 自己校验。RP 这一侧的协议 (状态 cookie、换票、验 id_token) 由 pkg/idp/rp 完成,
 // 与各下游应用接 akasha 用的是同一个库。
 //
 // # 依赖方向

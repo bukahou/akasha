@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
-	"github.com/bukahou/akasha/pkg/oidcrp"
+	"github.com/bukahou/akasha/pkg/idp/rp"
 )
 
 // OIDCProvider 走标准 OIDC 的上游。协议部分 (状态 cookie、换票、验 id_token) 由
-// pkg/oidcrp 的 Client 完成。
+// pkg/idp/rp 的 Client 完成。
 //
 // # 发现文档在后台取
 //
@@ -24,11 +24,11 @@ import (
 // 照常工作 —— 上游或出站网络抖动时, 重启中的实例不会因此起不来。
 type OIDCProvider struct {
 	name string
-	cfg  oidcrp.Config
+	cfg  rp.Config
 	// prompt 发给这个上游授权页的 prompt (空 = 不带)
 	prompt string
 
-	client atomic.Pointer[oidcrp.Client]
+	client atomic.Pointer[rp.Client]
 	retry  retryPolicy
 	log    *slog.Logger
 }
@@ -130,13 +130,13 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 	log := slog.Default().With("provider", s.name)
 	return &OIDCProvider{
 		name: s.name,
-		cfg: oidcrp.Config{
+		cfg: rp.Config{
 			IssuerURL:    s.issuerURL,
 			ClientID:     s.clientID,
 			ClientSecret: s.clientSecret,
 			RedirectURL:  s.redirectURL,
 			Scopes:       s.scopes,
-			// 状态 cookie 的密钥由 oidcrp 经 HKDF 派生, 与原始密钥数学上独立
+			// 状态 cookie 的密钥由 rp 经 HKDF 派生, 与原始密钥数学上独立
 			CookieSecret: s.cookieSecret,
 			CookiePrefix: cookiePrefix,
 			CookiePath:   pathPrefix,
@@ -167,7 +167,7 @@ func (p *OIDCProvider) Discover(ctx context.Context) error {
 	if p.client.Load() != nil {
 		return nil
 	}
-	c, err := oidcrp.NewClient(ctx, p.cfg)
+	c, err := rp.NewClient(ctx, p.cfg)
 	if err != nil {
 		return err
 	}
@@ -205,17 +205,17 @@ func (p *OIDCProvider) Begin(w http.ResponseWriter, next string) (string, error)
 	if c == nil {
 		return "", ErrUpstreamUnavailable
 	}
-	return c.Begin(w, next, oidcrp.AuthOptions{Prompt: p.prompt})
+	return c.Begin(w, next, rp.AuthOptions{Prompt: p.prompt})
 }
 
-// reasonFromRP oidcrp 的原因码 → 本包的原因码 (登录页的文案按后者映射)。
+// reasonFromRP rp 的原因码 → 本包的原因码 (登录页的文案按后者映射)。
 var reasonFromRP = map[string]string{
-	oidcrp.ReasonCancelled: ReasonCancelled,
-	oidcrp.ReasonState:     ReasonState,
-	oidcrp.ReasonUpstream:  ReasonUpstream,
+	rp.ReasonCancelled: ReasonCancelled,
+	rp.ReasonState:     ReasonState,
+	rp.ReasonUpstream:  ReasonUpstream,
 }
 
-// Complete 见 Provider。日志由 oidcrp 记 (带 provider 字段), 这里不重复。
+// Complete 见 Provider。日志由 rp 记 (带 provider 字段), 这里不重复。
 func (p *OIDCProvider) Complete(w http.ResponseWriter, r *http.Request) (account.UpstreamIdentity, string, error) {
 	var zero account.UpstreamIdentity
 	c := p.client.Load()
@@ -225,7 +225,7 @@ func (p *OIDCProvider) Complete(w http.ResponseWriter, r *http.Request) (account
 	}
 	res, err := c.Complete(w, r)
 	if err != nil {
-		var ce *oidcrp.CallbackError
+		var ce *rp.CallbackError
 		if errors.As(err, &ce) {
 			reason, ok := reasonFromRP[ce.Reason]
 			if !ok {
