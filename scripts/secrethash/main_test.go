@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 func TestRun(t *testing.T) {

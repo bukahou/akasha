@@ -12,6 +12,10 @@ import (
 
 // 依赖方向的【声明】—— 须与本包 doc 注释一致。
 //
+// 键是 internal/ 下的包; 值里不带前缀的是 internal/ 下的包, 带 idp/ 前缀的是
+// 身份内核库 pkg/idp 里的包 ("idp" 是库的入口包本身; 库内各包之间的方向由 pkg/idp/arch_test.go 管)。
+// 启动程序本身 (cmd/akasha) 的依赖另在 declaredCommandDeps。
+//
 // # 为什么这个测试存在
 //
 // 「单向且无环」不等于「符合声明的架构」: 一条计划外的依赖可以不成环、
@@ -29,44 +33,34 @@ import (
 //
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
-	// 身份权威在最底层, 不知道任何人
-	"account": {},
+	// 环境变量配置: 自足, 不依赖任何内部包
+	"config": {},
 
-	// 以下几个是自足的基础设施, 不依赖任何内部包
-	"client":    {},
-	"config":    {},
-	"i18n":      {},
-	"keys":      {},
-	"ratelimit": {},
-	"resource":  {},
-	"storage":   {},
+	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
+	"storage": {"idp/account", "idp/consent", "idp/keys", "idp/op", "idp/store"},
 
-	// 全局中间件里的按来源地址限流用 ratelimit 的接口
-	"server": {"ratelimit"},
+	// 全局中间件里的按来源地址限流用 ratelimit 的接口; 安全头里的 CSP 来自 securityheaders (与同意页同一个出处)
+	"server": {"idp/ratelimit", "idp/securityheaders"},
 
 	// 追踪: 服务端 span 里写 server 解析出的来源与请求编号; SDK 的错误日志用 ratelimit 的闸门
-	"telemetry": {"ratelimit", "server"},
+	"telemetry": {"idp/ratelimit", "server"},
+}
 
-	// 按网址认客户端: 认出的是 client.Client; 向外取文档的次数用 ratelimit 限
-	"clientmeta": {"client", "ratelimit"},
-
-	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt);
-	// 同意页要的协议能力反过来由 main 注入, consent 不依赖 op
-	"op": {"account", "client", "consent", "keys", "ratelimit", "resource"},
-
-	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 server
-	"consent": {"i18n", "server"},
-
-	// 上游 broker。刻意【不】依赖 op ——
-	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由 main 注入
-	"federation": {"account"},
-
-	// 托管页是纯渲染器, 只依赖界面文案。
-	// 它需要的 SafeLocalNext 与 federation 一样由 main 注入, 不 import op。
-	"login": {"i18n"},
+// declaredCommandDeps 启动程序 (cmd/akasha, 本包的非测试文件) 的依赖: 外壳的各包, 身份内核的入口
+// (idp.NewEngine 装配各 feature), 以及外壳自己要读写的库里的类型 (客户端名单与资源登记的文件、
+// 公钥集来源、上游、限流规则、页面文案的语言、协议端点的种类)。
+var declaredCommandDeps = []string{
+	"config", "server", "storage", "telemetry",
+	"idp", "idp/client", "idp/clientmeta", "idp/federation", "idp/i18n", "idp/keys", "idp/op", "idp/ratelimit", "idp/resource",
 }
 
 const internalPrefix = "github.com/bukahou/akasha/internal/"
+
+// idpModule 身份内核库的模块路径 (它的入口包); 在声明里记作 "idp"。
+const idpModule = "github.com/bukahou/akasha/pkg/idp"
+
+// idpPrefix 身份内核库的包路径前缀; 它下面的包在声明里记作 "idp/<包名>"。
+const idpPrefix = "github.com/bukahou/akasha/pkg/idp/"
 
 func TestDependencyDirection(t *testing.T) {
 	root := filepath.Join("..", "..", "internal")
@@ -120,19 +114,7 @@ func TestDependencyDirection(t *testing.T) {
 	}
 }
 
-// TestAccountIsLeaf 单独立一条: 身份权威必须是依赖图的叶子。
-//
-// 这是整个架构最重要的一条约束 —— account 一旦依赖别人, 就意味着"谁是用户"
-// 这件事开始受协议层或传输层影响。它值得一个独立的、名字自解释的测试,
-// 而不是淹没在上面那张表里。
-func TestAccountIsLeaf(t *testing.T) {
-	deps := internalImportsOf(t, filepath.Join("..", "..", "internal", "account"))
-	if len(deps) != 0 {
-		t.Errorf("account 依赖了 %v —— 身份权威必须在最底层, 不依赖任何内部包", deps)
-	}
-}
-
-// internalImportsOf 解析一个包目录, 返回它 import 的内部包名 (去重排序)。
+// internalImportsOf 解析一个包目录, 返回它 import 的内部包名与库里的包名 (后者带 idp/ 前缀; 去重排序)。
 // 排除 _test.go: 测试文件为了构造场景可以 import 更多东西, 不代表生产依赖。
 func internalImportsOf(t *testing.T, dir string) []string {
 	t.Helper()
@@ -153,10 +135,19 @@ func internalImportsOf(t *testing.T, dir string) []string {
 		for _, f := range p.Files {
 			for _, imp := range f.Imports {
 				path := strings.Trim(imp.Path.Value, `"`)
+				if path == idpModule {
+					set["idp"] = true
+					continue
+				}
+				// pkg/idp/i18n/i18ntest → idp/i18n (只看顶层包)
+				if rest, ok := strings.CutPrefix(path, idpPrefix); ok {
+					set["idp/"+strings.SplitN(rest, "/", 2)[0]] = true
+					continue
+				}
 				if !strings.HasPrefix(path, internalPrefix) {
 					continue
 				}
-				// internal/account/password → account (只看顶层包)
+				// internal/storage/storagetest → storage (只看顶层包)
 				rest := strings.TrimPrefix(path, internalPrefix)
 				set[strings.SplitN(rest, "/", 2)[0]] = true
 			}
@@ -169,6 +160,21 @@ func internalImportsOf(t *testing.T, dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestDependencyDirection_启动程序 启动程序 (本包) 的依赖与 declaredCommandDeps 一致: 多了、少了都报。
+func TestDependencyDirection_启动程序(t *testing.T) {
+	actual := internalImportsOf(t, ".")
+	for _, dep := range actual {
+		if !contains(declaredCommandDeps, dep) {
+			t.Errorf("未声明的依赖: cmd/akasha → %s (若是有意的, 同时更新 declaredCommandDeps 与 main.go 的 doc 注释)", dep)
+		}
+	}
+	for _, d := range declaredCommandDeps {
+		if !contains(actual, d) {
+			t.Errorf("声明了但实际不存在的依赖: cmd/akasha → %s (声明已过时, 请清理)", d)
+		}
+	}
 }
 
 func contains(list []string, want string) bool {

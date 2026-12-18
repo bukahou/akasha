@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/bukahou/akasha/internal/op"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // policyByKind 协议端点的种类 → 全局中间件里的待遇 (限流分类与跨源放行)。

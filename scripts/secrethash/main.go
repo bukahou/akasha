@@ -21,7 +21,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/bukahou/akasha/internal/client"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // maxSecretInput 读标准输入的上限: secret 不会有这么长, 超了说明输入接错了。

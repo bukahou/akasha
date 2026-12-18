@@ -8,9 +8,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/client"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
 // 表结构迁移的测试都在临时库里跑 (storagetest.OpenScratchDatabase):

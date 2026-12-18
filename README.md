@@ -34,32 +34,69 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 
 ## 架构
 
-`cmd/akasha` 是装配处：按依赖顺序把各包拼起来，函数经注入在包之间传递。`internal/` 下的包与它们之间的依赖：
+身份协议本身（发证、收证、同意、登录页）在 `pkg/idp`（一个单独的 Go 模块，见下），
+由它的入口 `idp.NewEngine` 按依赖顺序把各包拼起来，函数经注入在包之间传递。
+`cmd/akasha` 与 `internal/` 是 akasha 服务的外壳：配置、数据库、HTTP 服务、追踪与命令行。
+
+`pkg/idp` 里的包与它们之间的依赖：
 
 ```
+idp         入口 (idp.NewEngine: 一次装配, 对外只有一个 Engine)   → 下面各包 (conformance 除外)
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
-            → account / client / consent / keys / ratelimit / resource
-consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → i18n / server
-federation  上游 broker (akasha 当 RP; 协议部分用 pkg/oidcrp) → account
-login       登录页、说明页、隐私政策 (纯渲染器)            → i18n
-clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)     → client / ratelimit
-server      HTTP 生命周期、全局中间件、健康探针              → ratelimit
-telemetry   OpenTelemetry 追踪 (只读标准 OTEL_*)           → ratelimit / server
-account     用户库 = 身份权威                               (不依赖任何内部包)
-client      客户端名单                                      (同上)
-config      环境变量配置                                    (同上)
-i18n        界面文案与语言协商                              (同上)
-keys        签名、验签、在用公钥集                          (同上)
-ratelimit   按键限流 (进程内)                               (同上)
-resource    资源登记 (能给哪些应用接口签访问令牌)           (同上)
-storage     数据库连接与表结构迁移                          (同上)
+            → consent / account / client / keys / ratelimit / resource / rp
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / i18n / securityheaders
+federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / rp
+login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
+clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
+store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
 ```
 
-依赖方向单向，由 `cmd/akasha/arch_test.go` 在测试里比对。
+以下几个不依赖库里别的包：
+
+```
+account          账号规则 = 身份权威 (存储经接口 account.Store 由调用方实现)
+client           客户端名单
+conformance      HTTP 黑盒测试 (只经 HTTP 观察被测服务; 任何宿主都能跑)
+i18n             界面文案与语言协商
+keys             签名、验签、在用公钥集 (公钥登记簿经接口 keys.KeyRegistry 由调用方实现)
+ratelimit        按键限流 (进程内)
+resource         资源登记 (能给哪些应用接口签访问令牌)
+rp               RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
+securityheaders  页面的安全响应头 (CSP)
+```
+
+`op` 的授权记录与 pairwise 映射（`op.GrantRecords`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
+同样经接口由调用方实现，`store` 包把它们合成一个 `store.Records`，另给内存实现（`store.NewMemory`）。
+这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
+任何实现都要跑的契约测试：`account/accounttest`（账号存储）、`store/storetest`（逐个方法，用户编号由实现方给出）
+与 `op/optest`（判定与存储合起来）。
+
+入口 `idp.NewEngine(idp.Config{…})` 校验配置并装配各包（不访问网络、不读写存储）；得到的 `Engine` 有
+`Register(mux)`（挂上全部端点）、`Endpoints()`（协议端点的种类，宿主据此配全局限流与跨源）、
+`Run(ctx)`（后台任务：清理过期记录、刷新在用公钥集、取上游的发现文档）、`Readiness()`（就绪检查项）。
+库里的日志写进 `Config.Logger`。`conformance.Run` 是 HTTP 黑盒测试，任何宿主都能对着自己的服务跑。
+
+外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、构造上游，交给 `idp.NewEngine`，
+再挂健康探针、套全局中间件、起服务；命令行子命令也在这里。`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
+
+```
+storage      数据库连接、表结构迁移, 以及库里各存储接口的 GORM 实现
+             → idp/account / idp/consent / idp/keys / idp/op / idp/store
+server       HTTP 生命周期、全局中间件、健康探针              → idp/ratelimit / idp/securityheaders
+telemetry    OpenTelemetry 追踪 (只读标准 OTEL_*)           → idp/ratelimit / server
+config       环境变量配置                                    (不依赖任何内部包)
+integration  只有测试: 库与外壳拼在一起、连真实数据库的端到端测试
+```
+
+依赖方向单向，由 `cmd/akasha/arch_test.go` 与 `pkg/idp/arch_test.go` 在测试里比对。
 `op` 与 `federation` 是同一套 OIDC 概念的镜像两侧：前者发授权码给下游（当 Provider），
 后者拿授权码找上游换（当 Relying Party），中间同为 `account` 裁决身份。
 
-`pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，下游应用与 akasha 自己的联邦登录都用它。
+`pkg/idp`（`github.com/bukahou/akasha/pkg/idp`）不从环境变量读配置、不连数据库，也不带数据库驱动与迁移工具；
+要持久化的东西经小接口交给调用方。akasha 服务在它上面加配置、数据库（`internal/storage` 里的实现）与 HTTP 服务。
+
+`pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
+akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
 
 ### 一次登录的流程
 
@@ -172,15 +209,18 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 ```bash
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
+(cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
 - 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
+- HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
+  （真实的临时库、假的上游）跑它。
 - `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
-  有意改了页面之后用 `AKASHA_UPDATE_GOLDEN=1 go test ./internal/<包> -run TestPages_基准` 重写，再看 `git diff`。
+  有意改了页面之后用 `(cd pkg/idp && AKASHA_UPDATE_GOLDEN=1 go test ./<包> -run TestPages_基准)` 重写，再看 `git diff`。
 
 ## 技术选型
 

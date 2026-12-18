@@ -35,8 +35,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // serviceName 默认的服务名; OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES 覆盖。

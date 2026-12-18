@@ -6,10 +6,10 @@ FROM golang:1.26 AS build
 WORKDIR /src
 
 # 先只拷依赖清单再 download —— 源码变动不会让依赖层缓存失效, 重建快得多。
-# pkg/oidcrp 是仓内的嵌套模块, 主模块经 replace 指向它的目录: 它的 go.mod 也要先在,
+# pkg/idp 是仓内的嵌套模块, 主模块经 replace 指向它的目录: 它的 go.mod 也要先在,
 # 否则 download 解析不了依赖图
 COPY go.mod go.sum ./
-COPY pkg/oidcrp/go.mod pkg/oidcrp/go.sum ./pkg/oidcrp/
+COPY pkg/idp/go.mod pkg/idp/go.sum ./pkg/idp/
 RUN go mod download
 
 COPY . .

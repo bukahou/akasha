@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/bukahou/akasha/internal/config"
-	"github.com/bukahou/akasha/internal/op"
-	"github.com/bukahou/akasha/internal/ratelimit"
 	"github.com/bukahou/akasha/internal/server"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // rateLimitRules 由配置推出的各类限流规则, 已校验。

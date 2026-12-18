@@ -1,9 +1,12 @@
-// Package storage 数据库连接的装配与日志策略。
+// Package storage 数据库连接的装配与日志策略、表结构迁移, 以及身份内核库 (pkg/idp)
+// 里存储接口的 GORM 实现 (授权记录与 pairwise 映射 GrantStore、同意记录 ConsentStore、
+// 账号存储 AccountStore、公钥登记簿 SigningKeyStore)。
 //
 // # 存在理由
 //
 // main.go 是装配蓝图, 不该含 GORM 的配置细节 (日志级别 / 慢查询阈值 / 参数过滤)。
 // 这些是"存储层策略", 集中在本包 —— 换驱动或调策略只动这里, 装配蓝图保持可读。
+// 库只定义接口、记录类型与规则, 不认识 GORM 与表; 表的行类型 (rows.go) 与语句都在这里。
 package storage
 
 import (

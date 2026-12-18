@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bukahou/akasha/internal/account"
 	"github.com/bukahou/akasha/internal/config"
 	"github.com/bukahou/akasha/internal/storage"
 )
@@ -48,7 +47,7 @@ func runAccount(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, accountUsage)
 			return 2
 		}
-		return withAccountAdmin(stderr, func(ctx context.Context, admin *account.Admin) int {
+		return withAccountAdmin(stderr, func(ctx context.Context, admin *storage.AccountAdmin) int {
 			return findAccounts(ctx, admin, *email, stdout, stderr)
 		})
 	case "delete":
@@ -66,7 +65,7 @@ func runAccount(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		logger := slog.New(slog.NewJSONHandler(stderr, nil))
-		return withAccountAdmin(stderr, func(ctx context.Context, admin *account.Admin) int {
+		return withAccountAdmin(stderr, func(ctx context.Context, admin *storage.AccountAdmin) int {
 			return deleteAccount(ctx, admin, userID, *confirm, stdout, stderr, logger)
 		})
 	default:
@@ -76,7 +75,7 @@ func runAccount(args []string, stdout, stderr io.Writer) int {
 }
 
 // withAccountAdmin 连库并交给 run; 只读 AKASHA_DB_DSN 与日志级别。
-func withAccountAdmin(stderr io.Writer, run func(ctx context.Context, admin *account.Admin) int) int {
+func withAccountAdmin(stderr io.Writer, run func(ctx context.Context, admin *storage.AccountAdmin) int) int {
 	dbCfg, err := config.LoadDatabaseConfig()
 	if err != nil {
 		fmt.Fprintf(stderr, "✗ %v\n", err)
@@ -99,10 +98,10 @@ func withAccountAdmin(stderr io.Writer, run func(ctx context.Context, admin *acc
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), accountTimeout)
 	defer cancel()
-	return run(ctx, account.NewAdmin(db))
+	return run(ctx, storage.NewAccountAdmin(db))
 }
 
-func findAccounts(ctx context.Context, admin *account.Admin, email string, stdout, stderr io.Writer) int {
+func findAccounts(ctx context.Context, admin *storage.AccountAdmin, email string, stdout, stderr io.Writer) int {
 	found, err := admin.FindByEmail(ctx, email)
 	if err != nil {
 		fmt.Fprintf(stderr, "✗ 查询失败: %v\n", err)
@@ -120,7 +119,7 @@ func findAccounts(ctx context.Context, admin *account.Admin, email string, stdou
 	return 0
 }
 
-func deleteAccount(ctx context.Context, admin *account.Admin, userID int64, confirm bool, stdout, stderr io.Writer, logger *slog.Logger) int {
+func deleteAccount(ctx context.Context, admin *storage.AccountAdmin, userID int64, confirm bool, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if !confirm {
 		rows, err := admin.CountUserData(ctx, userID)
 		if err != nil {
@@ -146,14 +145,14 @@ func deleteAccount(ctx context.Context, admin *account.Admin, userID int64, conf
 	return 0
 }
 
-func writeTableRows(w io.Writer, rows []account.TableRows) {
+func writeTableRows(w io.Writer, rows []storage.TableRows) {
 	for _, r := range rows {
 		fmt.Fprintf(w, "  %-22s %d\n", r.Table, r.Rows)
 	}
 }
 
 func reportAccountError(stderr io.Writer, userID int64, err error) int {
-	if errors.Is(err, account.ErrUserNotFound) {
+	if errors.Is(err, storage.ErrUserNotFound) {
 		fmt.Fprintf(stderr, "✗ 账号 %d 不存在\n", userID)
 		return 1
 	}

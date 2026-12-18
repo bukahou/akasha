@@ -18,13 +18,14 @@ import (
 var forbiddenLogKeys = map[string]bool{"user_id": true}
 
 // logMethods 视为写日志的调用 (slog 的包级函数与 Logger 方法, 以及往日志记录上加属性的方法)。
+// 只看方法名、不看接收者: 库里经注入的 logger 写日志 (h.log().InfoContext …) 同样在检查之内。
 var logMethods = map[string]bool{
 	"Debug": true, "Info": true, "Warn": true, "Error": true,
 	"DebugContext": true, "InfoContext": true, "WarnContext": true, "ErrorContext": true,
 	"Log": true, "LogAttrs": true, "With": true, "WithGroup": true, "AddAttrs": true,
 }
 
-// TestLogCalls_不带表内主键 internal 下的日志调用里不许出现 forbiddenLogKeys 里的字段名
+// TestLogCalls_不带表内主键 internal 下与 pkg/idp 里的日志调用里不许出现 forbiddenLogKeys 里的字段名
 // (直接作为键, 或包在 slog.Int64 / slog.Group 之类里)。
 func TestLogCalls_不带表内主键(t *testing.T) {
 	// 阳性对照: 两种写法各一处, 扫描必须都找到
@@ -35,29 +36,31 @@ import "log/slog"
 func f(l *slog.Logger) {
 	slog.Info("建号", "user_id", 1)
 	l.WarnContext(nil, "重放", slog.Group("g", slog.Int64("user_id", 2)))
+	h.log().InfoContext(nil, "注入的 logger", "user_id", 3)
 	slog.Info("正常", "client_id", "x")
 }`
-	if hits := forbiddenLogKeysIn(t, "sample.go", sample); len(hits) != 2 {
-		t.Fatalf("阳性对照: 期望找到 2 处, 实际 %v —— 扫描失效", hits)
+	if hits := forbiddenLogKeysIn(t, "sample.go", sample); len(hits) != 3 {
+		t.Fatalf("阳性对照: 期望找到 3 处, 实际 %v —— 扫描失效", hits)
 	}
 
-	root := filepath.Join("..", "..", "internal")
 	scanned := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+	for _, root := range logScanRoots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			scanned++
+			for _, hit := range forbiddenLogKeysIn(t, path, nil) {
+				t.Errorf("%s: 日志带了表内主键字段", hit)
+			}
 			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		scanned++
-		for _, hit := range forbiddenLogKeysIn(t, path, nil) {
-			t.Errorf("%s: 日志带了表内主键字段", hit)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if scanned == 0 {
 		t.Fatal("一个源文件都没扫到 —— 路径不对")

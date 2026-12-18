@@ -12,8 +12,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/account"
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestRunAccount_用法 参数不对一律退出码 2, 不连库。
@@ -42,7 +43,7 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	t.Setenv("AKASHA_DB_DSN", scratchDSN(t, db))
 	t.Setenv("AKASHA_DB_LOG_LEVEL", "silent")
 
-	svc := account.NewService(account.NewRepository(db))
+	svc := account.NewService(storage.NewAccountStore(db))
 	u, err := svc.ResolveUpstreamIdentity(t.Context(), account.UpstreamIdentity{
 		Provider: "testprovider", Subject: "cli-erase", Email: "cli@example.test", Name: "CLI",
 	})
@@ -55,8 +56,10 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 编号是表内主键的十进制写法 (子命令收的就是它)
+	uID, keepID := int64ID(t, u.ID), int64ID(t, keep.ID)
 	exp := time.Now().Add(time.Hour).UTC()
-	for _, uid := range []int64{u.ID, keep.ID} {
+	for _, uid := range []int64{uID, keepID} {
 		if err := db.Exec(`INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, expires_at)
 			VALUES (?, ?, ?, ?, ?)`, fmt.Sprintf("cli-refresh-%052d", uid), fmt.Sprintf("cli-family-%053d", uid), uid, "cli-client", exp).Error; err != nil {
 			t.Fatal(err)
@@ -66,7 +69,7 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	id := strconv.FormatInt(u.ID, 10)
+	id := strconv.FormatInt(uID, 10)
 
 	var out, errOut bytes.Buffer
 	if code := runAccount([]string{"find", "--email", "cli@example.test"}, &out, &errOut); code != 0 {
@@ -74,7 +77,7 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	}
 	// 按行取第一列 (编号) 比对: 按子串找会误中建号时间里的数字
 	if ids := firstColumns(out.String()); !slices.Equal(ids, []string{"编号", id}) {
-		t.Errorf("find 列出的编号 = %v, 期望只有 %s (另一个账号 %d 不该出现):\n%s", ids, id, keep.ID, out.String())
+		t.Errorf("find 列出的编号 = %v, 期望只有 %s (另一个账号 %d 不该出现):\n%s", ids, id, keepID, out.String())
 	}
 
 	out.Reset()
@@ -87,7 +90,7 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 			t.Errorf("预览输出缺 %q:\n%s", want, out.String())
 		}
 	}
-	if n := countRows(t, db, "users", "id", u.ID); n != 1 {
+	if n := countRows(t, db, "users", "id", uID); n != 1 {
 		t.Fatal("没带 --confirm 就删了")
 	}
 
@@ -100,14 +103,14 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 		t.Errorf("删除输出:\n%s", out.String())
 	}
 	for _, table := range []string{"federated_identities", "refresh_tokens", "pairwise_subs"} {
-		if n := countRows(t, db, table, "user_id", u.ID); n != 0 {
+		if n := countRows(t, db, table, "user_id", uID); n != 0 {
 			t.Errorf("%s 里还有 %d 行", table, n)
 		}
-		if n := countRows(t, db, table, "user_id", keep.ID); n != 1 {
+		if n := countRows(t, db, table, "user_id", keepID); n != 1 {
 			t.Errorf("另一个账号在 %s 里的行被动了 (%d 行)", table, n)
 		}
 	}
-	if n := countRows(t, db, "users", "id", u.ID); n != 0 {
+	if n := countRows(t, db, "users", "id", uID); n != 0 {
 		t.Error("users 那一行还在")
 	}
 	// 结构化日志: 一条 account.deleted, 只有各表行数
@@ -138,6 +141,16 @@ func TestRunAccount_查找预览删除(t *testing.T) {
 	if code := runAccount([]string{"delete", "--confirm", id}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "不存在") {
 		t.Errorf("再删一次: 退出码 %d, %q", code, errOut.String())
 	}
+}
+
+// int64ID 库的用户编号 → 表内主键 (本服务给出的编号是表内主键的十进制写法)。
+func int64ID(t *testing.T, id account.UserID) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(string(id), 10, 64)
+	if err != nil {
+		t.Fatalf("用户编号 %q 不是十进制整数: %v", id, err)
+	}
+	return n
 }
 
 // firstColumns 每个非空行的第一列。

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/internal/consent"
-	"github.com/bukahou/akasha/internal/op"
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // maxCookieBytes 浏览器对单个 cookie (名字 + 值) 的上限是 4096 字节; 留出余量。
@@ -18,7 +21,7 @@ const maxCookieBytes = 4000
 // 不超过浏览器的上限 —— 超了浏览器会悄悄丢掉, 用户点允许时才失败。这条把
 // op.MaxAuthorizeQueryLength 与同意页 cookie 的编码膨胀连起来核对。
 // 联邦往返的状态 cookie 由上游 provider 写 (要先取到它的发现文档), 同一项核对在
-// internal/federation 的 TestParkedRequestFitsInStateCookie。
+// pkg/idp/federation 的 TestParkedRequestFitsInStateCookie。
 func TestParkedRequestFitsInCookies(t *testing.T) {
 	const salt = "cookie-size-test-salt-not-a-secret-000000"
 	q := url.Values{
@@ -38,7 +41,9 @@ func TestParkedRequestFitsInCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, 1<<62); err != nil {
+	// 最长的用户编号: 表内主键 (BIGINT) 的最大值的十进制写法
+	longest := account.UserID(strconv.FormatInt(math.MaxInt64, 10))
+	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, longest); err != nil {
 		t.Fatal(err)
 	}
 	checkCookies(t, "同意页", w)

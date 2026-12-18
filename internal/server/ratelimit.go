@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bukahou/akasha/internal/ratelimit"
+	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
 // RouteClass 按来源地址限流的分类 (见 SourceLimits)。零值 ClassBrowser: 没列出的路径都归它。

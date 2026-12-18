@@ -1,0 +1,37 @@
+// Package store 应用要为协议状态实现的存储, 合在一起: 授权记录与 pairwise 映射 (op)、
+// 同意记录 (consent)。
+//
+// 各接口定义在用它的包里 (op.GrantRecords、op.PairwiseSubStore、consent.Store), 本包只把它们
+// 合成一个 (Records), 另给一份内存实现 (NewMemory) 与逐个方法的契约测试 (storetest)。
+// 接口只管存取, 每个方法一条语句; 授权码只能用一次、重放作废整组、过期无效这些判定在 op 里,
+// 不随存储实现变。
+//
+// 账号 (account.Store) 与公钥登记簿 (keys.KeyRegistry) 不在其中: 前者是应用自己的用户模型,
+// 后者只有部分公钥来源要用。
+package store
+
+import (
+	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/op"
+)
+
+// Records 协议状态的全部存储。实现方要跑通 storetest.Run (用自己形状的用户编号) 与 op/optest.Run;
+// 两套契约测的是每个方法的读写与判定合起来的语义, 不覆盖实现自己的边界 (例如数据库的事务隔离、
+// 主从延迟、列宽), 那部分由实现方自己的测试负责。
+type Records interface {
+	op.GrantRecords
+	op.PairwiseSubStore
+	consent.Store
+}
+
+// Memory Records 的内存实现: 进程内、不持久化, 重启即丢。给测试与示例用。
+type Memory struct {
+	*op.MemoryRecords
+	*consent.MemoryStore
+}
+
+func NewMemory() *Memory {
+	return &Memory{MemoryRecords: op.NewMemoryRecords(), MemoryStore: consent.NewMemoryStore()}
+}
+
+var _ Records = (*Memory)(nil)

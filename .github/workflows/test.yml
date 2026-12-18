@@ -86,6 +86,31 @@ jobs:
           AKASHA_TEST_DB_DSN: root@tcp(127.0.0.1:4000)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
         run: go test -race -count=1 ./...
 
+  # pkg/idp (身份内核库) 是嵌套 Go 模块 (自带 go.mod): 根模块经 replace 用它的代码,
+  # 但根模块的 go test ./... 不跑它的测试 —— 不单独跑, 它的回归在 CI 里完全不可见。
+  # 它的测试不连数据库、不读 AKASHA_* 环境变量, 所以这里不起数据库、不设环境变量。
+  test-idp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pkg/idp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: pkg/idp/go.mod
+          cache-dependency-path: pkg/idp/go.sum
+
+      - name: 构建
+        run: go build ./...
+
+      - name: 静态检查
+        run: go vet ./...
+
+      - name: 测试
+        run: go test -race -count=1 ./...
+
   # pkg/oidcrp 是嵌套 Go 模块 (自带 go.mod), 根模块的 go build ./... 不会
   # 下探它 —— 不单独跑, 它的回归在 CI 里完全不可见。
   test-oidcrp:
@@ -208,6 +233,10 @@ jobs:
         # 钉具体版本: 漏洞库每次都是最新的, 扫描工具本身不随某天的发布悄悄变化
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
-      - name: 依赖漏洞扫描 (嵌套模块)
+      - name: 依赖漏洞扫描 (嵌套模块 pkg/idp)
+        working-directory: pkg/idp
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: 依赖漏洞扫描 (嵌套模块 pkg/oidcrp)
         working-directory: pkg/oidcrp
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
