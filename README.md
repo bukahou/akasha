@@ -55,6 +55,7 @@ store       协议状态的存储合在一起 (Records)、内存实现、契约�
 ```
 account          账号规则 = 身份权威 (存储经接口 account.Store 由调用方实现)
 client           客户端名单
+conformance      HTTP 黑盒测试 (只经 HTTP 观察被测服务; 任何宿主都能跑)
 i18n             界面文案与语言协商
 keys             签名、验签、在用公钥集 (公钥登记簿经接口 keys.KeyRegistry 由调用方实现)
 ratelimit        按键限流 (进程内)
@@ -76,7 +77,6 @@ storage      数据库连接、表结构迁移, 以及库里各存储接口的 G
 server       HTTP 生命周期、全局中间件、健康探针              → idp/ratelimit / idp/securityheaders
 telemetry    OpenTelemetry 追踪 (只读标准 OTEL_*)           → idp/ratelimit / server
 config       环境变量配置                                    (不依赖任何内部包)
-conformance  HTTP 黑盒测试 (只经 HTTP 观察被测服务)          (不依赖任何内部包)
 integration  只有测试: 库与外壳拼在一起、连真实数据库的端到端测试
 ```
 

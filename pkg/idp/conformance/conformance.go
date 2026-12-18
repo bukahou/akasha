@@ -55,6 +55,11 @@ type Target struct {
 	// (仍然查令牌里没有约定之外的 claim)。
 	InternalIDs func(t *testing.T, user TestUser) []string
 
+	// DisableUser 宿主把这个人设为现在不能用 (例如封禁)。套件在 user 至少确认过一次身份之后调它,
+	// 之后验证: 他手里的 refresh 换不到新令牌、access_token 在 /userinfo 被拒、新的授权在确认
+	// 身份之后按规范回投 access_denied。设置没成功时钩子让测试失败。nil = 不测这一组。
+	DisableUser func(t *testing.T, user TestUser)
+
 	// Login 部署者自己的应用的登录客户端: 机密客户端, 标了免同意; Resource 的 sector 就是它。
 	// RedirectURI 是一个固定的 https 回调。PostLogoutRedirectURI 只登记为它的登出回跳地址,
 	// 不登记在别的客户端名下 (空 = 不测登出回跳)。
@@ -131,6 +136,7 @@ func Run(t *testing.T, target Target) {
 	t.Run("同意", s.testConsent)
 	t.Run("资源令牌", s.testResource)
 	t.Run("按网址认客户端", s.testMetadataClient)
+	t.Run("停用的账号", s.testDisabledUser)
 }
 
 // suite 一次 Run 的共用状态。

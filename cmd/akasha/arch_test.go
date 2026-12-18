@@ -38,9 +38,6 @@ var declaredDeps = map[string][]string{
 	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
 	"storage": {"idp/account", "idp/consent", "idp/keys", "idp/op"},
 
-	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖任何内部包 (别的宿主也要能跑它)
-	"conformance": {},
-
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口; 安全头里的 CSP 来自 securityheaders (与同意页同一个出处)
 	"server": {"idp/ratelimit", "idp/securityheaders"},
 

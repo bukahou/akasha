@@ -24,11 +24,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/bukahou/akasha/internal/conformance"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/internal/telemetry"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta/clientmetatest"
+	"github.com/bukahou/akasha/pkg/idp/conformance"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 )
 
@@ -173,7 +173,19 @@ func startAkasha(t *testing.T) *akashaHost {
 	host.target.Consent = consentOnPage
 	host.target.RevokeConsent = host.revokeConsent
 	host.target.InternalIDs = host.internalIDs
+	host.target.DisableUser = host.disableUser
 	return host
+}
+
+// disableUser 封禁测试用户: 把他的账号状态改成 banned (users.status 的取值见 scripts/schema.sql;
+// 本次独占的临时库里, 只改这一行)。
+func (h *akashaHost) disableUser(t *testing.T, user conformance.TestUser) {
+	t.Helper()
+	res := h.db.Exec("UPDATE users u JOIN federated_identities fi ON fi.user_id = u.id SET u.status = 'banned' "+
+		"WHERE fi.provider = ? AND fi.subject = ?", "google", user.Key)
+	if res.Error != nil || res.RowsAffected != 1 {
+		t.Fatalf("封禁测试用户 %s: 改了 %d 行 (%v), 期望 1 行", user.Key, res.RowsAffected, res.Error)
+	}
 }
 
 // revokeConsent 「已授权的应用」页: 经上游登录 → 在 (clientID, resource) 那一行点撤销。

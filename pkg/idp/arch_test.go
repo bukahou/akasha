@@ -64,6 +64,9 @@ var declaredDeps = map[string][]string{
 
 	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent
 	"store": {"account", "consent", "op"},
+
+	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
+	"conformance": {},
 }
 
 // modulePath 本模块的路径。

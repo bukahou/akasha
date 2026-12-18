@@ -15,7 +15,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/oauth2"
 
-	"github.com/bukahou/akasha/internal/conformance"
+	"github.com/bukahou/akasha/pkg/idp/conformance"
 )
 
 // fakeUpstream 测试里的上游 OIDC 服务 (代替 Google): 发现文档、公钥集、授权端点、令牌端点。
