@@ -87,9 +87,5 @@ func OpenPublicKeys(ctx context.Context, private *rsa.PrivateKey, s Settings) (*
 // OpenSigningKeyOnly 只有 private 的公钥的在用公钥集 (不登记、不读任何存储, 不做 I/O)。
 // 不需要轮换的应用用它。
 func OpenSigningKeyOnly(private *rsa.PrivateKey, logger *slog.Logger) (*ActiveKeySet, error) {
-	mounted, err := MountedKeySet(&private.PublicKey, nil)
-	if err != nil {
-		return nil, err
-	}
-	return OpenActiveKeySet(context.Background(), NewPublicKeySource(SourceMounted, nil, mounted, logger), logger)
+	return OpenStaticKeySet(private, nil, logger)
 }

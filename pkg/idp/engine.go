@@ -18,7 +18,9 @@ import (
 // Engine 装配好的身份内核: 协议端点、同意页、登录页、上游往返, 以及它们的后台任务与就绪检查。
 // 由 NewEngine 一次装配; 之后只读, 可并发使用。
 type Engine struct {
-	signer   *keys.Signer
+	// signer 签令牌的一方。协议核心只经 op.ClaimsSigner 用它: 以后要不重启换签名私钥,
+	// 在这个接口后面换实现即可
+	signer   signingKey
 	keySet   *keys.ActiveKeySet
 	janitor  *op.Janitor
 	upstream []federation.Provider
@@ -27,6 +29,12 @@ type Engine struct {
 	handlers []interface{ Register(mux *http.ServeMux) }
 	// safeNext 装配出的回跳目标判据 (测试核对它与 SafeNext 相同)
 	safeNext func(next string) bool
+}
+
+// signingKey 当前签名私钥: 签令牌, 并报出它的 kid (就绪检查核对它在公布的公钥集里)。
+type signingKey interface {
+	op.ClaimsSigner
+	Kid() string
 }
 
 // Endpoint 协议端点的路径与种类 (见 op.EndpointKind)。

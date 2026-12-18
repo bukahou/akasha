@@ -41,7 +41,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"os"
 
@@ -64,35 +63,14 @@ func NewSigner(private *rsa.PrivateKey) (*Signer, error) {
 	return &Signer{kid: kid, private: private}, nil
 }
 
-// LoadPrivateKey 读取签名私钥 PEM (PKCS8 或 PKCS1), 必须是 RSA。
+// LoadPrivateKey 读取签名私钥 PEM 文件 (PKCS8 或 PKCS1, 必须是 RSA; 见 ParsePrivateKey)。
 // 错误信息只带原因, 不带文件内容。
 func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取签名私钥失败: %w", err)
 	}
-	block, _ := pem.Decode(raw)
-	if block == nil {
-		return nil, errors.New("签名私钥 PEM 解码失败")
-	}
-
-	// PKCS8 是现代默认格式 (openssl genpkey, 即 scripts/genkey.sh 产出);
-	// PKCS1 是老式 openssl genrsa 的产物 —— 两种都收, 免得换台机器生成的密钥装不进来
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		if k1, err1 := x509.ParsePKCS1PrivateKey(block.Bytes); err1 == nil {
-			parsed = k1
-		} else {
-			return nil, fmt.Errorf("解析签名私钥失败: %w", err)
-		}
-	}
-	// PKCS8 能装 RSA/ECDSA/Ed25519 等多种密钥, 断言确保拿到的确实是 RSA
-	// (配了把 EC 密钥进来会在这里被拦下, 而不是等第一次签名时 panic)
-	private, ok := parsed.(*rsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("签名私钥不是 RSA 类型")
-	}
-	return private, nil
+	return ParsePrivateKey(raw)
 }
 
 // Kid 当前签名密钥指纹 (启动日志打它, 排查验签问题时对照 JWT header)。
