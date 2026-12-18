@@ -150,7 +150,7 @@ func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, 
 	if end := g.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime); end.Before(expiresAt) {
 		expiresAt = end
 	}
-	if err := s.grants.InsertRefresh(ctx, &RefreshToken{
+	if err := s.records.InsertRefresh(ctx, &RefreshToken{
 		TokenHash: HashOpaque(refresh),
 		FamilyID:  familyID,
 		UserID:    userID,

@@ -8,7 +8,7 @@ import (
 )
 
 // 授权记录与 pairwise 映射的记录类型、两种凭证的错误, 以及凭证明文到存储键的换算。
-// 存放由调用方实现 (GrantStore、PairwiseSubStore); 类型上的列名标记给按列映射的实现用。
+// 存放由调用方实现 (GrantRecords、PairwiseSubStore); 类型上的列名标记给按列映射的实现用。
 
 // AuthCode 对应 auth_codes 表 — 事务①的断点快照。
 type AuthCode struct {

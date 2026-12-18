@@ -19,7 +19,7 @@ import (
 // /jwks 的公钥集是 keys.ActiveKeySet, 两种存储由调用方实现 (akasha 是外壳里的 GORM 实现),
 // 读用户是账号存储 (account.Store 的实现)。
 // 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
-// 存储的内存实现与数据库实现跑同一组契约测试 (optest 包),
+// 存储的内存实现与数据库实现跑同一组契约测试 (optest 包: 判定与存储合起来的语义),
 // 保证换掉的只是存放位置, 不是语义。
 
 // ClaimsSigner 把组装好的 claims 签成 JWT, typ 写进头部 (RFC 7515 §4.1.9)。
@@ -44,37 +44,48 @@ type KeySetPublisher interface {
 	PublishedKeySet() *keys.JWKSet
 }
 
-// GrantStore 授权记录: 一次性授权码与 refresh 令牌家族。
+// GrantRecords 授权记录的存放: 一次性授权码与 refresh 令牌家族。
 //
-// 两个 Consume 先取出记录交给 verify 核对 (归属、PKCE 等), 核对通过才原子消费:
-// 并发时恰好一个成功。verify 返回的错误原样返回, 凭证不被消费 —— 核对没通过的
-// 请求之后带对参数重试, 不会被当成重放。
+// 只管存取, 每个方法对应一条语句 (ExpireGrant 两条)。判定 —— 授权码只能用一次、
+// 已用过的凭证再出现即重放 (作废整组)、过期即无效、核对不通过不消费 —— 在协议核心里
+// (Grants), 实现方不用各写一遍。
 //
-// 已消费的凭证再次出现 (不论是否已过期) 视为重放: 不调用 verify, 返回
-// ErrCodeReplayed / ErrRefreshReplayed, 并撤销同一家族里所有仍有效的 refresh。
-// 不存在或已过期返回 ErrCodeInvalid / ErrRefreshInvalid, 不撤销任何东西。
-// 查询本身出错时返回那个错误, 不当成"不存在" (那会把故障报成请求方的错,
-// 也会跳过重放判定)。
-//
-// 入参是凭证明文, 实现方只存它的哈希。
-type GrantStore interface {
+// 键是凭证明文的哈希 (HashOpaque), 实现方从不经手明文。判断"过期没有"的时刻都由调用方传入。
+// 查询本身出错时返回那个错误; "没有" 不是错误 (返回 nil 与 nil)。
+type GrantRecords interface {
+	// InsertCode 登记一张授权码。同一 CodeHash 已存在时返回错误。
 	InsertCode(ctx context.Context, ac *AuthCode) error
-	ConsumeCode(ctx context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error)
+	// FindCode 按哈希取授权码 (不论是否已用、是否过期); 没有返回 nil 与 nil。
+	FindCode(ctx context.Context, codeHash string) (*AuthCode, error)
+	// ConsumeCodeIfFresh 只在这张授权码未用过、且到 now 仍未过期时把它标成已用, 返回是否标上了。
+	// 判断与标记是同一个原子动作: 并发调用时恰好一个得到 true。
+	ConsumeCodeIfFresh(ctx context.Context, codeHash string, now time.Time) (bool, error)
+
+	// InsertRefresh 登记一张 refresh。同一 TokenHash 已存在时返回错误。
 	InsertRefresh(ctx context.Context, rt *RefreshToken) error
-	ConsumeRefresh(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error)
+	// FindRefresh 按哈希取 refresh (不论是否已吊销、是否过期); 没有返回 nil 与 nil。
+	FindRefresh(ctx context.Context, tokenHash string) (*RefreshToken, error)
+	// RevokeRefreshIfActive 只在这张 refresh 未吊销、且到 now 仍未过期时把它标成已吊销
+	// (滚动刷新时消费旧的一张), 返回是否标上了。并发调用时恰好一个得到 true。
+	RevokeRefreshIfActive(ctx context.Context, tokenHash string, now time.Time) (bool, error)
+	// RevokeFamily 把这一组里还没吊销的 refresh 全部标成已吊销 (发现重放时), 返回条数。
+	// familyID 为空时什么都不做、返回 0: 空组号不是一个组, 不能变成"吊销所有没有组号的行"。
+	RevokeFamily(ctx context.Context, familyID string) (int64, error)
+	// ExpireFamily 让这一组里未吊销、到 at 仍未过期的 refresh 在 at 过期 (客户端经撤销接口作废时),
+	// 返回条数。familyID 为空时什么都不做、返回 0 (理由同 RevokeFamily)。
+	ExpireFamily(ctx context.Context, familyID string, at time.Time) (int64, error)
+	// ExpireRefresh 同 ExpireFamily, 只针对这一张 (没有组号的旧记录)。
+	ExpireRefresh(ctx context.Context, tokenHash string, at time.Time) (int64, error)
 
 	// ExpireGrant 撤销同意时用: (用户, client, 资源) 仍有效的 refresh 与未兑换的授权码
-	// 立即过期, 返回 refresh 的条数。资源为空串时也认库里的 NULL (旧版本写的行)。
+	// 立即过期, 返回 refresh 的条数。资源为空串时也认存储里没有资源的旧记录。
 	//
 	// 让它们过期而不是标成已吊销: 已吊销的 refresh 再出现会被当成重放, 用户撤销之后
 	// 客户端来刷新是正常的事, 不该记成安全事件。
 	ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error)
 
-	// RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
-	// 核对归属, 通过后让它所在家族里仍有效的 refresh 立即过期, 返回这张的记录与过期条数。
-	// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。
-	// 与 ExpireGrant 同理用过期而不是吊销: 撤销之后再出现不是重放。
-	RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error)
+	// PurgeExpired 见 ExpiredPurger (清理任务用)。
+	ExpiredPurger
 }
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。

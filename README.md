@@ -62,8 +62,9 @@ rp               RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
 securityheaders  页面的安全响应头 (CSP)
 ```
 
-`op` 的授权记录与 pairwise 映射（`op.GrantStore`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
-同样经接口由调用方实现；任何实现都要跑的存储契约测试在 `op/optest` 与 `consent/consenttest`。
+`op` 的授权记录与 pairwise 映射（`op.GrantRecords`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
+同样经接口由调用方实现。这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，
+不随存储实现变。任何实现都要跑的契约测试在 `op/optest`（判定与存储合起来）与 `consent/consenttest`。
 
 `internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
 

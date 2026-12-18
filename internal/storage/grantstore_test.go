@@ -14,8 +14,8 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
-// GrantStore 独有的方法 (RevokeFamily 的返回条数) 对着真实数据库验。
-// 原子消费、重放判定与整族撤销是 op.GrantStore 契约的一部分,
+// GrantStore 的几个方法 (RevokeFamily 的返回条数、旧版本写的行) 对着真实数据库验。
+// 原子消费、重放判定与整族撤销是判定 (op.Grants) 与存储合起来的契约,
 // 在 grantstore_contract_test.go 里与内存实现跑同一组测试 (optest 包)。
 
 // seedFixture 造一条 code + 同家族的两条 refresh, 返回明文凭证。
@@ -145,7 +145,7 @@ func TestRepository_旧版本写的行没有资源(t *testing.T) {
 		op.HashOpaque(code), tag, time.Now().Add(time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	ac, err := repo.ConsumeCode(ctx, code, optest.AcceptCode)
+	ac, err := op.NewGrants(repo).ConsumeCode(ctx, code, optest.AcceptCode)
 	if err != nil || ac.Resource != "" {
 		t.Fatalf("NULL 资源的授权码: %v, 资源 = %q", err, optest.ResourceOf(ac))
 	}
@@ -154,7 +154,7 @@ func TestRepository_旧版本写的行没有资源(t *testing.T) {
 		op.HashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	rt, err := repo.ConsumeRefresh(ctx, token, optest.AcceptRefresh)
+	rt, err := op.NewGrants(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh)
 	if err != nil || rt.Resource != "" {
 		t.Fatalf("NULL 资源的 refresh: %v, %+v", err, rt)
 	}
@@ -186,7 +186,7 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 	if n, err := repo.ExpireGrant(ctx, 7, tag, "", time.Now()); err != nil || n != 1 {
 		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
 	}
-	if _, err := repo.ConsumeRefresh(ctx, token, optest.AcceptRefresh); err != op.ErrRefreshInvalid {
+	if _, err := op.NewGrants(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); err != op.ErrRefreshInvalid {
 		t.Errorf("作废后再用: %v", err)
 	}
 }
@@ -212,7 +212,8 @@ func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now().Add(-op.RefreshRetention-time.Hour)); err != nil || n != 1 {
 		t.Fatalf("撤销: %d (%v)", n, err)
 	}
-	if _, _, err := repo.PurgeExpired(ctx, time.Now()); err != nil {
+	now := time.Now()
+	if _, _, err := repo.PurgeExpired(ctx, now.Add(-op.AuthCodeRetention), now.Add(-op.RefreshRetention)); err != nil {
 		t.Fatal(err)
 	}
 	var left []string

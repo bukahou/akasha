@@ -8,7 +8,7 @@
 // 各子包之间的依赖方向由本目录的 arch_test.go 比对。
 //
 // 库不从环境变量读配置、不连数据库、不带数据库驱动与迁移工具: 要持久化的东西经子包里的小接口
-// (如 account.Store、keys.KeyRegistry、op.GrantStore、consent.Store) 交给调用方实现,
+// (如 account.Store、keys.KeyRegistry、op.GrantRecords、consent.Store) 交给调用方实现,
 // 存储的契约测试在 op/optest 与 consent/consenttest。akasha 服务自己就是「库 + 外壳」:
 // 外壳负责配置、数据库、表结构与进程, 用的是同一套接口。
 //

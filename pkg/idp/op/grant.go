@@ -55,7 +55,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID i
 		ExpiresAt:     time.Now().Add(s.ttl.AuthCode),
 		Resource:      req.Resource,
 	}
-	if err := s.grants.InsertCode(ctx, ac); err != nil {
+	if err := s.records.InsertCode(ctx, ac); err != nil {
 		return "", err
 	}
 	return code, nil
@@ -79,7 +79,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if !isValidVerifier(verifier) {
 		return nil, ErrPKCEMalformed
 	}
-	// 归属与 PKCE 在消费之前核对 (见 GrantStore): 核对没通过不消费授权码,
+	// 归属与 PKCE 在消费之前核对 (见 Grants.ConsumeCode): 核对没通过不消费授权码,
 	// 合法客户端带对参数重试不会被当成重放。
 	ac, err := s.grants.ConsumeCode(ctx, code, func(ac *AuthCode) error {
 		// 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)

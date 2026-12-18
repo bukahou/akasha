@@ -40,10 +40,11 @@ type Janitor struct {
 	repo ExpiredPurger
 }
 
-// ExpiredPurger 清理的存储: 删掉过期超过保留期 (AuthCodeRetention、RefreshRetention) 的
-// 授权码与 refresh, 返回两类各删了多少条。now 由调用方传入。
+// ExpiredPurger 清理的存储: 删掉过期时刻早于 codesBefore 的授权码与早于 refreshesBefore 的
+// refresh, 返回两类各删了多少条。截止时刻由清理任务按保留期 (AuthCodeRetention、RefreshRetention)
+// 算好传入; 实现方只按它删, 不另算。pairwise 映射与同意记录不在清理之列。
 type ExpiredPurger interface {
-	PurgeExpired(ctx context.Context, now time.Time) (codes, refreshes int64, err error)
+	PurgeExpired(ctx context.Context, codesBefore, refreshesBefore time.Time) (codes, refreshes int64, err error)
 }
 
 func NewJanitor(repo ExpiredPurger) *Janitor { return &Janitor{repo: repo} }
@@ -68,7 +69,8 @@ func (j *Janitor) Run(ctx context.Context) {
 }
 
 func (j *Janitor) purgeOnce(ctx context.Context) {
-	codes, refreshes, err := j.repo.PurgeExpired(ctx, time.Now())
+	now := time.Now()
+	codes, refreshes, err := j.repo.PurgeExpired(ctx, now.Add(-AuthCodeRetention), now.Add(-RefreshRetention))
 	if err != nil {
 		// 清理失败不影响任何在线功能, 记下来等下一轮即可 —— 绝不能因此退出
 		slog.ErrorContext(ctx, "清理过期数据失败", "err", err)

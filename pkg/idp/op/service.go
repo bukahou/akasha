@@ -67,7 +67,8 @@ func (e *InvalidRequestError) Error() string { return e.Desc }
 //
 // 依赖的四项能力都是接口 (见 ports.go), 由调用方注入。
 type Service struct {
-	grants       GrantStore
+	records      GrantRecords // 授权记录的存取
+	grants       *Grants      // 授权记录的判定 (架在 records 上)
 	subs         PairwiseSubStore
 	signer       ClaimsSigner
 	users        UserReader
@@ -76,9 +77,9 @@ type Service struct {
 	ttl          TTLConfig
 }
 
-func NewService(grants GrantStore, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig) *Service {
+func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig) *Service {
 	return &Service{
-		grants: grants, subs: subs, signer: signer, users: users,
+		records: grants, grants: NewGrants(grants), subs: subs, signer: signer, users: users,
 		issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl,
 	}
 }

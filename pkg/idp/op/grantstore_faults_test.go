@@ -15,24 +15,25 @@ import (
 // errInjected 测试注入的数据库故障。
 var errInjected = errors.New("注入的数据库故障")
 
-// faultyGrantStore 可以让读写返回故障的内存存储 (测试专用)。
+// faultyGrantStore 可以让读写返回故障的内存存储 (测试专用): consumeErr 让兑换与刷新时
+// 读取凭证的那一步出错。
 type faultyGrantStore struct {
 	*memGrantStore
 	consumeErr, insertRefreshErr error
 }
 
-func (f *faultyGrantStore) ConsumeCode(ctx context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
+func (f *faultyGrantStore) FindCode(ctx context.Context, codeHash string) (*AuthCode, error) {
 	if f.consumeErr != nil {
 		return nil, f.consumeErr
 	}
-	return f.memGrantStore.ConsumeCode(ctx, code, verify)
+	return f.memGrantStore.FindCode(ctx, codeHash)
 }
 
-func (f *faultyGrantStore) ConsumeRefresh(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error) {
+func (f *faultyGrantStore) FindRefresh(ctx context.Context, tokenHash string) (*RefreshToken, error) {
 	if f.consumeErr != nil {
 		return nil, f.consumeErr
 	}
-	return f.memGrantStore.ConsumeRefresh(ctx, token, verify)
+	return f.memGrantStore.FindRefresh(ctx, tokenHash)
 }
 
 func (f *faultyGrantStore) InsertRefresh(ctx context.Context, rt *RefreshToken) error {

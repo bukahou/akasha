@@ -1,7 +1,9 @@
-// Package optest 协议核心 (op) 的存储契约测试, 只给测试用。
+// Package optest 协议核心 (op) 的授权记录契约测试, 只给测试用。
 //
-// 授权记录存储 (op.GrantStore) 与 pairwise 映射 (op.PairwiseSubStore) 的任何实现都跑同一组
-// 断言 (Run): 库里的测试用内存实现跑, akasha 外壳用 GORM 实现对着真实数据库跑。
+// 测的是"判定 (op.Grants) + 存储"合起来的语义: 授权码一次性、重放作废整组、过期无效、
+// 核对不通过不消费、并发时恰好一个成功。存储 (op.GrantRecords 与 op.PairwiseSubStore) 的
+// 任何实现都架上同一套判定跑同一组断言 (Run): 库里的测试用内存实现跑, akasha 外壳用 GORM 实现
+// 对着真实数据库跑。存储接口本身逐个方法的契约另在 store/storetest。
 //
 // 流程测试用内存实现, 不需要数据库; 它和数据库实现的语义只要差一点,
 // 流程测试测到的就不是线上会发生的事。所以两边必须过同一组断言。
@@ -22,10 +24,22 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
-// Store 被测对象要提供的全部能力 = 两个存储接口之和。
-type Store interface {
-	op.GrantStore
+// Records 被测的存储 = 两个存储接口之和。
+type Records interface {
+	op.GrantRecords
 	op.PairwiseSubStore
+}
+
+// Store 被测对象: 协议核心实际走的判定 (op.Grants: ConsumeCode、ConsumeRefresh、RevokeRefreshFamily)
+// 架在被测存储上, 存储自己的方法 (InsertCode、ExpireGrant、RecordPairwiseSub 等) 直接可用。
+type Store struct {
+	*op.Grants
+	Records
+}
+
+// NewStore 把判定架到被测存储上。
+func NewStore(records Records) Store {
+	return Store{Grants: op.NewGrants(records), Records: records}
 }
 
 // Env 一个用例拿到的存储与它独有的标记。
@@ -208,6 +222,37 @@ func Run(t *testing.T, newEnv NewEnv) {
 		}
 	})
 
+	t.Run("授权码: 已过期的不经过核对", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.InsertCode(t, "expired", earlier())
+		called := false
+		_, err := e.Store.ConsumeCode(ctx, code, func(*op.AuthCode) error { called = true; return errVerifyRejected })
+		if !errors.Is(err, op.ErrCodeInvalid) {
+			t.Fatalf("过期的授权码返回 %v, 期望 op.ErrCodeInvalid —— 过期先于核对定性", err)
+		}
+		if called {
+			t.Error("过期的授权码仍被交给核对")
+		}
+	})
+
+	t.Run("授权码: 核对期间被别的请求抢先消费, 判重放并撤销家族", func(t *testing.T) {
+		e := newEnv(t)
+		code := e.InsertCode(t, "a", later())
+		family := e.InsertRefresh(t, "f", op.HashOpaque(code), later())
+		_, err := e.Store.ConsumeCode(ctx, code, func(*op.AuthCode) error {
+			// 另一个请求在核对与消费之间用掉了它 (走存储自己的原子标记)
+			won, err := e.Store.ConsumeCodeIfFresh(ctx, op.HashOpaque(code), time.Now())
+			if err == nil && !won {
+				err = errors.New("装置不对: 抢先的那一次没能标上")
+			}
+			return err
+		})
+		if !errors.Is(err, op.ErrCodeReplayed) {
+			t.Fatalf("返回 %v, 期望 op.ErrCodeReplayed —— 没标上就不能当成功", err)
+		}
+		e.MustBeRevoked(t, family, "它签出的 refresh")
+	})
+
 	t.Run("授权码: 核对拿到签发时的记录; 核对不通过时原样返回错误, 不消费", func(t *testing.T) {
 		e := newEnv(t)
 		code := e.InsertCode(t, "a", later())
@@ -331,6 +376,36 @@ func Run(t *testing.T, newEnv NewEnv) {
 			t.Errorf("过期的 refresh 返回 %v, 期望 op.ErrRefreshInvalid", err)
 		}
 		e.MustConsumeRefresh(t, live, "过期那张同家族的 (过期不该触发撤销)")
+	})
+
+	t.Run("refresh: 已过期的不经过核对", func(t *testing.T) {
+		e := newEnv(t)
+		expired := e.InsertRefresh(t, "expired", "family-"+e.Tag, earlier())
+		called := false
+		_, err := e.Store.ConsumeRefresh(ctx, expired, func(*op.RefreshToken) error { called = true; return errVerifyRejected })
+		if !errors.Is(err, op.ErrRefreshInvalid) {
+			t.Fatalf("过期的 refresh 返回 %v, 期望 op.ErrRefreshInvalid", err)
+		}
+		if called {
+			t.Error("过期的 refresh 仍被交给核对")
+		}
+	})
+
+	t.Run("refresh: 核对期间被别的请求抢先吊销, 判重放并撤销家族", func(t *testing.T) {
+		e := newEnv(t)
+		r1 := e.InsertRefresh(t, "r1", "family-"+e.Tag, later())
+		r2 := e.InsertRefresh(t, "r2", "family-"+e.Tag, later())
+		_, err := e.Store.ConsumeRefresh(ctx, r1, func(*op.RefreshToken) error {
+			won, err := e.Store.RevokeRefreshIfActive(ctx, op.HashOpaque(r1), time.Now())
+			if err == nil && !won {
+				err = errors.New("装置不对: 抢先的那一次没能标上")
+			}
+			return err
+		})
+		if !errors.Is(err, op.ErrRefreshReplayed) {
+			t.Fatalf("返回 %v, 期望 op.ErrRefreshReplayed", err)
+		}
+		e.MustBeRevoked(t, r2, "同家族的另一张")
 	})
 
 	t.Run("refresh: 核对不通过时原样返回错误, 不吊销", func(t *testing.T) {
@@ -531,6 +606,22 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if _, _, err := e.Store.RevokeRefreshFamily(ctx, e.Tag+"-never", AcceptRefresh, time.Now()); !errors.Is(err, op.ErrRefreshInvalid) {
 			t.Errorf("查不到: %v", err)
 		}
+	})
+
+	// 没有家族标识的旧记录: 撤销接口只作废它自己, 不能变成"作废所有没有家族标识的行"。
+	t.Run("撤销接口: 空家族标识的只作废它自己", func(t *testing.T) {
+		e := newEnv(t)
+		a := e.InsertRefresh(t, "a", "", later())
+		b := e.InsertRefresh(t, "b", "", later())
+
+		rt, n, err := e.Store.RevokeRefreshFamily(ctx, a, AcceptRefresh, time.Now())
+		if err != nil || n != 1 || rt == nil || rt.TokenHash != op.HashOpaque(a) {
+			t.Fatalf("撤销: %+v, %d 条 (%v), 期望只作废交来的这 1 条", rt, n, err)
+		}
+		if _, err := e.Store.ConsumeRefresh(ctx, a, AcceptRefresh); !errors.Is(err, op.ErrRefreshInvalid) {
+			t.Errorf("作废后再用: %v, 期望 op.ErrRefreshInvalid (不是重放)", err)
+		}
+		e.MustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")
 	})
 }
 

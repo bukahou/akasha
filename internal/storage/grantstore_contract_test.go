@@ -11,7 +11,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
-// 授权记录存储的契约 (optest 包): 内存实现与 GrantStore (真实数据库) 跑同一组测试。
+// 授权记录的契约 (optest 包: 判定 op.Grants 架在存储上): 内存实现与 GrantStore (真实数据库) 跑同一组测试。
 // 这里跑数据库那一半, 两遍: 一遍用默认连接, 一遍让 RowsAffected 按匹配行数计
 // (见 storagetest.OpenCountingMatchedRows) —— 连接参数不同, 结果必须相同。
 
@@ -27,7 +27,7 @@ func grantStoreEnv(db *gorm.DB) optest.NewEnv {
 	return func(t *testing.T) optest.Env {
 		tag := optest.UniqueTag("contract")
 		t.Cleanup(func() { deleteTaggedGrantRows(t, db, tag) })
-		return optest.Env{Store: storage.NewGrantStore(db), Tag: tag}
+		return optest.Env{Store: optest.NewStore(storage.NewGrantStore(db)), Tag: tag}
 	}
 }
 

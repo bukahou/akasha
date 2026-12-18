@@ -11,14 +11,14 @@ import (
 
 // grantStoreUnderTest 流程测试要的存储能力 = 两个存储接口之和。
 type grantStoreUnderTest interface {
-	GrantStore
+	GrantRecords
 	PairwiseSubStore
 }
 
-// memGrantStore GrantStore 与 PairwiseSubStore 的内存实现, 只给测试用。
+// memGrantStore GrantRecords 与 PairwiseSubStore 的内存实现, 只给测试用。
 //
-// 语义以数据库实现 (akasha 外壳的 storage.GrantStore) 为准, 两者跑同一组契约测试 (optest 包)。
-// 这里的每个判断都对应数据库实现里的一步, 改其中一边时两边一起改,
+// 只管存取, 判定在 Grants 里。每个方法对应数据库实现 (akasha 外壳的 storage.GrantStore)
+// 的一条语句, 两者跑同一组契约测试 (optest 包); 改其中一边时两边一起改,
 // 契约测试会指出哪里不一致。
 type memGrantStore struct {
 	mu        sync.Mutex
@@ -42,7 +42,7 @@ func newMemGrantStore() *memGrantStore {
 }
 
 var (
-	_ GrantStore       = (*memGrantStore)(nil)
+	_ GrantRecords     = (*memGrantStore)(nil)
 	_ PairwiseSubStore = (*memGrantStore)(nil)
 )
 
@@ -59,30 +59,29 @@ func (m *memGrantStore) InsertCode(_ context.Context, ac *AuthCode) error {
 	return nil
 }
 
-// ConsumeCode 与数据库实现 (storage.GrantStore) 同序: 查不到 → 已消费 (重放) → 已过期 → 核对 → 消费。
-// 整个过程持锁, 所以并发时恰好一个成功。
-func (m *memGrantStore) ConsumeCode(_ context.Context, code string, verify func(*AuthCode) error) (*AuthCode, error) {
-	hash := HashOpaque(code)
+// FindCode 返回副本: 调用方改它不影响存着的那条。
+func (m *memGrantStore) FindCode(_ context.Context, codeHash string) (*AuthCode, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ac, ok := m.codes[hash]
+	ac, ok := m.codes[codeHash]
 	if !ok {
-		return nil, ErrCodeInvalid
+		return nil, nil
 	}
-	if ac.Consumed {
-		m.revokeFamilyLocked(hash)
-		return nil, ErrCodeReplayed
-	}
-	if !ac.ExpiresAt.After(time.Now()) {
-		return nil, ErrCodeInvalid
-	}
-	snapshot := *ac
-	if err := verify(&snapshot); err != nil {
-		return nil, err
-	}
-	ac.Consumed = true
 	out := *ac
 	return &out, nil
+}
+
+// ConsumeCodeIfFresh 对应 UPDATE ... WHERE code_hash = ? AND consumed = 0 AND expires_at > ?。
+// 持锁判断并标记, 所以并发时恰好一个得到 true。
+func (m *memGrantStore) ConsumeCodeIfFresh(_ context.Context, codeHash string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ac, ok := m.codes[codeHash]
+	if !ok || ac.Consumed || !ac.ExpiresAt.After(now) {
+		return false, nil
+	}
+	ac.Consumed = true
+	return true, nil
 }
 
 func (m *memGrantStore) InsertRefresh(_ context.Context, rt *RefreshToken) error {
@@ -98,41 +97,75 @@ func (m *memGrantStore) InsertRefresh(_ context.Context, rt *RefreshToken) error
 	return nil
 }
 
-// ConsumeRefresh 与 ConsumeCode 同序, 见上。
-func (m *memGrantStore) ConsumeRefresh(_ context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, error) {
-	hash := HashOpaque(token)
+// FindRefresh 返回副本, 同 FindCode。
+func (m *memGrantStore) FindRefresh(_ context.Context, tokenHash string) (*RefreshToken, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rt, ok := m.refreshes[hash]
+	rt, ok := m.refreshes[tokenHash]
 	if !ok {
-		return nil, ErrRefreshInvalid
+		return nil, nil
 	}
-	if rt.Revoked {
-		m.revokeFamilyLocked(rt.FamilyID)
-		return nil, ErrRefreshReplayed
-	}
-	if !rt.ExpiresAt.After(time.Now()) {
-		return nil, ErrRefreshInvalid
-	}
-	snapshot := *rt
-	if err := verify(&snapshot); err != nil {
-		return nil, err
-	}
-	rt.Revoked = true
 	out := *rt
 	return &out, nil
 }
 
-// revokeFamilyLocked 对应 RevokeFamily: 空 family_id 什么都不做。调用方持有 m.mu。
-func (m *memGrantStore) revokeFamilyLocked(familyID string) {
-	if familyID == "" {
-		return
+// RevokeRefreshIfActive 对应 UPDATE ... WHERE token_hash = ? AND revoked = 0 AND expires_at > ?。
+func (m *memGrantStore) RevokeRefreshIfActive(_ context.Context, tokenHash string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt, ok := m.refreshes[tokenHash]
+	if !ok || rt.Revoked || !rt.ExpiresAt.After(now) {
+		return false, nil
 	}
+	rt.Revoked = true
+	return true, nil
+}
+
+// RevokeFamily 对应 UPDATE ... SET revoked = 1 WHERE family_id = ? AND revoked = 0; 空组号什么都不做。
+func (m *memGrantStore) RevokeFamily(_ context.Context, familyID string) (int64, error) {
+	if familyID == "" {
+		return 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
 	for _, rt := range m.refreshes {
-		if rt.FamilyID == familyID {
+		if rt.FamilyID == familyID && !rt.Revoked {
 			rt.Revoked = true
+			n++
 		}
 	}
+	return n, nil
+}
+
+// ExpireFamily 对应 UPDATE ... SET expires_at = ? WHERE revoked = 0 AND expires_at > ? AND family_id = ?;
+// 空组号什么都不做。
+func (m *memGrantStore) ExpireFamily(_ context.Context, familyID string, at time.Time) (int64, error) {
+	if familyID == "" {
+		return 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, rt := range m.refreshes {
+		if rt.FamilyID == familyID && !rt.Revoked && rt.ExpiresAt.After(at) {
+			rt.ExpiresAt = at
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ExpireRefresh 对应 UPDATE ... SET expires_at = ? WHERE revoked = 0 AND expires_at > ? AND token_hash = ?。
+func (m *memGrantStore) ExpireRefresh(_ context.Context, tokenHash string, at time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt, ok := m.refreshes[tokenHash]
+	if !ok || rt.Revoked || !rt.ExpiresAt.After(at) {
+		return 0, nil
+	}
+	rt.ExpiresAt = at
+	return 1, nil
 }
 
 // ExpireGrant 对应 storage.GrantStore.ExpireGrant。
@@ -155,31 +188,23 @@ func (m *memGrantStore) ExpireGrant(_ context.Context, userID int64, clientID, r
 	return n, nil
 }
 
-// RevokeRefreshFamily 对应 storage.GrantStore.RevokeRefreshFamily。
-func (m *memGrantStore) RevokeRefreshFamily(_ context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+// PurgeExpired 对应两条 DELETE ... WHERE expires_at < ?。
+func (m *memGrantStore) PurgeExpired(_ context.Context, codesBefore, refreshesBefore time.Time) (codes, refreshes int64, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rt, ok := m.refreshes[HashOpaque(token)]
-	if !ok {
-		return nil, 0, ErrRefreshInvalid
-	}
-	snapshot := *rt
-	if err := verify(&snapshot); err != nil {
-		return nil, 0, err
-	}
-	at := now.Truncate(time.Second)
-	var n int64
-	for _, other := range m.refreshes {
-		same := other.FamilyID == rt.FamilyID
-		if rt.FamilyID == "" {
-			same = other.TokenHash == rt.TokenHash
-		}
-		if same && !other.Revoked && other.ExpiresAt.After(at) {
-			other.ExpiresAt = at
-			n++
+	for k, ac := range m.codes {
+		if ac.ExpiresAt.Before(codesBefore) {
+			delete(m.codes, k)
+			codes++
 		}
 	}
-	return &snapshot, n, nil
+	for k, rt := range m.refreshes {
+		if rt.ExpiresAt.Before(refreshesBefore) {
+			delete(m.refreshes, k)
+			refreshes++
+		}
+	}
+	return codes, refreshes, nil
 }
 
 func (m *memGrantStore) RecordPairwiseSub(_ context.Context, clientID, sub string, userID int64) error {

@@ -75,7 +75,7 @@ func TestPurgeExpired(t *testing.T) {
 		db.Where("client_id = ?", tag).Delete(&op.RefreshToken{})
 	})
 
-	if _, _, err := repo.PurgeExpired(context.Background(), now); err != nil {
+	if _, _, err := repo.PurgeExpired(context.Background(), now.Add(-op.AuthCodeRetention), now.Add(-op.RefreshRetention)); err != nil {
 		t.Fatalf("清理失败: %v", err)
 	}
 
@@ -133,7 +133,8 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 
 	// 用一个远在未来的 now, 让保留期判据对任何行都成立 —— 最激进的清理
 	// (临时库里只有本测试的行, 拨快的时钟删不到别人的数据)
-	codes, refreshes, err := repo.PurgeExpired(ctx, time.Now().Add(10*365*24*time.Hour))
+	future := time.Now().Add(10 * 365 * 24 * time.Hour)
+	codes, refreshes, err := repo.PurgeExpired(ctx, future.Add(-op.AuthCodeRetention), future.Add(-op.RefreshRetention))
 	if err != nil {
 		t.Fatalf("清理失败: %v", err)
 	}
