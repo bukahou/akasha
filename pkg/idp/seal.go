@@ -120,11 +120,12 @@ func (s *handleSealer) open(key []byte, bound, handle string, ttl time.Duration)
 	if !ok {
 		return b, ErrInvalidHandle
 	}
-	got, err := base64.RawURLEncoding.DecodeString(sig)
+	// 严格解码: 末位多余的比特不为零的写法不认, 一个句柄只有一种写法
+	got, err := strictBase64.DecodeString(sig)
 	if err != nil || !hmac.Equal(got, mac(key, bound, payload)) {
 		return b, ErrInvalidHandle
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	raw, err := strictBase64.DecodeString(payload)
 	if err != nil || json.Unmarshal(raw, &b) != nil || b.Next == "" {
 		return b, ErrInvalidHandle
 	}
@@ -134,6 +135,8 @@ func (s *handleSealer) open(key []byte, bound, handle string, ttl time.Duration)
 	}
 	return b, nil
 }
+
+var strictBase64 = base64.RawURLEncoding.Strict()
 
 func mac(key []byte, bound, payload string) []byte {
 	m := hmac.New(sha256.New, key)

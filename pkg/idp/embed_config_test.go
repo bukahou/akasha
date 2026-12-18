@@ -1,0 +1,103 @@
+package idp
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/federation"
+)
+
+// TestNewEngine_内置形的配置 路径前缀的形状、前缀只能配内置形、内置形才有的字段、有上游时必填
+// AfterUpstream、issuer 不带路径、上游的回调地址不在 issuer 的主机上: 都在装配时失败。
+func TestNewEngine_内置形的配置(t *testing.T) {
+	embedded := SignIn{ResumeURL: func(next string) string { return "/continue?next=" + next }}
+	after := func(http.ResponseWriter, *http.Request, *account.User, string) {}
+	cases := map[string]struct {
+		mutate func(*Config)
+		want   error
+	}{
+		"前缀不以 / 开头":  {func(c *Config) { c.Mount, c.SignIn = "oauth", embedded }, errBadMount},
+		"前缀以 / 结尾":   {func(c *Config) { c.Mount, c.SignIn = "/oauth/", embedded }, errBadMount},
+		"前缀含 //":     {func(c *Config) { c.Mount, c.SignIn = "/a//b", embedded }, errBadMount},
+		"前缀在发现文档下":   {func(c *Config) { c.Mount, c.SignIn = "/.well-known/x", embedded }, errBadMount},
+		"前缀带查询串":     {func(c *Config) { c.Mount, c.SignIn = "/oauth?x", embedded }, errBadMount},
+		"托管形配前缀":     {func(c *Config) { c.Mount = "/oauth" }, errMountNeedsSignIn},
+		"托管形配了内置的字段": {func(c *Config) { c.SignIn.AfterUpstream = after }, errSignInHostedOnly},
+		"有效期为负": {func(c *Config) {
+			c.SignIn = embedded
+			c.SignIn.RequestTTL = -time.Second
+		}, errNegativeRequestTTL},
+		"内置形有上游却没有 AfterUpstream": {func(c *Config) {
+			c.SignIn = embedded
+			c.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
+		}, errNoAfterUpstream},
+		"issuer 带路径": {func(c *Config) { c.Issuer = "https://idp.example.test/base" }, errIssuerHasPath},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := minimalConfig(t)
+			tc.mutate(&cfg)
+			_, err := NewEngine(cfg)
+			var se *SetupError
+			if !errors.As(err, &se) || se.Step != stepConfig || !errors.Is(err, tc.want) {
+				t.Errorf("得到 %v, 期望配置那一步的 %v", err, tc.want)
+			}
+		})
+	}
+
+	// 上游的回调地址不在 issuer 的主机上: 构造上游那一步失败, 指明是哪个上游
+	cfg := minimalConfig(t)
+	bad := testUpstream("up")
+	bad.RedirectURL = "https://evil.example.test/federation/up/callback"
+	cfg.Upstreams = []federation.OIDCUpstream{bad}
+	_, err := NewEngine(cfg)
+	var se *SetupError
+	if !errors.As(err, &se) || se.Step != stepUpstream || se.Upstream != "up" {
+		t.Errorf("回调主机不一致: %v, 期望构造上游 up 那一步失败", err)
+	}
+
+	// 对照: 内置形的最小配置 (挂在前缀下、有上游) 能装配
+	ok := minimalConfig(t)
+	ok.Mount, ok.SignIn = "/oauth", embedded
+	ok.SignIn.AfterUpstream = after
+	ok.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
+	if _, err := NewEngine(ok); err != nil {
+		t.Fatalf("对照: 内置形装配失败: %v", err)
+	}
+}
+
+// TestHandleSealer 句柄过期即无效 (时刻在签名里); 两种用途的密钥互相独立; 签发时刻在将来太多的不认。
+func TestHandleSealer(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := newHandleSealer("0123456789abcdef0123456789abcdef", 0)
+	s.now = func() time.Time { return now }
+	h := s.sealParked("/authorize?client_id=x")
+	if next, err := s.openParked(h); err != nil || next != "/authorize?client_id=x" {
+		t.Fatalf("对照: %q %v", next, err)
+	}
+	s.now = func() time.Time { return now.Add(DefaultRequestTTL) }
+	if _, err := s.openParked(h); !errors.Is(err, ErrInvalidHandle) {
+		t.Errorf("过了有效期: %v", err)
+	}
+	s.now = func() time.Time { return now.Add(-2 * time.Minute) }
+	if _, err := s.openParked(h); !errors.Is(err, ErrInvalidHandle) {
+		t.Errorf("签发时刻在将来: %v", err)
+	}
+	s.now = func() time.Time { return now }
+	ticket := s.sealConsent("/authorize?client_id=x", "u-1", "openid")
+	if _, _, err := s.openConsent(ticket, "u-1"); err != nil {
+		t.Fatalf("对照: %v", err)
+	}
+	s.now = func() time.Time { return now.Add(consentTicketTTL) }
+	if _, _, err := s.openConsent(ticket, "u-1"); !errors.Is(err, ErrInvalidHandle) {
+		t.Errorf("同意凭证过了有效期: %v", err)
+	}
+	other := newHandleSealer("another-secret-another-secret-xx", 0)
+	other.now = func() time.Time { return now }
+	if _, err := other.openParked(h); !errors.Is(err, ErrInvalidHandle) {
+		t.Errorf("别的密钥签的句柄被认了: %v", err)
+	}
+}

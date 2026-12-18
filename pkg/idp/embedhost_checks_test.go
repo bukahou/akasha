@@ -133,10 +133,11 @@ func (h *embeddedHost) checkHandles(t *testing.T) {
 	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"n":"/oauth/authorize?client_id=app-third-party","t":`+
 		strconv.FormatInt(time.Now().Unix(), 10)+`}`)) + "." + sig
 	for name, bad := range map[string]string{
-		"随便一个串":     "not-a-handle",
-		"签名被改":      payload + "." + flipLast(sig),
-		"内容被改、签名照旧": forged,
-		"空串":        "",
+		"随便一个串":       "not-a-handle",
+		"签名被改":        payload + "." + flipFirst(sig),
+		"签名末位多余的比特被改": payload + "." + flipLast(sig),
+		"内容被改、签名照旧":   forged,
+		"空串":          "",
 	} {
 		if _, err := h.engine.ContinueAuthorize(ctx, bad, who); !errors.Is(err, idp.ErrInvalidHandle) {
 			t.Errorf("%s: %v, 期望 ErrInvalidHandle", name, err)
@@ -289,6 +290,15 @@ func (h *embeddedHost) client(t *testing.T) *http.Client {
 	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+func flipFirst(s string) string {
+	if strings.HasPrefix(s, "A") {
+		return "B" + s[1:]
+	}
+	return "A" + s[1:]
+}
+
+// flipLast 改最后一个字符 (base64 的最后一个字符只有一部分比特有效, 改它可能只改了多余的比特:
+// 宽松的解码会把它读成同样的字节)。
 func flipLast(s string) string {
 	if strings.HasSuffix(s, "A") {
 		return s[:len(s)-1] + "B"
