@@ -32,7 +32,7 @@ type loginPageData struct {
 	Providers []providerButton
 	// ClientName 目标应用的展示名 (clients.name)。空串时不渲染那一行。
 	//
-	// ★ 反钓鱼: 攻击者诱导你点一个看似 atlhyper 的链接, 页面上却写着 geass ——
+	// ★ 反钓鱼: 攻击者诱导你点一个看似应用甲的链接, 页面上却写着应用乙 ——
 	// 那一刻是用户唯一能察觉的机会。所以它不只是 UX。
 	ClientName string
 }

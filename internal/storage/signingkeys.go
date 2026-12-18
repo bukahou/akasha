@@ -29,6 +29,9 @@ func NewSigningKeyStore(db *gorm.DB) *SigningKeyStore { return &SigningKeyStore{
 
 var _ keys.KeyRegistry = (*SigningKeyStore)(nil)
 
+// Label 日志里称呼这个登记簿的名字 (keys 包据此写「signing_keys 里有在用的行用不了」等)。
+func (s *SigningKeyStore) Label() string { return signingKeyRow{}.TableName() }
+
 // ListActiveKeys 全部未停用的行, 按 id (登记先后) 排列。
 func (s *SigningKeyStore) ListActiveKeys(ctx context.Context) ([]keys.KeyRecord, error) {
 	var rows []signingKeyRow

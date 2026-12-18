@@ -14,7 +14,10 @@ import (
 // 加载资源文件时各条校验规则的错误。错误信息进启动日志, 人靠它定位;
 // 程序 (与测试) 靠 errors.Is 区分是哪一条。
 var (
-	errNoResources      = errors.New("资源文件没有任何条目 —— 不需要资源时不配 AKASHA_RESOURCES_FILE 即可")
+	// ErrNoResources 资源文件里一条都没有 (不需要资源时不给资源文件即可)。导出给调用方: 它可以在自己的
+	// 边界上换成指明自己那项配置的说法
+	ErrNoResources      = errors.New("资源文件没有任何条目 —— 不需要资源时不配置资源文件即可")
+	errNoResources      = ErrNoResources
 	errDuplicateURI     = errors.New("resource 重复")
 	errInvalidURI       = errors.New("resource 必须是不带 query、fragment、用户名部分的绝对地址, 非本机地址只收 https")
 	errURITooLong       = fmt.Errorf("resource 最长 %d 字节", maxURILength)

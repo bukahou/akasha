@@ -20,7 +20,7 @@ import (
 // 重新走一遍上游认证 —— 没有"已登录用户"这种状态可查, 自然也就没有"直接发 code"
 // 这条分支。
 //
-// 代价是放弃 SSO (从 geass 登录后再进 atlhyper 不会免登录), 换来的是:
+// 代价是放弃 SSO (从一个应用登录后再进另一个应用不会免登录), 换来的是:
 //   - 应用之间彻底无关联, 与 pairwise sub 的隔离立场一致
 //   - 用户随时能换上游账号 —— 中枢会话会把人静默钉死在第一次登录的那个账号上
 //   - akasha 无状态, 无需登出机制, 也没有"30 天窗口"这种攻击面
@@ -256,7 +256,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 // 由 federation 在【下游有权知道】的失败上调用 (经 main 注入)。
 // 典型场景是账号被封禁: 重试没有意义, 换一个上游 provider 也照样进不去,
 // 把人留在 akasha 的裸页面上只会让 RP 永远不知道发生了什么 ——
-// 而 geass 用自己的页面告诉用户"该账号无法登录"显然更合适。
+// 而应用用自己的页面告诉用户"该账号无法登录"显然更合适。
 // 同意页上用户点了拒绝, 也经这里回投 access_denied。
 //
 // 与 CompleteAuthorize 同样【重新校验】client 与白名单: 回投的前提永远是
@@ -304,8 +304,8 @@ func (h *Handler) failParked(w http.ResponseWriter, r *http.Request, q url.Value
 // ClientNameFromNext 由停车的 authorize 请求取出该 client 的展示名。
 //
 // 登录页拿它渲染"继续前往 xx"。这【不只是 UX】—— 让用户看见自己正在登录到
-// 哪个应用是反钓鱼的一环: 攻击者诱导你点一个看似 atlhyper 的链接, 页面上却
-// 写着 geass, 那一刻是唯一能察觉的机会。
+// 哪个应用是反钓鱼的一环: 攻击者诱导你点一个看似应用甲的链接, 页面上却
+// 写着应用乙, 那一刻是唯一能察觉的机会。
 //
 // 由 op 提供并经 main 注入, 因为查客户端登记是它的事 ——
 // login 是个不依赖任何内部包的渲染器, 不该为此认识数据库。

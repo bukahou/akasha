@@ -304,7 +304,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 		ClientSecret: cfg.GoogleClientSecret,
 		Issuer:       cfg.Issuer,
 		CookieSecret: cfg.PairwiseSalt,
-		CookieSecure: cfg.IssuerIsHTTPS(),
+		CookieSecure: idp.IssuerIsHTTPS(cfg.Issuer),
 		FlowTTL:      cfg.FederationTTL,
 		SafeNext:     idp.SafeNext,
 		Logger:       slog.Default(),
@@ -378,7 +378,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	// (见 routePolicies); CORS 只对不依赖 cookie 的端点放行。
 	handler := server.Wrap(mux, server.Options{
 		Routes:      routePolicies(engine.Endpoints()),
-		IssuerHTTPS: cfg.IssuerIsHTTPS(),
+		IssuerHTTPS: idp.IssuerIsHTTPS(cfg.Issuer),
 		Proxy:       settings.proxy,
 		Limits:      wire.sourceLimits,
 		Trace:       wire.trace,
@@ -427,11 +427,19 @@ func loadResources(path string, clients *client.Registry, bundle *i18n.Bundle) (
 	if path == "" {
 		return resource.NewEmptyRegistry(), nil
 	}
-	return resource.NewRegistryFromFile(path, resource.LoadOptions{
+	reg, err := resource.NewRegistryFromFile(path, resource.LoadOptions{
 		IsClient:  clients.Has,
 		Languages: bundle.Supported(),
 	})
+	if errors.Is(err, resource.ErrNoResources) {
+		// 库的说法不点名配置项; 这里换成本服务的那一项
+		return nil, errEmptyResourcesFile
+	}
+	return reg, err
 }
+
+// errEmptyResourcesFile 资源文件一条都没有时的说明 (指明本服务的配置项)。
+var errEmptyResourcesFile = errors.New("资源文件没有任何条目 —— 不需要资源时不配 AKASHA_RESOURCES_FILE 即可")
 
 // runValidateResources validate-resources 子命令, 返回进程退出码。
 func runValidateResources(args []string, stdout, stderr io.Writer) int {

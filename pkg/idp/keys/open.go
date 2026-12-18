@@ -16,7 +16,7 @@ type Settings struct {
 	AdditionalPublicKeysPath string
 	// Source 在用公钥集以哪里为准; 零值是数据库
 	Source KeySetSource
-	// Registry 公钥登记簿 (akasha 是 signing_keys 表): 当前公钥登记进去; 以数据库为准与比对时
+	// Registry 公钥登记簿 (例如数据库里的一张表): 当前公钥登记进去; 以数据库为准与比对时
 	// 从这里读在用的公钥
 	Registry KeyRegistry
 	// Logger nil 时用 slog.Default()
@@ -78,7 +78,7 @@ func OpenPublicKeys(ctx context.Context, private *rsa.PrivateKey, s Settings) (*
 		if s.Source.trustsDatabase() {
 			return nil, fmt.Errorf("登记签名公钥失败: %w", err)
 		}
-		logger.ErrorContext(ctx, "当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
+		logger.ErrorContext(ctx, "当前公钥登记进 "+registryLabel(s.Registry)+" 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
 			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
 	}
 	return OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)

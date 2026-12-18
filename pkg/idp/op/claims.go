@@ -97,8 +97,7 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, exp time.T
 //
 // scope 是 RP 声明"我需要什么"的唯一手段。收下它却全发, 等于把这个机制变成
 // 装饰 —— 只申请 openid 的 RP 会拿到一堆它没要、也没打算保管的 PII。
-// 对第一方三应用没差别 (它们都申请全套), 但 atlhyper 要作为产品让别人接,
-// 那时对面是通用 RP, 会按规范预期行事。
+// 部署者自己的应用都申请全套时看不出差别; 对面是通用 RP 时, 它会按规范预期行事。
 //
 // # 未申请的 scope 为什么不报错
 //

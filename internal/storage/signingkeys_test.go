@@ -79,6 +79,10 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 		if strings.Contains(rec.attrs["reason"].(string), "BEGIN") {
 			t.Errorf("坏行日志带了公钥内容: %v", rec.attrs["reason"])
 		}
+		// 日志用登记簿自己报的名字 (表名) 称呼它
+		if rec.msg != "signing_keys 里有在用的行用不了, 已跳过" {
+			t.Errorf("坏行日志的 msg = %q", rec.msg)
+		}
 	}
 	slices.Sort(kids)
 	if want := []string{"0000000000000000", "badpem0000000001", "ec00000000000001"}; !slices.Equal(kids, want) {

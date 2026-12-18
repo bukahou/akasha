@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+
+	"github.com/bukahou/akasha/pkg/idp"
 )
 
 // 测试用的占位值, 一眼即假; 盐取 64 个十六进制字符, 与 openssl rand -hex 32 同形。
@@ -46,7 +48,7 @@ func TestLoadConfig_合法配置通过(t *testing.T) {
 	if err != nil {
 		t.Fatalf("合法配置被拒: %v", err)
 	}
-	if !cfg.IssuerIsHTTPS() {
+	if !idp.IssuerIsHTTPS(cfg.Issuer) {
 		t.Error("https 的 issuer 被判为非 https —— cookie 的 Secure 与 HSTS 都会因此关掉")
 	}
 }
@@ -233,7 +235,7 @@ func TestLoadConfig_不再读取COOKIE_SECURE(t *testing.T) {
 		if err != nil {
 			t.Fatalf("环境里留着 AKASHA_COOKIE_SECURE=%s 时启动失败: %v", v, err)
 		}
-		if !cfg.IssuerIsHTTPS() {
+		if !idp.IssuerIsHTTPS(cfg.Issuer) {
 			t.Errorf("AKASHA_COOKIE_SECURE=%s 改变了 https 判定", v)
 		}
 	}
@@ -250,7 +252,7 @@ func TestIssuerIsHTTPS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", issuer, err)
 		}
-		if got := cfg.IssuerIsHTTPS(); got != want {
+		if got := idp.IssuerIsHTTPS(cfg.Issuer); got != want {
 			t.Errorf("%q: IssuerIsHTTPS = %v, 期望 %v", issuer, got, want)
 		}
 	}

@@ -60,7 +60,7 @@ const errorAccessDenied = "access_denied"
 
 // Config 构造 Flow 所需的全部配置。
 type Config struct {
-	// IssuerURL provider 的 issuer, 例如 https://akasha.bukahou.com。
+	// IssuerURL provider 的 issuer, 例如 https://idp.example.com。
 	// 构造时会去拉它的 /.well-known/openid-configuration。
 	IssuerURL string
 	// ClientID / ClientSecret 在 provider 处注册得到。

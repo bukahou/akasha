@@ -36,6 +36,17 @@ func TestRunValidateResources(t *testing.T) {
 		t.Errorf("sector 写错: 退出码 %d, 输出 %q; 期望 1 并指出 sector", code, errOut.String())
 	}
 
+	// 一条都没有: 说明指明本服务的配置项 (库的说法不点名配置项, 外壳在边界上换掉)
+	empty := filepath.Join(t.TempDir(), "resources.yaml")
+	if err := os.WriteFile(empty, []byte("resources: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if code := runValidateResources([]string{empty, clients}, &out, &errOut); code != 1 ||
+		errOut.String() != "✗ 资源文件没有任何条目 —— 不需要资源时不配 AKASHA_RESOURCES_FILE 即可\n" {
+		t.Errorf("空的资源文件: 退出码 %d, 输出 %q", code, errOut.String())
+	}
+
 	for _, args := range [][]string{nil, {resources}, {resources, clients, "extra"}} {
 		errOut.Reset()
 		if code := runValidateResources(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "用法") {

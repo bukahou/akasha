@@ -45,7 +45,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 		return nil, setupFailed(stepConfig, err)
 	}
 	logger := cfg.Logger
-	cookieSecure := issuerIsHTTPS(cfg.Issuer)
+	cookieSecure := IssuerIsHTTPS(cfg.Issuer)
 
 	bundle, err := i18n.NewBundle(cfg.DefaultLocale)
 	if err != nil {
@@ -226,5 +226,8 @@ func (e *Engine) Run(ctx context.Context) {
 // op、consent、federation 都经注入拿到它 (它们不依赖 login)。
 func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
-// issuerIsHTTPS cookie 是否只走 https: 跟着 issuer 的协议。
-func issuerIsHTTPS(issuer string) bool { return strings.HasPrefix(issuer, "https://") }
+// IssuerIsHTTPS issuer 是否 https —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的 Secure 由它决定,
+// 宿主的 HSTS 等也该用它, 而不是各自另配一个开关 (两个开关就可能一个开一个关, 而 issuer 本身已经说明了
+// 对外是不是 https)。判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求永远是
+// 明文 HTTP (r.TLS 恒为 nil)。
+func IssuerIsHTTPS(issuer string) bool { return strings.HasPrefix(issuer, "https://") }
