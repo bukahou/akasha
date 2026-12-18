@@ -9,6 +9,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/store"
 	"github.com/bukahou/akasha/pkg/idp/store/storetest"
 )
@@ -32,9 +33,12 @@ func TestRecordsContract_Database(t *testing.T) {
 	storetest.Run(t, func(t *testing.T) storetest.Env {
 		tag := fmt.Sprintf("records-%d", time.Now().UnixNano())
 		t.Cleanup(func() { deleteRowsTaggedPrefix(t, db, tag) })
-		return storetest.Env{Records: records{storage.NewGrantStore(db), storage.NewConsentStore(db)}, Tag: tag}
+		return storetest.Env{Records: records{storage.NewGrantStore(db), storage.NewConsentStore(db)}, Tag: tag, Users: decimalUsers}
 	})
 }
+
+// decimalUsers 本服务的用户编号是 users.id 的十进制写法 (见 userid.go); 契约测试用这种形状的编号。
+var decimalUsers = [3]account.UserID{"9000001", "9000002", "9000003"}
 
 // deleteRowsTaggedPrefix 删掉 client_id 以 tag 开头的行 (四张表)。
 func deleteRowsTaggedPrefix(t *testing.T, db *gorm.DB, tag string) {

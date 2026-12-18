@@ -18,11 +18,11 @@ func consentRecord(clientID string, userID account.UserID, at time.Time) *consen
 func runConsents(t *testing.T, newEnv NewEnv) {
 	ctx := context.Background()
 	at := time.Unix(1700000000, 0).UTC()
-	const user, other = account.UserID("9000001"), account.UserID("9000002")
 
 	t.Run("记下的同意原样取回, 按先后; 撤销只写时刻, 不删行", func(t *testing.T) {
 		e := newEnv(t)
 		s, tag := e.Records, e.Tag
+		user, other := e.Users[0], e.Users[1]
 		a := &consent.Record{UserID: user, ClientID: tag + "-a", Resource: "https://api.example.test/mcp", Scope: "api.read", CreatedAt: at}
 		b := &consent.Record{UserID: user, ClientID: tag + "-a", Resource: "https://api.example.test/mcp", Scope: "api.read api.write", CreatedAt: at.Add(time.Minute)}
 		login := &consent.Record{UserID: user, ClientID: tag + "-b", Resource: "", Scope: "openid email", CreatedAt: at}
@@ -78,7 +78,7 @@ func runConsents(t *testing.T, newEnv NewEnv) {
 
 	t.Run("资源按字面区分: 空串与地址不混", func(t *testing.T) {
 		e := newEnv(t)
-		s, tag := e.Records, e.Tag
+		s, tag, user := e.Records, e.Tag, e.Users[0]
 		if err := s.Insert(ctx, &consent.Record{UserID: user, ClientID: tag, Resource: "", Scope: "openid", CreatedAt: at}); err != nil {
 			t.Fatal(err)
 		}

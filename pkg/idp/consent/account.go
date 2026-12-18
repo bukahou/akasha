@@ -48,7 +48,11 @@ const AccountPageNext = accountPagePath
 
 // CompleteSignIn 上游登录成功、要去「已授权的应用」页: 发凭证 cookie, 跳到那一页。
 func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
-	csrf, err := randomHex(csrfBytes)
+	err := checkTicketUser(userID)
+	var csrf string
+	if err == nil {
+		csrf, err = randomHex(csrfBytes)
+	}
 	if err == nil {
 		err = h.account.set(w, accountCookieName, accountTicket{
 			UserID: ticketUserID(userID), CSRF: csrf, Exp: time.Now().Add(accountTTL).Unix(),

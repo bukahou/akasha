@@ -15,7 +15,9 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
-// Records 协议状态的全部存储。实现它并跑通 storetest.Run 即可接入。
+// Records 协议状态的全部存储。实现方要跑通 storetest.Run (用自己形状的用户编号) 与 op/optest.Run;
+// 两套契约测的是每个方法的读写与判定合起来的语义, 不覆盖实现自己的边界 (例如数据库的事务隔离、
+// 主从延迟、列宽), 那部分由实现方自己的测试负责。
 type Records interface {
 	op.GrantRecords
 	op.PairwiseSubStore

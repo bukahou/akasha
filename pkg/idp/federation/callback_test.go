@@ -18,7 +18,7 @@ import (
 //
 // 上游用本地的假 OIDC 服务 (fakeUpstream), 协议部分走真实的 pkg/idp/rp ——
 // 状态 cookie、PKCE、nonce 都是真的。走不到 account 的几条不需要账号;
-// 只有"正常完成"与"账号被封"要真实用户: 走真实的 account.Service, 存放用内存实现 (memAccounts)。
+// 只有"正常完成"与"账号被封"要真实用户: 走真实的 account.Service, 存放用内存实现 (account.MemoryStore)。
 
 // spyBridge 记录 op 侧被怎么调用 —— 认证的最终归宿就体现在这两个回调上。
 type spyBridge struct {
@@ -274,9 +274,9 @@ func TestCallback_UnknownProvider(t *testing.T) {
 
 // ---- 以下几条需要真实用户: 真实的 account.Service, 存放用内存实现 ----
 
-func accountsForTest(t *testing.T) (*account.Service, *memAccounts) {
+func accountsForTest(t *testing.T) (*account.Service, *account.MemoryStore) {
 	t.Helper()
-	store := newMemAccounts()
+	store := account.NewMemoryStore()
 	return account.NewService(store), store
 }
 
@@ -360,7 +360,9 @@ func TestCallback_BannedGoesBackToRP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("预置用户失败: %v", err)
 	}
-	store.setEnabled(u.ID, false)
+	if err := store.SetEnabled(u.ID, false); err != nil {
+		t.Fatal(err)
+	}
 
 	f.callback("code=xyz&state=" + f.state)
 

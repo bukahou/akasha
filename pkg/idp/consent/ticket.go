@@ -164,3 +164,14 @@ func randomHex(n int) (string, error) {
 func sameToken(a, b string) bool {
 	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
+
+// errTicketUserTooLong 用户编号超过上限, 放进凭证后 cookie 可能超过浏览器的上限 (会被悄悄丢掉)。
+var errTicketUserTooLong = fmt.Errorf("用户编号超过 %d 字节, 不能放进凭证", account.MaxUserIDBytes)
+
+// checkTicketUser 发凭证之前核对用户编号的长度 (见 account.MaxUserIDBytes)。
+func checkTicketUser(userID account.UserID) error {
+	if len(userID) > account.MaxUserIDBytes {
+		return errTicketUserTooLong
+	}
+	return nil
+}

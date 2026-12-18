@@ -105,9 +105,16 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		}
 		return nil, fmt.Errorf("联邦建号失败: %w", err)
 	}
+	// 存储没写回编号: 这个账号之后取不回来 (兑换授权码时查不到人), 在这里就拒绝, 不签任何东西
+	if user.ID == "" {
+		return nil, errNoUserIDWritten
+	}
 	slog.InfoContext(ctx, "联邦建号", "provider", id.Provider)
 	return user, nil
 }
+
+// errNoUserIDWritten 账号存储建号成功却没有写回用户编号 (违反 Store.CreateUserWithIdentity 的约定)。
+var errNoUserIDWritten = errors.New("联邦建号失败: 账号存储没有写回用户编号")
 
 // Profile users 表里随上游变化的资料。用户名不在其中: 它只在建号时生成一次。
 type Profile struct {

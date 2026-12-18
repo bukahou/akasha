@@ -3,10 +3,14 @@ package account
 import "time"
 
 // UserID 应用自己的用户编号。库把它当不透明的字符串: 整数、UUID 都行 —— 不解释它的内容、
-// 不拿它算任何东西, 只原样交还给应用的存储。空串 = 没有。
+// 不拿它算任何东西, 只原样交还给应用的存储。空串 = 没有。最长 MaxUserIDBytes 字节。
 //
 // ⚠️ 它永不出现在令牌、/userinfo、网址与日志里 (对下游的身份标识是 pairwise sub)。
 type UserID string
+
+// MaxUserIDBytes 用户编号的长度上限 (字节)。编号要放进同意页等加密 cookie, 而浏览器对单个
+// cookie 有约 4KB 的上限; 超过这个长度的编号在那些页面上按服务器错误处理。
+const MaxUserIDBytes = 128
 
 // User 库看到的用户: 身份裁决与签发令牌要用的最小视图。
 // 应用 (存储实现) 把自己的用户行映射成它; 别的字段 (角色、等级、业务资料、时间戳) 不进库。
