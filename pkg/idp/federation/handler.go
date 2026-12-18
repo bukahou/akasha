@@ -54,7 +54,7 @@ const eventCallbackFailed = "federation.callback_failed"
 // (把 Complete 和 Deny 传反 = 封禁用户照样拿到 code)。
 type OPBridge struct {
 	// Complete 认证成功: 就地签 code 并回跳 RP
-	Complete func(w http.ResponseWriter, r *http.Request, next string, userID int64)
+	Complete func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID)
 	// Deny 认证失败且【下游有权知道】: 按规范把 error 回投给 RP
 	Deny func(w http.ResponseWriter, r *http.Request, next, errCode, desc string)
 	// SafeNext 校验回跳目标是否为本站合法断点 (防开放重定向)
@@ -262,7 +262,7 @@ func CombineBridges(loginURL LoginURL, bridges ...OPBridge) OPBridge {
 	}
 	return OPBridge{
 		SafeNext: func(next string) bool { return owner(next) != nil },
-		Complete: func(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+		Complete: func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
 			if b := owner(next); b != nil {
 				b.Complete(w, r, next, userID)
 				return

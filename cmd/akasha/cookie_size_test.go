@@ -1,12 +1,15 @@
 package main
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
@@ -38,7 +41,9 @@ func TestParkedRequestFitsInCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, 1<<62); err != nil {
+	// 最长的用户编号: 表内主键 (BIGINT) 的最大值的十进制写法
+	longest := account.UserID(strconv.FormatInt(math.MaxInt64, 10))
+	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, longest); err != nil {
 		t.Fatal(err)
 	}
 	checkCookies(t, "同意页", w)

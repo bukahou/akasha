@@ -113,7 +113,7 @@ func newMetaEnv(t *testing.T, prefixes ...string) *metaEnv {
 			db.Exec("DELETE FROM "+table+" WHERE client_id IN (?, ?)", base.clientID, base.sector)
 		}
 	})
-	base.consentDB = func(userID int64) (active, revoked int64) {
+	base.consentDB = func(userID account.UserID) (active, revoked int64) {
 		db.Raw("SELECT COUNT(*) FROM consents WHERE user_id = ? AND revoked_at IS NULL", userID).Scan(&active)
 		db.Raw("SELECT COUNT(*) FROM consents WHERE user_id = ? AND revoked_at IS NOT NULL", userID).Scan(&revoked)
 		return

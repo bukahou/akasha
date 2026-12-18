@@ -82,7 +82,7 @@ type GrantRecords interface {
 	//
 	// 让它们过期而不是标成已吊销: 已吊销的 refresh 再出现会被当成重放, 用户撤销之后
 	// 客户端来刷新是正常的事, 不该记成安全事件。
-	ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error)
+	ExpireGrant(ctx context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error)
 
 	// PurgeExpired 见 ExpiredPurger (清理任务用)。
 	ExpiredPurger
@@ -90,10 +90,10 @@ type GrantRecords interface {
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
 //
-// 同一映射重复登记不报错; 查不到返回 0 与 nil。
+// 同一映射重复登记不报错, 已有的映射不被覆盖; 查不到返回空串与 nil。
 type PairwiseSubStore interface {
-	RecordPairwiseSub(ctx context.Context, clientID, sub string, userID int64) error
-	LookupPairwiseSub(ctx context.Context, clientID, sub string) (int64, error)
+	RecordPairwiseSub(ctx context.Context, clientID, sub string, userID account.UserID) error
+	LookupPairwiseSub(ctx context.Context, clientID, sub string) (account.UserID, error)
 }
 
 // ResourceDirectory 资源登记: 可以给哪些应用接口签访问令牌 (RFC 8707)。
@@ -108,10 +108,10 @@ type ResourceDirectory interface {
 // 每次都问; 其余看 Granted)。实现方负责同意页本身与同意记录。
 type ConsentGate interface {
 	// Granted 同一人、同一客户端、同一资源有仍有效的同意, 且范围包含 scope。
-	Granted(ctx context.Context, userID int64, clientID, resource, scope string) (bool, error)
+	Granted(ctx context.Context, userID account.UserID, clientID, resource, scope string) (bool, error)
 	// Ask 把人送去同意页; 用户允许后实现方调 Handler.ApproveAuthorize 续跑。
 	// 返回错误时还没写响应。
-	Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error
+	Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) error
 }
 
 // NoticePages 只能在本站显示给人看的页面 (多语言)。uiLocales 是请求里的 ui_locales (可空)。
@@ -129,9 +129,9 @@ type NoticePages interface {
 	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
-// UserReader 按表内主键读用户。查不到返回 nil 与 nil。
+// UserReader 按用户编号读用户。查不到返回 nil 与 nil。
 type UserReader interface {
-	GetUserByID(ctx context.Context, id int64) (*account.User, error)
+	GetUserByID(ctx context.Context, id account.UserID) (*account.User, error)
 }
 
 // 编译期确认注入的具体类型满足上面的接口 —— 签名对不上时在这里报错,

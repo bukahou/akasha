@@ -39,19 +39,19 @@ func TestPages_基准(t *testing.T) {
 	t.Run("consent", func(t *testing.T) {
 		for _, lang := range []string{"zh-CN", "ja", "en"} {
 			f := newFixture(t)
-			id, c := f.ask(t, 42)
+			id, c := f.ask(t, "42")
 			assertPage(t, f.show(id, lang, c), "consent", lang, http.StatusOK)
 		}
 	})
 	t.Run("apps", func(t *testing.T) {
 		f := newFixture(t)
 		at := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
-		if err := f.store.Insert(t.Context(), &Record{UserID: 42, ClientID: "tp", Resource: "https://api.example.test/mcp",
+		if err := f.store.Insert(t.Context(), &Record{UserID: "42", ClientID: "tp", Resource: "https://api.example.test/mcp",
 			Scope: "api.read api.write", CreatedAt: at}); err != nil {
 			t.Fatal(err)
 		}
-		assertPage(t, f.apps("zh-CN", f.signIn(t, 42)), "apps", "zh-CN", http.StatusOK)
-		assertPage(t, f.apps("zh-CN", f.signIn(t, 7)), "apps-empty", "zh-CN", http.StatusOK)
+		assertPage(t, f.apps("zh-CN", f.signIn(t, "42")), "apps", "zh-CN", http.StatusOK)
+		assertPage(t, f.apps("zh-CN", f.signIn(t, "7")), "apps-empty", "zh-CN", http.StatusOK)
 	})
 	t.Run("message", func(t *testing.T) {
 		f := newFixture(t)

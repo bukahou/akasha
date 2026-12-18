@@ -43,11 +43,11 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 ```
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
             → consent / account / client / keys / ratelimit / resource / rp
-consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → i18n / securityheaders
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / i18n / securityheaders
 federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / rp
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
-store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → consent / op
+store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
 ```
 
 以下几个不依赖库里别的包：

@@ -27,7 +27,7 @@ func seedFixture(t *testing.T, db *gorm.DB, repo *storage.GrantStore) (code stri
 	familyID := op.HashOpaque(code)
 
 	if err := repo.InsertCode(context.Background(), &op.AuthCode{
-		CodeHash: familyID, ClientID: tag, UserID: 1,
+		CodeHash: familyID, ClientID: tag, UserID: "1",
 		RedirectURI: "https://example.test/cb", Scope: "openid",
 		ExpiresAt: time.Now().Add(time.Minute),
 	}); err != nil {
@@ -37,7 +37,7 @@ func seedFixture(t *testing.T, db *gorm.DB, repo *storage.GrantStore) (code stri
 		rt := fmt.Sprintf("%s-refresh-%d", tag, i)
 		refreshes = append(refreshes, rt)
 		if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
-			TokenHash: op.HashOpaque(rt), FamilyID: familyID, UserID: 1,
+			TokenHash: op.HashOpaque(rt), FamilyID: familyID, UserID: "1",
 			ClientID: tag, Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 		}); err != nil {
 			t.Fatalf("插入 refresh 失败: %v", err)
@@ -112,7 +112,7 @@ func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
 	// 脏数据: family_id 为空的 refresh
 	orphanTag := tag + "-orphan"
 	if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
-		TokenHash: op.HashOpaque(orphanTag), FamilyID: "", UserID: 1,
+		TokenHash: op.HashOpaque(orphanTag), FamilyID: "", UserID: "1",
 		ClientID: orphanTag, Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 	}); err != nil {
 		t.Fatalf("插入空 family_id 的行失败: %v", err)
@@ -180,10 +180,10 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 对照: 按某个资源撤销, 不动它
-	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now()); err != nil || n != 0 {
+	if n, err := repo.ExpireGrant(ctx, "7", tag, "https://api.example.test/mcp", time.Now()); err != nil || n != 0 {
 		t.Fatalf("按资源撤销动了 NULL 行: %d (%v)", n, err)
 	}
-	if n, err := repo.ExpireGrant(ctx, 7, tag, "", time.Now()); err != nil || n != 1 {
+	if n, err := repo.ExpireGrant(ctx, "7", tag, "", time.Now()); err != nil || n != 1 {
 		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
 	}
 	if _, err := op.NewGrants(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); err != op.ErrRefreshInvalid {
@@ -202,14 +202,14 @@ func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 	started := time.Now()
 	for _, name := range []string{"revoked", "kept"} {
 		if err := repo.InsertRefresh(ctx, &op.RefreshToken{
-			TokenHash: op.HashOpaque(tag + name), FamilyID: tag + name, UserID: 7, ClientID: tag,
+			TokenHash: op.HashOpaque(tag + name), FamilyID: tag + name, UserID: "7", ClientID: tag,
 			ExpiresAt: time.Now().Add(30 * 24 * time.Hour), FamilyStartedAt: &started, Resource: map[string]string{"revoked": "https://api.example.test/mcp", "kept": ""}[name],
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 撤销的时刻放在保留期之前, 清理用真实的「现在」
-	if n, err := repo.ExpireGrant(ctx, 7, tag, "https://api.example.test/mcp", time.Now().Add(-op.RefreshRetention-time.Hour)); err != nil || n != 1 {
+	if n, err := repo.ExpireGrant(ctx, "7", tag, "https://api.example.test/mcp", time.Now().Add(-op.RefreshRetention-time.Hour)); err != nil || n != 1 {
 		t.Fatalf("撤销: %d (%v)", n, err)
 	}
 	now := time.Now()

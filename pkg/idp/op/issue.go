@@ -136,7 +136,7 @@ func (s *Service) issueResourceTokens(ctx context.Context, g tokenGrant, u *acco
 }
 
 // issueRefresh 签一张 refresh 并落库, 返回明文。
-func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID int64, familyID string, now time.Time) (string, error) {
+func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID account.UserID, familyID string, now time.Time) (string, error) {
 	if g.FamilyStartedAt == nil {
 		// 起始时间未知的链在刷新核对时已被拒, 走到这里说明调用方漏填了
 		return "", errors.New("refresh 令牌链缺少起始时间")

@@ -52,7 +52,7 @@ var declaredDeps = map[string][]string{
 	"op": {"account", "client", "consent", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
-	"consent": {"i18n", "securityheaders"},
+	"consent": {"account", "i18n", "securityheaders"}, // account: 用户编号的类型 (account.UserID)
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由调用方注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
@@ -63,7 +63,7 @@ var declaredDeps = map[string][]string{
 	"login": {"i18n"},
 
 	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent
-	"store": {"consent", "op"},
+	"store": {"account", "consent", "op"},
 }
 
 // modulePath 本模块的路径。

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // 授权记录的记录类型、两种凭证的错误, 以及凭证明文到存储键的换算。
@@ -15,7 +17,7 @@ type AuthCode struct {
 	ID            int64
 	CodeHash      string
 	ClientID      string
-	UserID        int64
+	UserID        account.UserID
 	RedirectURI   string
 	Scope         string
 	Nonce         string
@@ -37,7 +39,7 @@ type RefreshToken struct {
 	// FamilyID 令牌家族 = 签发这条链的原始 auth_code 的 code_hash。
 	// 滚动刷新时由父 token 继承, 使整条链可被一次性连坐撤销。
 	FamilyID string
-	UserID   int64
+	UserID   account.UserID
 	ClientID string
 	// Scope 原始授权范围, 滚动刷新时原样继承。
 	// RFC 6749 §6: 刷新出的 token 其范围不得超过原始授权。

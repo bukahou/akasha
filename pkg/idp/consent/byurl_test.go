@@ -20,7 +20,7 @@ func TestConsent_按网址认的客户端(t *testing.T) {
 		"en":    {"A client from <strong>client.example.test</strong> wants to access <strong>Example API</strong>", "It calls itself", "has not been verified"},
 	}
 	for lang, wants := range marks {
-		id, c := f.ask(t, 42)
+		id, c := f.ask(t, "42")
 		body := f.show(id, lang, c).Body.String()
 		for _, want := range wants {
 			if !strings.Contains(body, want) {
@@ -39,7 +39,7 @@ func TestConsent_按网址认的客户端(t *testing.T) {
 
 	// 对照: 名单里的客户端, 页面没有这一段 (输出与以前相同)
 	g := newFixture(t)
-	id, c := g.ask(t, 42)
+	id, c := g.ask(t, "42")
 	body := g.show(id, "en", c).Body.String()
 	if strings.Contains(body, "calls itself") || strings.Contains(body, "A client from") ||
 		!strings.Contains(body, "<strong>Third Party</strong> wants to access <strong>Example API</strong>") {

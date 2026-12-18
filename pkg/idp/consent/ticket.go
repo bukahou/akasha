@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // # 为什么是加密的 cookie
@@ -33,6 +36,27 @@ var (
 	errTicketExpired = errors.New("凭证已过期")
 	errEmptySalt     = errors.New("pairwise salt 不能为空")
 )
+
+// ticketUserID 凭证里的用户编号: 写成 JSON 字符串 (编号是应用给的不透明字符串)。
+//
+// 读的时候也认 JSON 整数: 编号改成字符串之前写出的凭证存的是整数, 换版本的那一刻它们
+// 还在有效期内 (同意页 consentTTL、「已授权的应用」页 accountTTL)。整数按十进制换成字符串,
+// 与外壳把表内主键交给库时的写法相同。别的形状 (小数、对象……) 解不出来, 凭证按无效处理。
+type ticketUserID account.UserID
+
+func (u *ticketUserID) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*u = ticketUserID(s)
+		return nil
+	}
+	var n int64
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*u = ticketUserID(strconv.FormatInt(n, 10))
+	return nil
+}
 
 // sealer 把一段 JSON 加密成 JWE 紧凑串, 或反过来。
 type sealer struct {

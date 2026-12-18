@@ -208,7 +208,7 @@ func (f *flowFixture) authorize(q url.Values) *httptest.ResponseRecorder {
 }
 
 // login 走一遍 /authorize, 再以 userID 的身份完成认证, 返回回调里的授权码。
-func (f *flowFixture) login(t *testing.T, q url.Values, userID int64) (code string) {
+func (f *flowFixture) login(t *testing.T, q url.Values, userID account.UserID) (code string) {
 	t.Helper()
 	w := f.authorize(q)
 	if w.Code != http.StatusFound {
@@ -269,7 +269,7 @@ func refreshForm(refreshToken string) url.Values {
 }
 
 // loginAndExchange 正常登录一次并兑换, 返回三张票。
-func (f *flowFixture) loginAndExchange(t *testing.T, c flowClient, userID int64) TokenSet {
+func (f *flowFixture) loginAndExchange(t *testing.T, c flowClient, userID account.UserID) TokenSet {
 	t.Helper()
 	code := f.login(t, authorizeQuery(c, c.redirect(), verifierA), userID)
 	return mustTokenSet(t, f.token(exchangeForm(code, verifierA, c.redirect()), &c))

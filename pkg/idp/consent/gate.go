@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // Gate 给协议核心的两件事: 同意过没有 (Granted)、没有就去问 (Ask)。
@@ -31,7 +33,7 @@ func NewGate(store Store, pairwiseSalt string, cookieSecure bool) (*Gate, error)
 }
 
 // Granted 这个人是否已经同意过: 同一客户端、同一资源、仍有效, 且范围包含这次要的。
-func (g *Gate) Granted(ctx context.Context, userID int64, clientID, resource, scope string) (bool, error) {
+func (g *Gate) Granted(ctx context.Context, userID account.UserID, clientID, resource, scope string) (bool, error) {
 	recs, err := g.store.ActiveFor(ctx, userID, clientID, resource)
 	if err != nil {
 		return false, err
@@ -46,7 +48,7 @@ func (g *Gate) Granted(ctx context.Context, userID int64, clientID, resource, sc
 
 // Ask 把人送去同意页: 停车的请求与用户编号加密进 cookie, 302 到 /consent?ticket=编号。
 // 返回错误时什么都还没写, 调用方自己回错误。
-func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID int64) error {
+func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) error {
 	id, err := randomHex(ticketIDBytes)
 	if err != nil {
 		return err
@@ -55,7 +57,7 @@ func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID i
 	if err != nil {
 		return err
 	}
-	ticket := consentTicket{UserID: userID, Next: next, CSRF: csrf, Exp: time.Now().Add(consentTTL).Unix()}
+	ticket := consentTicket{UserID: ticketUserID(userID), Next: next, CSRF: csrf, Exp: time.Now().Add(consentTTL).Unix()}
 	if err := g.tickets.set(w, consentCookiePrefix+id, ticket); err != nil {
 		return err
 	}

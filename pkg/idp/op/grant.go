@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
@@ -36,7 +37,7 @@ func isValidVerifier(v string) bool {
 
 // IssueCode 签发一次性授权码。由 CompleteAuthorize 在上游认证成功后立即调用,
 // 所以"现在"就是用户完成认证的时刻 (auth_time)。
-func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID int64) (string, error) {
+func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID account.UserID) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
 		return "", err
@@ -191,7 +192,7 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 // 用结构体而非五个位置参数: 其中四个都是 string, 位置传参写错顺序编译器不会拦
 // (把 nonce 传成 familyID 的后果是家族撤销静默失效 —— 不报错, 只是防线没了)。
 type tokenGrant struct {
-	UserID   int64
+	UserID   account.UserID
 	ClientID string
 	Nonce    string     // 仅 code 兑换时有值; 刷新不是新的认证事件
 	FamilyID string     // refresh 链归属, 重放时按它连坐撤销

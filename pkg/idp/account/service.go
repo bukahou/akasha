@@ -149,7 +149,7 @@ func changedProfileFields(u *User, p Profile) []string {
 //
 // 刷新失败不让这次登录失败: 身份已经确认, 资料晚一次更新的代价远小于登不进去。
 // 失败留痕, 返回的是库里原来的资料, 下次登录再试。
-func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID int64, id UpstreamIdentity) (*User, error) {
+func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID UserID, id UpstreamIdentity) (*User, error) {
 	u, err := s.loadActiveUser(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ const (
 )
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。
-func (s *Service) loadActiveUser(ctx context.Context, userID int64) (*User, error) {
+func (s *Service) loadActiveUser(ctx context.Context, userID UserID) (*User, error) {
 	u, err := s.repo.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, err

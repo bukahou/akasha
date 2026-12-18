@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -81,7 +82,17 @@ func seedUser(t *testing.T, db *gorm.DB, tag string) int64 {
 			t.Fatalf("写 %s 失败: %v", table, err)
 		}
 	}
-	return u.ID
+	return int64ID(t, u.ID)
+}
+
+// int64ID 库的用户编号 → 表内主键 (本服务给出的编号是表内主键的十进制写法)。
+func int64ID(t *testing.T, id account.UserID) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(string(id), 10, 64)
+	if err != nil {
+		t.Fatalf("用户编号 %q 不是十进制整数: %v", id, err)
+	}
+	return n
 }
 
 // rowsOf 一个账号在 users 与各表里的行数。
@@ -156,7 +167,7 @@ func TestDeleteUser_删干净且不动别人(t *testing.T) {
 func TestDeleteUser_同一上游再登录(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
 	userID := seedUser(t, db, "again")
-	before, _ := storage.NewAccountStore(db).GetUserByID(t.Context(), userID)
+	before, _ := storage.NewAccountStore(db).GetUserByID(t.Context(), account.UserID(strconv.FormatInt(userID, 10)))
 	if _, err := storage.NewAccountAdmin(db).DeleteUser(t.Context(), userID); err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +177,11 @@ func TestDeleteUser_同一上游再登录(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.ID == userID || again.InternalID != before.InternalID {
-		t.Errorf("再登录: id %d → %d, internal_id 相同 = %v (期望新 id、同一个 internal_id)",
+	if int64ID(t, again.ID) == userID || again.InternalID != before.InternalID {
+		t.Errorf("再登录: id %d → %s, internal_id 相同 = %v (期望新 id、同一个 internal_id)",
 			userID, again.ID, again.InternalID == before.InternalID)
 	}
-	rows := rowsOf(t, db, again.ID)
+	rows := rowsOf(t, db, int64ID(t, again.ID))
 	for _, table := range storage.UserDataTables[1:] {
 		if rows[table] != 0 {
 			t.Errorf("新账号在 %s 里有 %d 行旧数据", table, rows[table])

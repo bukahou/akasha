@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
@@ -159,7 +160,7 @@ func (h *Handler) showClientMetadataFailure(w http.ResponseWriter, r *http.Reque
 //
 // 签 code 之前先过同意 (见 needsConsent): 要问就把人送去同意页, 用户允许后由同意页
 // 调 ApproveAuthorize 接着签。
-func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
 	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
 		h.failParked(w, r, q, err)
@@ -184,7 +185,7 @@ func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next
 // ApproveAuthorize 用户在同意页点了允许: 重新校验停车的请求, 签 code 并回跳 (不再问)。
 //
 // 只给同意页用 (经 main 注入); 调它之前同意页已核对过加密凭证与防跨站令牌并记下同意。
-func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
 	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
 		h.failParked(w, r, q, err)
@@ -201,7 +202,7 @@ func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next 
 //   - 其余: 同一人、同一客户端、同一资源同意过且范围没扩大, 就不问
 //
 // 没有装配同意 (ConsentGate 为 nil) 时, 需要问的授权一律报错 —— 宁可授权失败, 也不跳过同意。
-func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID int64) (bool, error) {
+func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID account.UserID) (bool, error) {
 	if skipsConsent(a) {
 		return false, nil
 	}
@@ -234,7 +235,7 @@ func skipsConsent(a *authorization) bool {
 }
 
 // issueCode 签授权码并回跳 RP。
-func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authorization, userID int64) {
+func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authorization, userID account.UserID) {
 	req := a.req
 	code, err := h.svc.IssueCode(r.Context(), req, userID)
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 
 // DescribeAuthorize 整理停车的请求给同意页显示。请求已失效 (客户端、白名单、资源登记
 // 变了) 或用户不可用时返回错误。
-func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID int64) (*consent.Prompt, error) {
+func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID account.UserID) (*consent.Prompt, error) {
 	a, _, err := h.parkedAuthorization(ctx, next)
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func (h *Handler) ResourceName(uri string) string {
 }
 
 // AccountLabel 「当前账号」那一行; 查不到返回空串。
-func (h *Handler) AccountLabel(ctx context.Context, userID int64) string {
+func (h *Handler) AccountLabel(ctx context.Context, userID account.UserID) string {
 	u, err := h.svc.users.GetUserByID(ctx, userID)
 	if err != nil || u == nil {
 		return ""

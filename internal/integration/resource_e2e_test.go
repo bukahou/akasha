@@ -50,7 +50,7 @@ type e2eEnv struct {
 	resource  string
 	redirect  string
 	user      *account.User
-	consentDB func(userID int64) (active, revoked int64)
+	consentDB func(userID account.UserID) (active, revoked int64)
 }
 
 func newE2EEnv(t *testing.T) *e2eEnv {
@@ -79,7 +79,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 			db.Exec("DELETE FROM "+table+" WHERE client_id IN (?, ?)", env.clientID, env.sector)
 		}
 	})
-	env.consentDB = func(userID int64) (active, revoked int64) {
+	env.consentDB = func(userID account.UserID) (active, revoked int64) {
 		db.Raw("SELECT COUNT(*) FROM consents WHERE user_id = ? AND revoked_at IS NULL", userID).Scan(&active)
 		db.Raw("SELECT COUNT(*) FROM consents WHERE user_id = ? AND revoked_at IS NOT NULL", userID).Scan(&revoked)
 		return

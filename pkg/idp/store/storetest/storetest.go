@@ -118,7 +118,7 @@ func runCodes(t *testing.T, newEnv NewEnv) {
 		_, later, _ := clock()
 		at := authTime
 		want := e.insertCode(t, op.AuthCode{
-			CodeHash: e.hashOf("a"), UserID: 7, RedirectURI: "https://app.example.test/cb",
+			CodeHash: e.hashOf("a"), UserID: "7", RedirectURI: "https://app.example.test/cb",
 			Scope: "openid email", Nonce: "nonce-a", PKCEChallenge: "challenge-a", ExpiresAt: later,
 			AuthTime: &at, Resource: "https://api.example.test/mcp",
 		})
@@ -132,19 +132,19 @@ func runCodes(t *testing.T, newEnv NewEnv) {
 		}
 
 		// 没有认证时刻与资源的: 取回 nil 与空串
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("plain"), UserID: 7, ExpiresAt: later})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("plain"), UserID: "7", ExpiresAt: later})
 		if plain := e.code(t, e.hashOf("plain")); plain.AuthTime != nil || plain.Resource != "" || plain.Consumed {
 			t.Errorf("没有认证时刻与资源的授权码取回 %+v", plain)
 		}
 		if ac, err := e.Records.FindCode(ctx, e.hashOf("never")); ac != nil || err != nil {
 			t.Errorf("查不到时得到 (%+v, %v), 期望 (nil, nil)", ac, err)
 		}
-		dup := op.AuthCode{CodeHash: e.hashOf("a"), ClientID: e.Tag, UserID: 8, RedirectURI: "https://app.example.test/cb",
+		dup := op.AuthCode{CodeHash: e.hashOf("a"), ClientID: e.Tag, UserID: "8", RedirectURI: "https://app.example.test/cb",
 			Scope: "openid", PKCEChallenge: "x", ExpiresAt: later}
 		if err := e.Records.InsertCode(ctx, &dup); err == nil {
 			t.Error("同一哈希登记了两次 —— 后一条会让兑换取回错的用户")
 		}
-		if again := e.code(t, e.hashOf("a")); again.UserID != 7 {
+		if again := e.code(t, e.hashOf("a")); again.UserID != "7" {
 			t.Errorf("登记第二次之后取回的用户 = %v, 期望仍是 7", again.UserID)
 		}
 		// 取回的是副本: 调用方改它不影响存着的那条
@@ -157,10 +157,10 @@ func runCodes(t *testing.T, newEnv NewEnv) {
 	t.Run("授权码: ConsumeCodeIfFresh 只标未用过且未过期的, 只标一次", func(t *testing.T) {
 		e := newEnv(t)
 		now, later, earlier := clock()
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("fresh"), UserID: 7, ExpiresAt: later})
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("other"), UserID: 7, ExpiresAt: later})
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("expired"), UserID: 7, ExpiresAt: earlier})
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("used"), UserID: 7, ExpiresAt: later, Consumed: true})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("fresh"), UserID: "7", ExpiresAt: later})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("other"), UserID: "7", ExpiresAt: later})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("expired"), UserID: "7", ExpiresAt: earlier})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("used"), UserID: "7", ExpiresAt: later, Consumed: true})
 
 		if ok, err := e.Records.ConsumeCodeIfFresh(ctx, e.hashOf("fresh"), now); err != nil || !ok {
 			t.Fatalf("未用过的: (%v, %v), 期望标上", ok, err)
@@ -191,7 +191,7 @@ func runCodes(t *testing.T, newEnv NewEnv) {
 	t.Run("授权码: 过期时刻恰好等于 now 算已过期", func(t *testing.T) {
 		e := newEnv(t)
 		_, later, _ := clock()
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("edge"), UserID: 7, ExpiresAt: later})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("edge"), UserID: "7", ExpiresAt: later})
 		if ok, err := e.Records.ConsumeCodeIfFresh(ctx, e.hashOf("edge"), later); err != nil || ok {
 			t.Errorf("now = 过期时刻: (%v, %v), 期望没标上", ok, err)
 		}
@@ -203,7 +203,7 @@ func runCodes(t *testing.T, newEnv NewEnv) {
 	t.Run("授权码: 并发标记恰好一个得到 true", func(t *testing.T) {
 		e := newEnv(t)
 		now, later, _ := clock()
-		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("race"), UserID: 7, ExpiresAt: later})
+		e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("race"), UserID: "7", ExpiresAt: later})
 		wins, errs := race(func() (bool, error) { return e.Records.ConsumeCodeIfFresh(ctx, e.hashOf("race"), now) })
 		if len(errs) != 0 || wins != 1 {
 			t.Errorf("%d 个并发调用中 %d 个标上 (错误 %v), 期望恰好 1 个 —— 一次授权被兑换了多次", concurrency, wins, errs)
@@ -219,7 +219,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 		_, later, _ := clock()
 		at, started := authTime, authTime.Add(time.Minute)
 		want := e.insertRefresh(t, op.RefreshToken{
-			TokenHash: e.hashOf("a"), FamilyID: "f-" + e.Tag, UserID: 7, Scope: "openid email offline_access",
+			TokenHash: e.hashOf("a"), FamilyID: "f-" + e.Tag, UserID: "7", Scope: "openid email offline_access",
 			ExpiresAt: later, AuthTime: &at, FamilyStartedAt: &started, Resource: "https://api.example.test/mcp",
 		})
 		got := e.refresh(t, e.hashOf("a"))
@@ -232,7 +232,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 			t.Errorf("取回的记录与登记的不同\n  得到: %+v\n  期望: %+v", *got, *want)
 		}
 
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("plain"), UserID: 7, ExpiresAt: later})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("plain"), UserID: "7", ExpiresAt: later})
 		if plain := e.refresh(t, e.hashOf("plain")); plain.AuthTime != nil || plain.FamilyStartedAt != nil ||
 			plain.Resource != "" || plain.FamilyID != "" || plain.Revoked {
 			t.Errorf("没有认证时刻、链起点、资源与组号的 refresh 取回 %+v", plain)
@@ -240,7 +240,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 		if rt, err := e.Records.FindRefresh(ctx, e.hashOf("never")); rt != nil || err != nil {
 			t.Errorf("查不到时得到 (%+v, %v), 期望 (nil, nil)", rt, err)
 		}
-		dup := op.RefreshToken{TokenHash: e.hashOf("a"), ClientID: e.Tag, UserID: 8, Scope: "openid", ExpiresAt: later}
+		dup := op.RefreshToken{TokenHash: e.hashOf("a"), ClientID: e.Tag, UserID: "8", Scope: "openid", ExpiresAt: later}
 		if err := e.Records.InsertRefresh(ctx, &dup); err == nil {
 			t.Error("同一哈希登记了两次")
 		}
@@ -254,10 +254,10 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 		e := newEnv(t)
 		now, later, earlier := clock()
 		family := "f-" + e.Tag
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("active"), FamilyID: family, UserID: 7, ExpiresAt: later})
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("sibling"), FamilyID: family, UserID: 7, ExpiresAt: later})
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("expired"), FamilyID: family, UserID: 7, ExpiresAt: earlier})
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("revoked"), FamilyID: family, UserID: 7, ExpiresAt: later, Revoked: true})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("active"), FamilyID: family, UserID: "7", ExpiresAt: later})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("sibling"), FamilyID: family, UserID: "7", ExpiresAt: later})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("expired"), FamilyID: family, UserID: "7", ExpiresAt: earlier})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("revoked"), FamilyID: family, UserID: "7", ExpiresAt: later, Revoked: true})
 
 		if ok, err := e.Records.RevokeRefreshIfActive(ctx, e.hashOf("active"), now); err != nil || !ok {
 			t.Fatalf("有效的: (%v, %v), 期望标上", ok, err)
@@ -292,7 +292,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 	t.Run("refresh: 并发标记恰好一个得到 true", func(t *testing.T) {
 		e := newEnv(t)
 		now, later, _ := clock()
-		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("race"), FamilyID: "f-" + e.Tag, UserID: 7, ExpiresAt: later})
+		e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("race"), FamilyID: "f-" + e.Tag, UserID: "7", ExpiresAt: later})
 		wins, errs := race(func() (bool, error) { return e.Records.RevokeRefreshIfActive(ctx, e.hashOf("race"), now) })
 		if len(errs) != 0 || wins != 1 {
 			t.Errorf("%d 个并发调用中 %d 个标上 (错误 %v), 期望恰好 1 个", concurrency, wins, errs)
@@ -312,7 +312,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 			"orphan1": {FamilyID: "", ExpiresAt: later},
 			"orphan2": {FamilyID: "", ExpiresAt: later},
 		} {
-			rt.TokenHash, rt.UserID = e.hashOf(name), 7
+			rt.TokenHash, rt.UserID = e.hashOf(name), "7"
 			e.insertRefresh(t, rt)
 		}
 
@@ -352,7 +352,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 			"other":   {FamilyID: other, ExpiresAt: later},
 			"orphan":  {FamilyID: "", ExpiresAt: later},
 		} {
-			rt.TokenHash, rt.UserID = e.hashOf(name), 7
+			rt.TokenHash, rt.UserID = e.hashOf(name), "7"
 			e.insertRefresh(t, rt)
 		}
 
@@ -385,7 +385,7 @@ func runRefreshes(t *testing.T, newEnv NewEnv) {
 			"expired": {ExpiresAt: earlier},
 			"revoked": {ExpiresAt: later, Revoked: true},
 		} {
-			rt.TokenHash, rt.UserID = e.hashOf(name), 7
+			rt.TokenHash, rt.UserID = e.hashOf(name), "7"
 			e.insertRefresh(t, rt)
 		}
 		if n, err := e.Records.ExpireRefresh(ctx, e.hashOf("a"), now); err != nil || n != 1 {
@@ -420,30 +420,30 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 		const res = "https://api.example.test/mcp"
 		otherClient := e.Tag + "-x"
 		refreshes := map[string]op.RefreshToken{
-			"target":       {UserID: 7, Resource: res},
-			"target-2":     {UserID: 7, Resource: res},
-			"revoked":      {UserID: 7, Resource: res, Revoked: true},
-			"login":        {UserID: 7},
-			"other-user":   {UserID: 8, Resource: res},
-			"other-client": {UserID: 7, Resource: res, ClientID: otherClient},
-			"other-res":    {UserID: 7, Resource: res + "/other"},
+			"target":       {UserID: "7", Resource: res},
+			"target-2":     {UserID: "7", Resource: res},
+			"revoked":      {UserID: "7", Resource: res, Revoked: true},
+			"login":        {UserID: "7"},
+			"other-user":   {UserID: "8", Resource: res},
+			"other-client": {UserID: "7", Resource: res, ClientID: otherClient},
+			"other-res":    {UserID: "7", Resource: res + "/other"},
 		}
 		for name, rt := range refreshes {
 			rt.TokenHash, rt.FamilyID, rt.ExpiresAt = e.hashOf("r-"+name), "f-"+name+"-"+e.Tag, later
 			e.insertRefresh(t, rt)
 		}
 		codes := map[string]op.AuthCode{
-			"target":     {UserID: 7, Resource: res},
-			"consumed":   {UserID: 7, Resource: res, Consumed: true},
-			"login":      {UserID: 7},
-			"other-user": {UserID: 8, Resource: res},
+			"target":     {UserID: "7", Resource: res},
+			"consumed":   {UserID: "7", Resource: res, Consumed: true},
+			"login":      {UserID: "7"},
+			"other-user": {UserID: "8", Resource: res},
 		}
 		for name, ac := range codes {
 			ac.CodeHash, ac.ExpiresAt = e.hashOf("c-"+name), later
 			e.insertCode(t, ac)
 		}
 
-		if n, err := e.Records.ExpireGrant(ctx, 7, e.Tag, res, now); err != nil || n != 2 {
+		if n, err := e.Records.ExpireGrant(ctx, "7", e.Tag, res, now); err != nil || n != 2 {
 			t.Fatalf("作废了 %d 条 refresh (%v), 期望 2", n, err)
 		}
 		for name := range refreshes {
@@ -466,11 +466,11 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 				t.Errorf("授权码 %s: 过期 %v 已用 %v, 期望过期 %v", name, ac.ExpiresAt, ac.Consumed, want)
 			}
 		}
-		if n, err := e.Records.ExpireGrant(ctx, 7, e.Tag, res, now); err != nil || n != 0 {
+		if n, err := e.Records.ExpireGrant(ctx, "7", e.Tag, res, now); err != nil || n != 0 {
 			t.Errorf("再作废一次: %d 条 (%v), 期望 0", n, err)
 		}
 		// 资源为空串: 只认没有资源的 (登录的授权)
-		if n, err := e.Records.ExpireGrant(ctx, 7, e.Tag, "", now); err != nil || n != 1 {
+		if n, err := e.Records.ExpireGrant(ctx, "7", e.Tag, "", now); err != nil || n != 1 {
 			t.Errorf("作废登录的授权: %d 条 (%v), 期望 1", n, err)
 		}
 		if rt := e.refresh(t, e.hashOf("r-login")); !rt.ExpiresAt.Equal(now) {
@@ -497,7 +497,7 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 			"live": {later, false},
 		}
 		for name, c := range codes {
-			e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("c-" + name), UserID: 7, ExpiresAt: c.expires})
+			e.insertCode(t, op.AuthCode{CodeHash: e.hashOf("c-" + name), UserID: "7", ExpiresAt: c.expires})
 		}
 		refreshes := map[string]struct {
 			expires time.Time
@@ -510,14 +510,14 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 			"revoked": {later, false},
 		}
 		for name, r := range refreshes {
-			e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("r-" + name), FamilyID: "f-" + e.Tag, UserID: 7,
+			e.insertRefresh(t, op.RefreshToken{TokenHash: e.hashOf("r-" + name), FamilyID: "f-" + e.Tag, UserID: "7",
 				ExpiresAt: r.expires, Revoked: name == "revoked"})
 		}
 		sub := e.hashOf("sub")
-		if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, 7); err != nil {
+		if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, "7"); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.Records.Insert(ctx, consentRecord(e.Tag, 7, purgeBase.Add(-48*time.Hour))); err != nil {
+		if err := e.Records.Insert(ctx, consentRecord(e.Tag, "7", purgeBase.Add(-48*time.Hour))); err != nil {
 			t.Fatal(err)
 		}
 
@@ -537,10 +537,10 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 				t.Errorf("refresh %s: 还在 = %v (%v), 期望被删 = %v —— 删掉在用的 refresh = 用户被静默登出", name, rt != nil, err, r.purged)
 			}
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != 7 {
+		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != "7" {
 			t.Errorf("清理之后反查映射得到 (%v, %v) —— pairwise 映射不在清理之列", got, err)
 		}
-		if recs, err := e.Records.ActiveFor(ctx, 7, e.Tag, ""); err != nil || len(recs) != 1 {
+		if recs, err := e.Records.ActiveFor(ctx, "7", e.Tag, ""); err != nil || len(recs) != 1 {
 			t.Errorf("清理之后同意记录: %d 条 (%v), 期望 1", len(recs), err)
 		}
 	})
@@ -553,24 +553,24 @@ func runPairwise(t *testing.T, newEnv NewEnv) {
 		e := newEnv(t)
 		sub := e.hashOf("sub")
 		for i := range 2 {
-			if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, 42); err != nil {
+			if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, "42"); err != nil {
 				t.Fatalf("第 %d 次登记失败: %v", i+1, err)
 			}
 		}
-		if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, 43); err != nil {
+		if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, "43"); err != nil {
 			t.Fatalf("同一 (client, sub) 登记另一个用户时报错: %v", err)
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != 42 {
+		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != "42" {
 			t.Errorf("反查得到 (%v, %v), 期望 (42, nil) —— 已有的映射不能被覆盖", got, err)
 		}
 		other := e.Tag + "-b"
-		if err := e.Records.RecordPairwiseSub(ctx, other, sub, 44); err != nil {
+		if err := e.Records.RecordPairwiseSub(ctx, other, sub, "44"); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, other, sub); err != nil || got != 44 {
+		if got, err := e.Records.LookupPairwiseSub(ctx, other, sub); err != nil || got != "44" {
 			t.Errorf("另一个 client 的同一 sub 反查得到 (%v, %v), 期望 44", got, err)
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, e.hashOf("never")); err != nil || got != 0 {
+		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, e.hashOf("never")); err != nil || got != "" {
 			t.Errorf("查不到时得到 (%v, %v), 期望 (0, nil)", got, err)
 		}
 	})
@@ -578,11 +578,11 @@ func runPairwise(t *testing.T, newEnv NewEnv) {
 	t.Run("pairwise: 同一映射并发登记都不报错", func(t *testing.T) {
 		e := newEnv(t)
 		sub := e.hashOf("sub")
-		_, errs := race(func() (bool, error) { return true, e.Records.RecordPairwiseSub(ctx, e.Tag, sub, 42) })
+		_, errs := race(func() (bool, error) { return true, e.Records.RecordPairwiseSub(ctx, e.Tag, sub, "42") })
 		if len(errs) != 0 {
 			t.Errorf("并发登记同一映射报错: %v —— 同一用户同时在两个标签页登录就会失败", errs)
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != 42 {
+		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != "42" {
 			t.Errorf("反查得到 (%v, %v), 期望 42", got, err)
 		}
 	})

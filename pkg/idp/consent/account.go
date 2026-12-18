@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // # 「已授权的应用」页
@@ -33,9 +35,9 @@ const (
 
 // accountTicket 「已授权的应用」页的凭证 (加密 cookie 的内容)。
 type accountTicket struct {
-	UserID int64  `json:"u"`
-	CSRF   string `json:"c"`
-	Exp    int64  `json:"e"`
+	UserID ticketUserID `json:"u"`
+	CSRF   string       `json:"c"`
+	Exp    int64        `json:"e"`
 }
 
 // IsAccountPageNext 上游登录之后要回到「已授权的应用」页 (联邦流程据此认出这类 next)。
@@ -45,11 +47,11 @@ func IsAccountPageNext(next string) bool { return next == accountPagePath }
 const AccountPageNext = accountPagePath
 
 // CompleteSignIn 上游登录成功、要去「已授权的应用」页: 发凭证 cookie, 跳到那一页。
-func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+func (h *Handler) CompleteSignIn(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
 	csrf, err := randomHex(csrfBytes)
 	if err == nil {
 		err = h.account.set(w, accountCookieName, accountTicket{
-			UserID: userID, CSRF: csrf, Exp: time.Now().Add(accountTTL).Unix(),
+			UserID: ticketUserID(userID), CSRF: csrf, Exp: time.Now().Add(accountTTL).Unix(),
 		})
 	}
 	if err != nil {
@@ -92,7 +94,7 @@ func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusFound)
 		return
 	}
-	recs, err := h.store.ListActive(r.Context(), t.UserID)
+	recs, err := h.store.ListActive(r.Context(), account.UserID(t.UserID))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "读取同意记录失败", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
@@ -102,7 +104,7 @@ func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "apps.html", appsPageData{
 		CSRF:         t.CSRF,
-		AccountLabel: h.deps.Lookup.AccountLabel(r.Context(), t.UserID),
+		AccountLabel: h.deps.Lookup.AccountLabel(r.Context(), account.UserID(t.UserID)),
 		Rows:         h.appRows(r, recs),
 		Revoked:      r.URL.Query().Get("revoked") == "1",
 	})
@@ -168,14 +170,14 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	//   - 撤销同意这一步失败时, 这一行还在页面上, 用户可以再点 (先撤销同意的话, 行没了,
 	//     凭证却可能没作废, 用户再也点不到)
 	//   - 两步之间, 仍有效的同意可能让一次新的授权自动通过并签出 refresh; 最后再作废一次收掉它
-	expired, err := h.deps.Grants.ExpireGrant(r.Context(), t.UserID, clientID, resource, now)
+	expired, err := h.deps.Grants.ExpireGrant(r.Context(), account.UserID(t.UserID), clientID, resource, now)
 	var ids []int64
 	if err == nil {
-		ids, err = h.store.RevokeActive(r.Context(), t.UserID, clientID, resource, now)
+		ids, err = h.store.RevokeActive(r.Context(), account.UserID(t.UserID), clientID, resource, now)
 	}
 	if err == nil {
 		var more int64
-		more, err = h.deps.Grants.ExpireGrant(r.Context(), t.UserID, clientID, resource, now)
+		more, err = h.deps.Grants.ExpireGrant(r.Context(), account.UserID(t.UserID), clientID, resource, now)
 		expired += more
 	}
 	if err != nil {

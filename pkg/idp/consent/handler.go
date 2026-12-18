@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
@@ -54,9 +55,9 @@ type ScopeInfo struct {
 // OPBridge 协议核心提供给同意页的能力, 由装配方注入 (本包不依赖协议核心)。
 type OPBridge struct {
 	// Describe 整理停车的请求; 请求已失效 (客户端、资源被删等) 时返回错误
-	Describe func(ctx context.Context, next string, userID int64) (*Prompt, error)
+	Describe func(ctx context.Context, next string, userID account.UserID) (*Prompt, error)
 	// Approve 用户点了允许: 签授权码并回跳 (不再问)
-	Approve func(w http.ResponseWriter, r *http.Request, next string, userID int64)
+	Approve func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID)
 	// Deny 用户点了拒绝: 按规范回投错误
 	Deny func(w http.ResponseWriter, r *http.Request, next, errCode, desc string)
 }
@@ -65,12 +66,12 @@ type OPBridge struct {
 type Lookup interface {
 	ClientName(ctx context.Context, clientID string) string
 	ResourceName(resource string) string
-	AccountLabel(ctx context.Context, userID int64) string
+	AccountLabel(ctx context.Context, userID account.UserID) string
 }
 
 // GrantRevoker 撤销同意时, 让这个授权签出的 refresh 与未兑换的授权码立即作废。
 type GrantRevoker interface {
-	ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error)
+	ExpireGrant(ctx context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error)
 }
 
 // Deps 页面的依赖, 由装配方注入。
@@ -122,10 +123,10 @@ const (
 
 // consentTicket 同意页的凭证 (加密 cookie 的内容)。
 type consentTicket struct {
-	UserID int64  `json:"u"`
-	Next   string `json:"n"`
-	CSRF   string `json:"c"`
-	Exp    int64  `json:"e"`
+	UserID ticketUserID `json:"u"`
+	Next   string       `json:"n"`
+	CSRF   string       `json:"c"`
+	Exp    int64        `json:"e"`
 }
 
 // Handler 同意页与「已授权的应用」页。
@@ -194,7 +195,7 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
-	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
+	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
 	if err != nil {
 		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.consents.clear(w, consentCookiePrefix+id)
@@ -255,7 +256,7 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	// 结果是多记一行同意、多签一张授权码
 	h.consents.clear(w, consentCookiePrefix+id)
 
-	p, err := h.deps.OP.Describe(r.Context(), t.Next, t.UserID)
+	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
 	if err != nil {
 		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
@@ -269,7 +270,7 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := &Record{
-		UserID: t.UserID, ClientID: p.ClientID, Resource: p.Resource, Scope: p.Scope,
+		UserID: account.UserID(t.UserID), ClientID: p.ClientID, Resource: p.Resource, Scope: p.Scope,
 		CreatedAt: time.Now().UTC().Truncate(time.Second),
 	}
 	if err := h.store.Insert(r.Context(), rec); err != nil {
@@ -280,7 +281,7 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
 		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
-	h.deps.OP.Approve(w, r, t.Next, t.UserID)
+	h.deps.OP.Approve(w, r, t.Next, account.UserID(t.UserID))
 }
 
 // consentPageData 同意页模板数据。

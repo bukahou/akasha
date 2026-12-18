@@ -22,9 +22,9 @@ import (
 
 // spyBridge 记录 op 侧被怎么调用 —— 认证的最终归宿就体现在这两个回调上。
 type spyBridge struct {
-	completed  []int64  // Complete 拿到的 userID
-	denied     []string // Deny 拿到的 errCode
-	deniedDesc []string // Deny 拿到的说明 (会进协议字段 error_description)
+	completed  []account.UserID // Complete 拿到的 userID
+	denied     []string         // Deny 拿到的 errCode
+	deniedDesc []string         // Deny 拿到的说明 (会进协议字段 error_description)
 	lastNext   string
 }
 
@@ -32,7 +32,7 @@ func spySafeNext(n string) bool { return strings.HasPrefix(n, "/authorize?") }
 
 func (s *spyBridge) bridge() OPBridge {
 	return OPBridge{
-		Complete: func(_ http.ResponseWriter, _ *http.Request, next string, userID int64) {
+		Complete: func(_ http.ResponseWriter, _ *http.Request, next string, userID account.UserID) {
 			s.completed = append(s.completed, userID)
 			s.lastNext = next
 		},
@@ -302,8 +302,8 @@ func TestCallback_Success(t *testing.T) {
 	if len(f.spy.completed) != 1 {
 		t.Fatalf("Complete 被调用 %d 次, 期望 1 次 (回跳到 %q)", len(f.spy.completed), w.Header().Get("Location"))
 	}
-	if f.spy.completed[0] == 0 {
-		t.Error("Complete 拿到的 user_id 是 0 —— 身份裁决没落实")
+	if f.spy.completed[0] == "" {
+		t.Error("Complete 拿到的用户编号是空的 —— 身份裁决没落实")
 	}
 	if f.spy.lastNext != fixtureNext {
 		t.Errorf("Complete 拿到的 next = %q, 期望是停车的那个授权请求", f.spy.lastNext)

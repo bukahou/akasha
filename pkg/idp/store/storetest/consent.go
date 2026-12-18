@@ -5,11 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
 // consentRecord 一条只是登录的同意 (别的用例要一条同意记录作对照时用)。
-func consentRecord(clientID string, userID int64, at time.Time) *consent.Record {
+func consentRecord(clientID string, userID account.UserID, at time.Time) *consent.Record {
 	return &consent.Record{UserID: userID, ClientID: clientID, Scope: "openid", CreatedAt: at}
 }
 
@@ -17,7 +18,7 @@ func consentRecord(clientID string, userID int64, at time.Time) *consent.Record 
 func runConsents(t *testing.T, newEnv NewEnv) {
 	ctx := context.Background()
 	at := time.Unix(1700000000, 0).UTC()
-	const user, other = int64(9_000_001), int64(9_000_002)
+	const user, other = account.UserID("9000001"), account.UserID("9000002")
 
 	t.Run("记下的同意原样取回, 按先后; 撤销只写时刻, 不删行", func(t *testing.T) {
 		e := newEnv(t)

@@ -74,15 +74,15 @@ func TestConcurrentFirstLogin(t *testing.T) {
 	}
 
 	// ② 所有人必须拿到【同一个】用户
-	var first int64
+	var first account.UserID
 	for i, u := range results {
 		if u == nil {
 			continue
 		}
-		if first == 0 {
+		if first == "" {
 			first = u.ID
 		} else if u.ID != first {
-			t.Errorf("第 %d 个请求拿到 user_id=%d, 与第一个 %d 不同 —— 同一个上游身份被建成了多个账号", i, u.ID, first)
+			t.Errorf("第 %d 个请求拿到 user_id=%s, 与第一个 %s 不同 —— 同一个上游身份被建成了多个账号", i, u.ID, first)
 		}
 	}
 

@@ -69,7 +69,7 @@ func TestLogin_资料随上游更新(t *testing.T) {
 		t.Errorf("返回的用户还是旧资料: %+v", got)
 	}
 	if after.Username != before.Username || after.ID != before.ID || after.InternalID != before.InternalID {
-		t.Errorf("用户名或标识被改了: 前 %q/%d, 后 %q/%d", before.Username, before.ID, after.Username, after.ID)
+		t.Errorf("用户名或标识被改了: 前 %q/%s, 后 %q/%s", before.Username, before.ID, after.Username, after.ID)
 	}
 }
 

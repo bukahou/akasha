@@ -72,11 +72,11 @@ type resourceFixture struct {
 // 的资源, 要过同意) 在这组测试里直接签码, 测的是签码之后的事。问不问的规则见 consent_flow_test.go。
 type consentedBefore struct{}
 
-func (consentedBefore) Granted(context.Context, int64, string, string, string) (bool, error) {
+func (consentedBefore) Granted(context.Context, account.UserID, string, string, string) (bool, error) {
 	return true, nil
 }
 
-func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, int64) error {
+func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, account.UserID) error {
 	return errors.New("同意过的授权不该再去同意页")
 }
 

@@ -43,10 +43,11 @@
 //	config      → 无                        (环境变量 → 配置)
 //
 //	idp/op         → idp/consent / idp/keys / idp/client / idp/account / idp/resource / idp/ratelimit / idp/rp (协议层调所有下层)
-//	idp/consent    → idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
+//	idp/consent    → idp/account / idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
 //	idp/federation → idp/account / idp/rp   (上游 broker; 协议部分用 rp)
 //	idp/login      → idp/i18n               (纯渲染器; op 的判据经注入送达)
 //	idp/clientmeta → idp/client / idp/ratelimit (按网址认客户端: 取说明文档; 功能默认关着)
+//	idp/store      → idp/account / idp/consent / idp/op (协议状态的存储合在一起、内存实现与契约测试)
 //	idp/account    → 无                     (身份权威在最底层, 不知道任何人; 存储经 account.Store 注入)
 //	idp/i18n、idp/keys、idp/client、idp/resource、idp/ratelimit、idp/rp、idp/securityheaders → 无
 //

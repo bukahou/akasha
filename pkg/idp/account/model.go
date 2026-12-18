@@ -2,6 +2,12 @@ package account
 
 import "time"
 
+// UserID 应用自己的用户编号。库把它当不透明的字符串: 整数、UUID 都行 —— 不解释它的内容、
+// 不拿它算任何东西, 只原样交还给应用的存储。空串 = 没有。
+//
+// ⚠️ 它永不出现在令牌、/userinfo、网址与日志里 (对下游的身份标识是 pairwise sub)。
+type UserID string
+
 // User 库看到的用户: 身份裁决与签发令牌要用的最小视图。
 // 应用 (存储实现) 把自己的用户行映射成它; 别的字段 (角色、等级、业务资料、时间戳) 不进库。
 //
@@ -10,7 +16,7 @@ import "time"
 // 不能拿 ID 当 sub —— 编号可能在重建后重新分配, 那会造成【串号】
 // (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 type User struct {
-	ID int64
+	ID UserID
 	// InternalID 内部稳定标识 = SHA256(provider \x00 upstream_subject)。
 	// 由上游身份派生而非随机: 删库重建后同一个上游账号能算出同一个值,
 	// 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
@@ -33,7 +39,7 @@ func (u *User) Usable() bool { return u != nil && u.Enabled }
 // FederatedIdentity 上游身份 → 用户 的关联 (多对一)。
 type FederatedIdentity struct {
 	ID        int64
-	UserID    int64
+	UserID    UserID
 	Provider  string
 	Subject   string
 	Email     string // 审计用; 空串 = 没有

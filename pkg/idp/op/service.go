@@ -84,14 +84,14 @@ func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner,
 	}
 }
 
-// LookupUserBySub 由 (client_id, pairwise sub) 反查用户 id; 查不到返回 0。
-func (s *Service) LookupUserBySub(ctx context.Context, clientID, sub string) (int64, error) {
+// LookupUserBySub 由 (client_id, pairwise sub) 反查用户编号; 查不到返回空串。
+func (s *Service) LookupUserBySub(ctx context.Context, clientID, sub string) (account.UserID, error) {
 	return s.subs.LookupPairwiseSub(ctx, clientID, sub)
 }
 
 // UserClaims 取用户当前属性 (userinfo 用)。
 // 与 id_token 不同, 这里读的是【实时】状态 —— 封禁与资料变更都会立即反映。
-func (s *Service) UserClaims(ctx context.Context, userID int64) (*account.User, error) {
+func (s *Service) UserClaims(ctx context.Context, userID account.UserID) (*account.User, error) {
 	return s.users.GetUserByID(ctx, userID)
 }
 

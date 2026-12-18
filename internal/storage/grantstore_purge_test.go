@@ -56,7 +56,7 @@ func TestPurgeExpired(t *testing.T) {
 
 	for i, c := range codes {
 		if err := repo.InsertCode(context.Background(), &op.AuthCode{
-			CodeHash: fmt.Sprintf("%s-%d", tag, i), ClientID: tag, UserID: 1,
+			CodeHash: fmt.Sprintf("%s-%d", tag, i), ClientID: tag, UserID: "1",
 			RedirectURI: "https://example.test/cb", Scope: "openid", ExpiresAt: c.expires,
 		}); err != nil {
 			t.Fatalf("插入 %s 失败: %v", c.name, err)
@@ -64,7 +64,7 @@ func TestPurgeExpired(t *testing.T) {
 	}
 	for i, rt := range refreshes {
 		if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
-			TokenHash: fmt.Sprintf("%s-r%d", tag, i), FamilyID: tag, UserID: 1,
+			TokenHash: fmt.Sprintf("%s-r%d", tag, i), FamilyID: tag, UserID: "1",
 			ClientID: tag, Scope: "openid", ExpiresAt: rt.expires, Revoked: rt.revoked,
 		}); err != nil {
 			t.Fatalf("插入 %s 失败: %v", rt.name, err)
@@ -108,7 +108,7 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	ctx := context.Background()
 
 	tag := fmt.Sprintf("purge-sub-%d", time.Now().UnixNano())
-	if err := repo.RecordPairwiseSub(ctx, tag, tag, 1); err != nil {
+	if err := repo.RecordPairwiseSub(ctx, tag, tag, "1"); err != nil {
 		t.Fatalf("登记映射失败: %v", err)
 	}
 	// 映射登记于十年前: 按时间判断去留的清理, 对它也会成立
@@ -119,13 +119,13 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	// 对照: 同一库里还有一条授权码与一条 refresh, 下面的清理必须把它们删掉 ——
 	// 否则"映射还在"可能只是因为清理什么都没做
 	if err := repo.InsertCode(ctx, &op.AuthCode{
-		CodeHash: tag + "-code", ClientID: tag, UserID: 1,
+		CodeHash: tag + "-code", ClientID: tag, UserID: "1",
 		RedirectURI: "https://example.test/cb", Scope: "openid", ExpiresAt: time.Now().Add(time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.InsertRefresh(ctx, &op.RefreshToken{
-		TokenHash: tag + "-refresh", FamilyID: tag, UserID: 1, ClientID: tag,
+		TokenHash: tag + "-refresh", FamilyID: tag, UserID: "1", ClientID: tag,
 		Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)

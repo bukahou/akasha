@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // MemoryRecords GrantRecords 与 PairwiseSubStore 的内存实现: 进程内、不持久化。
@@ -17,7 +19,7 @@ type MemoryRecords struct {
 	mu        sync.Mutex
 	codes     map[string]*AuthCode     // 键: code_hash
 	refreshes map[string]*RefreshToken // 键: token_hash
-	subs      map[pairwiseKey]int64
+	subs      map[pairwiseKey]account.UserID
 	nextID    int64
 }
 
@@ -30,7 +32,7 @@ func NewMemoryRecords() *MemoryRecords {
 	return &MemoryRecords{
 		codes:     map[string]*AuthCode{},
 		refreshes: map[string]*RefreshToken{},
-		subs:      map[pairwiseKey]int64{},
+		subs:      map[pairwiseKey]account.UserID{},
 	}
 }
 
@@ -162,7 +164,7 @@ func (m *MemoryRecords) ExpireRefresh(_ context.Context, tokenHash string, at ti
 }
 
 // ExpireGrant 对应两条 UPDATE ... SET expires_at = ? (refresh 与未兑换的授权码)。
-func (m *MemoryRecords) ExpireGrant(_ context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
+func (m *MemoryRecords) ExpireGrant(_ context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	at := now.Truncate(time.Second)
@@ -200,7 +202,7 @@ func (m *MemoryRecords) PurgeExpired(_ context.Context, codesBefore, refreshesBe
 	return codes, refreshes, nil
 }
 
-func (m *MemoryRecords) RecordPairwiseSub(_ context.Context, clientID, sub string, userID int64) error {
+func (m *MemoryRecords) RecordPairwiseSub(_ context.Context, clientID, sub string, userID account.UserID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := pairwiseKey{clientID, sub}
@@ -210,7 +212,7 @@ func (m *MemoryRecords) RecordPairwiseSub(_ context.Context, clientID, sub strin
 	return nil
 }
 
-func (m *MemoryRecords) LookupPairwiseSub(_ context.Context, clientID, sub string) (int64, error) {
+func (m *MemoryRecords) LookupPairwiseSub(_ context.Context, clientID, sub string) (account.UserID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.subs[pairwiseKey{clientID, sub}], nil

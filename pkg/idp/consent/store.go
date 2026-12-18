@@ -21,12 +21,14 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // Record 一次「允许」(一行同意记录)。
 type Record struct {
 	ID       int64
-	UserID   int64
+	UserID   account.UserID
 	ClientID string
 	// Resource 允许访问的资源; 空 = 只是登录 (把身份交给这个客户端)
 	Resource string
@@ -43,12 +45,12 @@ type Store interface {
 	// Insert 新开一行同意 (不改已有的行)。
 	Insert(ctx context.Context, rec *Record) error
 	// ActiveFor 某人对某客户端、某资源仍有效 (未撤销) 的同意, 按时间先后。
-	ActiveFor(ctx context.Context, userID int64, clientID, resource string) ([]Record, error)
+	ActiveFor(ctx context.Context, userID account.UserID, clientID, resource string) ([]Record, error)
 	// ListActive 某人全部仍有效的同意, 按时间先后。
-	ListActive(ctx context.Context, userID int64) ([]Record, error)
+	ListActive(ctx context.Context, userID account.UserID) ([]Record, error)
 	// RevokeActive 撤销某人对某客户端、某资源仍有效的全部同意 (写 revoked_at),
 	// 返回被撤销的行的编号; 没有可撤销的返回空。
-	RevokeActive(ctx context.Context, userID int64, clientID, resource string, at time.Time) ([]int64, error)
+	RevokeActive(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error)
 }
 
 // covers 同意过的范围是否包含这次要的全部范围。

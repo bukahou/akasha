@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 )
 
@@ -26,14 +27,14 @@ type fakeGate struct {
 	checked int      // Granted 被调用的次数
 }
 
-func (g *fakeGate) Granted(context.Context, int64, string, string, string) (bool, error) {
+func (g *fakeGate) Granted(context.Context, account.UserID, string, string, string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checked++
 	return g.granted, g.err
 }
 
-func (g *fakeGate) Ask(w http.ResponseWriter, r *http.Request, next string, _ int64) error {
+func (g *fakeGate) Ask(w http.ResponseWriter, r *http.Request, next string, _ account.UserID) error {
 	g.mu.Lock()
 	g.asked = append(g.asked, next)
 	g.mu.Unlock()

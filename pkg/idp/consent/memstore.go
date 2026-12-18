@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // MemoryStore Store 的内存实现: 进程内、不持久化。给库自己的测试与示例用;
@@ -29,7 +31,7 @@ func (m *MemoryStore) Insert(_ context.Context, rec *Record) error {
 	return nil
 }
 
-func (m *MemoryStore) ActiveFor(_ context.Context, userID int64, clientID, resource string) ([]Record, error) {
+func (m *MemoryStore) ActiveFor(_ context.Context, userID account.UserID, clientID, resource string) ([]Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Record
@@ -41,7 +43,7 @@ func (m *MemoryStore) ActiveFor(_ context.Context, userID int64, clientID, resou
 	return out, nil
 }
 
-func (m *MemoryStore) ListActive(_ context.Context, userID int64) ([]Record, error) {
+func (m *MemoryStore) ListActive(_ context.Context, userID account.UserID) ([]Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Record
@@ -53,7 +55,7 @@ func (m *MemoryStore) ListActive(_ context.Context, userID int64) ([]Record, err
 	return out, nil
 }
 
-func (m *MemoryStore) RevokeActive(_ context.Context, userID int64, clientID, resource string, at time.Time) ([]int64, error) {
+func (m *MemoryStore) RevokeActive(_ context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var ids []int64

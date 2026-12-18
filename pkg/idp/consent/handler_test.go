@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/login"
 )
@@ -23,18 +24,22 @@ type fakeOP struct {
 	err      error
 	approved []string
 	denied   []string
+	// users Describe 与 Approve 拿到的用户编号, 按调用先后
+	users []account.UserID
 }
 
 func (f *fakeOP) bridge() OPBridge {
 	return OPBridge{
-		Describe: func(_ context.Context, next string, userID int64) (*Prompt, error) {
+		Describe: func(_ context.Context, next string, userID account.UserID) (*Prompt, error) {
+			f.users = append(f.users, userID)
 			if f.err != nil {
 				return nil, f.err
 			}
 			p := f.prompt
 			return &p, nil
 		},
-		Approve: func(w http.ResponseWriter, r *http.Request, next string, userID int64) {
+		Approve: func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
+			f.users = append(f.users, userID)
 			f.approved = append(f.approved, next)
 			http.Redirect(w, r, "https://tp.example.test/cb?code=x", http.StatusFound)
 		},
@@ -59,17 +64,19 @@ func (fakeLookup) ResourceName(uri string) string {
 	}
 	return ""
 }
-func (fakeLookup) AccountLabel(context.Context, int64) string {
+func (fakeLookup) AccountLabel(context.Context, account.UserID) string {
 	return "Some One (someone@example.test)"
 }
 
 type fakeGrants struct {
 	calls []string
+	users []account.UserID
 	err   error
 }
 
-func (g *fakeGrants) ExpireGrant(_ context.Context, userID int64, clientID, resource string, _ time.Time) (int64, error) {
+func (g *fakeGrants) ExpireGrant(_ context.Context, userID account.UserID, clientID, resource string, _ time.Time) (int64, error) {
 	g.calls = append(g.calls, clientID+"|"+resource)
+	g.users = append(g.users, userID)
 	return 1, g.err
 }
 
@@ -119,7 +126,7 @@ func newFixture(t *testing.T) *fixture {
 const testNext = "/authorize?client_id=tp&resource=https%3A%2F%2Fapi.example.test%2Fmcp"
 
 // ask 协议核心把人送去同意页, 返回同意编号与 cookie。
-func (f *fixture) ask(t *testing.T, userID int64) (string, *http.Cookie) {
+func (f *fixture) ask(t *testing.T, userID account.UserID) (string, *http.Cookie) {
 	t.Helper()
 	w := httptest.NewRecorder()
 	if err := f.gate.Ask(w, httptest.NewRequest(http.MethodGet, "/federation/x/callback", nil), testNext, userID); err != nil {
@@ -174,7 +181,7 @@ func csrfOf(t *testing.T, body string) string {
 // HttpOnly / Secure / Lax; 内容读不出来。
 func TestAsk_凭证cookie(t *testing.T) {
 	f := newFixture(t)
-	id, c := f.ask(t, 4242)
+	id, c := f.ask(t, "4242")
 	if !validTicketID(id) || c.Name != consentCookiePrefix+id {
 		t.Errorf("同意编号 %q 与 cookie 名 %q 对不上", id, c.Name)
 	}
@@ -194,7 +201,7 @@ func TestAsk_凭证cookie(t *testing.T) {
 // TestConsent_显示与允许 ⭐ 正常路径: 显示 → 允许 → 记一行同意 → 交回协议核心签码。
 func TestConsent_显示与允许(t *testing.T) {
 	f := newFixture(t)
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	w := f.show(id, "en", c)
 	if w.Code != http.StatusOK {
 		t.Fatalf("同意页返回 %d: %s", w.Code, w.Body.String())
@@ -220,11 +227,11 @@ func TestConsent_显示与允许(t *testing.T) {
 	if len(f.op.approved) != 1 || f.op.approved[0] != testNext {
 		t.Errorf("交回协议核心的停车请求 = %v", f.op.approved)
 	}
-	recs, _ := f.store.ActiveFor(t.Context(), 42, "tp", "https://api.example.test/mcp")
+	recs, _ := f.store.ActiveFor(t.Context(), "42", "tp", "https://api.example.test/mcp")
 	if len(recs) != 1 || recs[0].Scope != "api.read" || recs[0].CreatedAt.IsZero() {
 		t.Errorf("同意记录 = %+v", recs)
 	}
-	if ok, _ := f.gate.Granted(t.Context(), 42, "tp", "https://api.example.test/mcp", "api.read"); !ok {
+	if ok, _ := f.gate.Granted(t.Context(), "42", "tp", "https://api.example.test/mcp", "api.read"); !ok {
 		t.Error("允许之后 Granted 仍是 false")
 	}
 	// 凭证只用一次: 响应里清掉了 cookie; 拿着旧 cookie 再交一次也不行 (见下一条)
@@ -236,7 +243,7 @@ func TestConsent_显示与允许(t *testing.T) {
 // TestConsent_拒绝 拒绝 → access_denied 回投, 不记同意。
 func TestConsent_拒绝(t *testing.T) {
 	f := newFixture(t)
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	csrf := csrfOf(t, f.show(id, "", c).Body.String())
 	resp := f.submit(url.Values{"ticket": {id}, "csrf": {csrf}, "decision": {"deny"}}, c)
 	if resp.Code != http.StatusFound || len(f.op.denied) != 1 || f.op.denied[0] != "access_denied" {
@@ -251,7 +258,7 @@ func TestConsent_拒绝(t *testing.T) {
 // 每条配一个对照 (同一个凭证带对参数能通过)。
 func TestConsent_必须被拒(t *testing.T) {
 	f := newFixture(t)
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	csrf := csrfOf(t, f.show(id, "", c).Body.String())
 	form := func(mut func(url.Values)) url.Values {
 		v := url.Values{"ticket": {id}, "csrf": {csrf}, "decision": {"allow"}}
@@ -260,7 +267,7 @@ func TestConsent_必须被拒(t *testing.T) {
 	}
 	tampered := *c
 	tampered.Value = c.Value[:len(c.Value)-3] + "AAA"
-	otherID, otherCookie := f.ask(t, 43)
+	otherID, otherCookie := f.ask(t, "43")
 
 	cases := map[string]*httptest.ResponseRecorder{
 		"没带 cookie":          f.submit(form(func(url.Values) {})),
@@ -289,7 +296,7 @@ func TestConsent_必须被拒(t *testing.T) {
 // TestConsent_过期 凭证超过 5 分钟: 不认 (服务端自己判, 不信浏览器的 Max-Age)。
 func TestConsent_过期(t *testing.T) {
 	f := newFixture(t)
-	value, err := f.gate.tickets.sealer.seal(consentTicket{UserID: 42, Next: testNext, CSRF: strings.Repeat("a", 64), Exp: time.Now().Add(-time.Second).Unix()})
+	value, err := f.gate.tickets.sealer.seal(consentTicket{UserID: "42", Next: testNext, CSRF: strings.Repeat("a", 64), Exp: time.Now().Add(-time.Second).Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +306,7 @@ func TestConsent_过期(t *testing.T) {
 		t.Errorf("过期的凭证: %d", w.Code)
 	}
 	// 对照: 同样内容没过期就认
-	value, _ = f.gate.tickets.sealer.seal(consentTicket{UserID: 42, Next: testNext, CSRF: strings.Repeat("a", 64), Exp: time.Now().Add(time.Minute).Unix()})
+	value, _ = f.gate.tickets.sealer.seal(consentTicket{UserID: "42", Next: testNext, CSRF: strings.Repeat("a", 64), Exp: time.Now().Add(time.Minute).Unix()})
 	c.Value = value
 	if w := f.show(id, "", c); w.Code != http.StatusOK {
 		t.Errorf("没过期的凭证: %d", w.Code)
@@ -309,7 +316,7 @@ func TestConsent_过期(t *testing.T) {
 // TestConsent_两种凭证的密钥互相独立 「已授权的应用」页的凭证拿来当同意页的用, 解不开。
 func TestConsent_两种凭证的密钥互相独立(t *testing.T) {
 	f := newFixture(t)
-	value, err := f.h.account.sealer.seal(consentTicket{UserID: 42, Next: testNext, CSRF: "a", Exp: time.Now().Add(time.Minute).Unix()})
+	value, err := f.h.account.sealer.seal(consentTicket{UserID: "42", Next: testNext, CSRF: "a", Exp: time.Now().Add(time.Minute).Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +329,7 @@ func TestConsent_两种凭证的密钥互相独立(t *testing.T) {
 // TestConsent_请求已失效与存储出错 停车的请求失效 → 说明页, 不签; 记不下同意 → 500, 不签。
 func TestConsent_请求已失效与存储出错(t *testing.T) {
 	f := newFixture(t)
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	csrf := csrfOf(t, f.show(id, "", c).Body.String())
 
 	f.store.err = errors.New("注入的数据库故障")
@@ -334,7 +341,7 @@ func TestConsent_请求已失效与存储出错(t *testing.T) {
 	}
 
 	f.store.err = nil
-	id, c = f.ask(t, 42)
+	id, c = f.ask(t, "42")
 	csrf = csrfOf(t, f.show(id, "", c).Body.String())
 	f.op.err = errors.New("客户端已删除")
 	if w := f.submit(url.Values{"ticket": {id}, "csrf": {csrf}, "decision": {"allow"}}, c); w.Code != http.StatusBadRequest {
@@ -353,7 +360,7 @@ func TestConsent_本机回调提醒(t *testing.T) {
 	f := newFixture(t)
 	f.op.prompt.RedirectURI = "http://127.0.0.1:53682/callback"
 	f.op.prompt.LocalRedirect = true
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	w := f.show(id, "en", c)
 	body := w.Body.String()
 	if !strings.Contains(body, "Any program on this computer") || !strings.Contains(body, "127.0.0.1:53682") {
@@ -367,7 +374,7 @@ func TestConsent_本机回调提醒(t *testing.T) {
 	}
 	// 对照: https 回调说会记住, 不提醒
 	f.op.prompt.RedirectURI, f.op.prompt.LocalRedirect = "https://tp.example.test/cb", false
-	id, c = f.ask(t, 42)
+	id, c = f.ask(t, "42")
 	body = f.show(id, "en", c).Body.String()
 	if strings.Contains(body, "Any program on this computer") || !strings.Contains(body, "this is remembered") {
 		t.Error("https 回调的页面文案不对")
@@ -379,23 +386,23 @@ func TestGate_Granted(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	const res = "https://api.example.test/mcp"
-	_ = f.store.Insert(ctx, &Record{UserID: 1, ClientID: "tp", Resource: res, Scope: "a b"})
-	check := func(user int64, client, resource, scope string, want bool, why string) {
+	_ = f.store.Insert(ctx, &Record{UserID: "1", ClientID: "tp", Resource: res, Scope: "a b"})
+	check := func(user account.UserID, client, resource, scope string, want bool, why string) {
 		t.Helper()
 		if got, err := f.gate.Granted(ctx, user, client, resource, scope); err != nil || got != want {
 			t.Errorf("%s: Granted = %v (%v), 期望 %v", why, got, err, want)
 		}
 	}
-	check(1, "tp", res, "a", true, "范围是子集")
-	check(1, "tp", res, "a b", true, "范围相同")
-	check(1, "tp", res, "a c", false, "范围扩大")
-	check(2, "tp", res, "a", false, "别人")
-	check(1, "other", res, "a", false, "别的客户端")
-	check(1, "tp", "", "a", false, "别的资源 (登录)")
-	_, _ = f.store.RevokeActive(ctx, 1, "tp", res, time.Now())
-	check(1, "tp", res, "a", false, "已撤销")
+	check("1", "tp", res, "a", true, "范围是子集")
+	check("1", "tp", res, "a b", true, "范围相同")
+	check("1", "tp", res, "a c", false, "范围扩大")
+	check("2", "tp", res, "a", false, "别人")
+	check("1", "other", res, "a", false, "别的客户端")
+	check("1", "tp", "", "a", false, "别的资源 (登录)")
+	_, _ = f.store.RevokeActive(ctx, "1", "tp", res, time.Now())
+	check("1", "tp", res, "a", false, "已撤销")
 	f.store.err = errors.New("注入")
-	if _, err := f.gate.Granted(ctx, 1, "tp", res, "a"); err == nil {
+	if _, err := f.gate.Granted(ctx, "1", "tp", res, "a"); err == nil {
 		t.Error("查询出错没有报出来")
 	}
 }
@@ -410,7 +417,7 @@ func TestConsent_同意页三种语言(t *testing.T) {
 	}
 	for _, lang := range f.bundle.Languages() {
 		tag := lang.Tag()
-		id, c := f.ask(t, 42)
+		id, c := f.ask(t, "42")
 		w := f.show(id, tag, c)
 		body := w.Body.String()
 		if w.Code != http.StatusOK || !strings.Contains(body, marks[tag].heading) || !strings.Contains(body, ">"+marks[tag].allow+"<") {
@@ -427,17 +434,17 @@ func TestConsent_同意页三种语言(t *testing.T) {
 		}
 	}
 	// 范围说明按语言取; 没有这种语言的说明时只显示名字
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	if body := f.show(id, "ja", c).Body.String(); !strings.Contains(body, "データを読む") {
 		t.Error("日文页面没用日文的范围说明")
 	}
-	id, c = f.ask(t, 42)
+	id, c = f.ask(t, "42")
 	if body := f.show(id, "zh-CN", c).Body.String(); strings.Contains(body, "Read your data") || strings.Contains(body, "データを読む") {
 		t.Error("没有中文说明时用了别的语言的说明")
 	}
 	// ui_locales 优先于浏览器语言
 	f.op.prompt.UILocales = "ja"
-	id, c = f.ask(t, 42)
+	id, c = f.ask(t, "42")
 	if body := f.show(id, "en", c).Body.String(); !strings.Contains(body, marks["ja"].heading) {
 		t.Error("ui_locales=ja 没有生效")
 	}
@@ -448,7 +455,7 @@ func TestConsent_登录请求列身份范围(t *testing.T) {
 	f := newFixture(t)
 	f.op.prompt.Resource, f.op.prompt.ResourceName, f.op.prompt.Scope = "", "", "openid email offline_access"
 	f.op.prompt.Scopes = []ScopeInfo{{Name: "openid"}, {Name: "email"}, {Name: "offline_access"}}
-	id, c := f.ask(t, 42)
+	id, c := f.ask(t, "42")
 	body := f.show(id, "en", c).Body.String()
 	for _, want := range []string{"wants to know who you are", "Confirm who you are", "Your email address", "Keep access while you are away"} {
 		if !strings.Contains(body, want) {

@@ -65,3 +65,6 @@ const (
 	StatusActive = statusActive
 	StatusBanned = statusBanned
 )
+
+// ErrInvalidUserID 库传来的用户编号不是本服务给出的格式。
+var ErrInvalidUserID = errInvalidUserID

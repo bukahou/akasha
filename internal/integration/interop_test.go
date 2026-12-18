@@ -46,7 +46,7 @@ type interopEnv struct {
 	handler  *op.Handler
 	clientID string
 	redirect string
-	userID   int64
+	userID   account.UserID
 }
 
 func newInteropEnv(t *testing.T) *interopEnv {

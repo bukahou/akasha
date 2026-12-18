@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -13,7 +14,7 @@ import (
 // storage.AccountStore) 有它自己对着真实库的测试。
 type memAccounts struct {
 	mu         sync.Mutex
-	users      map[int64]*account.User
+	users      map[account.UserID]*account.User
 	identities map[[2]string]*account.FederatedIdentity // 键: (provider, subject)
 	nextID     int64
 }
@@ -21,7 +22,7 @@ type memAccounts struct {
 var _ account.Store = (*memAccounts)(nil)
 
 func newMemAccounts() *memAccounts {
-	return &memAccounts{users: map[int64]*account.User{}, identities: map[[2]string]*account.FederatedIdentity{}}
+	return &memAccounts{users: map[account.UserID]*account.User{}, identities: map[[2]string]*account.FederatedIdentity{}}
 }
 
 func (m *memAccounts) GetIdentity(_ context.Context, provider, subject string) (*account.FederatedIdentity, error) {
@@ -35,7 +36,7 @@ func (m *memAccounts) GetIdentity(_ context.Context, provider, subject string) (
 	return &out, nil
 }
 
-func (m *memAccounts) GetUserByID(_ context.Context, id int64) (*account.User, error) {
+func (m *memAccounts) GetUserByID(_ context.Context, id account.UserID) (*account.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[id]
@@ -66,14 +67,16 @@ func (m *memAccounts) CreateUserWithIdentity(_ context.Context, u *account.User,
 		return errors.New("唯一键冲突")
 	}
 	m.nextID++
-	u.ID, fi.UserID = m.nextID, m.nextID
+	// 编号故意不是数字: 库把它当不透明的字符串
+	id := account.UserID(fmt.Sprintf("user-%d", m.nextID))
+	u.ID, fi.UserID = id, id
 	storedUser, storedIdentity := *u, *fi
 	m.users[u.ID] = &storedUser
 	m.identities[key] = &storedIdentity
 	return nil
 }
 
-func (m *memAccounts) UpdateProfile(_ context.Context, userID int64, p account.Profile) error {
+func (m *memAccounts) UpdateProfile(_ context.Context, userID account.UserID, p account.Profile) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[userID]
@@ -85,7 +88,7 @@ func (m *memAccounts) UpdateProfile(_ context.Context, userID int64, p account.P
 }
 
 // setEnabled 改用户现在能不能用 (例如封禁)。
-func (m *memAccounts) setEnabled(id int64, enabled bool) {
+func (m *memAccounts) setEnabled(id account.UserID, enabled bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.users[id].Enabled = enabled

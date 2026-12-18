@@ -2,6 +2,7 @@ package op
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // discovery 文档是 RP 自动配置的唯一入口 —— 它声明什么, 对方就按什么行事。
@@ -372,8 +374,9 @@ func TestIdentityClaims_不下发用户名(t *testing.T) {
 // 填成显眼的值, 断言它们不出现在任何 claim 里。
 func TestIdentityClaims_NeverLeaksInternalID(t *testing.T) {
 	const marker = "LEAKED-INTERNAL-VALUE"
+	const userIDMarker = "LEAKED-USER-ID-999"
 	u := &account.User{
-		ID:         999,
+		ID:         userIDMarker,
 		InternalID: marker,
 		Email:      "someone@example.com",
 		Name:       "Some One",
@@ -385,8 +388,8 @@ func TestIdentityClaims_NeverLeaksInternalID(t *testing.T) {
 			if s, ok := v.(string); ok && strings.Contains(s, marker) {
 				t.Errorf("scope=%q: claim %q 漏出了 internal_id —— pairwise 立刻破功", scope, k)
 			}
-			if n, ok := v.(int64); ok && n == u.ID {
-				t.Errorf("scope=%q: claim %q 漏出了 users.id", scope, k)
+			if strings.Contains(fmt.Sprint(v), userIDMarker) {
+				t.Errorf("scope=%q: claim %q 漏出了用户编号 (users.id)", scope, k)
 			}
 		}
 	}
@@ -505,7 +508,7 @@ func TestIDTokenClaims_NonceOnlyOnAuthentication(t *testing.T) {
 func TestGrantMapping_NoFieldDropped(t *testing.T) {
 	authTime := time.Unix(1700000000, 0)
 	ac := &AuthCode{
-		UserID: 42, ClientID: "geass", Nonce: "n1",
+		UserID: "42", ClientID: "geass", Nonce: "n1",
 		CodeHash: "codehash", Scope: "openid email", AuthTime: &authTime,
 	}
 	started := time.Unix(1700000060, 0)
@@ -514,15 +517,15 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 		t.Errorf("grantFromCode 的链起点 = %v, 期望兑换时刻 %v", got.FamilyStartedAt, started)
 	}
 	got.FamilyStartedAt = nil
-	want := tokenGrant{UserID: 42, ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
+	want := tokenGrant{UserID: "42", ClientID: "geass", Nonce: "n1", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime}
 	if got != want {
 		t.Errorf("grantFromCode 结果不符\n  得到: %+v\n  期望: %+v", got, want)
 	}
 
-	rt := &RefreshToken{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
+	rt := &RefreshToken{UserID: "42", ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	gotR := grantFromRefresh(rt)
 	// Nonce 刻意不继承, 其余必须原样传递 (含最初那次认证的时刻与链的起点)
-	wantR := tokenGrant{UserID: 42, ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
+	wantR := tokenGrant{UserID: "42", ClientID: "geass", FamilyID: "codehash", Scope: "openid email", AuthTime: &authTime, FamilyStartedAt: &started}
 	if gotR != wantR {
 		t.Errorf("grantFromRefresh 结果不符 (scope 丢失会让刷新后的 claims 变样)\n  得到: %+v\n  期望: %+v", gotR, wantR)
 	}

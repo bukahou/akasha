@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
@@ -31,7 +32,10 @@ var (
 )
 
 func (r *GrantStore) InsertCode(ctx context.Context, ac *op.AuthCode) error {
-	row := authCodeRow(*ac)
+	row, err := authCodeRowFrom(ac)
+	if err != nil {
+		return err
+	}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return err
 	}
@@ -49,8 +53,7 @@ func (r *GrantStore) FindCode(ctx context.Context, hash string) (*op.AuthCode, e
 	if err != nil {
 		return nil, err
 	}
-	ac := op.AuthCode(row)
-	return &ac, nil
+	return row.toAuthCode(), nil
 }
 
 // ConsumeCodeIfFresh UPDATE ... WHERE consumed = 0 AND expires_at > ?: 命中一行才算标上
@@ -67,7 +70,10 @@ func (r *GrantStore) ConsumeCodeIfFresh(ctx context.Context, hash string, now ti
 }
 
 func (r *GrantStore) InsertRefresh(ctx context.Context, rt *op.RefreshToken) error {
-	row := refreshTokenRow(*rt)
+	row, err := refreshTokenRowFrom(rt)
+	if err != nil {
+		return err
+	}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return err
 	}
@@ -85,8 +91,7 @@ func (r *GrantStore) FindRefresh(ctx context.Context, hash string) (*op.RefreshT
 	if err != nil {
 		return nil, err
 	}
-	rt := op.RefreshToken(row)
-	return &rt, nil
+	return row.toRefreshToken(), nil
 }
 
 // RevokeRefreshIfActive UPDATE ... WHERE revoked = 0 AND expires_at > ?: 命中一行才算标上。
@@ -132,10 +137,15 @@ func (r *GrantStore) ExpireRefresh(ctx context.Context, hash string, at time.Tim
 }
 
 // ExpireGrant 让 (用户, client, 资源) 仍有效的 refresh 与未兑换的授权码立即过期 (契约见 op.GrantRecords)。
+// 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不动。
 //
 // 过期时刻截到秒: 列只存到秒, 带小数写进去会被进位成下一秒, 那一秒里凭证还算有效。
 // 过期的行照常由 op.Janitor 在保留期后清掉。
-func (r *GrantStore) ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
+func (r *GrantStore) ExpireGrant(ctx context.Context, user account.UserID, clientID, resource string, now time.Time) (int64, error) {
+	userID, ok := rowUserID(user)
+	if !ok {
+		return 0, errInvalidUserID
+	}
 	at := now.Truncate(time.Second)
 	refresh := r.db.WithContext(ctx).Model(&refreshTokenRow{}).
 		Where("user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?", userID, clientID, at)
@@ -163,24 +173,29 @@ func whereResource(q *gorm.DB, resource string) *gorm.DB {
 //
 // 每次签发 token 时调用。用 INSERT IGNORE 而非"先查后插": 同一用户重复登录会
 // 反复走到这里, 先查后插在并发下会撞唯一索引; 交给数据库幂等处理最省事。
-func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string, userID int64) error {
+// 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不写。
+func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string, user account.UserID) error {
+	userID, ok := rowUserID(user)
+	if !ok {
+		return errInvalidUserID
+	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
 }
 
-// LookupPairwiseSub 由 (client_id, sub) 反查 user_id; 查不到返回 0。
-func (r *GrantStore) LookupPairwiseSub(ctx context.Context, clientID, sub string) (int64, error) {
+// LookupPairwiseSub 由 (client_id, sub) 反查用户编号; 查不到返回空串。
+func (r *GrantStore) LookupPairwiseSub(ctx context.Context, clientID, sub string) (account.UserID, error) {
 	var rec pairwiseSubRow
 	err := r.db.WithContext(ctx).
 		Where("client_id = ? AND sub = ?", clientID, sub).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
+		return "", nil
 	}
 	if err != nil {
-		return 0, err
+		return "", err
 	}
-	return rec.UserID, nil
+	return userIDOf(rec.UserID), nil
 }
 
 // PurgeExpired 删除早已过期的一次性凭证, 返回两表各删了多少行。

@@ -58,7 +58,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
-	if userID == 0 {
+	if userID == "" {
 		// token 签名有效但映射不存在: 用户已被删, 或映射登记时出过错
 		writeInvalidToken(w)
 		return

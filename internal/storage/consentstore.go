@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
@@ -19,7 +20,10 @@ func NewConsentStore(db *gorm.DB) *ConsentStore { return &ConsentStore{db: db} }
 var _ consent.Store = (*ConsentStore)(nil)
 
 func (r *ConsentStore) Insert(ctx context.Context, rec *consent.Record) error {
-	row := consentRow(*rec)
+	row, err := consentRowFrom(rec)
+	if err != nil {
+		return err
+	}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return err
 	}
@@ -27,7 +31,12 @@ func (r *ConsentStore) Insert(ctx context.Context, rec *consent.Record) error {
 	return nil
 }
 
-func (r *ConsentStore) ActiveFor(ctx context.Context, userID int64, clientID, resource string) ([]consent.Record, error) {
+// ActiveFor 用户编号不是本服务给出的格式时按查不到处理 (返回空)。
+func (r *ConsentStore) ActiveFor(ctx context.Context, user account.UserID, clientID, resource string) ([]consent.Record, error) {
+	userID, ok := rowUserID(user)
+	if !ok {
+		return nil, nil
+	}
 	var rows []consentRow
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND client_id = ? AND resource = ? AND revoked_at IS NULL", userID, clientID, resource).
@@ -35,7 +44,12 @@ func (r *ConsentStore) ActiveFor(ctx context.Context, userID int64, clientID, re
 	return consentRecords(rows), err
 }
 
-func (r *ConsentStore) ListActive(ctx context.Context, userID int64) ([]consent.Record, error) {
+// ListActive 用户编号不是本服务给出的格式时按查不到处理 (返回空)。
+func (r *ConsentStore) ListActive(ctx context.Context, user account.UserID) ([]consent.Record, error) {
+	userID, ok := rowUserID(user)
+	if !ok {
+		return nil, nil
+	}
 	var rows []consentRow
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND revoked_at IS NULL", userID).
@@ -49,15 +63,19 @@ func consentRecords(rows []consentRow) []consent.Record {
 		return nil
 	}
 	recs := make([]consent.Record, len(rows))
-	for i, row := range rows {
-		recs[i] = consent.Record(row)
+	for i := range rows {
+		recs[i] = rows[i].toRecord()
 	}
 	return recs
 }
 
 // RevokeActive 先查出要撤销的行, 再按编号写 revoked_at (留痕日志要记下是哪几行)。
 // 两步之间被别人撤销掉的行, 第二步的条件 (revoked_at IS NULL) 会跳过它。
-func (r *ConsentStore) RevokeActive(ctx context.Context, userID int64, clientID, resource string, at time.Time) ([]int64, error) {
+// 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不动。
+func (r *ConsentStore) RevokeActive(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
+	if _, ok := rowUserID(userID); !ok {
+		return nil, errInvalidUserID
+	}
 	recs, err := r.ActiveFor(ctx, userID, clientID, resource)
 	if err != nil || len(recs) == 0 {
 		return nil, err

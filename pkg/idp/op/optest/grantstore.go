@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
@@ -77,7 +78,7 @@ func (e Env) InsertCodeWith(t *testing.T, name string, expiresAt time.Time, cons
 		AuthTime:      &authTime,
 		CodeHash:      op.HashOpaque(code),
 		ClientID:      e.Tag,
-		UserID:        7,
+		UserID:        "7",
 		RedirectURI:   "https://app.example.test/cb",
 		Scope:         "openid email",
 		Nonce:         "nonce-" + name,
@@ -106,7 +107,7 @@ func (e Env) InsertRefreshWith(t *testing.T, name, familyID string, expiresAt ti
 		FamilyStartedAt: &authTime,
 		TokenHash:       op.HashOpaque(token),
 		FamilyID:        familyID,
-		UserID:          7,
+		UserID:          "7",
 		ClientID:        e.Tag,
 		Scope:           "openid email",
 		ExpiresAt:       expiresAt,
@@ -154,7 +155,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 			t.Fatalf("首次消费失败: %v", err)
 		}
 		want := op.AuthCode{
-			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: 7,
+			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: "7",
 			RedirectURI: "https://app.example.test/cb", Scope: "openid email",
 			Nonce: "nonce-a", PKCEChallenge: "challenge-a",
 		}
@@ -316,7 +317,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		e := newEnv(t)
 		code := e.InsertCode(t, "a", later())
 		err := e.Store.InsertCode(ctx, &op.AuthCode{
-			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: 8,
+			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: "8",
 			RedirectURI: "https://app.example.test/cb", Scope: "openid",
 			PKCEChallenge: "x", ExpiresAt: later(),
 		})
@@ -334,7 +335,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if err != nil {
 			t.Fatalf("首次消费失败: %v", err)
 		}
-		want := op.RefreshToken{TokenHash: op.HashOpaque(r1), FamilyID: "family-" + e.Tag, UserID: 7, ClientID: e.Tag, Scope: "openid email"}
+		want := op.RefreshToken{TokenHash: op.HashOpaque(r1), FamilyID: "family-" + e.Tag, UserID: "7", ClientID: e.Tag, Scope: "openid email"}
 		got := op.RefreshToken{TokenHash: rt.TokenHash, FamilyID: rt.FamilyID, UserID: rt.UserID, ClientID: rt.ClientID, Scope: rt.Scope}
 		if got != want {
 			t.Errorf("取回的记录不符\n  得到: %+v\n  期望: %+v", got, want)
@@ -478,19 +479,19 @@ func Run(t *testing.T, newEnv NewEnv) {
 		e.MustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")
 	})
 
-	t.Run("pairwise: 登记后可反查, 重复登记不报错, 查不到返回 0", func(t *testing.T) {
+	t.Run("pairwise: 登记后可反查, 重复登记不报错, 查不到返回空", func(t *testing.T) {
 		e := newEnv(t)
 		const sub = "0000000000000000000000000000000000000000000000000000000000000001"
 		for i := range 2 {
-			if err := e.Store.RecordPairwiseSub(ctx, e.Tag, sub, 42); err != nil {
+			if err := e.Store.RecordPairwiseSub(ctx, e.Tag, sub, "42"); err != nil {
 				t.Fatalf("第 %d 次登记失败: %v", i+1, err)
 			}
 		}
-		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != 42 {
-			t.Errorf("反查得到 (%d, %v), 期望 (42, nil)", got, err)
+		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != "42" {
+			t.Errorf("反查得到 (%q, %v), 期望 (\"42\", nil)", got, err)
 		}
-		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, "never-recorded"); err != nil || got != 0 {
-			t.Errorf("查不到时得到 (%d, %v), 期望 (0, nil)", got, err)
+		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, "never-recorded"); err != nil || got != "" {
+			t.Errorf("查不到时得到 (%q, %v), 期望 (\"\", nil)", got, err)
 		}
 	})
 
@@ -499,7 +500,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		const res = "https://api.example.test/mcp"
 		code := e.Tag + "-code-res"
 		if err := e.Store.InsertCode(ctx, &op.AuthCode{
-			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: 7, RedirectURI: "https://app.example.test/cb",
+			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: "7", RedirectURI: "https://app.example.test/cb",
 			Scope: "api.read", PKCEChallenge: "c", ExpiresAt: later(), Resource: res,
 		}); err != nil {
 			t.Fatal(err)
@@ -516,7 +517,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		token := e.Tag + "-refresh-res"
 		started := AuthTime
 		if err := e.Store.InsertRefresh(ctx, &op.RefreshToken{
-			TokenHash: op.HashOpaque(token), FamilyID: "f-res", UserID: 7, ClientID: e.Tag,
+			TokenHash: op.HashOpaque(token), FamilyID: "f-res", UserID: "7", ClientID: e.Tag,
 			Scope: "api.read", ExpiresAt: later(), FamilyStartedAt: &started, Resource: res,
 		}); err != nil {
 			t.Fatal(err)
@@ -536,7 +537,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		e := newEnv(t)
 		const res = "https://api.example.test/mcp"
 		started := AuthTime
-		insertR := func(name string, userID int64, resource string) string {
+		insertR := func(name string, userID account.UserID, resource string) string {
 			token := e.Tag + "-refresh-" + name
 			if err := e.Store.InsertRefresh(ctx, &op.RefreshToken{
 				TokenHash: op.HashOpaque(token), FamilyID: "f-" + name, UserID: userID, ClientID: e.Tag,
@@ -546,18 +547,18 @@ func Run(t *testing.T, newEnv NewEnv) {
 			}
 			return token
 		}
-		target := insertR("target", 7, res)
-		login := insertR("login", 7, "")
-		otherUser := insertR("other-user", 8, res)
+		target := insertR("target", "7", res)
+		login := insertR("login", "7", "")
+		otherUser := insertR("other-user", "8", res)
 		code := e.Tag + "-code-target"
 		if err := e.Store.InsertCode(ctx, &op.AuthCode{
-			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: 7, RedirectURI: "https://app.example.test/cb",
+			CodeHash: op.HashOpaque(code), ClientID: e.Tag, UserID: "7", RedirectURI: "https://app.example.test/cb",
 			PKCEChallenge: "c", ExpiresAt: later(), Resource: res,
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		n, err := e.Store.ExpireGrant(ctx, 7, e.Tag, res, time.Now())
+		n, err := e.Store.ExpireGrant(ctx, "7", e.Tag, res, time.Now())
 		if err != nil || n != 1 {
 			t.Fatalf("作废了 %d 条 refresh (%v), 期望 1", n, err)
 		}
@@ -570,12 +571,12 @@ func Run(t *testing.T, newEnv NewEnv) {
 		e.MustConsumeRefresh(t, login, "同一人同一 client 的登录 refresh")
 		e.MustConsumeRefresh(t, otherUser, "别人的 refresh")
 		// 再撤一次: 没有可作废的
-		if n, err := e.Store.ExpireGrant(ctx, 7, e.Tag, res, time.Now()); err != nil || n != 0 {
+		if n, err := e.Store.ExpireGrant(ctx, "7", e.Tag, res, time.Now()); err != nil || n != 0 {
 			t.Errorf("再撤一次作废了 %d 条 (%v)", n, err)
 		}
 		// 资源为空串: 作废登录的授权
-		fresh := insertR("login-2", 7, "")
-		if n, err := e.Store.ExpireGrant(ctx, 7, e.Tag, "", time.Now()); err != nil || n != 1 {
+		fresh := insertR("login-2", "7", "")
+		if n, err := e.Store.ExpireGrant(ctx, "7", e.Tag, "", time.Now()); err != nil || n != 1 {
 			t.Errorf("作废登录授权: %d 条 (%v), 期望 1", n, err)
 		}
 		if _, err := e.Store.ConsumeRefresh(ctx, fresh, AcceptRefresh); !errors.Is(err, op.ErrRefreshInvalid) {

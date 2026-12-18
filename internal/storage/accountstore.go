@@ -22,8 +22,13 @@ var _ account.Store = (*AccountStore)(nil)
 
 // ---- users ----
 
-func (r *AccountStore) GetUserByID(ctx context.Context, id int64) (*account.User, error) {
-	return r.firstUser(ctx, "id = ?", id)
+// GetUserByID 编号不是本服务给出的格式时按查不到处理 (nil 与 nil)。
+func (r *AccountStore) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
+	n, ok := rowUserID(id)
+	if !ok {
+		return nil, nil
+	}
+	return r.firstUser(ctx, "id = ?", n)
 }
 
 // 这里也【故意没有】非事务的 InsertUser / InsertIdentity ——
@@ -57,18 +62,24 @@ func (r *AccountStore) CreateUserWithIdentity(ctx context.Context, u *account.Us
 		if u.Email == "" {
 			userTx = tx.Omit("email")
 		}
-		user := userRowFrom(u)
+		user, err := userRowFrom(u)
+		if err != nil {
+			return err
+		}
 		if err := userTx.Create(&user).Error; err != nil {
 			return err
 		}
 		// 主键由上一步填回, 关联行才知道该指向谁
-		u.ID = user.ID
+		u.ID = userIDOf(user.ID)
 		fi.UserID = u.ID
 		idTx := tx
 		if fi.Email == "" {
 			idTx = tx.Omit("email")
 		}
-		identity := federatedIdentityRow(*fi)
+		identity, err := identityRowFrom(fi)
+		if err != nil {
+			return err
+		}
 		if err := idTx.Create(&identity).Error; err != nil {
 			return err
 		}
@@ -78,8 +89,12 @@ func (r *AccountStore) CreateUserWithIdentity(ctx context.Context, u *account.Us
 }
 
 // UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。
-// 邮箱为空时存 NULL, 与建号时一致。
-func (r *AccountStore) UpdateProfile(ctx context.Context, userID int64, p account.Profile) error {
+// 邮箱为空时存 NULL, 与建号时一致。编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不写。
+func (r *AccountStore) UpdateProfile(ctx context.Context, user account.UserID, p account.Profile) error {
+	userID, ok := rowUserID(user)
+	if !ok {
+		return errInvalidUserID
+	}
 	var email any = p.Email
 	if p.Email == "" {
 		email = nil
@@ -117,6 +132,5 @@ func (r *AccountStore) GetIdentity(ctx context.Context, provider, subject string
 	if err != nil {
 		return nil, err
 	}
-	fi := account.FederatedIdentity(row)
-	return &fi, nil
+	return row.toIdentity(), nil
 }
