@@ -41,7 +41,8 @@ type Config struct {
 
 	// Clients 固定的客户端名单
 	Clients client.Directory
-	// TrustedClientURLPrefixes 按网址认客户端时信任的前缀; 零值 = 功能关着
+	// TrustedClientURLPrefixes 按网址认客户端时信任的前缀 (由 clientmeta.ParseTrustedPrefixes 从字符串解析,
+	// 写错的返回错误); 零值 = 功能关着
 	TrustedClientURLPrefixes clientmeta.TrustedPrefixes
 	// ClientMetadataTransport 取客户端说明文档时怎么连到对方; 零值 = 只连公网地址、用系统根证书
 	ClientMetadataTransport ClientMetadataTransport
@@ -58,7 +59,7 @@ type Config struct {
 	ClientLimiter ratelimit.Limiter
 	// SourceKey 这次请求的来源, 给「取客户端说明文档」按来源限量用; nil = 只按全体限量
 	SourceKey func(context.Context) string
-	// MaxSourceKeys 按来源计数的表最多记多少个来源; 0 = clientmeta 的默认值
+	// MaxSourceKeys 按来源计数的表最多记多少个来源; 0 = 10000。满了丢掉最久没用的来源 (不拒绝新来源)
 	MaxSourceKeys int
 
 	// DefaultLocale 都认不出时页面用的语言 (i18n 支持的语言之一)
