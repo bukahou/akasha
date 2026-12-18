@@ -118,7 +118,7 @@ type flowFixture struct {
 
 func newFlowFixture(t *testing.T) *flowFixture {
 	t.Helper()
-	return newFlowFixtureWith(t, newMemGrantStore())
+	return newFlowFixtureWith(t, NewMemoryRecords())
 }
 
 // newFlowFixtureWith 同 newFlowFixture, 授权记录存储由调用方给 (例如会出故障的存储);
@@ -708,7 +708,7 @@ func TestFlow_核对不通过不消费凭证(t *testing.T) {
 // 把登记的认证时刻改到两小时前: 兑换与刷新签出的 id_token 都必须带它,
 // 而不是签发的时刻 —— 否则一条滚动了很久的链每次刷新都声称"刚刚认证过"。
 func TestFlow_auth_time(t *testing.T) {
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	f := newFlowFixtureWith(t, store)
 
 	before := time.Now().Truncate(time.Second)
@@ -735,7 +735,7 @@ func TestFlow_auth_time(t *testing.T) {
 // TestFlow_认证时刻未知时不下发auth_time 没有登记认证时刻的记录 (这项出现之前签发的):
 // 不编一个时间, id_token 不带 auth_time。
 func TestFlow_认证时刻未知时不下发auth_time(t *testing.T) {
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	f := newFlowFixtureWith(t, store)
 	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)
 	store.codes[HashOpaque(code)].AuthTime = nil
@@ -753,7 +753,7 @@ func TestFlow_认证时刻未知时不下发auth_time(t *testing.T) {
 // TestFlow_只在申请offline_access时签refresh OIDC Core §11: refresh 属于 offline_access
 // 这项授权。没申请就不签, 响应里也不出现 refresh_token 字段。
 func TestFlow_只在申请offline_access时签refresh(t *testing.T) {
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	f := newFlowFixtureWith(t, store)
 	q := authorizeQuery(appA, appA.redirect(), verifierA)
 	q.Set("scope", "openid email profile")
@@ -785,7 +785,7 @@ func TestFlow_只在申请offline_access时签refresh(t *testing.T) {
 // TestFlow_refresh总寿命 一条链从第一次签发起最多活 RefreshMaxLifetime; 滚动只续单张,
 // 不续整条链。到期后刷新被拒 (invalid_grant), 用户重新登录。
 func TestFlow_refresh总寿命(t *testing.T) {
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	f := newFlowFixtureWith(t, store)
 	record := func(token string) *RefreshToken { return store.refreshes[HashOpaque(token)] }
 	ago := func(d time.Duration) *time.Time { at := time.Now().Add(-d).Truncate(time.Second); return &at }

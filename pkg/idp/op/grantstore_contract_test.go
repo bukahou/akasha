@@ -12,6 +12,6 @@ import (
 
 func TestGrantStoreContract_Memory(t *testing.T) {
 	optest.Run(t, func(*testing.T) optest.Env {
-		return optest.Env{Store: optest.NewStore(op.NewMemGrantStore()), Tag: optest.UniqueTag("mem")}
+		return optest.Env{Store: optest.NewStore(op.NewMemoryRecords()), Tag: optest.UniqueTag("mem")}
 	})
 }

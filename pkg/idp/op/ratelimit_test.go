@@ -20,7 +20,7 @@ func newLimitedFixture(t *testing.T, burst int) (*flowFixture, *ratelimit.Memory
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := newFlowFixtureWith(t, newMemGrantStore(), func(d *HandlerDeps) { d.ClientLimiter = lim })
+	f := newFlowFixtureWith(t, NewMemoryRecords(), func(d *HandlerDeps) { d.ClientLimiter = lim })
 	return f, lim
 }
 

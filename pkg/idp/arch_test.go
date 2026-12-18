@@ -61,6 +61,9 @@ var declaredDeps = map[string][]string{
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由调用方注入, 不 import op。
 	"login": {"i18n"},
+
+	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent
+	"store": {"consent", "op"},
 }
 
 // modulePath 本模块的路径。

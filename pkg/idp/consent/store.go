@@ -40,7 +40,7 @@ func (Record) TableName() string { return "consents" }
 
 // Store 同意记录的存放。
 //
-// 内存实现与数据库实现 (akasha 外壳的 storage.ConsentStore) 跑同一组契约测试 (consenttest 包)。
+// 内存实现 (MemoryStore) 与数据库实现 (akasha 外壳的 storage.ConsentStore) 跑同一组契约测试 (store/storetest)。
 type Store interface {
 	// Insert 新开一行同意 (不改已有的行)。
 	Insert(ctx context.Context, rec *Record) error

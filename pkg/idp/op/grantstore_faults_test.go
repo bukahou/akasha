@@ -18,7 +18,7 @@ var errInjected = errors.New("注入的数据库故障")
 // faultyGrantStore 可以让读写返回故障的内存存储 (测试专用): consumeErr 让兑换与刷新时
 // 读取凭证的那一步出错。
 type faultyGrantStore struct {
-	*memGrantStore
+	*MemoryRecords
 	consumeErr, insertRefreshErr error
 }
 
@@ -26,27 +26,27 @@ func (f *faultyGrantStore) FindCode(ctx context.Context, codeHash string) (*Auth
 	if f.consumeErr != nil {
 		return nil, f.consumeErr
 	}
-	return f.memGrantStore.FindCode(ctx, codeHash)
+	return f.MemoryRecords.FindCode(ctx, codeHash)
 }
 
 func (f *faultyGrantStore) FindRefresh(ctx context.Context, tokenHash string) (*RefreshToken, error) {
 	if f.consumeErr != nil {
 		return nil, f.consumeErr
 	}
-	return f.memGrantStore.FindRefresh(ctx, tokenHash)
+	return f.MemoryRecords.FindRefresh(ctx, tokenHash)
 }
 
 func (f *faultyGrantStore) InsertRefresh(ctx context.Context, rt *RefreshToken) error {
 	if f.insertRefreshErr != nil {
 		return f.insertRefreshErr
 	}
-	return f.memGrantStore.InsertRefresh(ctx, rt)
+	return f.MemoryRecords.InsertRefresh(ctx, rt)
 }
 
 // TestToken_存储故障回500 存储出错是服务端故障: 500 server_error, 不是 400 invalid_grant
 // (那会让下游把用户踢去重新登录, 而不是稍后重试)。
 func TestToken_存储故障回500(t *testing.T) {
-	store := &faultyGrantStore{memGrantStore: newMemGrantStore()}
+	store := &faultyGrantStore{MemoryRecords: NewMemoryRecords()}
 	f := newFlowFixtureWith(t, store)
 	ts := f.loginAndExchange(t, appA, f.user.ID) // 对照: 存储正常时兑换成功
 	code := f.login(t, authorizeQuery(appA, appA.redirect(), verifierA), f.user.ID)

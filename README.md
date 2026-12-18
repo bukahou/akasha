@@ -47,6 +47,7 @@ consent     同意页与同意记录、「已授权的应用」页、共用的�
 federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / rp
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
+store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → consent / op
 ```
 
 以下几个不依赖库里别的包：
@@ -63,8 +64,9 @@ securityheaders  页面的安全响应头 (CSP)
 ```
 
 `op` 的授权记录与 pairwise 映射（`op.GrantRecords`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
-同样经接口由调用方实现。这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，
-不随存储实现变。任何实现都要跑的契约测试在 `op/optest`（判定与存储合起来）与 `consent/consenttest`。
+同样经接口由调用方实现，`store` 包把它们合成一个 `store.Records`，另给内存实现（`store.NewMemory`）。
+这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
+任何实现都要跑的契约测试：`store/storetest`（逐个方法）与 `op/optest`（判定与存储合起来）。
 
 `internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
 

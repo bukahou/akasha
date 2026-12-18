@@ -64,7 +64,7 @@ func (s *swappableResources) FindResource(uri string) (*resource.Resource, error
 
 type resourceFixture struct {
 	*flowFixture
-	store     *memGrantStore
+	store     *MemoryRecords
 	resources *swappableResources
 }
 
@@ -82,7 +82,7 @@ func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, int64) er
 
 func newResourceFixture(t *testing.T) *resourceFixture {
 	t.Helper()
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	f := newFlowFixtureWith(t, store)
 	clients := flowClientRegistry(t)
 	res := &swappableResources{reg: loadTestResources(t, testResourcesYAML, clients)}
@@ -291,7 +291,7 @@ func TestResourceFlow_sub固定向量(t *testing.T) {
 	const want = "5e0e761387a29a69a3232dad670294eab779ba441306461e34d9b782d00c397b"
 	loginClient := flowClient{id: "example-client-a", secret: "example-client-a-secret", redirects: []string{"https://a.example.test/cb"}}
 
-	store := newMemGrantStore()
+	store := NewMemoryRecords()
 	users := newMemUsers()
 	user := users.add(account.User{
 		InternalID: account.DeriveInternalID("example-provider", "000000000000000000001"),

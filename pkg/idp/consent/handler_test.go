@@ -76,7 +76,7 @@ func (g *fakeGrants) ExpireGrant(_ context.Context, userID int64, clientID, reso
 type fixture struct {
 	h      *Handler
 	gate   *Gate
-	store  *memStore
+	store  *faultyStore
 	op     *fakeOP
 	grants *fakeGrants
 	mux    *http.ServeMux
@@ -89,7 +89,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &memStore{}
+	store := &faultyStore{MemoryStore: NewMemoryStore()}
 	gate, err := NewGate(store, testSalt, true)
 	if err != nil {
 		t.Fatal(err)

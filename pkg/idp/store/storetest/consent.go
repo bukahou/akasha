@@ -1,7 +1,4 @@
-// Package consenttest 同意记录存储 (consent.Store) 的契约测试, 只给测试用。
-//
-// 任何实现都跑同一组断言 (Run): 库里的测试用内存实现跑, akasha 外壳用 GORM 实现对着真实数据库跑。
-package consenttest
+package storetest
 
 import (
 	"context"
@@ -11,15 +8,20 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
-// Run 对 newEnv 造出的存储跑全部契约用例; 每个子测试调一次 newEnv。
-// tag 是这个用例独有的标记, client_id 都以它开头 (真实库是共用的开发库)。
-func Run(t *testing.T, newEnv func(*testing.T) (consent.Store, string)) {
+// consentRecord 一条只是登录的同意 (别的用例要一条同意记录作对照时用)。
+func consentRecord(clientID string, userID int64, at time.Time) *consent.Record {
+	return &consent.Record{UserID: userID, ClientID: clientID, Scope: "openid", CreatedAt: at}
+}
+
+// runConsents 同意记录 (consent.Store)。
+func runConsents(t *testing.T, newEnv NewEnv) {
 	ctx := context.Background()
 	at := time.Unix(1700000000, 0).UTC()
 	const user, other = int64(9_000_001), int64(9_000_002)
 
 	t.Run("记下的同意原样取回, 按先后; 撤销只写时刻, 不删行", func(t *testing.T) {
-		s, tag := newEnv(t)
+		e := newEnv(t)
+		s, tag := e.Records, e.Tag
 		a := &consent.Record{UserID: user, ClientID: tag + "-a", Resource: "https://api.example.test/mcp", Scope: "api.read", CreatedAt: at}
 		b := &consent.Record{UserID: user, ClientID: tag + "-a", Resource: "https://api.example.test/mcp", Scope: "api.read api.write", CreatedAt: at.Add(time.Minute)}
 		login := &consent.Record{UserID: user, ClientID: tag + "-b", Resource: "", Scope: "openid email", CreatedAt: at}
@@ -74,7 +76,8 @@ func Run(t *testing.T, newEnv func(*testing.T) (consent.Store, string)) {
 	})
 
 	t.Run("资源按字面区分: 空串与地址不混", func(t *testing.T) {
-		s, tag := newEnv(t)
+		e := newEnv(t)
+		s, tag := e.Records, e.Tag
 		if err := s.Insert(ctx, &consent.Record{UserID: user, ClientID: tag, Resource: "", Scope: "openid", CreatedAt: at}); err != nil {
 			t.Fatal(err)
 		}

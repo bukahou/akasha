@@ -21,7 +21,7 @@ func TestPages_基准(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := newFlowFixtureWith(t, newMemGrantStore(), func(d *HandlerDeps) { d.Pages = pages })
+	f := newFlowFixtureWith(t, NewMemoryRecords(), func(d *HandlerDeps) { d.Pages = pages })
 	invalid := "/authorize?" + authorizeQuery(flowClient{id: "unknown-app"}, appA.redirect(), verifierA).Encode()
 	for _, c := range []struct {
 		name, lang, target string
