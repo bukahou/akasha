@@ -29,7 +29,7 @@ var logWithoutCtxExempt = map[string]string{
 }
 
 // logScanRoots 日志检查扫的源码根目录: 外壳的 internal/ 与身份内核库 pkg/idp (它的包是从 internal/
-// 搬过去的, 跑在同一个进程里, 日志经同一个 handler)。各取其下一层的包目录。
+// 搬过去的, 跑在同一个进程里, 日志经同一个 handler)。各取根目录本身的包 (pkg/idp 的入口) 与其下一层的包目录。
 var logScanRoots = []string{filepath.Join("..", "..", "internal"), filepath.Join("..", "..", "pkg", "idp")}
 
 var logMethodsWithoutCtx = map[string]bool{"Debug": true, "Info": true, "Warn": true, "Error": true}
@@ -42,15 +42,18 @@ func TestInternalLogsCarryContext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		dirs := []string{root}
 		for _, e := range entries {
-			if !e.IsDir() || logWithoutCtxExempt[e.Name()] != "" {
-				continue
+			if e.IsDir() && logWithoutCtxExempt[e.Name()] == "" {
+				dirs = append(dirs, filepath.Join(root, e.Name()))
 			}
-			pkgs, err := parser.ParseDir(fset, filepath.Join(root, e.Name()), func(fi os.FileInfo) bool {
+		}
+		for _, dir := range dirs {
+			pkgs, err := parser.ParseDir(fset, dir, func(fi os.FileInfo) bool {
 				return !strings.HasSuffix(fi.Name(), "_test.go")
 			}, 0)
 			if err != nil {
-				t.Fatalf("解析 %s 失败: %v", e.Name(), err)
+				t.Fatalf("解析 %s 失败: %v", dir, err)
 			}
 			for _, p := range pkgs {
 				for _, f := range p.Files {

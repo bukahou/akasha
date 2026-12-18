@@ -2,15 +2,11 @@ package idp
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
-	"github.com/bukahou/akasha/pkg/idp/client"
-	"github.com/bukahou/akasha/pkg/idp/clientmeta"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
@@ -35,13 +31,6 @@ type Engine struct {
 
 // Endpoint 协议端点的路径与种类 (见 op.EndpointKind)。
 type Endpoint = op.Endpoint
-
-// ReadinessCheck 一项就绪检查。Optional 的没通过时实例照样就绪, 只在结果里标明 (只影响部分功能)。
-type ReadinessCheck struct {
-	Name     string
-	Optional bool
-	Probe    func(ctx context.Context) error
-}
 
 // SafeNext 上游登录之后可以回到的地方 (停车的授权请求、「已授权的应用」页): 构造上游时的
 // 回跳目标判据用它 (见 Config.Upstreams)。
@@ -201,7 +190,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 	}, nil
 }
 
-// Register 把全部端点挂到 mux 上 (协议端点、同意页与「已授权的应用」页、登录页与说明页、上游往返)。
+// Register 把全部端点挂到 mux 上 (协议端点、同意页与「已授权的应用」页、登录页、说明页与隐私页、上游往返)。
 func (e *Engine) Register(mux *http.ServeMux) {
 	for _, h := range e.handlers {
 		h.Register(mux)
@@ -233,64 +222,9 @@ func (e *Engine) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-// Readiness 就绪检查项: 当前签名公钥在公布的公钥集里; 各上游现在能不能用 (非必需项:
-// 上游没就绪只影响用它登录, /token、/jwks、/userinfo 不依赖它)。
-func (e *Engine) Readiness() []ReadinessCheck {
-	checks := []ReadinessCheck{signingKeyCheck(e.signer.Kid(), e.keySet)}
-	for _, p := range e.upstream {
-		checks = append(checks, ReadinessCheck{Name: "upstream-" + p.Name(), Optional: true, Probe: func(context.Context) error {
-			return p.Ready()
-		}})
-	}
-	return checks
-}
-
-// publishedKeys 在用公钥集里查得到哪些 kid (keys.ActiveKeySet)。
-type publishedKeys interface {
-	Publishes(kid string) bool
-}
-
-var errSigningKeyNotPublished = errors.New("当前签名公钥不在公布的公钥集里, 签出的令牌下游验不过")
-
-// signingKeyCheck 就绪检查: 当前签名私钥的公钥在公布的公钥集 (/jwks) 里。
-//
-// 不在 = 本实例签出的每一张令牌下游都验不过 —— 例如以数据库为准时, 这把公钥在
-// signing_keys 里被标成了停用, 刷新后它就从 /jwks 消失了。这样的实例不该接流量。
-func signingKeyCheck(kid string, keys publishedKeys) ReadinessCheck {
-	return ReadinessCheck{Name: "signing-key", Probe: func(context.Context) error {
-		if !keys.Publishes(kid) {
-			return errSigningKeyNotPublished
-		}
-		return nil
-	}}
-}
-
 // resumeAtLogin 带着停车的请求 (或要回到的页面) 去登录页。登录页的地址只由 login 生成,
 // op、consent、federation 都经注入拿到它 (它们不依赖 login)。
 func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
 // issuerIsHTTPS cookie 是否只走 https: 跟着 issuer 的协议。
 func issuerIsHTTPS(issuer string) bool { return strings.HasPrefix(issuer, "https://") }
-
-// newClientDirectories 客户端登记的两种视图: 前信道 (授权请求) 与后信道 (换令牌、撤销等)。
-//
-// 没列可信前缀时两者都只是固定名单, 与不支持按网址认时完全相同。列了时, 两者都先查固定
-// 名单, 认不出再按网址认: 前信道会去取说明文档, 后信道只按前缀认、不取文档。取文档的次数
-// 按来源与全体各限一道 —— 它管的是本服务往外发请求, 不是别人往里来的量。
-func newClientDirectories(cfg Config, logger *slog.Logger) (front, back client.Directory, err error) {
-	if !cfg.TrustedClientURLPrefixes.Enabled() {
-		return cfg.Clients, cfg.Clients, nil
-	}
-	byURL, err := clientmeta.NewDirectory(clientmeta.Options{
-		Prefixes:      cfg.TrustedClientURLPrefixes,
-		SourceKey:     cfg.SourceKey,
-		MaxSourceKeys: cfg.MaxSourceKeys,
-		Dial:          cfg.ClientMetadataTransport.Dial,
-		RootCAs:       cfg.ClientMetadataTransport.RootCAs,
-		Logger:        logger,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return client.Chain{cfg.Clients, byURL}, client.Chain{cfg.Clients, byURL.Offline()}, nil
-}
