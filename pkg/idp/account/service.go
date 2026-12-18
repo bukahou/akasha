@@ -20,6 +20,9 @@ import (
 
 var ErrUserBanned = errors.New("账号已封禁")
 
+// ErrNotAdmitted 账号策略不准这个新的上游身份建号 (Policy.Admit 返回 false)。
+var ErrNotAdmitted = errors.New("账号策略不准这个上游身份建号")
+
 // UpstreamIdentity 上游 IdP 验证后的身份断言 (federation 包产出, 本包消费)。
 type UpstreamIdentity struct {
 	Provider      string
@@ -33,7 +36,24 @@ type UpstreamIdentity struct {
 // Service 身份权威门面。
 type Service struct {
 	repo   Store
+	policy Policy
 	logger *slog.Logger
+}
+
+// Policy 应用的账号策略: 每一项为 nil 时用默认做法。
+//
+// 规则留在本包、不可换: 身份键是 (上游, 上游编号); 不按邮箱认亲; 一个上游身份对一个账号;
+// 并发首登复用先建好的账号; 每次登录刷新资料; 不可用的账号不放行。
+type Policy struct {
+	// Username 给新账号起用户名。taken 查一个用户名是否已被占用 (账号存储的 ExistsUsername)。
+	// 返回空串 = 这个应用不用用户名。nil = 默认: 邮箱前缀或名字 → 清洗 → 冲突时加 4 位随机数字
+	Username func(ctx context.Context, id UpstreamIdentity, taken func(username string) (bool, error)) (string, error)
+	// Admit 新的上游身份准不准建号 (已关联的身份不再问)。返回 false 时这次登录以 ErrNotAdmitted 失败,
+	// 什么都不写。nil = 都准
+	Admit func(ctx context.Context, id UpstreamIdentity) bool
+	// OnSignIn 经上游登录成功的通知 (created = 这次新建了账号)。在登录的请求里同步调用, 要尽快返回;
+	// panic 会被拦下并记日志, 不影响这次登录。nil = 不通知
+	OnSignIn func(ctx context.Context, u *User, id UpstreamIdentity, created bool)
 }
 
 // ServiceOption 构造 Service 时的可选项。
@@ -42,6 +62,11 @@ type ServiceOption func(*Service)
 // WithLogger 日志写进 l。不给 (或给 nil) 时用写日志那一刻的 slog.Default()。
 func WithLogger(l *slog.Logger) ServiceOption {
 	return func(s *Service) { s.logger = l }
+}
+
+// WithPolicy 应用的账号策略 (见 Policy)。不给时用默认做法。
+func WithPolicy(p Policy) ServiceOption {
+	return func(s *Service) { s.policy = p }
 }
 
 func NewService(repo Store, opts ...ServiceOption) *Service {
@@ -76,17 +101,38 @@ func (s *Service) log() *slog.Logger {
 //
 // 副产品: 流程从四步缩到三步, 且再无"该认哪个账号"的判断分支。
 func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdentity) (*User, error) {
+	u, _, err := s.SignInWithUpstream(ctx, id)
+	return u, err
+}
+
+// SignInWithUpstream 同 ResolveUpstreamIdentity, 另报告这次是否新建了账号。
+func (s *Service) SignInWithUpstream(ctx context.Context, id UpstreamIdentity) (u *User, created bool, err error) {
+	u, created, err = s.resolve(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	s.notifySignIn(ctx, u, id, created)
+	return u, created, nil
+}
+
+// resolve ResolveUpstreamIdentity 的三步; created = 这次新建了账号。
+func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool, error) {
 	// ① 老门客: 身份已关联。资料按这次上游给的刷新 (用户名除外)
 	if fi, err := s.repo.GetIdentity(ctx, id.Provider, id.Subject); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if fi != nil {
-		return s.loadActiveUserWithProfile(ctx, fi.UserID, id)
+		u, err := s.loadActiveUserWithProfile(ctx, fi.UserID, id)
+		return u, false, err
 	}
 
-	// ② 新面孔一律建号 (不查已有账号, 不认亲)
-	username, err := s.generateUsername(ctx, id)
+	// ② 新面孔建号 (不查已有账号, 不认亲); 账号策略可以不准
+	if s.policy.Admit != nil && !s.policy.Admit(ctx, id) {
+		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider)
+		return nil, false, ErrNotAdmitted
+	}
+	username, err := s.username(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	profile := profileFrom(id, username)
 	user := &User{
@@ -122,16 +168,38 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		// 同一套补偿逻辑照样成立。
 		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
 			s.log().InfoContext(ctx, "并发首登, 复用另一请求建好的账号", "provider", id.Provider)
-			return s.loadActiveUserWithProfile(ctx, existing.UserID, id)
+			u, err := s.loadActiveUserWithProfile(ctx, existing.UserID, id)
+			return u, false, err
 		}
-		return nil, fmt.Errorf("联邦建号失败: %w", err)
+		return nil, false, fmt.Errorf("联邦建号失败: %w", err)
 	}
 	// 存储没写回编号: 这个账号之后取不回来 (兑换授权码时查不到人), 在这里就拒绝, 不签任何东西
 	if user.ID == "" {
-		return nil, errNoUserIDWritten
+		return nil, false, errNoUserIDWritten
 	}
 	s.log().InfoContext(ctx, "联邦建号", "provider", id.Provider)
-	return user, nil
+	return user, true, nil
+}
+
+// username 新账号的用户名: 账号策略给了就用它的, 否则用默认算法。
+func (s *Service) username(ctx context.Context, id UpstreamIdentity) (string, error) {
+	if s.policy.Username == nil {
+		return s.generateUsername(ctx, id)
+	}
+	return s.policy.Username(ctx, id, func(name string) (bool, error) { return s.repo.ExistsUsername(ctx, name) })
+}
+
+// notifySignIn 调账号策略的登录通知; 它 panic 时拦下并留痕, 不影响这次登录。
+func (s *Service) notifySignIn(ctx context.Context, u *User, id UpstreamIdentity, created bool) {
+	if s.policy.OnSignIn == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.log().ErrorContext(ctx, "账号策略的登录通知 panic, 已忽略", "event", eventOnSignInPanicked, "provider", id.Provider)
+		}
+	}()
+	s.policy.OnSignIn(ctx, u, id, created)
 }
 
 // errNoUserIDWritten 账号存储建号成功却没有写回用户编号 (违反 Store.CreateUserWithIdentity 的约定)。
@@ -200,6 +268,8 @@ func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID UserID, 
 const (
 	eventProfileUpdated      = "account.profile_updated"
 	eventProfileUpdateFailed = "account.profile_update_failed"
+	eventNotAdmitted         = "account.not_admitted"
+	eventOnSignInPanicked    = "account.on_sign_in_panicked"
 )
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。

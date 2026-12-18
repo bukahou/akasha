@@ -67,7 +67,7 @@ func (m *MemoryStore) usernameTaken(username string) bool {
 }
 
 // CreateUserWithIdentity 同一 (provider, subject) 已有关联、或用户名已被占用时报错, 什么都不留
-// (与数据库实现的唯一约束相当)。
+// (与数据库实现的唯一约束相当)。用户名为空 = 没有用户名 (账号策略可以不起), 不参与唯一性。
 func (m *MemoryStore) CreateUserWithIdentity(_ context.Context, u *User, fi *FederatedIdentity) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -75,7 +75,7 @@ func (m *MemoryStore) CreateUserWithIdentity(_ context.Context, u *User, fi *Fed
 	if _, ok := m.identities[key]; ok {
 		return errMemIdentityTaken
 	}
-	if m.usernameTaken(u.Username) {
+	if u.Username != "" && m.usernameTaken(u.Username) {
 		return errMemUsernameTaken
 	}
 	m.nextID++
