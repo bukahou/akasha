@@ -94,7 +94,7 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"io"
@@ -109,14 +109,12 @@ import (
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/telemetry"
-	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
-	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/keys"
-	"github.com/bukahou/akasha/pkg/idp/login"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 	"github.com/bukahou/akasha/pkg/idp/resource"
@@ -203,7 +201,7 @@ func main() {
 
 // wiring 装配时由调用方给、不来自配置的东西。
 type wiring struct {
-	// 按来源地址的限流 (交给全局中间件) 与按 client_id 的限流 (交给 op); 关掉限流时为零值
+	// 按来源地址的限流 (交给全局中间件) 与按 client_id 的限流 (交给身份内核); 关掉限流时为零值
 	sourceLimits  server.SourceLimits
 	clientLimiter ratelimit.Limiter
 	// trace 追踪的中间件; nil = 不追踪
@@ -211,7 +209,7 @@ type wiring struct {
 	// newUpstream 构造 Google 上游; nil = federation.NewGoogleProvider
 	newUpstream func(federation.GoogleSettings) (*federation.OIDCProvider, error)
 	// clientMetadata 按网址认客户端时取说明文档的连接方式; 零值 = 只连公网地址、用系统根证书
-	clientMetadata clientMetadataTransport
+	clientMetadata idp.ClientMetadataTransport
 }
 
 // app 装配好的服务。
@@ -247,9 +245,9 @@ func logStartupFailure(err error) {
 	slog.Error("启动失败", "err", err)
 }
 
-// assemble 由配置与连好的数据库装配出整个服务: 核对表结构版本、载入签名密钥、按依赖方向
-// 建出各 feature、挂上路由与全局中间件。返回的后台任务由调用方启动。任何一步失败都返回
-// *startupError (调用方据此记日志并退出)。
+// assemble 由配置与连好的数据库装配出整个服务: 核对表结构版本、载入签名密钥与在用公钥集、
+// 读客户端名单与资源登记、构造上游, 交给身份内核 (idp.NewEngine) 装配各 feature, 再挂上健康探针与
+// 全局中间件。返回的后台任务由调用方启动。任何一步失败都返回 *startupError (调用方据此记日志并退出)。
 func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	cfg := settings.cfg
 
@@ -265,26 +263,12 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	//    当前公钥登记进 signing_keys 留作历史; 在用公钥集 (/jwks 输出、验签认的) 以哪里为准
 	//    由 AKASHA_PUBLIC_KEY_SOURCE 选 (数据库 / 比对 / 挂载), 载入后缓存在进程内。
 	//    私钥只活在内存与挂载文件里, 永不入库、不打日志 — 只打 kid 指纹便于排查验签问题。
-	keysCtx, cancelKeys := context.WithTimeout(context.Background(), keySetupTimeout)
-	signer, verifier, keySet, err := keys.Open(keysCtx, keys.Settings{
-		PrivateKeyPath:           cfg.SigningKeyPath,
-		AdditionalPublicKeysPath: cfg.AdditionalPublicKeysFile,
-		Source:                   settings.keySource,
-		Registry:                 storage.NewSigningKeyStore(db),
-	})
-	cancelKeys()
+	private, keySet, kid, err := openSigningKeys(settings, db)
 	if err != nil {
 		return nil, failStartup("初始化签名密钥失败", err)
 	}
-	slog.Info("签名密钥就绪", "kid", signer.Kid(), "public_key_source", settings.keySource.String(),
+	slog.Info("签名密钥就绪", "kid", kid, "public_key_source", settings.keySource.String(),
 		"published_kids", keySet.PublishedKids())
-
-	// ⑤ 装配 — 从最底层往上, 顺序即依赖方向
-
-	// account: 身份权威。存储 (users 与 federated_identities) 给 op 直连 (签 token 时取用户 claims),
-	// svc 给 federation 用 (上游身份裁决 + 建号) — 两个消费者要的粒度不同, 故都暴露。
-	accountStore := storage.NewAccountStore(db)
-	accountSvc := account.NewService(accountStore)
 
 	// client: RP 注册表。谁能来要身份、能回跳到哪, 由它说了算 (开放重定向的唯一防线)。
 	// 来源是随部署挂载的 yaml (clients 是配置不是状态, 变更走 git + 滚动重启);
@@ -302,106 +286,9 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	}
 	slog.Info("资源登记就绪", "resources", resourceReg.Size())
 
-	// op: 协议核心。issuer 是写进每张 JWT 的 iss (协议层身份, 定了不改);
-	// 四个 TTL 决定 code 与三种 token 的生命周期 (无会话, 故无会话 TTL)。
-	// 它依赖的能力都是接口: grantStore 同时充当授权记录与 pairwise 映射两种存储,
-	// signer 负责签名, accountStore 负责读用户。
-	grantStore := storage.NewGrantStore(db)
-	opSvc := op.NewService(grantStore, grantStore, signer, accountStore, cfg.Issuer, cfg.PairwiseSalt, op.TTLConfig{
-		IDToken:     cfg.IDTokenTTL,
-		AccessToken: cfg.AccessTokenTTL,
-		Refresh:     cfg.RefreshTTL,
-		AuthCode:    cfg.AuthCodeTTL,
-
-		RefreshMaxLifetime: cfg.RefreshMaxLifetime,
-	})
-
-	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
-	// 凭证 cookie 的密钥由 pairwise salt 派生, Secure 跟着 issuer 走 (与联邦 cookie 同理)
-	consentGate, err := consent.NewGate(storage.NewConsentStore(db), cfg.PairwiseSalt, cfg.IssuerIsHTTPS())
-	if err != nil {
-		return nil, failStartup("初始化同意页失败", err)
-	}
-
-	// 按网址认客户端 (默认关): 授权请求经 frontClients 认客户端, 认不出时可能去取说明文档;
-	// 换令牌、撤销与只要名字的地方经 backClients, 不取文档 (见 newClientDirectories)
-	frontClients, backClients, err := newClientDirectories(clientReg, settings, wire.clientMetadata)
-	if err != nil {
-		return nil, failStartup("初始化按网址认客户端失败", err)
-	}
-	// 只能在本站显示给人看的提示页 (授权错误、已登出、不支持的登录方式等), 协议核心与
-	// 联邦流程共用这一份 (它们不依赖 consent, 经注入拿到)
-	noticePages, err := consent.NewNoticePages(settings.bundle)
-	if err != nil {
-		return nil, failStartup("初始化提示页失败", err)
-	}
-
-	// handler 层: HTTP 编解码与协议层对响应的决定 (错误回投还是在本站显示、要不要问同意),
-	// 签发与存储交给 service
-	opHandler, err := op.NewHandler(op.HandlerDeps{
-		Service:                 opSvc,
-		Clients:                 frontClients,
-		BackChannelClients:      backClients,
-		ClientMetadataDocuments: settings.clientMetadataPrefixes.Enabled(),
-		Pages:                   noticePages,
-		Resources:               resourceReg,
-		JWKS:                    keySet,
-		Verifier:                verifier,
-		Consent:                 consentGate,
-		Issuer:                  cfg.Issuer,
-		UILocales:               settings.bundle.Supported(),
-		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
-		ClientLimiter: wire.clientLimiter,
-		Login: op.LoginLinks{
-			Resume:        resumeAtLogin,
-			InternalError: login.PageURL("", login.ReasonInternal),
-		},
-	})
-	if err != nil {
-		return nil, failStartup("初始化协议端点失败", err)
-	}
-	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
-	// 撤销时作废令牌的是 op 的授权记录存储
-	consentHandler, err := consent.NewHandler(consent.Deps{
-		Gate:   consentGate,
-		Bundle: settings.bundle,
-		OP: consent.OPBridge{
-			Describe: opHandler.DescribeAuthorize,
-			Approve:  opHandler.ApproveAuthorize,
-			Deny:     opHandler.DenyAuthorize,
-		},
-		Lookup:       opHandler,
-		Grants:       grantStore,
-		PairwiseSalt: cfg.PairwiseSalt,
-		CookieSecure: cfg.IssuerIsHTTPS(),
-		Login: consent.LoginLinks{
-			Resume:        resumeAtLogin,
-			InternalError: login.PageURL("", login.ReasonInternal),
-			Banned:        login.PageURL("", login.ReasonBanned),
-		},
-	})
-	if err != nil {
-		return nil, failStartup("初始化同意页失败", err)
-	}
-	// 上游认证之后可以去的两类地方: 停车的授权请求 (op), 「已授权的应用」页 (consent)。
-	// 各自认自己的 next; 登录页与联邦流程用合成后的判据
-	afterSignIn := federation.CombineBridges(login.PageURL,
-		federation.OPBridge{
-			Complete: opHandler.CompleteAuthorize,
-			Deny:     opHandler.DenyAuthorize,
-			SafeNext: op.SafeLocalNext,
-		},
-		federation.OPBridge{
-			Complete: consentHandler.CompleteSignIn,
-			Deny:     consentHandler.DenySignIn,
-			SafeNext: consent.IsAccountPageNext,
-		},
-	)
-	// federation: 上游 broker (akasha 当 RP 的那一侧, 与 op 镜像)。
-	// 往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项);
-	// cookie 是否 Secure 跟着 issuer 走, 与下面的 HSTS 同一个出处。
-	// 构造不访问网络: Google 的发现文档在这里有时限地取一次, 取不到也照常启动 ——
-	// 后台接着取 (见 ⑦), 在此之前只有「用 Google 登录」不可用, 其余端点不受影响。
+	// Google 上游 (akasha 当 RP 的那一侧)。往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生
+	// (不新增配置项); cookie 是否 Secure 跟着 issuer 走; 回跳目标的判据与身份内核的相同。
+	// 构造不访问网络: 发现文档在下面有时限地取一次, 取不到也照常启动 —— 后台接着取 (见 ⑦)。
 	newUpstream := wire.newUpstream
 	if newUpstream == nil {
 		newUpstream = federation.NewGoogleProvider
@@ -413,64 +300,70 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 		CookieSecret: cfg.PairwiseSalt,
 		CookieSecure: cfg.IssuerIsHTTPS(),
 		FlowTTL:      cfg.FederationTTL,
-		SafeNext:     afterSignIn.SafeNext,
+		SafeNext:     idp.SafeNext,
+		Logger:       slog.Default(),
 	})
 	if err != nil {
 		return nil, failStartup("初始化 Google 上游失败", err)
 	}
+
+	// ⑤ 装配 — 身份内核按依赖方向建出协议核心、同意页、登录页与上游往返 (见 idp.NewEngine)。
+	//    存储都是本服务的 GORM 实现; pairwise salt 同时是同意页等凭证的密钥派生源
+	engine, err := idp.NewEngine(idp.Config{
+		Issuer:     cfg.Issuer,
+		SigningKey: private,
+		PublicKeys: keySet,
+		Secret:     cfg.PairwiseSalt,
+		Accounts:   storage.NewAccountStore(db),
+		Records:    storage.NewRecords(db),
+		Clients:    clientReg,
+		// 按网址认客户端 (默认关); 取文档的次数按来源地址 (与限流同一个算法) 与全体各限一道,
+		// 不随 AKASHA_RATE_LIMIT_ENABLED 关掉 —— 它管的是本服务往外发请求, 不是别人往里来的量
+		TrustedClientURLPrefixes: settings.clientMetadataPrefixes,
+		ClientMetadataTransport:  wire.clientMetadata,
+		SourceKey:                server.SourceKeyFromContext,
+		MaxSourceKeys:            settings.rateLimits.maxKeys,
+		Resources:                resourceReg,
+		Upstreams:                []federation.Provider{googleProvider},
+		TTL: op.TTLConfig{
+			IDToken:     cfg.IDTokenTTL,
+			AccessToken: cfg.AccessTokenTTL,
+			Refresh:     cfg.RefreshTTL,
+			AuthCode:    cfg.AuthCodeTTL,
+
+			RefreshMaxLifetime: cfg.RefreshMaxLifetime,
+		},
+		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
+		ClientLimiter: wire.clientLimiter,
+		DefaultLocale: cfg.DefaultLocale,
+		Operator:      settings.operator,
+		Logger:        slog.Default(),
+	})
+	if err != nil {
+		var se *idp.SetupError
+		if errors.As(err, &se) {
+			return nil, failStartup(se.Step, se.Err)
+		}
+		return nil, err
+	}
+	if settings.clientMetadataPrefixes.Enabled() {
+		slog.Info("按网址认客户端已开启", "trusted_prefixes", settings.clientMetadataPrefixes.Strings())
+	}
+
 	discoverCtx, cancelDiscover := context.WithTimeout(context.Background(), upstreamDiscoveryWait)
 	if err := googleProvider.Discover(discoverCtx); err != nil {
 		slog.Warn("启动时没取到 Google 的发现文档, 后台继续取; 在此之前用 Google 登录不可用", "err", err)
 	}
 	cancelDiscover()
-	providerRegistry := federation.NewRegistry(googleProvider)
-
-	// login 的构造会解析 embed 模板 — 模板语法错误在启动时暴露, 而不是等用户点登录才 500。
-	// safeNext 与 federation 那边注入的是同一个函数: 判据属于 op, 但两个消费者
-	// 都不该为一个谓词去 import 整个协议核心。
-	loginHandler, err := login.NewHandler(login.Deps{
-		Bundle:     settings.bundle,
-		Providers:  providerRegistry.Names(),
-		SafeNext:   afterSignIn.SafeNext,
-		ClientName: opHandler.ClientNameFromNext,
-		UILocales:  op.UILocalesFromNext,
-		StartURL:   federation.StartURL,
-		// 说明页底部链到「已授权的应用」页 (地址归 consent)
-		AuthorizedAppsURL: consent.AccountPageURL(),
-	})
-	if err != nil {
-		return nil, failStartup("初始化登录页失败", err)
-	}
-	// op 与 consent 的能力经 bridge 注入, 登录页与说明页的地址由 login 生成后注入,
-	// 让 federation 不必依赖它们
-	fedHandler, err := federation.NewHandler(federation.Deps{
-		Registry: providerRegistry, Accounts: accountSvc, OP: afterSignIn,
-		LoginURL: login.PageURL, AuthenticatedURL: login.AuthenticatedURL(),
-		Pages: noticePages,
-	})
-	if err != nil {
-		return nil, failStartup("初始化联邦端点失败", err)
-	}
 
 	// 健康探针: liveness 不查任何依赖 (DB 挂掉时正确的反应是摘出负载均衡,
-	// 而不是把所有 Pod 重启一遍); readiness 才查 DB 与密钥 (两项见 health.go)。
-	// 上游 (Google) 是非必需项: 没就绪只在结果里标明, 不让实例被摘掉 ——
-	// 摘掉的话 /token、/jwks、/userinfo 也跟着没了, 而它们不依赖上游。
-	// 检查项以函数注入, server 包因此不认识数据库也不认识密钥。
-	healthHandler := server.NewHealth(
-		databaseCheck(db),
-		signingKeyCheck(signer.Kid(), keySet),
-		server.Check{Name: "upstream-" + googleProvider.Name(), Optional: true, Probe: func(context.Context) error {
-			return googleProvider.Ready()
-		}},
-	)
+	// 而不是把所有 Pod 重启一遍); readiness 查 DB, 再加上身份内核的检查项 (签名公钥在公布的
+	// 公钥集里; 上游是非必需项, 没就绪只在结果里标明)。server 包因此不认识数据库也不认识密钥。
+	healthHandler := server.NewHealth(append([]server.Check{databaseCheck(db)}, readinessChecks(engine)...)...)
 
-	// ⑥ 路由 — 各 feature 自治注册自己的端点 (加端点只改对应包, main 不动)
+	// ⑥ 路由 — 身份内核挂上它的全部端点, 外壳挂健康探针
 	mux := http.NewServeMux()
-	opHandler.Register(mux)
-	consentHandler.Register(mux)
-	loginHandler.Register(mux)
-	fedHandler.Register(mux)
+	engine.Register(mux)
 	healthHandler.Register(mux)
 
 	// 全局 middleware (顺序见 server.Wrap): 请求编号与来源地址 → 访问日志 → 安全头 → CORS
@@ -478,7 +371,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	// 429 与崩溃兜底的 500。各协议端点归哪一类限流、放不放行跨源, 由它们的种类推出
 	// (见 routePolicies); CORS 只对不依赖 cookie 的端点放行。
 	handler := server.Wrap(mux, server.Options{
-		Routes:      routePolicies(op.Endpoints()),
+		Routes:      routePolicies(engine.Endpoints()),
 		IssuerHTTPS: cfg.IssuerIsHTTPS(),
 		Proxy:       settings.proxy,
 		Limits:      wire.sourceLimits,
@@ -486,19 +379,32 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	})
 
 	// ⑦ 的后台任务 (由调用方启动): 清理过期的一次性凭证、刷新在用公钥集、接着取上游的发现文档
-	return &app{
-		handler: handler,
-		background: []func(ctx context.Context){
-			op.NewJanitor(grantStore).Run,
-			keySet.RunRefresh,
-			googleProvider.RunDiscovery,
-		},
-	}, nil
+	return &app{handler: handler, background: []func(ctx context.Context){engine.Run}}, nil
 }
 
-// resumeAtLogin 带着停车的请求 (或要回到的页面) 去登录页。登录页的地址只由 login 生成,
-// op、consent、federation 都经注入拿到它 (它们不依赖 login)。
-func resumeAtLogin(next string) string { return login.PageURL(next, "") }
+// openSigningKeys 读签名私钥, 把它的公钥登记进 signing_keys, 按 AKASHA_PUBLIC_KEY_SOURCE 载入在用公钥集。
+// 返回私钥、在用公钥集与当前签名公钥的 kid。
+func openSigningKeys(settings *settings, db *gorm.DB) (*rsa.PrivateKey, *keys.ActiveKeySet, string, error) {
+	private, err := keys.LoadPrivateKey(settings.cfg.SigningKeyPath)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	current, err := keys.NewPublicKey(&private.PublicKey)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), keySetupTimeout)
+	defer cancel()
+	keySet, err := keys.OpenPublicKeys(ctx, private, keys.Settings{
+		AdditionalPublicKeysPath: settings.cfg.AdditionalPublicKeysFile,
+		Source:                   settings.keySource,
+		Registry:                 storage.NewSigningKeyStore(db),
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return private, keySet, current.Kid, nil
+}
 
 // schemaCheckTimeout 启动时核对表结构版本的时限 (两条只读查询)。
 const schemaCheckTimeout = 10 * time.Second
@@ -508,37 +414,6 @@ const keySetupTimeout = 15 * time.Second
 
 // upstreamDiscoveryWait 启动时等上游发现文档的时限 (一次请求)。取不到不阻止启动。
 const upstreamDiscoveryWait = 10 * time.Second
-
-// newClientDirectories 客户端登记的两种视图: 前信道 (授权请求) 与后信道 (换令牌、撤销等)。
-//
-// 没列可信前缀时两者都只是固定名单, 与不支持按网址认时完全相同。列了时, 两者都先查固定
-// 名单, 认不出再按网址认: 前信道会去取说明文档, 后信道只按前缀认、不取文档。取文档的次数
-// 按来源地址 (与限流同一个算法) 与全体各限一道, 不随 AKASHA_RATE_LIMIT_ENABLED 关掉 ——
-// 它管的是本服务往外发请求, 不是别人往里来的量。
-func newClientDirectories(reg *client.Registry, s *settings, transport clientMetadataTransport) (front, back client.Directory, err error) {
-	if !s.clientMetadataPrefixes.Enabled() {
-		return reg, reg, nil
-	}
-	byURL, err := clientmeta.NewDirectory(clientmeta.Options{
-		Prefixes:      s.clientMetadataPrefixes,
-		SourceKey:     server.SourceKeyFromContext,
-		MaxSourceKeys: s.rateLimits.maxKeys,
-		Dial:          transport.dial,
-		RootCAs:       transport.rootCAs,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	slog.Info("按网址认客户端已开启", "trusted_prefixes", s.clientMetadataPrefixes.Strings())
-	return client.Chain{reg, byURL}, client.Chain{reg, byURL.Offline()}, nil
-}
-
-// clientMetadataTransport 取客户端说明文档时怎么连到对方。零值 = clientmeta 的默认做法
-// (每次连接检查对端是公网地址, 用系统的根证书)。
-type clientMetadataTransport struct {
-	dial    clientmeta.DialFunc
-	rootCAs *x509.CertPool
-}
 
 // loadResources 加载资源登记; path 为空 (没配) 时返回空登记。
 // 启动与 validate-resources 子命令共用, 判据不会分叉。
@@ -582,7 +457,8 @@ func runValidateResources(args []string, stdout, stderr io.Writer) int {
 type settings struct {
 	cfg        *config.Config
 	dbLogLevel storage.LogLevel
-	bundle     *i18n.Bundle // 页面文案, 默认语言是 cfg.DefaultLocale, 带部署者信息
+	bundle     *i18n.Bundle  // 页面文案, 默认语言是 cfg.DefaultLocale, 带部署者信息
+	operator   i18n.Operator // 部署者的名称与联系邮箱 (页面上显示)
 	keySource  keys.KeySetSource
 	rateLimits rateLimitRules
 	proxy      *server.TrustedProxy // nil = 来源地址就是连接的对端地址
@@ -612,7 +488,8 @@ func loadSettings() (*settings, error) {
 		return nil, fmt.Errorf("AKASHA_DEFAULT_LOCALE: %w", err)
 	}
 	// 部署者的名称与联系邮箱进页面文案 (格式已由 config 校验); 没配的页面用不指名的说法
-	bundle = bundle.WithOperator(i18n.Operator{Name: cfg.OperatorName, ContactEmail: cfg.OperatorContactEmail})
+	operator := i18n.Operator{Name: cfg.OperatorName, ContactEmail: cfg.OperatorContactEmail}
+	bundle = bundle.WithOperator(operator)
 	keySource, err := keys.ParseKeySetSource(cfg.PublicKeySource)
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_PUBLIC_KEY_SOURCE: %w", err)
@@ -633,6 +510,6 @@ func loadSettings() (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, keySource: keySource,
+	return &settings{cfg: cfg, dbLogLevel: level, bundle: bundle, operator: operator, keySource: keySource,
 		rateLimits: rateLimits, proxy: proxy, clientMetadataPrefixes: prefixes, tracing: tracing}, nil
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,11 @@ import (
 	"github.com/bukahou/akasha/internal/server"
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp"
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
 // readyz 用这几项检查调一次 /readyz (经与生产相同的 server.Health)。
@@ -25,19 +32,61 @@ func readyz(checks ...server.Check) *httptest.ResponseRecorder {
 	return w
 }
 
-type kidSet map[string]bool
-
-func (s kidSet) Publishes(kid string) bool { return s[kid] }
-
-// TestReadiness_签名公钥要在公布的公钥集里 当前签名公钥不在 /jwks 里时不就绪。
+// TestReadiness_签名公钥要在公布的公钥集里 当前签名公钥不在 /jwks 里时不就绪 (经身份内核的检查项与
+// 外壳的 /readyz)。
 func TestReadiness_签名公钥要在公布的公钥集里(t *testing.T) {
-	if w := readyz(signingKeyCheck("kid-current", kidSet{"kid-current": true, "kid-old": true})); w.Code != http.StatusOK {
+	signing, other := testRSAKey(t), testRSAKey(t)
+	// 在用公钥集里有签名公钥 (另有一把旧的)
+	withBoth, err := keys.MountedKeySet(&signing.PublicKey, []*rsa.PublicKey{&other.PublicKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := readyz(readinessChecks(testEngine(t, signing, mountedKeySet(t, withBoth)))...); w.Code != http.StatusOK {
 		t.Errorf("在公钥集里: %d %s", w.Code, w.Body.String())
 	}
-	w := readyz(signingKeyCheck("kid-current", kidSet{"kid-old": true}))
+	// 在用公钥集里只有别的公钥 (例如签名公钥在数据库里被标成了停用)
+	onlyOther, err := keys.MountedKeySet(&other.PublicKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := readyz(readinessChecks(testEngine(t, signing, mountedKeySet(t, onlyOther)))...)
 	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "not ready: signing-key" {
 		t.Errorf("不在公钥集里应 503 并指名: %d %q", w.Code, w.Body.String())
 	}
+}
+
+// testRSAKey 运行时生成的签名私钥。
+func testRSAKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// mountedKeySet 只认 list 的在用公钥集。
+func mountedKeySet(t *testing.T, list []keys.PublicKey) *keys.ActiveKeySet {
+	t.Helper()
+	set, err := keys.OpenActiveKeySet(t.Context(), keys.NewPublicKeySource(keys.SourceMounted, nil, list, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+// testEngine 只为就绪检查装配的身份内核 (内存存储、空的客户端名单、没有上游)。
+func testEngine(t *testing.T, signing *rsa.PrivateKey, keySet *keys.ActiveKeySet) *idp.Engine {
+	t.Helper()
+	engine, err := idp.NewEngine(idp.Config{
+		Issuer: "https://idp.example.test", SigningKey: signing, PublicKeys: keySet,
+		Secret: strings.Repeat("s", idp.MinSecretBytes), Accounts: account.NewMemoryStore(), Records: store.NewMemory(),
+		Clients: &client.Registry{}, DefaultLocale: "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return engine
 }
 
 // TestReadiness_数据库 数据库真的去探: 能连上 200; 连接池已关、地址不通都是 503, 而且在

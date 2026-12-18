@@ -13,7 +13,8 @@ import (
 // 依赖方向的【声明】—— 须与本包 doc 注释一致。
 //
 // 键是 internal/ 下的包; 值里不带前缀的是 internal/ 下的包, 带 idp/ 前缀的是
-// 身份内核库 pkg/idp 里的包 (库内各包之间的方向由 pkg/idp/arch_test.go 管)。
+// 身份内核库 pkg/idp 里的包 ("idp" 是库的入口包本身; 库内各包之间的方向由 pkg/idp/arch_test.go 管)。
+// 启动程序本身 (cmd/akasha) 的依赖另在 declaredCommandDeps。
 //
 // # 为什么这个测试存在
 //
@@ -36,7 +37,7 @@ var declaredDeps = map[string][]string{
 	"config": {},
 
 	// 数据库连接、表结构迁移, 以及库里存储接口的实现 (授权记录与 pairwise 映射、同意记录、账号存储、公钥登记簿)
-	"storage": {"idp/account", "idp/consent", "idp/keys", "idp/op"},
+	"storage": {"idp/account", "idp/consent", "idp/keys", "idp/op", "idp/store"},
 
 	// 全局中间件里的按来源地址限流用 ratelimit 的接口; 安全头里的 CSP 来自 securityheaders (与同意页同一个出处)
 	"server": {"idp/ratelimit", "idp/securityheaders"},
@@ -45,7 +46,18 @@ var declaredDeps = map[string][]string{
 	"telemetry": {"idp/ratelimit", "server"},
 }
 
+// declaredCommandDeps 启动程序 (cmd/akasha, 本包的非测试文件) 的依赖: 外壳的各包, 身份内核的入口
+// (idp.NewEngine 装配各 feature), 以及外壳自己要读写的库里的类型 (客户端名单与资源登记的文件、
+// 公钥集来源、上游、限流规则、页面文案的语言、协议端点的种类)。
+var declaredCommandDeps = []string{
+	"config", "server", "storage", "telemetry",
+	"idp", "idp/client", "idp/clientmeta", "idp/federation", "idp/i18n", "idp/keys", "idp/op", "idp/ratelimit", "idp/resource",
+}
+
 const internalPrefix = "github.com/bukahou/akasha/internal/"
+
+// idpModule 身份内核库的模块路径 (它的入口包); 在声明里记作 "idp"。
+const idpModule = "github.com/bukahou/akasha/pkg/idp"
 
 // idpPrefix 身份内核库的包路径前缀; 它下面的包在声明里记作 "idp/<包名>"。
 const idpPrefix = "github.com/bukahou/akasha/pkg/idp/"
@@ -123,6 +135,10 @@ func internalImportsOf(t *testing.T, dir string) []string {
 		for _, f := range p.Files {
 			for _, imp := range f.Imports {
 				path := strings.Trim(imp.Path.Value, `"`)
+				if path == idpModule {
+					set["idp"] = true
+					continue
+				}
 				// pkg/idp/i18n/i18ntest → idp/i18n (只看顶层包)
 				if rest, ok := strings.CutPrefix(path, idpPrefix); ok {
 					set["idp/"+strings.SplitN(rest, "/", 2)[0]] = true
@@ -144,6 +160,21 @@ func internalImportsOf(t *testing.T, dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestDependencyDirection_启动程序 启动程序 (本包) 的依赖与 declaredCommandDeps 一致: 多了、少了都报。
+func TestDependencyDirection_启动程序(t *testing.T) {
+	actual := internalImportsOf(t, ".")
+	for _, dep := range actual {
+		if !contains(declaredCommandDeps, dep) {
+			t.Errorf("未声明的依赖: cmd/akasha → %s (若是有意的, 同时更新 declaredCommandDeps 与 main.go 的 doc 注释)", dep)
+		}
+	}
+	for _, d := range declaredCommandDeps {
+		if !contains(actual, d) {
+			t.Errorf("声明了但实际不存在的依赖: cmd/akasha → %s (声明已过时, 请清理)", d)
+		}
+	}
 }
 
 func contains(list []string, want string) bool {

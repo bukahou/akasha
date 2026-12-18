@@ -23,48 +23,14 @@ type Settings struct {
 	Logger *slog.Logger
 }
 
-// Open 装配签名与验签: 加载私钥与挂载的公钥集 → 把当前公钥登记进登记簿 →
-// 按 Source 建在用公钥集并载入第一份。
-//
-// 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
-// 正在用来签名的那把; 只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
+// Open 装配签名与验签: 加载私钥 → OpenPublicKeys → 签名与验签。
 // ctx 约束登记与第一次载入。返回的 ActiveKeySet 要由调用方跑 RunRefresh。
 func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, error) {
-	logger := s.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
 	private, err := LoadPrivateKey(s.PrivateKeyPath)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	current, err := NewPublicKey(&private.PublicKey)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	var additional []*rsa.PublicKey
-	if s.AdditionalPublicKeysPath != "" {
-		if additional, err = LoadPublicKeysFile(s.AdditionalPublicKeysPath); err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	mounted, err := MountedKeySet(&private.PublicKey, additional)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	registerCtx, cancel := context.WithTimeout(ctx, keySetLoadTimeout)
-	err = RegisterPublicKey(registerCtx, s.Registry, current)
-	cancel()
-	if err != nil {
-		if s.Source.trustsDatabase() {
-			return nil, nil, nil, fmt.Errorf("登记签名公钥失败: %w", err)
-		}
-		logger.ErrorContext(ctx, "当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
-			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
-	}
-
-	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)
+	keySet, err := OpenPublicKeys(ctx, private, s)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -77,4 +43,53 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 		return nil, nil, nil, err
 	}
 	return signer, verifier, keySet, nil
+}
+
+// OpenPublicKeys 在用公钥集: 加载挂载的附加公钥 → 把 private 的公钥登记进登记簿 →
+// 按 Source 建在用公钥集并载入第一份。s.PrivateKeyPath 不用 (私钥由调用方给)。
+//
+// 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
+// 正在用来签名的那把; 只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
+// ctx 约束登记与第一次载入。返回的 ActiveKeySet 要由调用方跑 RunRefresh。
+func OpenPublicKeys(ctx context.Context, private *rsa.PrivateKey, s Settings) (*ActiveKeySet, error) {
+	logger := s.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	current, err := NewPublicKey(&private.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	var additional []*rsa.PublicKey
+	if s.AdditionalPublicKeysPath != "" {
+		if additional, err = LoadPublicKeysFile(s.AdditionalPublicKeysPath); err != nil {
+			return nil, err
+		}
+	}
+	mounted, err := MountedKeySet(&private.PublicKey, additional)
+	if err != nil {
+		return nil, err
+	}
+
+	registerCtx, cancel := context.WithTimeout(ctx, keySetLoadTimeout)
+	err = RegisterPublicKey(registerCtx, s.Registry, current)
+	cancel()
+	if err != nil {
+		if s.Source.trustsDatabase() {
+			return nil, fmt.Errorf("登记签名公钥失败: %w", err)
+		}
+		logger.ErrorContext(ctx, "当前公钥登记进 signing_keys 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
+			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
+	}
+	return OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)
+}
+
+// OpenSigningKeyOnly 只有 private 的公钥的在用公钥集 (不登记、不读任何存储, 不做 I/O)。
+// 不需要轮换的应用用它。
+func OpenSigningKeyOnly(private *rsa.PrivateKey, logger *slog.Logger) (*ActiveKeySet, error) {
+	mounted, err := MountedKeySet(&private.PublicKey, nil)
+	if err != nil {
+		return nil, err
+	}
+	return OpenActiveKeySet(context.Background(), NewPublicKeySource(SourceMounted, nil, mounted, logger), logger)
 }

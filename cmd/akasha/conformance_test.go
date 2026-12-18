@@ -26,6 +26,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/internal/telemetry"
+	"github.com/bukahou/akasha/pkg/idp"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
@@ -45,6 +46,8 @@ type akashaHost struct {
 	target   conformance.Target
 	upstream *fakeUpstream
 	db       *gorm.DB
+	// logs 进程的日志 (默认 logger, 与生产相同的 handler)
+	logs *lockedBuffer
 }
 
 // 测试客户端与资源的固定值 (登记进本次的 clients.yaml 与 resources.yaml)。
@@ -148,7 +151,7 @@ func startAkasha(t *testing.T) *akashaHost {
 			o.IssuerURL = upstream.srv.URL
 			return federation.NewOIDCProvider(o)
 		},
-		clientMetadata: clientMetadataTransport{dial: docs.Dial, rootCAs: docs.RootCAs()},
+		clientMetadata: idp.ClientMetadataTransport{Dial: docs.Dial, RootCAs: docs.RootCAs()},
 	})
 	if err != nil {
 		t.Fatalf("装配失败: %v\n%s", err, logs)
@@ -168,7 +171,7 @@ func startAkasha(t *testing.T) *akashaHost {
 		wg.Wait()
 	})
 
-	host := &akashaHost{target: target, upstream: upstream, db: db}
+	host := &akashaHost{target: target, upstream: upstream, db: db, logs: logs}
 	host.target.SignIn = host.signIn
 	host.target.Consent = consentOnPage
 	host.target.RevokeConsent = host.revokeConsent

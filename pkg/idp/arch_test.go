@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// 库内各子包之间依赖方向的【声明】。键与值都是本模块下的顶层包名; 子目录 (如 i18n/i18ntest)
-// 算进它所在的顶层包。
+// 库内各包之间依赖方向的【声明】。键与值都是本模块下的顶层包名; 子目录 (如 i18n/i18ntest)
+// 算进它所在的顶层包。模块根目录的包 (入口 idp.NewEngine) 记作 "idp"。
 //
 // # 为什么这个测试存在
 //
@@ -29,6 +29,9 @@ import (
 //
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
+	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
+	"idp": {"account", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "store"},
+
 	// 账号规则在最底层, 不知道任何人 (见 TestAccountIsLeaf); 存储经 account.Store 由调用方实现
 	"account": {},
 
@@ -71,6 +74,9 @@ var declaredDeps = map[string][]string{
 
 // modulePath 本模块的路径。
 const modulePath = "github.com/bukahou/akasha/pkg/idp"
+
+// rootPackage 模块根目录的包在声明里的名字。
+const rootPackage = "idp"
 
 // hostModulePrefix akasha 主模块 (外壳) 的路径前缀。外壳依赖库, 库不能反过来引用外壳。
 const hostModulePrefix = "github.com/bukahou/akasha/"
@@ -194,7 +200,7 @@ func moduleImports(t *testing.T) map[string][]string {
 		}
 		top, _, nested := strings.Cut(filepath.ToSlash(path), "/")
 		if !nested {
-			return nil // 模块根目录 (本包) 只有说明与测试
+			top = rootPackage // 模块根目录: 入口
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 		if err != nil {
@@ -205,6 +211,12 @@ func moduleImports(t *testing.T) map[string][]string {
 		}
 		for _, imp := range f.Imports {
 			ip := strings.Trim(imp.Path.Value, `"`)
+			if ip == modulePath {
+				if !slices.Contains(out[top], rootPackage) {
+					out[top] = append(out[top], rootPackage)
+				}
+				continue
+			}
 			if rest, ok := strings.CutPrefix(ip, modulePath+"/"); ok {
 				dep, _, _ := strings.Cut(rest, "/")
 				if dep != top && !slices.Contains(out[top], dep) {
