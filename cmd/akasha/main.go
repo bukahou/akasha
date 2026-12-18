@@ -12,7 +12,8 @@
 //	② 配置: 全量 env → Config struct (缺关键项在这一步就炸)
 //	③ 存储: GORM/MySQL 连接池; 表结构版本低于程序需要的就不启动 (迁移由人执行)
 //	④ 密钥: 加载 RSA 私钥, 公钥登记进 signing_keys (历史), 载入在用公钥集 (/jwks 与验签)
-//	⑤ 装配: 读客户端名单与资源登记、构造上游, 交给 idp.NewEngine (存储是本服务的 GORM 实现)
+//	⑤ 装配: 读客户端名单与资源登记、给出上游的说明, 交给 idp.NewEngine (存储是本服务的 GORM 实现;
+//	   托管形: 库的登录页与同意页, 每次经上游登录)
 //	⑥ 路由: 内核挂上它的全部端点 (engine.Register), 外壳挂健康探针; 外面包一层全局中间件 (server.Wrap)
 //	⑦ 后台: engine.Run —— 定期删除过期的一次性凭证; 定期刷新在用公钥集; 没取到的上游发现文档接着取
 //	⑧ 运行: 阻塞直到信号, 10s 优雅关停
@@ -40,7 +41,7 @@
 // pkg/idp/arch_test.go, 本进程内各包与启动程序的方向见 cmd/akasha/arch_test.go)。外壳依赖库, 库不引用外壳。
 //
 //	cmd/akasha  → config / server / storage / telemetry / idp (入口) / 外壳自己读写的库类型
-//	              (idp/client、idp/resource 的文件, idp/keys 的公钥集来源, idp/federation 的上游,
+//	              (idp/client、idp/resource 的文件, idp/keys 的公钥集来源, idp/federation 的上游说明,
 //	               idp/clientmeta 的可信前缀, idp/ratelimit 的规则, idp/i18n 的语言, idp/op 的端点种类)
 //	storage     → idp/op / idp/consent / idp/account / idp/keys / idp/store (连接与迁移; 授权记录、同意记录、账号存储与公钥登记簿的 GORM 实现)
 //	server      → idp/ratelimit / idp/securityheaders (全局中间件: 请求编号、访问日志、安全头、崩溃兜底、按来源地址限流)
@@ -48,9 +49,10 @@
 //	config      → 无                        (环境变量 → 配置)
 //
 //	idp            → 各子包 (入口: 一次装配, 对外只有 Engine; 不含 conformance)
-//	idp/op         → idp/consent / idp/keys / idp/client / idp/account / idp/resource / idp/ratelimit / idp/rp (协议层调所有下层)
-//	idp/consent    → idp/account / idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
-//	idp/federation → idp/account / idp/rp   (上游 broker; 协议部分用 rp)
+//	idp/op         → idp/consent / idp/keys / idp/client / idp/account / idp/audit / idp/resource / idp/ratelimit / idp/rp (协议层调所有下层)
+//	idp/consent    → idp/account / idp/audit / idp/i18n / idp/securityheaders (同意页与同意记录、全站共用的提示页; op 的能力经注入送达)
+//	idp/federation → idp/account / idp/audit / idp/rp (上游 broker; 协议部分用 rp)
+//	idp/audit      → idp/account            (事件通知; 本服务不接收, Config.Events 为 nil)
 //	idp/login      → idp/i18n               (纯渲染器; op 的判据经注入送达)
 //	idp/clientmeta → idp/client / idp/ratelimit (按网址认客户端: 取说明文档; 功能默认关着)
 //	idp/store      → idp/account / idp/consent / idp/op (协议状态的存储合在一起、内存实现与契约测试)
@@ -252,7 +254,7 @@ func logStartupFailure(err error) {
 }
 
 // assemble 由配置与连好的数据库装配出整个服务: 核对表结构版本、载入签名密钥与在用公钥集、
-// 读客户端名单与资源登记、构造上游, 交给身份内核 (idp.NewEngine) 装配各 feature, 再挂上健康探针与
+// 读客户端名单与资源登记、给出上游的说明, 交给身份内核 (idp.NewEngine) 装配各 feature, 再挂上健康探针与
 // 全局中间件。返回的后台任务由调用方启动。任何一步失败都返回 *startupError (调用方据此记日志并退出)。
 func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	cfg := settings.cfg

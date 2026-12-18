@@ -2,16 +2,35 @@
 // (独立模块 github.com/bukahou/akasha/pkg/idp)。
 //
 // 入口是本包的 NewEngine: 调用方给一个 Config (签名私钥与在用公钥集、密钥、账号与协议状态的存储、
-// 客户端名单、资源、上游、时长、语言、logger), 得到一个 Engine —— Register 把全部端点挂到 mux 上,
-// Endpoints 列出协议端点的种类 (宿主据此配全局限流与跨源), Run 跑后台任务 (清理过期记录、刷新在用
-// 公钥集、取上游的发现文档), Readiness 给出就绪检查项。库不读环境变量: Config 是结构体, 值从哪来
-// 由调用方决定。
+// 账号策略、客户端名单、资源、上游的说明、确认身份的方式、时长、语言、logger、事件通知), 得到一个
+// Engine —— Register 把全部端点挂到 mux 上, Endpoints 列出协议端点的种类 (宿主据此配全局限流与跨源),
+// Run 跑后台任务 (清理过期记录、刷新在用公钥集、取上游的发现文档), Readiness 给出就绪检查项。
+// 库不读环境变量: Config 是结构体, 值从哪来由调用方决定。
+//
+// # 两种形态
+//
+// 托管形 (Config.SignIn 零值; akasha 服务就是): 授权请求停车后去库的登录页, 每次经上游登录, 回来后
+// 库自己续跑; 同意页、「已授权的应用」页、说明页都是库的。端点挂在根下。
+//
+// 内置形 (SignIn.ResumeURL 非 nil): 应用把库嵌进自己的服务, 用自己的账号与登录状态。端点可以挂在路径
+// 前缀下 (Config.Mount)。停车的请求经 ResumeURL 交给应用的页面; 应用确认是谁之后调 ContinueAuthorize,
+// 要问同意时自己画界面, 用户决定后调 ApproveConsent / DenyConsent; 「已授权的应用」用 AuthorizedApps /
+// RevokeAuthorization。这些入口不写 HTTP 响应, 交回浏览器该去的地址。上游登录成功后交给
+// SignIn.AfterUpstream, 由应用建自己的会话。库相信应用传来的身份: 认出当前用户、挡跨站请求是应用的事;
+// 库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户与那一个请求有效。
+//
+// 上游 (Config.Upstreams) 由库按说明构造 (federation.OIDCUpstream; Google 用 federation.Google):
+// 回调地址由 issuer 与前缀推出, 往返 cookie 的密钥由 Secret 派生。构造不访问网络, 发现文档由 Run 在后台取。
+//
+// 签名经 op.ClaimsSigner 这个小接口用 (keys.Signer 是它的实现): 以后要不重启换签名私钥, 在这个接口后面
+// 换实现, 调用方式不变。自己保管密钥的应用用 keys 包生成、写出、读回私钥与公钥集
+// (GenerateSigningKey、MarshalPrivateKey / ParsePrivateKey、MarshalPublicKeys / ParsePublicKeys、OpenStaticKeySet)。
 //
 // 子包各管一件事: 协议核心 (op)、同意页与同意记录 (consent)、上游 broker (federation)、
 // 托管的登录页 (login)、按网址认客户端 (clientmeta)、签名、验签与在用公钥集 (keys)、客户端名单 (client)、
-// 资源登记 (resource)、账号规则 (account)、界面文案与语言协商 (i18n)、按键限流 (ratelimit)、
+// 资源登记 (resource)、账号规则与策略 (account)、界面文案与语言协商 (i18n)、按键限流 (ratelimit)、
 // RP 一侧的协议 (rp)、页面的安全响应头 (securityheaders)、协议状态的存储合在一起 (store)、
-// HTTP 黑盒测试 (conformance: 任何宿主都能对着自己跑)。
+// 事件通知 (audit)、HTTP 黑盒测试 (conformance: 任何宿主都能对着自己跑)。
 // 各包之间的依赖方向由本目录的 arch_test.go 比对。
 //
 // 库不连数据库、不带数据库驱动与迁移工具: 要持久化的东西经子包里的小接口
