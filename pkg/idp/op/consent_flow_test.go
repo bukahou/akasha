@@ -319,7 +319,7 @@ func TestDescribeAuthorize(t *testing.T) {
 	if _, err := f.handler.DescribeAuthorize(ctx, "/authorize?client_id=ghost", f.user.ID); err == nil {
 		t.Error("失效的请求没报错")
 	}
-	f.users.setStatus(f.user.ID, "banned")
+	f.users.setEnabled(f.user.ID, false)
 	if _, err := f.handler.DescribeAuthorize(ctx, "/authorize?"+q.Encode(), f.user.ID); err == nil {
 		t.Error("封禁的用户没报错")
 	}

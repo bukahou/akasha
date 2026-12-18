@@ -295,7 +295,7 @@ func TestResourceFlow_sub固定向量(t *testing.T) {
 	users := newMemUsers()
 	user := users.add(account.User{
 		InternalID: account.DeriveInternalID("example-provider", "000000000000000000001"),
-		Status:     account.StatusActive, Name: "Vector",
+		Enabled:    true, Name: "Vector",
 	})
 	hash, err := bcrypt.GenerateFromPassword([]byte(loginClient.secret), bcrypt.MinCost)
 	if err != nil {

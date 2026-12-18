@@ -194,7 +194,7 @@ func TestFindByEmail(t *testing.T) {
 	if len(got) != 2 || got[0].ID != a || got[1].ID != b {
 		t.Fatalf("FindByEmail = %+v, 期望 %d 与 %d", got, a, b)
 	}
-	if !slices.Equal(got[0].Providers, []string{"testprovider"}) || got[0].Status != account.StatusActive {
+	if !slices.Equal(got[0].Providers, []string{"testprovider"}) || got[0].Status != storage.StatusActive {
 		t.Errorf("列出的内容 = %+v", got[0])
 	}
 	if none, err := storage.NewAccountAdmin(db).FindByEmail(t.Context(), "nobody@example.test"); err != nil || len(none) != 0 {

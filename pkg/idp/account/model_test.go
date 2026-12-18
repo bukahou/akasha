@@ -2,7 +2,7 @@ package account
 
 import "testing"
 
-// TestUserUsable 「这个用户能不能用」只有一个判据: 存在且状态正常。
+// TestUserUsable 「这个用户能不能用」只有一个判据: 存在且可用。
 func TestUserUsable(t *testing.T) {
 	var missing *User
 	cases := []struct {
@@ -11,8 +11,8 @@ func TestUserUsable(t *testing.T) {
 		want bool
 	}{
 		{"查不到 (nil)", missing, false},
-		{"正常", &User{Status: StatusActive}, true},
-		{"封禁", &User{Status: StatusBanned}, false},
+		{"正常", &User{Enabled: true}, true},
+		{"封禁", &User{Enabled: false}, false},
 		{"状态为空", &User{}, false},
 	}
 	for _, c := range cases {

@@ -13,7 +13,7 @@
 //
 // # 记录
 //
-// consents 表不删行: 撤销只写 revoked_at, 再次同意新开一行 —— 表本身就是完整的记录。
+// 同意记录不删行: 撤销只写撤销时刻, 再次同意新开一行 —— 记录本身就是完整的历史。
 // 「已授权的应用」页列出未撤销的同意, 逐条撤销; 撤销时连带让这个授权签出的 refresh 作废。
 package consent
 
@@ -23,20 +23,18 @@ import (
 	"time"
 )
 
-// Record 对应 consents 表: 一次「允许」。
+// Record 一次「允许」(一行同意记录)。
 type Record struct {
-	ID       int64  `gorm:"column:id;primaryKey"`
-	UserID   int64  `gorm:"column:user_id"`
-	ClientID string `gorm:"column:client_id"`
+	ID       int64
+	UserID   int64
+	ClientID string
 	// Resource 允许访问的资源; 空 = 只是登录 (把身份交给这个客户端)
-	Resource string `gorm:"column:resource"`
+	Resource string
 	// Scope 允许的范围, 空格分隔
-	Scope     string     `gorm:"column:scope"`
-	CreatedAt time.Time  `gorm:"column:created_at"`
-	RevokedAt *time.Time `gorm:"column:revoked_at"`
+	Scope     string
+	CreatedAt time.Time
+	RevokedAt *time.Time
 }
-
-func (Record) TableName() string { return "consents" }
 
 // Store 同意记录的存放。
 //

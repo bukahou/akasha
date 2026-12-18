@@ -2,48 +2,40 @@ package account
 
 import "time"
 
-// User 对应 users 表 — 身份权威。
+// User 库看到的用户: 身份裁决与签发令牌要用的最小视图。
+// 应用 (存储实现) 把自己的用户行映射成它; 别的字段 (角色、等级、业务资料、时间戳) 不进库。
 //
-// ⚠️ ID 是【表内主键，永不对外暴露】。对下游的身份标识是 pairwise sub,
+// ⚠️ ID 是应用自己的用户编号, 【永不对外暴露】。对下游的身份标识是 pairwise sub,
 // 由 op 包用 InternalID 现算 (见 op.PairwiseSub)。
-// 不能拿 ID 当 sub —— akasha 重建后 AUTO_INCREMENT 归 1 时会造成【串号】
+// 不能拿 ID 当 sub —— 编号可能在重建后重新分配, 那会造成【串号】
 // (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 type User struct {
-	ID int64 `gorm:"column:id;primaryKey"`
+	ID int64
 	// InternalID 内部稳定标识 = SHA256(provider \x00 upstream_subject)。
-	// 由上游身份派生而非随机: akasha 删库重建后同一个上游账号能算出同一个值,
+	// 由上游身份派生而非随机: 删库重建后同一个上游账号能算出同一个值,
 	// 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
 	// 永不外泄 (泄漏 = 下游可比对出同一个人, pairwise 立即破功)。
-	InternalID    string    `gorm:"column:internal_id"`
-	Username      string    `gorm:"column:username"`
-	Email         string    `gorm:"column:email"` // 参考信息, 非身份键; 空串时存储实现不写这一列 → DB 落 NULL
-	EmailVerified bool      `gorm:"column:email_verified"`
-	Name          string    `gorm:"column:name"`
-	AvatarURL     string    `gorm:"column:avatar_url"`
-	Status        string    `gorm:"column:status"` // active / banned
-	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt     time.Time `gorm:"column:updated_at;autoUpdateTime"`
+	InternalID    string
+	Username      string
+	Email         string // 参考信息, 非身份键; 空串 = 没有
+	EmailVerified bool
+	Name          string
+	AvatarURL     string
+	// Enabled 这个账号现在能用。账号有哪几种状态 (正常、封禁……) 由应用定,
+	// 库只看这一个结果。零值是"不能用": 存储实现漏了映射时, 结果是拒绝而不是放行。
+	Enabled bool
 }
 
-func (User) TableName() string { return "users" }
-
-const (
-	StatusActive = "active"
-	StatusBanned = "banned"
-)
-
-// Usable 这个用户现在能不能用: 存在且状态正常。登录、签发令牌、/userinfo、同意页
+// Usable 这个用户现在能不能用: 存在且可用。登录、签发令牌、/userinfo、同意页
 // 都用这一个判据。u 为 nil (查不到) 时返回 false。
-func (u *User) Usable() bool { return u != nil && u.Status == StatusActive }
+func (u *User) Usable() bool { return u != nil && u.Enabled }
 
-// FederatedIdentity 对应 federated_identities 表 — 上游身份 → users 多对一。
+// FederatedIdentity 上游身份 → 用户 的关联 (多对一)。
 type FederatedIdentity struct {
-	ID        int64     `gorm:"column:id;primaryKey"`
-	UserID    int64     `gorm:"column:user_id"`
-	Provider  string    `gorm:"column:provider"`
-	Subject   string    `gorm:"column:subject"`
-	Email     string    `gorm:"column:email"` // 审计用, 空串 Omit 落 NULL
-	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"`
+	ID        int64
+	UserID    int64
+	Provider  string
+	Subject   string
+	Email     string // 审计用; 空串 = 没有
+	CreatedAt time.Time
 }
-
-func (FederatedIdentity) TableName() string { return "federated_identities" }

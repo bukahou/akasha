@@ -133,7 +133,7 @@ func newFlowFixtureWith(t *testing.T, store grantStoreUnderTest, opts ...func(*H
 		EmailVerified: true,
 		Name:          "Some One",
 		AvatarURL:     "https://example.test/a.png",
-		Status:        account.StatusActive,
+		Enabled:       true,
 	})
 	svc := NewService(store, store, testSigner{}, users, testIssuer, flowSalt, TTLConfig{
 		IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 720 * time.Hour, AuthCode: time.Minute,
@@ -560,7 +560,7 @@ func TestFlow_封禁用户不能刷新(t *testing.T) {
 	// 对照: 封禁之前可以刷新
 	ts = mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA))
 
-	f.users.setStatus(f.user.ID, account.StatusBanned)
+	f.users.setEnabled(f.user.ID, false)
 	mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "封禁用户刷新")
 }
 

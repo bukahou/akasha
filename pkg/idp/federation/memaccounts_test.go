@@ -84,9 +84,9 @@ func (m *memAccounts) UpdateProfile(_ context.Context, userID int64, p account.P
 	return nil
 }
 
-// setStatus 改用户的状态 (例如封禁)。
-func (m *memAccounts) setStatus(id int64, status string) {
+// setEnabled 改用户现在能不能用 (例如封禁)。
+func (m *memAccounts) setEnabled(id int64, enabled bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.users[id].Status = status
+	m.users[id].Enabled = enabled
 }

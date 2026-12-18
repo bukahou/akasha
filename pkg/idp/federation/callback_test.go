@@ -360,7 +360,7 @@ func TestCallback_BannedGoesBackToRP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("预置用户失败: %v", err)
 	}
-	store.setStatus(u.ID, account.StatusBanned)
+	store.setEnabled(u.ID, false)
 
 	f.callback("code=xyz&state=" + f.state)
 

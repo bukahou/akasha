@@ -75,7 +75,7 @@ func (s *Service) ResolveUpstreamIdentity(ctx context.Context, id UpstreamIdenti
 		EmailVerified: profile.EmailVerified,
 		Name:          profile.Name,
 		AvatarURL:     profile.AvatarURL,
-		Status:        StatusActive,
+		Enabled:       true,
 	}
 	// ③ 建号与建关联在同一个事务里 —— 两步同生共死, 不留孤儿 user 行
 	fi := &FederatedIdentity{

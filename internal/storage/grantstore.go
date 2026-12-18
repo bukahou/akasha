@@ -31,19 +31,25 @@ var (
 )
 
 func (r *GrantStore) InsertCode(ctx context.Context, ac *op.AuthCode) error {
-	return r.db.WithContext(ctx).Create(ac).Error
+	row := authCodeRow(*ac)
+	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return err
+	}
+	ac.ID = row.ID
+	return nil
 }
 
 // FindCode 按哈希取授权码。查不到返回 nil 与 nil; 查询出错返回那个错误。
 func (r *GrantStore) FindCode(ctx context.Context, hash string) (*op.AuthCode, error) {
-	var ac op.AuthCode
-	err := r.db.WithContext(ctx).Where("code_hash = ?", hash).First(&ac).Error
+	var row authCodeRow
+	err := r.db.WithContext(ctx).Where("code_hash = ?", hash).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	ac := op.AuthCode(row)
 	return &ac, nil
 }
 
@@ -51,7 +57,7 @@ func (r *GrantStore) FindCode(ctx context.Context, hash string) (*op.AuthCode, e
 // (一次性, 防并发双兑)。条件里的 consumed = 0 让"匹配"与"改变"的行数相同,
 // 连接参数怎么计 RowsAffected 结果都一样。
 func (r *GrantStore) ConsumeCodeIfFresh(ctx context.Context, hash string, now time.Time) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&op.AuthCode{}).
+	res := r.db.WithContext(ctx).Model(&authCodeRow{}).
 		Where("code_hash = ? AND consumed = 0 AND expires_at > ?", hash, now).
 		Update("consumed", true)
 	if res.Error != nil {
@@ -61,25 +67,31 @@ func (r *GrantStore) ConsumeCodeIfFresh(ctx context.Context, hash string, now ti
 }
 
 func (r *GrantStore) InsertRefresh(ctx context.Context, rt *op.RefreshToken) error {
-	return r.db.WithContext(ctx).Create(rt).Error
+	row := refreshTokenRow(*rt)
+	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return err
+	}
+	rt.ID = row.ID
+	return nil
 }
 
 // FindRefresh 按哈希取 refresh。查不到返回 nil 与 nil; 查询出错返回那个错误。
 func (r *GrantStore) FindRefresh(ctx context.Context, hash string) (*op.RefreshToken, error) {
-	var rt op.RefreshToken
-	err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&rt).Error
+	var row refreshTokenRow
+	err := r.db.WithContext(ctx).Where("token_hash = ?", hash).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	rt := op.RefreshToken(row)
 	return &rt, nil
 }
 
 // RevokeRefreshIfActive UPDATE ... WHERE revoked = 0 AND expires_at > ?: 命中一行才算标上。
 func (r *GrantStore) RevokeRefreshIfActive(ctx context.Context, hash string, now time.Time) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&op.RefreshToken{}).
+	res := r.db.WithContext(ctx).Model(&refreshTokenRow{}).
 		Where("token_hash = ? AND revoked = 0 AND expires_at > ?", hash, now).
 		Update("revoked", true)
 	if res.Error != nil {
@@ -94,7 +106,7 @@ func (r *GrantStore) RevokeFamily(ctx context.Context, familyID string) (int64, 
 	if familyID == "" {
 		return 0, nil
 	}
-	res := r.db.WithContext(ctx).Model(&op.RefreshToken{}).
+	res := r.db.WithContext(ctx).Model(&refreshTokenRow{}).
 		Where("family_id = ? AND revoked = 0", familyID).
 		Update("revoked", true)
 	return res.RowsAffected, res.Error
@@ -105,7 +117,7 @@ func (r *GrantStore) ExpireFamily(ctx context.Context, familyID string, at time.
 	if familyID == "" {
 		return 0, nil
 	}
-	res := r.db.WithContext(ctx).Model(&op.RefreshToken{}).Where("revoked = 0 AND expires_at > ?", at).
+	res := r.db.WithContext(ctx).Model(&refreshTokenRow{}).Where("revoked = 0 AND expires_at > ?", at).
 		Where("family_id = ?", familyID).
 		Update("expires_at", at)
 	return res.RowsAffected, res.Error
@@ -113,7 +125,7 @@ func (r *GrantStore) ExpireFamily(ctx context.Context, familyID string, at time.
 
 // ExpireRefresh 撤销接口用: 没有家族标识的老记录只动它自己。
 func (r *GrantStore) ExpireRefresh(ctx context.Context, hash string, at time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).Model(&op.RefreshToken{}).Where("revoked = 0 AND expires_at > ?", at).
+	res := r.db.WithContext(ctx).Model(&refreshTokenRow{}).Where("revoked = 0 AND expires_at > ?", at).
 		Where("token_hash = ?", hash).
 		Update("expires_at", at)
 	return res.RowsAffected, res.Error
@@ -125,13 +137,13 @@ func (r *GrantStore) ExpireRefresh(ctx context.Context, hash string, at time.Tim
 // 过期的行照常由 op.Janitor 在保留期后清掉。
 func (r *GrantStore) ExpireGrant(ctx context.Context, userID int64, clientID, resource string, now time.Time) (int64, error) {
 	at := now.Truncate(time.Second)
-	refresh := r.db.WithContext(ctx).Model(&op.RefreshToken{}).
+	refresh := r.db.WithContext(ctx).Model(&refreshTokenRow{}).
 		Where("user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?", userID, clientID, at)
 	res := whereResource(refresh, resource).Update("expires_at", at)
 	if res.Error != nil {
 		return 0, res.Error
 	}
-	codes := r.db.WithContext(ctx).Model(&op.AuthCode{}).
+	codes := r.db.WithContext(ctx).Model(&authCodeRow{}).
 		Where("user_id = ? AND client_id = ? AND consumed = 0 AND expires_at > ?", userID, clientID, at)
 	if err := whereResource(codes, resource).Update("expires_at", at).Error; err != nil {
 		return 0, err
@@ -154,12 +166,12 @@ func whereResource(q *gorm.DB, resource string) *gorm.DB {
 func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string, userID int64) error {
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&op.PairwiseSubRecord{ClientID: clientID, Sub: sub, UserID: userID}).Error
+		Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
 }
 
 // LookupPairwiseSub 由 (client_id, sub) 反查 user_id; 查不到返回 0。
 func (r *GrantStore) LookupPairwiseSub(ctx context.Context, clientID, sub string) (int64, error) {
-	var rec op.PairwiseSubRecord
+	var rec pairwiseSubRow
 	err := r.db.WithContext(ctx).
 		Where("client_id = ? AND sub = ?", clientID, sub).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -183,7 +195,7 @@ func (r *GrantStore) LookupPairwiseSub(ctx context.Context, clientID, sub string
 func (r *GrantStore) PurgeExpired(ctx context.Context, codesBefore, refreshesBefore time.Time) (codes, refreshes int64, err error) {
 	res := r.db.WithContext(ctx).
 		Where("expires_at < ?", codesBefore).
-		Delete(&op.AuthCode{})
+		Delete(&authCodeRow{})
 	if res.Error != nil {
 		return 0, 0, res.Error
 	}
@@ -191,7 +203,7 @@ func (r *GrantStore) PurgeExpired(ctx context.Context, codesBefore, refreshesBef
 
 	res = r.db.WithContext(ctx).
 		Where("expires_at < ?", refreshesBefore).
-		Delete(&op.RefreshToken{})
+		Delete(&refreshTokenRow{})
 	if res.Error != nil {
 		return codes, 0, res.Error
 	}

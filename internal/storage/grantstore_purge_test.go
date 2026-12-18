@@ -71,8 +71,8 @@ func TestPurgeExpired(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		db.Where("client_id = ?", tag).Delete(&op.AuthCode{})
-		db.Where("client_id = ?", tag).Delete(&op.RefreshToken{})
+		db.Where("client_id = ?", tag).Delete(&storage.AuthCodeRow{})
+		db.Where("client_id = ?", tag).Delete(&storage.RefreshTokenRow{})
 	})
 
 	if _, _, err := repo.PurgeExpired(context.Background(), now.Add(-op.AuthCodeRetention), now.Add(-op.RefreshRetention)); err != nil {
@@ -82,7 +82,7 @@ func TestPurgeExpired(t *testing.T) {
 	// 逐行核对去留 —— 条数对而删错行是这类 bug 最典型的形态
 	for i, c := range codes {
 		var n int64
-		db.Model(&op.AuthCode{}).Where("code_hash = ?", fmt.Sprintf("%s-%d", tag, i)).Count(&n)
+		db.Model(&storage.AuthCodeRow{}).Where("code_hash = ?", fmt.Sprintf("%s-%d", tag, i)).Count(&n)
 		if gone := n == 0; gone != c.purged {
 			verb := map[bool]string{true: "被删了", false: "还在"}
 			t.Errorf("%s %s, 期望%s", c.name, verb[gone], verb[c.purged])
@@ -90,7 +90,7 @@ func TestPurgeExpired(t *testing.T) {
 	}
 	for i, rt := range refreshes {
 		var n int64
-		db.Model(&op.RefreshToken{}).Where("token_hash = ?", fmt.Sprintf("%s-r%d", tag, i)).Count(&n)
+		db.Model(&storage.RefreshTokenRow{}).Where("token_hash = ?", fmt.Sprintf("%s-r%d", tag, i)).Count(&n)
 		if gone := n == 0; gone != rt.purged {
 			verb := map[bool]string{true: "被删了", false: "还在"}
 			t.Errorf("%s %s, 期望%s\n  删掉在用的 refresh = 所有用户下次刷新时被静默登出", rt.name, verb[gone], verb[rt.purged])
@@ -112,7 +112,7 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 		t.Fatalf("登记映射失败: %v", err)
 	}
 	// 映射登记于十年前: 按时间判断去留的清理, 对它也会成立
-	if err := db.Model(&op.PairwiseSubRecord{}).Where("client_id = ?", tag).
+	if err := db.Model(&storage.PairwiseSubRow{}).Where("client_id = ?", tag).
 		Update("created_at", time.Now().Add(-10*365*24*time.Hour)).Error; err != nil {
 		t.Fatalf("改登记时刻失败: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	}
 
 	var n int64
-	db.Model(&op.PairwiseSubRecord{}).Where("client_id = ?", tag).Count(&n)
+	db.Model(&storage.PairwiseSubRow{}).Where("client_id = ?", tag).Count(&n)
 	if n != 1 {
 		t.Error("pairwise_subs 的行被清理了 —— 老用户的 /userinfo 将永久失效")
 	}

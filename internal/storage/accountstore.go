@@ -35,7 +35,7 @@ func (r *AccountStore) GetUserByID(ctx context.Context, id int64) (*account.User
 
 func (r *AccountStore) ExistsUsername(ctx context.Context, username string) (bool, error) {
 	var n int64
-	err := r.db.WithContext(ctx).Model(&account.User{}).Where("username = ?", username).Count(&n).Error
+	err := r.db.WithContext(ctx).Model(&userRow{}).Where("username = ?", username).Count(&n).Error
 	return n > 0, err
 }
 
@@ -49,22 +49,31 @@ func (r *AccountStore) ExistsUsername(ctx context.Context, username string) (boo
 // 同一个上游身份登录还会再建一条新的。唯一索引挡住了重复关联, 挡不住这个。
 //
 // 事务让这两步同生共死: identity 建不成, user 也不留。
+//
+// 新账号的状态由 u.Enabled 映射 (库建号时是能用的 → statusActive)。
 func (r *AccountStore) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		userTx := tx
 		if u.Email == "" {
 			userTx = tx.Omit("email")
 		}
-		if err := userTx.Create(u).Error; err != nil {
+		user := userRowFrom(u)
+		if err := userTx.Create(&user).Error; err != nil {
 			return err
 		}
 		// 主键由上一步填回, 关联行才知道该指向谁
+		u.ID = user.ID
 		fi.UserID = u.ID
 		idTx := tx
 		if fi.Email == "" {
 			idTx = tx.Omit("email")
 		}
-		return idTx.Create(fi).Error
+		identity := federatedIdentityRow(*fi)
+		if err := idTx.Create(&identity).Error; err != nil {
+			return err
+		}
+		fi.ID, fi.CreatedAt = identity.ID, identity.CreatedAt
+		return nil
 	})
 }
 
@@ -75,7 +84,7 @@ func (r *AccountStore) UpdateProfile(ctx context.Context, userID int64, p accoun
 	if p.Email == "" {
 		email = nil
 	}
-	return r.db.WithContext(ctx).Model(&account.User{}).Where("id = ?", userID).Updates(map[string]any{
+	return r.db.WithContext(ctx).Model(&userRow{}).Where("id = ?", userID).Updates(map[string]any{
 		"email":          email,
 		"email_verified": p.EmailVerified,
 		"name":           p.Name,
@@ -84,29 +93,30 @@ func (r *AccountStore) UpdateProfile(ctx context.Context, userID int64, p accoun
 }
 
 func (r *AccountStore) firstUser(ctx context.Context, query string, args ...any) (*account.User, error) {
-	var u account.User
-	err := r.db.WithContext(ctx).Where(query, args...).First(&u).Error
+	var row userRow
+	err := r.db.WithContext(ctx).Where(query, args...).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &u, nil
+	return row.toUser(), nil
 }
 
 // ---- federated_identities ----
 
 func (r *AccountStore) GetIdentity(ctx context.Context, provider, subject string) (*account.FederatedIdentity, error) {
-	var fi account.FederatedIdentity
+	var row federatedIdentityRow
 	err := r.db.WithContext(ctx).
 		Where("provider = ? AND subject = ?", provider, subject).
-		First(&fi).Error
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	fi := account.FederatedIdentity(row)
 	return &fi, nil
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
-	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
@@ -34,7 +33,7 @@ func grantStoreEnv(db *gorm.DB) optest.NewEnv {
 // deleteTaggedGrantRows 删掉一个用例写入的全部行 (三张表都以 client_id 打标记)。
 func deleteTaggedGrantRows(t *testing.T, db *gorm.DB, tag string) {
 	t.Helper()
-	for _, model := range []any{&op.AuthCode{}, &op.RefreshToken{}, &op.PairwiseSubRecord{}} {
+	for _, model := range []any{&storage.AuthCodeRow{}, &storage.RefreshTokenRow{}, &storage.PairwiseSubRow{}} {
 		if err := db.Where("client_id = ?", tag).Delete(model).Error; err != nil {
 			t.Errorf("清理测试数据失败 (%T): %v", model, err)
 		}

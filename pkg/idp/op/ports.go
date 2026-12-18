@@ -16,7 +16,7 @@ import (
 // 协议核心 (Service) 依赖的外部能力, 按用途各一个小接口。
 //
 // Service 与 Handler 只认这几个接口, 具体实现由 main 注入: 签名是 keys.Signer, 验签是 keys.Verifier,
-// /jwks 的公钥集是 keys.ActiveKeySet, 两种存储由调用方实现 (akasha 是外壳里的 GORM 实现),
+// /jwks 的公钥集是 keys.ActiveKeySet, 两种存储由调用方实现 (akasha 是外壳里的数据库实现),
 // 读用户是账号存储 (account.Store 的实现)。
 // 测试注入内存实现, 不需要数据库与私钥文件就能走完整个签发流程。
 // 存储的内存实现与数据库实现跑同一组契约测试 (optest 包: 判定与存储合起来的语义),

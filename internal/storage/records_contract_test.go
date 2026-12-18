@@ -9,8 +9,6 @@ import (
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
-	"github.com/bukahou/akasha/pkg/idp/consent"
-	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 	"github.com/bukahou/akasha/pkg/idp/store/storetest"
 )
@@ -41,7 +39,7 @@ func TestRecordsContract_Database(t *testing.T) {
 // deleteRowsTaggedPrefix 删掉 client_id 以 tag 开头的行 (四张表)。
 func deleteRowsTaggedPrefix(t *testing.T, db *gorm.DB, tag string) {
 	t.Helper()
-	for _, model := range []any{&op.AuthCode{}, &op.RefreshToken{}, &op.PairwiseSubRecord{}, &consent.Record{}} {
+	for _, model := range []any{&storage.AuthCodeRow{}, &storage.RefreshTokenRow{}, &storage.PairwiseSubRow{}, &storage.ConsentRow{}} {
 		if err := db.Where("client_id LIKE ?", tag+"%").Delete(model).Error; err != nil {
 			t.Errorf("清理测试数据失败 (%T): %v", model, err)
 		}

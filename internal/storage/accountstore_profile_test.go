@@ -100,7 +100,7 @@ func TestLogin_上游没给的资料(t *testing.T) {
 func TestLogin_封禁的账号不刷新资料(t *testing.T) {
 	svc, db, id := profileFixture(t)
 	before := storedUser(t, db, id)
-	if err := db.Table("users").Where("id = ?", before.ID).Update("status", account.StatusBanned).Error; err != nil {
+	if err := db.Table("users").Where("id = ?", before.ID).Update("status", storage.StatusBanned).Error; err != nil {
 		t.Fatal(err)
 	}
 	id.Name = "Changed While Banned"

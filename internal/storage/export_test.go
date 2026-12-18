@@ -51,3 +51,17 @@ const UsersTable = usersTable
 func (r *AccountStore) FirstUser(ctx context.Context, query string, args ...any) (*account.User, error) {
 	return r.firstUser(ctx, query, args...)
 }
+
+// 表的行类型: 测试直接对表做准备、清理与核对时用 (库的记录类型不带表名与列名)。
+type (
+	AuthCodeRow     = authCodeRow
+	RefreshTokenRow = refreshTokenRow
+	PairwiseSubRow  = pairwiseSubRow
+	ConsentRow      = consentRow
+)
+
+// users.status 的取值。
+const (
+	StatusActive = statusActive
+	StatusBanned = statusBanned
+)

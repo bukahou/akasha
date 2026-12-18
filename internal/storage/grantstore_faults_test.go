@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/op/optest"
@@ -47,10 +48,10 @@ func TestRepository_查询出错与被抢先消费(t *testing.T) {
 
 	// markConsumed / markRevoked 模拟另一个请求在核对与消费之间抢先用掉了凭证
 	markConsumed := func(code string) error {
-		return db.Model(&op.AuthCode{}).Where("code_hash = ?", op.HashOpaque(code)).Update("consumed", true).Error
+		return db.Model(&storage.AuthCodeRow{}).Where("code_hash = ?", op.HashOpaque(code)).Update("consumed", true).Error
 	}
 	markRevoked := func(token string) error {
-		return db.Model(&op.RefreshToken{}).Where("token_hash = ?", op.HashOpaque(token)).Update("revoked", true).Error
+		return db.Model(&storage.RefreshTokenRow{}).Where("token_hash = ?", op.HashOpaque(token)).Update("revoked", true).Error
 	}
 
 	t.Run("授权码: 读取记录出错时原样返回, 不当成查不到", func(t *testing.T) {

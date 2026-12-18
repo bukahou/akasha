@@ -8,8 +8,6 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-
-	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // # 运维对账号的操作
@@ -62,14 +60,14 @@ func NewAccountAdmin(db *gorm.DB) *AccountAdmin { return &AccountAdmin{db: db} }
 // FindByEmail 只读: 邮箱等于 email 的账号。邮箱不是身份键 (不同上游的两个账号可以相同),
 // 所以可能有多个, 也可能一个都没有。
 func (a *AccountAdmin) FindByEmail(ctx context.Context, email string) ([]AccountSummary, error) {
-	var users []account.User
+	var users []userRow
 	if err := a.db.WithContext(ctx).Where("email = ?", email).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
 	out := make([]AccountSummary, 0, len(users))
 	for _, u := range users {
 		var providers []string
-		if err := a.db.WithContext(ctx).Model(&account.FederatedIdentity{}).Where("user_id = ?", u.ID).
+		if err := a.db.WithContext(ctx).Model(&federatedIdentityRow{}).Where("user_id = ?", u.ID).
 			Order("provider").Pluck("provider", &providers).Error; err != nil {
 			return nil, err
 		}
@@ -116,7 +114,7 @@ func (a *AccountAdmin) DeleteUser(ctx context.Context, userID int64) ([]TableRow
 			}
 			out = append(out, TableRows{Table: table, Rows: res.RowsAffected})
 		}
-		res := tx.Where("id = ?", userID).Delete(&account.User{})
+		res := tx.Where("id = ?", userID).Delete(&userRow{})
 		if res.Error != nil {
 			return fmt.Errorf("删除 %s 失败: %w", usersTable, res.Error)
 		}
@@ -136,7 +134,7 @@ func (a *AccountAdmin) DeleteUser(ctx context.Context, userID int64) ([]TableRow
 // requireUser 账号存在才继续。
 func requireUser(db *gorm.DB, userID int64) error {
 	var n int64
-	if err := db.Model(&account.User{}).Where("id = ?", userID).Count(&n).Error; err != nil {
+	if err := db.Model(&userRow{}).Where("id = ?", userID).Count(&n).Error; err != nil {
 		return err
 	}
 	if n == 0 {

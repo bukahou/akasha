@@ -37,10 +37,11 @@ func (m *memUsers) add(u account.User) account.User {
 	return u
 }
 
-func (m *memUsers) setStatus(id int64, status string) {
+// setEnabled 改用户现在能不能用 (例如封禁)。
+func (m *memUsers) setEnabled(id int64, enabled bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.byID[id].Status = status
+	m.byID[id].Enabled = enabled
 }
 
 func (m *memUsers) GetUserByID(_ context.Context, id int64) (*account.User, error) {

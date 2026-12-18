@@ -19,23 +19,40 @@ func NewConsentStore(db *gorm.DB) *ConsentStore { return &ConsentStore{db: db} }
 var _ consent.Store = (*ConsentStore)(nil)
 
 func (r *ConsentStore) Insert(ctx context.Context, rec *consent.Record) error {
-	return r.db.WithContext(ctx).Create(rec).Error
+	row := consentRow(*rec)
+	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return err
+	}
+	rec.ID, rec.CreatedAt = row.ID, row.CreatedAt
+	return nil
 }
 
 func (r *ConsentStore) ActiveFor(ctx context.Context, userID int64, clientID, resource string) ([]consent.Record, error) {
-	var recs []consent.Record
+	var rows []consentRow
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND client_id = ? AND resource = ? AND revoked_at IS NULL", userID, clientID, resource).
-		Order("id").Find(&recs).Error
-	return recs, err
+		Order("id").Find(&rows).Error
+	return consentRecords(rows), err
 }
 
 func (r *ConsentStore) ListActive(ctx context.Context, userID int64) ([]consent.Record, error) {
-	var recs []consent.Record
+	var rows []consentRow
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND revoked_at IS NULL", userID).
-		Order("id").Find(&recs).Error
-	return recs, err
+		Order("id").Find(&rows).Error
+	return consentRecords(rows), err
+}
+
+// consentRecords 行 → 库的同意记录; 没有行时是 nil (与直接读进 []consent.Record 时相同)。
+func consentRecords(rows []consentRow) []consent.Record {
+	if rows == nil {
+		return nil
+	}
+	recs := make([]consent.Record, len(rows))
+	for i, row := range rows {
+		recs[i] = consent.Record(row)
+	}
+	return recs
 }
 
 // RevokeActive 先查出要撤销的行, 再按编号写 revoked_at (留痕日志要记下是哪几行)。
@@ -49,7 +66,7 @@ func (r *ConsentStore) RevokeActive(ctx context.Context, userID int64, clientID,
 	for i, rec := range recs {
 		ids[i] = rec.ID
 	}
-	err = r.db.WithContext(ctx).Model(&consent.Record{}).
+	err = r.db.WithContext(ctx).Model(&consentRow{}).
 		Where("id IN ? AND revoked_at IS NULL", ids).
 		Update("revoked_at", at).Error
 	if err != nil {

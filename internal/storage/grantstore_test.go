@@ -44,8 +44,8 @@ func seedFixture(t *testing.T, db *gorm.DB, repo *storage.GrantStore) (code stri
 		}
 	}
 	t.Cleanup(func() {
-		db.Where("client_id = ?", tag).Delete(&op.AuthCode{})
-		db.Where("client_id = ?", tag).Delete(&op.RefreshToken{})
+		db.Where("client_id = ?", tag).Delete(&storage.AuthCodeRow{})
+		db.Where("client_id = ?", tag).Delete(&storage.RefreshTokenRow{})
 	})
 	return code, refreshes, tag
 }
@@ -53,7 +53,7 @@ func seedFixture(t *testing.T, db *gorm.DB, repo *storage.GrantStore) (code stri
 func countRevoked(t *testing.T, db *gorm.DB, tag string) int64 {
 	t.Helper()
 	var n int64
-	db.Model(&op.RefreshToken{}).Where("client_id = ? AND revoked = 1", tag).Count(&n)
+	db.Model(&storage.RefreshTokenRow{}).Where("client_id = ? AND revoked = 1", tag).Count(&n)
 	return n
 }
 
@@ -117,7 +117,7 @@ func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("插入空 family_id 的行失败: %v", err)
 	}
-	t.Cleanup(func() { db.Where("client_id = ?", orphanTag).Delete(&op.RefreshToken{}) })
+	t.Cleanup(func() { db.Where("client_id = ?", orphanTag).Delete(&storage.RefreshTokenRow{}) })
 
 	if n, err := repo.RevokeFamily(context.Background(), ""); err != nil || n != 0 {
 		t.Errorf("空 family_id 撤销了 %d 条 (err=%v), 期望 0 且无副作用\n"+
@@ -217,7 +217,7 @@ func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 		t.Fatal(err)
 	}
 	var left []string
-	db.Model(&op.RefreshToken{}).Where("client_id = ?", tag).Pluck("family_id", &left)
+	db.Model(&storage.RefreshTokenRow{}).Where("client_id = ?", tag).Pluck("family_id", &left)
 	if len(left) != 1 || left[0] != tag+"kept" {
 		t.Errorf("清理后剩下 %v, 期望只剩没撤销的那条", left)
 	}

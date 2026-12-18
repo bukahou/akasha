@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
 // TestAccessTokenSubject 已验证的令牌能不能当 access_token 用, 以及反查用哪两个值。
@@ -167,6 +165,6 @@ func TestUserinfo_封禁用户(t *testing.T) {
 	if w := f.userinfo("Bearer " + ts.AccessToken); w.Code != http.StatusOK {
 		t.Fatalf("对照: 封禁之前返回 %d, 期望 200", w.Code)
 	}
-	f.users.setStatus(f.user.ID, account.StatusBanned)
+	f.users.setEnabled(f.user.ID, false)
 	mustInvalidToken(t, f.userinfo("Bearer "+ts.AccessToken), "封禁之后")
 }
