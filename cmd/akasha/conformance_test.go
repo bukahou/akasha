@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +41,42 @@ import (
 func TestConformance(t *testing.T) {
 	host := startAkasha(t)
 	conformance.Run(t, host.target)
+	t.Run("装配_签出的sub按配置的盐与上游身份计算", host.checkPairwiseWiring)
+}
+
+// checkPairwiseWiring 套件跑完后, 本次库里登记的每一条 pairwise 映射都要等于按配置的盐与上游身份
+// 在这里独立重算的值: internal_id = SHA256(provider \x00 subject), sub = HMAC-SHA256(盐, client_id \x00 internal_id)。
+// 公式本身由 account 与 op 的固定向量测试守着; 这里守的是装配: 盐与上游身份经配置、外壳、idp.NewEngine
+// 传到签发处的途中没有被换掉或另行派生 (那会让每个人在每个应用里的 sub 都变掉, 而黑盒测试只比较
+// 同一次运行里的 sub, 看不出来)。签进令牌的 sub 与登记的是同一个值: /userinfo 按登记的映射反查, 套件里验过。
+func (h *akashaHost) checkPairwiseWiring(t *testing.T) {
+	var rows []struct {
+		ClientID   string
+		Sub        string
+		InternalID string
+		Provider   string
+		Subject    string
+	}
+	err := h.db.Raw("SELECT p.client_id, p.sub, u.internal_id, fi.provider, fi.subject FROM pairwise_subs p " +
+		"JOIN users u ON u.id = p.user_id JOIN federated_identities fi ON fi.user_id = u.id").Scan(&rows).Error
+	if err != nil {
+		t.Fatalf("读 pairwise 映射: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("套件跑完后库里没有任何 pairwise 映射")
+	}
+	for _, r := range rows {
+		sum := sha256.Sum256([]byte(r.Provider + "\x00" + r.Subject))
+		if want := hex.EncodeToString(sum[:]); r.InternalID != want {
+			t.Errorf("上游身份 (%s, %s) 的 internal_id = %s, 按公式应为 %s", r.Provider, r.Subject, r.InternalID, want)
+			continue
+		}
+		mac := hmac.New(sha256.New, []byte(h.salt))
+		mac.Write([]byte(r.ClientID + "\x00" + r.InternalID))
+		if want := hex.EncodeToString(mac.Sum(nil)); r.Sub != want {
+			t.Errorf("客户端 %s 拿到的 sub = %s, 按配置的盐应为 %s", r.ClientID, r.Sub, want)
+		}
+	}
 }
 
 // akashaHost 进程内起的 akasha 与它的测试替身。
@@ -46,6 +84,8 @@ type akashaHost struct {
 	target   conformance.Target
 	upstream *fakeUpstream
 	db       *gorm.DB
+	// salt 本次配置的 AKASHA_PAIRWISE_SALT
+	salt string
 	// logs 进程的日志 (默认 logger, 与生产相同的 handler)
 	logs *lockedBuffer
 }
@@ -103,6 +143,7 @@ func startAkasha(t *testing.T) *akashaHost {
 		target.Login.ID+"\n    access_token_ttl: "+confResourceTTL.String()+"\n    scopes:\n      - name: "+confResourceScope+"\n")
 	keyFile := filepath.Join(dir, "signing-key.pem")
 	writeSigningKey(t, keyFile)
+	salt := randomHex(t, 32)
 
 	// 配置: 先清掉开发机终端里可能加载的 AKASHA_* 与 OTEL_* (测试库的连接串除外), 再给本次的值
 	for _, kv := range os.Environ() {
@@ -119,7 +160,7 @@ func startAkasha(t *testing.T) *akashaHost {
 		"AKASHA_CLIENTS_FILE":                     clientsFile,
 		"AKASHA_RESOURCES_FILE":                   resourcesFile,
 		"AKASHA_SIGNING_KEY_PATH":                 keyFile,
-		"AKASHA_PAIRWISE_SALT":                    randomHex(t, 32),
+		"AKASHA_PAIRWISE_SALT":                    salt,
 		"AKASHA_GOOGLE_CLIENT_ID":                 upstream.clientID,
 		"AKASHA_GOOGLE_CLIENT_SECRET":             upstream.clientSecret,
 		"AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES": confMetadataPrefix,
@@ -171,7 +212,7 @@ func startAkasha(t *testing.T) *akashaHost {
 		wg.Wait()
 	})
 
-	host := &akashaHost{target: target, upstream: upstream, db: db, logs: logs}
+	host := &akashaHost{target: target, upstream: upstream, db: db, salt: salt, logs: logs}
 	host.target.SignIn = host.signIn
 	host.target.Consent = consentOnPage
 	host.target.RevokeConsent = host.revokeConsent
