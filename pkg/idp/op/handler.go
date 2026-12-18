@@ -3,6 +3,7 @@ package op
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/bukahou/akasha/pkg/idp/client"
@@ -39,6 +40,8 @@ type HandlerDeps struct {
 	ClientLimiter ratelimit.Limiter
 	// Login 把人送去登录页的地址 (必填)
 	Login LoginLinks
+	// Logger 协议端点的日志; nil = 写日志那一刻的 slog.Default()
+	Logger *slog.Logger
 }
 
 // LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (op 不依赖它)。
@@ -69,6 +72,7 @@ type Handler struct {
 
 	clientLimiter ratelimit.Limiter
 	login         LoginLinks
+	logger        *slog.Logger
 }
 
 // errMissingLoginLinks 没给登录页地址: 要把人送去登录页时 (每一次授权都要) 才会发现, 所以在构造时就拒绝。
@@ -93,6 +97,7 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 		backChannel: backChannel, pages: d.Pages,
 		clientMetadataDocuments: d.ClientMetadataDocuments,
 		metadataLog:             ratelimit.NewLogGate(),
+		logger:                  d.Logger,
 	}, nil
 }
 

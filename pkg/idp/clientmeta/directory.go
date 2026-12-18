@@ -49,6 +49,8 @@ type Options struct {
 	Now func() time.Time
 	// FetchTimeout 一次取文档的总时限; 0 = 默认 (5 秒)
 	FetchTimeout time.Duration
+	// Logger 取文档的留痕; nil = 写日志那一刻的 slog.Default()
+	Logger *slog.Logger
 }
 
 // Directory 按网址认客户端 (client.Directory 的实现之一, 前信道用: 可能去取文档)。
@@ -63,6 +65,7 @@ type Directory struct {
 	sourceKey func(ctx context.Context) string
 	perSource ratelimit.Limiter
 	global    ratelimit.Limiter
+	logger    *slog.Logger
 
 	mu       sync.Mutex
 	docs     *lru[cachedDocument]
@@ -113,11 +116,20 @@ func NewDirectory(o Options) (*Directory, error) {
 		fetcher:   newFetcher(dial, o.RootCAs, o.FetchTimeout),
 		now:       now,
 		sourceKey: o.SourceKey,
-		perSource: ratelimit.WithRejectionLog(perSource, "client-metadata-source", nil),
-		global:    ratelimit.WithRejectionLog(global, "client-metadata-global", nil),
+		perSource: ratelimit.WithRejectionLog(perSource, "client-metadata-source", o.Logger),
+		global:    ratelimit.WithRejectionLog(global, "client-metadata-global", o.Logger),
+		logger:    o.Logger,
 		docs:      newLRU[cachedDocument](maxCachedDocuments),
 		failures:  newLRU[*client.MetadataError](maxCachedFailures),
 	}, nil
+}
+
+// log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
+func (d *Directory) log() *slog.Logger {
+	if d.logger == nil {
+		return slog.Default()
+	}
+	return d.logger
 }
 
 // FindByClientID 认出 client_id 网址对应的客户端: 先看缓存, 没有 (或过期) 才去取文档。
@@ -157,18 +169,18 @@ func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*clien
 	defer d.mu.Unlock()
 	if ferr != nil {
 		merr := &client.MetadataError{Reason: ferr.reason, Transient: ferr.transient, Err: ferr}
-		slog.WarnContext(ctx, "取客户端说明文档失败", "event", eventFetchFailed, "client_id", clientID,
+		d.log().WarnContext(ctx, "取客户端说明文档失败", "event", eventFetchFailed, "client_id", clientID,
 			"reason", ferr.reason, "transient", ferr.transient, "status", ferr.status, "err", ferr.Error())
 		d.failures.put(clientID, merr, now.Add(failureFor))
 		if ferr.transient && hasDoc {
-			slog.WarnContext(ctx, "暂时取不到客户端说明文档, 接着用上次取到的", "event", eventStaleUsed, "client_id", clientID)
+			d.log().WarnContext(ctx, "暂时取不到客户端说明文档, 接着用上次取到的", "event", eventStaleUsed, "client_id", clientID)
 			return doc.client, nil
 		}
 		// 不是暂时性的失败 (文档没了、改坏了): 上次取到的也不再用
 		d.docs.remove(clientID)
 		return nil, merr
 	}
-	slog.InfoContext(ctx, "取到客户端说明文档", "event", eventFetched, "client_id", clientID,
+	d.log().InfoContext(ctx, "取到客户端说明文档", "event", eventFetched, "client_id", clientID,
 		"cache_seconds", int64(cacheFor/time.Second))
 	d.docs.put(clientID, cachedDocument{client: c, freshUntil: now.Add(cacheFor)}, now.Add(cacheFor+staleFor))
 	d.failures.remove(clientID)

@@ -67,6 +67,7 @@ type oidcSettings struct {
 	cookieSecure bool
 	flowTTL      time.Duration
 	safeNext     func(next string) bool
+	logger       *slog.Logger
 }
 
 // OIDCSettings 一个标准 OIDC 上游的部署参数。
@@ -91,6 +92,8 @@ type OIDCSettings struct {
 	FlowTTL time.Duration
 	// SafeNext 回跳目标的判据, 与 Handler 用的是同一个
 	SafeNext func(next string) bool
+	// Logger 这个上游的日志 (带上 provider 字段); nil = 构造时的 slog.Default()
+	Logger *slog.Logger
 }
 
 // NewOIDCProvider 构造一个标准 OIDC 上游。不访问网络 (发现文档由 Discover / RunDiscovery 去取);
@@ -112,6 +115,7 @@ func NewOIDCProvider(s OIDCSettings) (*OIDCProvider, error) {
 		cookieSecure: s.CookieSecure,
 		flowTTL:      s.FlowTTL,
 		safeNext:     s.SafeNext,
+		logger:       s.Logger,
 	})
 }
 
@@ -127,7 +131,11 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 	if s.safeNext == nil {
 		return nil, errors.New("缺少回跳目标判据")
 	}
-	log := slog.Default().With("provider", s.name)
+	base := s.logger
+	if base == nil {
+		base = slog.Default()
+	}
+	log := base.With("provider", s.name)
 	return &OIDCProvider{
 		name: s.name,
 		cfg: rp.Config{

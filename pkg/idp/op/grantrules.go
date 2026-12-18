@@ -14,9 +14,13 @@ import (
 // 合起来跑同一组断言。
 type Grants struct {
 	records GrantRecords
+	logger  *slog.Logger
 }
 
-func NewGrants(records GrantRecords) *Grants { return &Grants{records: records} }
+// NewGrants opts 目前只有 WithLogger。
+func NewGrants(records GrantRecords, opts ...Option) *Grants {
+	return &Grants{records: records, logger: collectOptions(opts).logger}
+}
 
 // ConsumeCode 核对后原子消费一张授权码, 返回签发时的记录。
 //
@@ -87,7 +91,7 @@ func (g *Grants) codeReplayed(ctx context.Context, ac *AuthCode) error {
 	if err != nil {
 		return err
 	}
-	slog.WarnContext(ctx, "检测到授权码重放, 已撤销该家族全部 refresh token",
+	g.log().WarnContext(ctx, "检测到授权码重放, 已撤销该家族全部 refresh token",
 		"client_id", ac.ClientID, "revoked_count", revoked)
 	return ErrCodeReplayed
 }
@@ -152,7 +156,7 @@ func (g *Grants) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
 	if err != nil {
 		return err
 	}
-	slog.WarnContext(ctx, "检测到 refresh token 重放, 已撤销整个令牌家族",
+	g.log().WarnContext(ctx, "检测到 refresh token 重放, 已撤销整个令牌家族",
 		"client_id", rt.ClientID, "revoked_count", revoked)
 	return ErrRefreshReplayed
 }

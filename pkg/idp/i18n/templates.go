@@ -32,6 +32,8 @@ import (
 // 解析时检查模板里写死的每个键都在文案里, 缺了就返回错误 (调用方据此拒绝启动)。
 type Templates struct {
 	byTag map[string]*template.Template
+	// logger 渲染失败的日志 (解析时那个 Bundle 的); nil = 写日志那一刻的 slog.Default()
+	logger *slog.Logger
 }
 
 // templateFuncNames 取文案的函数名; 解析时据此找出模板里用到的键。
@@ -47,7 +49,7 @@ var partialFiles embed.FS
 // ParseTemplates 解析 fsys 里符合 patterns 的模板, 每种语言一份。
 // 共用片段 (partials/) 先解析, 页面模板可以直接 {{template "…"}} 引用它们。
 func (b *Bundle) ParseTemplates(fsys fs.FS, patterns ...string) (*Templates, error) {
-	ts := &Templates{byTag: map[string]*template.Template{}}
+	ts := &Templates{byTag: map[string]*template.Template{}, logger: b.logger}
 	for _, l := range b.langs {
 		tmpl, err := template.New("").Funcs(b.funcsFor(l)).ParseFS(partialFiles, "partials/*.html")
 		if err != nil {
@@ -89,7 +91,11 @@ func (ts *Templates) Render(w http.ResponseWriter, status int, lang *Language, n
 	w.WriteHeader(status)
 	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
 		// 已经写过 header 了, 这里只能记录 —— 所以模板与文案的错误要在解析时抓住
-		slog.Error("页面渲染失败", "err", err, "template", name, "lang", lang.Tag())
+		logger := ts.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Error("页面渲染失败", "err", err, "template", name, "lang", lang.Tag())
 	}
 }
 

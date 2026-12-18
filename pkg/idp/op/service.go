@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -75,12 +76,15 @@ type Service struct {
 	issuer       string
 	pairwiseSalt string // 只进 PairwiseSub, 永不出现在任何 token/日志里
 	ttl          TTLConfig
+	logger       *slog.Logger
 }
 
-func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig) *Service {
+// NewService opts 目前只有 WithLogger (同时用于它内部的 Grants)。
+func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig, opts ...Option) *Service {
+	o := collectOptions(opts)
 	return &Service{
-		records: grants, grants: NewGrants(grants), subs: subs, signer: signer, users: users,
-		issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl,
+		records: grants, grants: NewGrants(grants, opts...), subs: subs, signer: signer, users: users,
+		issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl, logger: o.logger,
 	}
 }
 

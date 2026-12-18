@@ -2,7 +2,6 @@ package op
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"net/url"
 
@@ -42,7 +41,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
-			slog.InfoContext(r.Context(), "登出请求的表单读不出来, 不执行回跳", "err", err)
+			h.log().InfoContext(r.Context(), "登出请求的表单读不出来, 不执行回跳", "err", err)
 			h.showLoggedOut(w, r, uiLocalesOf(q))
 			return
 		}
@@ -50,7 +49,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	}
 	uiLocales := uiLocalesOf(q)
 	if name, repeated := repeatedParam(q, endSessionParams); repeated {
-		slog.InfoContext(r.Context(), "登出请求的参数重复, 不执行回跳", "param", name)
+		h.log().InfoContext(r.Context(), "登出请求的参数重复, 不执行回跳", "param", name)
 		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
@@ -73,13 +72,13 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		if clientID == "" {
 			clientID = hinted
 		} else if hinted != "" && hinted != clientID {
-			slog.WarnContext(r.Context(), "登出请求的 client_id 与 id_token_hint 不一致, 不执行回跳", "client_id", clientID)
+			h.log().WarnContext(r.Context(), "登出请求的 client_id 与 id_token_hint 不一致, 不执行回跳", "client_id", clientID)
 			h.showLoggedOut(w, r, uiLocales)
 			return
 		}
 	}
 	if clientID == "" {
-		slog.InfoContext(r.Context(), "登出请求无法确定 client, 不执行回跳")
+		h.log().InfoContext(r.Context(), "登出请求无法确定 client, 不执行回跳")
 		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
@@ -87,14 +86,14 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	// 不取说明文档: 按网址认的客户端没有登出回跳地址, 这里认出来也不会跳
 	c, err := h.backChannel.FindByClientID(r.Context(), clientID)
 	if err != nil {
-		slog.InfoContext(r.Context(), "登出请求指向未注册的 client", "client_id", clientID)
+		h.log().InfoContext(r.Context(), "登出请求指向未注册的 client", "client_id", clientID)
 		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
 	if err := c.ValidatePostLogoutRedirectURI(postLogoutURI); err != nil {
 		// 关键防线: 未注册的地址绝不跳 —— 否则任何人都能构造一个登出链接
 		// 把用户送去钓鱼站, 而链接本身指向的是可信域名
-		slog.WarnContext(r.Context(), "登出回跳地址不在白名单", "client_id", clientID)
+		h.log().WarnContext(r.Context(), "登出回跳地址不在白名单", "client_id", clientID)
 		h.showLoggedOut(w, r, uiLocales)
 		return
 	}
@@ -105,7 +104,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		// (白名单里的地址加载时已校验过是绝对地址, 这里解析失败只会是意外)
 		u, perr := url.Parse(postLogoutURI)
 		if perr != nil {
-			slog.ErrorContext(r.Context(), "登出回跳地址解析失败, 不执行回跳", "err", perr, "client_id", clientID)
+			h.log().ErrorContext(r.Context(), "登出回跳地址解析失败, 不执行回跳", "err", perr, "client_id", clientID)
 			h.showLoggedOut(w, r, uiLocales)
 			return
 		}
@@ -114,7 +113,7 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		u.RawQuery = qq.Encode()
 		dest = u.String()
 	}
-	slog.InfoContext(r.Context(), "登出回跳", "client_id", clientID)
+	h.log().InfoContext(r.Context(), "登出回跳", "client_id", clientID)
 	http.Redirect(w, r, dest, http.StatusFound)
 }
 
@@ -133,16 +132,16 @@ func (h *Handler) clientFromIDTokenHint(ctx context.Context, hint string) string
 	}
 	tok, err := h.verifier.VerifyTokenIgnoringExpiry(ctx, hint)
 	if err != nil {
-		slog.InfoContext(ctx, "id_token_hint 验签失败, 忽略", "err", err)
+		h.log().InfoContext(ctx, "id_token_hint 验签失败, 忽略", "err", err)
 		return ""
 	}
 	if typ, _ := tok.Header["typ"].(string); typ != typIDToken {
-		slog.InfoContext(ctx, "id_token_hint 不是 id_token, 忽略", "typ", typ)
+		h.log().InfoContext(ctx, "id_token_hint 不是 id_token, 忽略", "typ", typ)
 		return ""
 	}
 	claims, _ := tok.Claims.(jwt.MapClaims)
 	if iss, _ := claims["iss"].(string); iss != h.issuer {
-		slog.InfoContext(ctx, "id_token_hint 的 iss 不是本服务, 忽略")
+		h.log().InfoContext(ctx, "id_token_hint 的 iss 不是本服务, 忽略")
 		return ""
 	}
 	aud, _ := claims["aud"].(string)

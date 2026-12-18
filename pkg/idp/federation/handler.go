@@ -74,6 +74,8 @@ type Deps struct {
 	AuthenticatedURL string
 	// Pages 给人看的错误页 (多语言); nil 时回纯文本
 	Pages Pages
+	// Logger 联邦端点的日志; nil = 写日志那一刻的 slog.Default()
+	Logger *slog.Logger
 }
 
 // Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
@@ -97,6 +99,15 @@ type Handler struct {
 	// authenticatedURL 认证成功但没有 next 时去的说明页
 	authenticatedURL string
 	pages            Pages
+	logger           *slog.Logger
+}
+
+// log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
+func (h *Handler) log() *slog.Logger {
+	if h.logger == nil {
+		return slog.Default()
+	}
+	return h.logger
 }
 
 // errMissingLinks 没给登录页或说明页的地址: 要用到时才会发现, 所以在构造时就拒绝。
@@ -107,7 +118,7 @@ func NewHandler(d Deps) (*Handler, error) {
 		return nil, errMissingLinks
 	}
 	return &Handler{registry: d.Registry, accounts: d.Accounts, op: d.OP, loginURL: d.LoginURL,
-		authenticatedURL: d.AuthenticatedURL, pages: d.Pages}, nil
+		authenticatedURL: d.AuthenticatedURL, pages: d.Pages, logger: d.Logger}, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -135,16 +146,16 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	authURL, err := provider.Begin(w, next)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
-		slog.WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
+		h.log().WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
 		h.failBack(w, r, ReasonUnavailable, next)
 		return
 	}
 	if err != nil {
-		slog.ErrorContext(r.Context(), "生成联邦流程状态失败", "err", err, "provider", name)
+		h.log().ErrorContext(r.Context(), "生成联邦流程状态失败", "err", err, "provider", name)
 		h.showServerError(w, r)
 		return
 	}
-	slog.InfoContext(r.Context(), "联邦登录开始", "provider", name)
+	h.log().InfoContext(r.Context(), "联邦登录开始", "provider", name)
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -166,7 +177,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var f *CallbackFailure
 		if !errors.As(err, &f) {
-			slog.ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
+			h.log().ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
 			h.failBack(w, r, ReasonUpstream, "")
 			return
 		}
@@ -174,7 +185,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		if f.Reason == ReasonState || f.Reason == ReasonUnavailable {
 			level = slog.LevelWarn
 		}
-		slog.Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
+		h.log().Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
 			"provider", name, "reason", f.Reason)
 		h.failBack(w, r, f.Reason, f.Next)
 		return
@@ -195,12 +206,12 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			h.failBack(w, r, ReasonBanned, "")
 			return
 		}
-		slog.ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
+		h.log().ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
 		h.failBack(w, r, ReasonInternal, next)
 		return
 	}
 
-	slog.InfoContext(r.Context(), "上游认证成功", "provider", name)
+	h.log().InfoContext(r.Context(), "上游认证成功", "provider", name)
 
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。

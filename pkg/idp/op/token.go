@@ -2,7 +2,6 @@ package op
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -48,7 +47,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	res, desc := h.tokenResource(r.PostForm)
 	if desc != "" {
-		slog.InfoContext(r.Context(), "token 请求的资源被拒", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
+		h.log().InfoContext(r.Context(), "token 请求的资源被拒", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
 		writeTokenError(w, http.StatusBadRequest, ErrCodeInvalidTarget, desc)
 		return
 	}
@@ -76,18 +75,18 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if code, desc, ok := grantErrorResponse(err); ok {
 			if code == ErrCodeInvalidTarget {
-				slog.InfoContext(r.Context(), "token 请求的资源与授权不一致", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
+				h.log().InfoContext(r.Context(), "token 请求的资源与授权不一致", "event", eventTokenRejected, "client_id", c.ClientID, "reason", desc)
 			}
 			writeTokenError(w, http.StatusBadRequest, code, desc)
 			return
 		}
 		// 只有真正的服务端故障才配 500 —— 分错了会让 RP 把"用户被封禁"当成
 		// akasha 宕机去重试, 而不是引导用户重新登录。
-		slog.ErrorContext(r.Context(), "token 签发失败", "err", err, "client_id", c.ClientID)
+		h.log().ErrorContext(r.Context(), "token 签发失败", "err", err, "client_id", c.ClientID)
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "internal server error")
 		return
 	}
-	slog.InfoContext(r.Context(), "签发 token", "client_id", c.ClientID)
+	h.log().InfoContext(r.Context(), "签发 token", "client_id", c.ClientID)
 	// RFC 6749 §5.1 REQUIRED: token 响应装着凭证, 绝不能被任何中间层缓存。
 	// (对比 /jwks 那边发的是 public max-age —— 公钥本就该被缓存, 两者刚好相反)
 	setNoStore(w)

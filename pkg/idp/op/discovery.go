@@ -2,7 +2,6 @@ package op
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 )
@@ -59,7 +58,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 	for field, path := range discoveryEndpoints {
 		endpoint, err := url.JoinPath(h.issuer, path)
 		if err != nil {
-			slog.ErrorContext(r.Context(), "发现文档的端点地址拼不出来", "err", err, "field", field)
+			h.log().ErrorContext(r.Context(), "发现文档的端点地址拼不出来", "err", err, "field", field)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 			return
 		}

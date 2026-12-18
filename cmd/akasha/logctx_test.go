@@ -16,7 +16,8 @@ import (
 // logger.WarnContext、slog.Log), 后台任务也传它自己的 ctx。
 //
 // 认法: 方法名是 Debug / Info / Warn / Error, 且接收者是 slog 包、或名字是 logger / log 的
-// 变量或字段。只认名字, 是一个近似; 漏掉的形态 (换了名字的 logger) 不会报。
+// 变量、字段或取 logger 的方法 (库里注入的 logger 经 h.log() 取)。只认名字, 是一个近似;
+// 漏掉的形态 (换了名字的 logger) 不会报。
 
 // logWithoutCtxExempt 不检查的包及原因。
 var logWithoutCtxExempt = map[string]string{
@@ -86,8 +87,10 @@ func f() {
 	s.logger.Warn("b")
 	p.log.Error("c")
 	logger.Debug("d")
+	h.log().Warn("e")
 	slog.InfoContext(ctx, "ok")
 	s.logger.WarnContext(ctx, "ok")
+	h.log().InfoContext(ctx, "ok")
 	slog.Log(ctx, level, "ok")
 	other.Info("not a logger")
 }`
@@ -104,19 +107,30 @@ func f() {
 		}
 		return true
 	})
-	want := "slog.Info s.logger.Warn p.log.Error logger.Debug"
+	want := "slog.Info s.logger.Warn p.log.Error logger.Debug h.log().Warn"
 	if strings.Join(found, " ") != want {
 		t.Errorf("认出 %v, 应为 %s", found, want)
 	}
 }
 
-// isLoggerExpr 接收者是 slog 包, 或名字是 logger / log 的变量或字段。
+// isLoggerExpr 接收者是 slog 包, 或名字是 logger / log 的变量或字段, 或调用名字是 logger / log
+// 的函数、方法取到的 logger。
 func isLoggerExpr(x ast.Expr) bool {
 	switch v := x.(type) {
 	case *ast.Ident:
 		return v.Name == "slog" || v.Name == "logger" || v.Name == "log"
 	case *ast.SelectorExpr:
 		return v.Sel.Name == "logger" || v.Sel.Name == "log"
+	case *ast.CallExpr:
+		if len(v.Args) != 0 {
+			return false
+		}
+		switch fn := v.Fun.(type) {
+		case *ast.Ident:
+			return fn.Name == "logger" || fn.Name == "log"
+		case *ast.SelectorExpr:
+			return fn.Sel.Name == "logger" || fn.Sel.Name == "log"
+		}
 	}
 	return false
 }
@@ -127,6 +141,8 @@ func exprName(x ast.Expr) string {
 		return v.Name
 	case *ast.SelectorExpr:
 		return exprName(v.X) + "." + v.Sel.Name
+	case *ast.CallExpr:
+		return exprName(v.Fun) + "()"
 	}
 	return "?"
 }

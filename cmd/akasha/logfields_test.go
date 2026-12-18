@@ -18,6 +18,7 @@ import (
 var forbiddenLogKeys = map[string]bool{"user_id": true}
 
 // logMethods 视为写日志的调用 (slog 的包级函数与 Logger 方法, 以及往日志记录上加属性的方法)。
+// 只看方法名、不看接收者: 库里经注入的 logger 写日志 (h.log().InfoContext …) 同样在检查之内。
 var logMethods = map[string]bool{
 	"Debug": true, "Info": true, "Warn": true, "Error": true,
 	"DebugContext": true, "InfoContext": true, "WarnContext": true, "ErrorContext": true,
@@ -35,10 +36,11 @@ import "log/slog"
 func f(l *slog.Logger) {
 	slog.Info("建号", "user_id", 1)
 	l.WarnContext(nil, "重放", slog.Group("g", slog.Int64("user_id", 2)))
+	h.log().InfoContext(nil, "注入的 logger", "user_id", 3)
 	slog.Info("正常", "client_id", "x")
 }`
-	if hits := forbiddenLogKeysIn(t, "sample.go", sample); len(hits) != 2 {
-		t.Fatalf("阳性对照: 期望找到 2 处, 实际 %v —— 扫描失效", hits)
+	if hits := forbiddenLogKeysIn(t, "sample.go", sample); len(hits) != 3 {
+		t.Fatalf("阳性对照: 期望找到 3 处, 实际 %v —— 扫描失效", hits)
 	}
 
 	scanned := 0

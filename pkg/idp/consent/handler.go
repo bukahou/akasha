@@ -88,6 +88,8 @@ type Deps struct {
 	CookieSecure bool
 	// Login 把人送去登录页的地址 (必填)
 	Login LoginLinks
+	// Logger 同意页与「已授权的应用」页的日志; nil = 写日志那一刻的 slog.Default()
+	Logger *slog.Logger
 }
 
 // LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (本包不依赖它)。
@@ -137,6 +139,14 @@ type Handler struct {
 	store    Store
 	consents *cookieJar
 	account  *cookieJar
+}
+
+// log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
+func (h *Handler) log() *slog.Logger {
+	if h.deps.Logger == nil {
+		return slog.Default()
+	}
+	return h.deps.Logger
 }
 
 var (
@@ -191,19 +201,19 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.InfoContext(r.Context(), "同意页凭证无效", "event", eventRejected, "reason", err.Error())
+		h.log().InfoContext(r.Context(), "同意页凭证无效", "event", eventRejected, "reason", err.Error())
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
 	if err != nil {
-		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
+		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.consents.clear(w, consentCookiePrefix+id)
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	lang := h.deps.Bundle.Negotiate(p.UILocales, r.Header.Get("Accept-Language"))
-	slog.InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
+	h.log().InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
 	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 securityheaders.ContentSecurityPolicy)
@@ -237,12 +247,12 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.consents.read(r, consentCookiePrefix+id, &t, func() int64 { return t.Exp }); err != nil {
-		slog.InfoContext(r.Context(), "同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
+		h.log().InfoContext(r.Context(), "同意页提交的凭证无效", "event", eventRejected, "reason", err.Error())
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
 	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
-		slog.WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
+		h.log().WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
@@ -258,12 +268,12 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 
 	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
 	if err != nil {
-		slog.WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
+		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
 	if decision == "deny" {
-		slog.InfoContext(r.Context(), "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
+		h.log().InfoContext(r.Context(), "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
 			"scope", p.Scope, "subject", p.Subject)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
 		h.deps.OP.Deny(w, r, t.Next, "access_denied", "the user denied the request")
@@ -275,11 +285,11 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.store.Insert(r.Context(), rec); err != nil {
 		// 记不下来就不签: 没有记录的授权撤销不了, 也查不到
-		slog.ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
+		h.log().ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
-	slog.InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
+	h.log().InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
 		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	h.deps.OP.Approve(w, r, t.Next, account.UserID(t.UserID))
 }

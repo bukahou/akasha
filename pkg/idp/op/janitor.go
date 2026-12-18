@@ -37,7 +37,8 @@ const (
 // 多副本部署时每个副本都会跑它 —— 这是安全的: DELETE 是幂等的, 谁先跑到
 // 谁删掉, 后到的拿到 0 行。为此引入选主机制不值得。
 type Janitor struct {
-	repo ExpiredPurger
+	repo   ExpiredPurger
+	logger *slog.Logger
 }
 
 // ExpiredPurger 清理的存储: 删掉过期时刻早于 codesBefore 的授权码与早于 refreshesBefore 的
@@ -47,7 +48,10 @@ type ExpiredPurger interface {
 	PurgeExpired(ctx context.Context, codesBefore, refreshesBefore time.Time) (codes, refreshes int64, err error)
 }
 
-func NewJanitor(repo ExpiredPurger) *Janitor { return &Janitor{repo: repo} }
+// NewJanitor opts 目前只有 WithLogger。
+func NewJanitor(repo ExpiredPurger, opts ...Option) *Janitor {
+	return &Janitor{repo: repo, logger: collectOptions(opts).logger}
+}
 
 // Run 阻塞运行直到 ctx 取消。启动时先跑一次, 之后按间隔重复。
 //
@@ -60,7 +64,7 @@ func (j *Janitor) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			slog.InfoContext(ctx, "过期数据清理已停止")
+			j.log().InfoContext(ctx, "过期数据清理已停止")
 			return
 		case <-ticker.C:
 			j.purgeOnce(ctx)
@@ -73,10 +77,10 @@ func (j *Janitor) purgeOnce(ctx context.Context) {
 	codes, refreshes, err := j.repo.PurgeExpired(ctx, now.Add(-AuthCodeRetention), now.Add(-RefreshRetention))
 	if err != nil {
 		// 清理失败不影响任何在线功能, 记下来等下一轮即可 —— 绝不能因此退出
-		slog.ErrorContext(ctx, "清理过期数据失败", "err", err)
+		j.log().ErrorContext(ctx, "清理过期数据失败", "err", err)
 		return
 	}
 	if codes > 0 || refreshes > 0 {
-		slog.InfoContext(ctx, "清理过期数据", "auth_codes", codes, "refresh_tokens", refreshes)
+		j.log().InfoContext(ctx, "清理过期数据", "auth_codes", codes, "refresh_tokens", refreshes)
 	}
 }

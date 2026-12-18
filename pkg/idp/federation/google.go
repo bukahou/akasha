@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"log/slog"
 	"time"
 )
 
@@ -41,6 +42,8 @@ type GoogleSettings struct {
 	FlowTTL time.Duration
 	// SafeNext 回跳目标的判据, 与 Handler 用的是同一个
 	SafeNext func(next string) bool
+	// Logger 见 OIDCSettings.Logger
+	Logger *slog.Logger
 }
 
 // NewGoogleProvider 构造 Google 上游 (标准 OIDC)。不访问网络: 发现文档由
@@ -68,5 +71,6 @@ func (s GoogleSettings) OIDC() OIDCSettings {
 		CookieSecure: s.CookieSecure,
 		FlowTTL:      s.FlowTTL,
 		SafeNext:     s.SafeNext,
+		Logger:       s.Logger,
 	}
 }

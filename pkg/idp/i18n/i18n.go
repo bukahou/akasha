@@ -47,6 +47,16 @@ var (
 type Language struct {
 	tag      string
 	messages map[string]string
+	// logger 记文案缺键; nil = 写日志那一刻的 slog.Default()
+	logger *slog.Logger
+}
+
+// log nil 时取写日志那一刻的 slog.Default()。
+func (l *Language) log() *slog.Logger {
+	if l.logger == nil {
+		return slog.Default()
+	}
+	return l.logger
 }
 
 // Tag 这种语言的 BCP 47 标签 (写进页面的 lang 属性与 Content-Language)。
@@ -58,7 +68,7 @@ func (l *Language) Tag() string { return l.tag }
 func (l *Language) Text(key string) string {
 	msg, ok := l.messages[key]
 	if !ok {
-		slog.Error("界面文案缺少键", "key", key, "lang", l.tag)
+		l.log().Error("界面文案缺少键", "key", key, "lang", l.tag)
 		return key
 	}
 	return msg
@@ -110,6 +120,8 @@ type Bundle struct {
 	matcher  language.Matcher
 	fallback *Language
 	operator Operator
+	// logger 文案缺键、页面渲染失败的日志; nil = 写日志那一刻的 slog.Default()
+	logger *slog.Logger
 }
 
 // Operator 部署者的信息, 页面上显示 (由部署者配置)。零值 = 没配: 页面用不指名的说法,
@@ -126,6 +138,23 @@ type Operator struct {
 func (b *Bundle) WithOperator(op Operator) *Bundle {
 	c := *b
 	c.operator = op
+	return &c
+}
+
+// WithLogger 日志写进 l 的同一套文案 (原来的 Bundle 不变)。要在解析模板之前调用:
+// 模板渲染失败的日志写进解析时那个 Bundle 的 logger。
+func (b *Bundle) WithLogger(l *slog.Logger) *Bundle {
+	c := *b
+	c.logger = l
+	c.langs = make([]*Language, len(b.langs))
+	for i, lang := range b.langs {
+		copied := *lang
+		copied.logger = l
+		c.langs[i] = &copied
+		if lang == b.fallback {
+			c.fallback = &copied
+		}
+	}
 	return &c
 }
 
