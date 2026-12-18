@@ -185,7 +185,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 func (e Env) newUser(label string) (*account.User, *account.FederatedIdentity) {
 	subject := e.Tag + "-" + label
 	email := subject + "@example.test"
-	return &account.User{
+	u := &account.User{
 		InternalID:    account.DeriveInternalID(Provider, subject),
 		Username:      subject,
 		Email:         email,
@@ -193,9 +193,11 @@ func (e Env) newUser(label string) (*account.User, *account.FederatedIdentity) {
 		Name:          "Account Test " + label,
 		AvatarURL:     "https://img.example.test/" + subject + ".png",
 		Enabled:       true,
-	}, &account.FederatedIdentity{
+	}
+	fi := &account.FederatedIdentity{
 		Provider: Provider,
 		Subject:  subject,
 		Email:    email,
 	}
+	return u, fi
 }
