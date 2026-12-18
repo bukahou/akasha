@@ -1,6 +1,9 @@
 package op
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // 协议端点的路径: 路由、发现文档里的端点地址、停车断点都从这里取。
 const (
@@ -66,20 +69,38 @@ var routes = []route{
 }
 
 // Endpoints 本包注册的全部协议端点 (装配处据此给全局中间件配限流分类与跨源放行)。
-func Endpoints() []Endpoint {
+// 路径是挂在根下时的; 挂在路径前缀下时见 EndpointsAt。
+func Endpoints() []Endpoint { return EndpointsAt("") }
+
+// EndpointsAt 端点挂在路径前缀 mount 下时的全部协议端点: 两份发现文档仍在根的 /.well-known/ 下,
+// 其余路径带上 mount。
+func EndpointsAt(mount string) []Endpoint {
 	out := make([]Endpoint, len(routes))
 	for i, rt := range routes {
-		out[i] = rt.Endpoint
+		out[i] = Endpoint{Path: mountedPath(mount, rt.Path), Kind: rt.Kind}
 	}
 	return out
 }
+
+// mountedPath 端点在路径前缀 mount 下的路径。发现文档 (/.well-known/ 下) 不随前缀变:
+// issuer 不带路径, 客户端按 RFC 8414 §3 与 OIDC Discovery §4 只到根下的固定地址找它。
+func mountedPath(mount, path string) string {
+	if strings.HasPrefix(path, wellKnownPrefix) {
+		return path
+	}
+	return mount + path
+}
+
+// wellKnownPrefix 发现文档所在的路径前缀。
+const wellKnownPrefix = "/.well-known/"
 
 // Register 挂载协议端点 (见 routes)。
 func (h *Handler) Register(mux *http.ServeMux) {
 	for _, rt := range routes {
 		serve := rt.serve
+		path := mountedPath(h.mount, rt.Path)
 		for _, method := range rt.methods {
-			mux.HandleFunc(method+" "+rt.Path, func(w http.ResponseWriter, r *http.Request) { serve(h, w, r) })
+			mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) { serve(h, w, r) })
 		}
 	}
 }

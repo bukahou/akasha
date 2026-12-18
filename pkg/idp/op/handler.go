@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 	"github.com/bukahou/akasha/pkg/idp/resource"
@@ -33,6 +34,9 @@ type HandlerDeps struct {
 	// Consent 同意页与同意记录; nil 时需要问的授权一律失败
 	Consent ConsentGate
 	Issuer  string
+	// Mount 端点挂在哪个路径前缀下 (如 "/oauth"; 空串 = 根)。两份发现文档不随它变, 固定在根的
+	// /.well-known/ 下 (issuer 不带路径, RFC 8414 §3); 发现文档里的各端点地址带上它
+	Mount string
 	// UILocales 页面支持的界面语言, 发现文档里声明
 	UILocales []string
 	// ClientLimiter /token 与 /revoke 按 client_id 限流, 在核对 secret 之前
@@ -42,6 +46,8 @@ type HandlerDeps struct {
 	Login LoginLinks
 	// Logger 协议端点的日志; nil = 写日志那一刻的 slog.Default()
 	Logger *slog.Logger
+	// Events 签发令牌的事件通知; nil = 不通知
+	Events audit.Observer
 }
 
 // LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (op 不依赖它)。
@@ -68,11 +74,13 @@ type Handler struct {
 	verifier    TokenVerifier
 	consent     ConsentGate
 	issuer      string
+	mount       string
 	uiLocales   []string
 
 	clientLimiter ratelimit.Limiter
 	login         LoginLinks
 	logger        *slog.Logger
+	events        audit.Observer
 }
 
 // errMissingLoginLinks 没给登录页地址: 要把人送去登录页时 (每一次授权都要) 才会发现, 所以在构造时就拒绝。
@@ -92,12 +100,13 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 	}
 	return &Handler{
 		svc: d.Service, clients: d.Clients, resources: resources,
-		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, uiLocales: d.UILocales,
+		keySet: d.JWKS, verifier: d.Verifier, consent: d.Consent, issuer: d.Issuer, mount: d.Mount, uiLocales: d.UILocales,
 		clientLimiter: d.ClientLimiter, login: d.Login,
 		backChannel: backChannel, pages: d.Pages,
 		clientMetadataDocuments: d.ClientMetadataDocuments,
 		metadataLog:             ratelimit.NewLogGate(),
 		logger:                  d.Logger,
+		events:                  d.Events,
 	}, nil
 }
 

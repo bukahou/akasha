@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
@@ -90,6 +91,8 @@ type Deps struct {
 	Login LoginLinks
 	// Logger 同意页与「已授权的应用」页的日志; nil = 写日志那一刻的 slog.Default()
 	Logger *slog.Logger
+	// Events 同意、拒绝、撤销的事件通知; nil = 不通知
+	Events audit.Observer
 }
 
 // LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (本包不依赖它)。
@@ -273,24 +276,15 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if decision == "deny" {
-		h.log().InfoContext(r.Context(), "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
-			"scope", p.Scope, "subject", p.Subject)
+		LogDenied(r.Context(), h.log(), h.deps.Events, account.UserID(t.UserID), p)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
 		h.deps.OP.Deny(w, r, t.Next, "access_denied", "the user denied the request")
 		return
 	}
-	rec := &Record{
-		UserID: account.UserID(t.UserID), ClientID: p.ClientID, Resource: p.Resource, Scope: p.Scope,
-		CreatedAt: time.Now().UTC().Truncate(time.Second),
-	}
-	if err := h.store.Insert(r.Context(), rec); err != nil {
-		// 记不下来就不签: 没有记录的授权撤销不了, 也查不到
-		h.log().ErrorContext(r.Context(), "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
+	if _, err := h.deps.Gate.Grant(r.Context(), h.log(), h.deps.Events, account.UserID(t.UserID), p); err != nil {
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
 	}
-	h.log().InfoContext(r.Context(), "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
-		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	h.deps.OP.Approve(w, r, t.Next, account.UserID(t.UserID))
 }
 

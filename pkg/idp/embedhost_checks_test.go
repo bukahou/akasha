@@ -1,0 +1,299 @@
+package idp_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp"
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/conformance"
+)
+
+// checkEvents 套件跑完后的事件: 各种事件都出现过; 没有一个事件带令牌形状的串或内部稳定键。
+func (h *embeddedHost) checkEvents(t *testing.T) {
+	h.mu.Lock()
+	events := append([]audit.Event(nil), h.events...)
+	internal := append([]string(nil), h.internal...)
+	h.mu.Unlock()
+	seen := map[string]bool{}
+	for _, e := range events {
+		key := string(e.Kind)
+		switch e.Kind {
+		case audit.TokenIssued:
+			key += "/" + e.Grant
+			if e.Resource != "" {
+				key += "/resource"
+			}
+		case audit.UpstreamFailed:
+			key += "/" + e.Reason
+		}
+		seen[key] = true
+		if e.Time.IsZero() {
+			t.Errorf("事件 %s 没有时刻", e.Kind)
+		}
+		for _, v := range []string{string(e.UserID), e.Provider, e.Reason, e.ClientID, e.Resource, e.Scope, e.Grant} {
+			if tokenShape.MatchString(v) {
+				t.Errorf("事件 %s 里有令牌形状的串: %q", e.Kind, v)
+			}
+			for _, id := range internal {
+				if id != "" && strings.Contains(v, id) {
+					t.Errorf("事件 %s 里有内部稳定键", e.Kind)
+				}
+			}
+		}
+		if e.Kind != audit.UpstreamFailed && e.UserID == "" {
+			t.Errorf("事件 %s 没有用户编号", e.Kind)
+		}
+	}
+	for _, want := range []string{
+		string(audit.UpstreamSignedIn), string(audit.UpstreamFailed) + "/banned",
+		string(audit.ConsentGranted), string(audit.ConsentDenied), string(audit.ConsentRevoked),
+		string(audit.TokenIssued) + "/authorization_code", string(audit.TokenIssued) + "/refresh_token",
+		string(audit.TokenIssued) + "/authorization_code/resource",
+	} {
+		if !seen[want] {
+			t.Errorf("套件跑完没有出现 %s 事件 (出现过的: %v)", want, seen)
+		}
+	}
+}
+
+// tokenShape 令牌形状: JWT (头部是 base64url 的 JSON), 或 40 个字符以上的 base64url / 十六进制串
+// (授权码、refresh、内部稳定键都是这种)。
+var tokenShape = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.|[A-Za-z0-9_-]{40,}`)
+
+// checkMount 端点挂在 /oauth 下, 发现文档仍在根下; 托管页不挂; 根下的协议路径不存在。
+func (h *embeddedHost) checkMount(t *testing.T) {
+	c := h.client(t)
+	for path, want := range map[string]int{
+		"/.well-known/openid-configuration":       http.StatusOK,
+		"/.well-known/oauth-authorization-server": http.StatusOK,
+		embedMount + "/jwks":                      http.StatusOK,
+		"/jwks":                                   http.StatusNotFound,
+		"/authorize":                              http.StatusNotFound,
+		embedMount + "/.well-known/openid-configuration": http.StatusNotFound,
+		"/login":                   http.StatusNotFound,
+		"/consent":                 http.StatusNotFound,
+		"/account/authorized-apps": http.StatusNotFound,
+		"/federation/" + embedUpstream + "/start": http.StatusNotFound,
+	} {
+		resp, err := c.Get(h.issuer + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: %d, 期望 %d", path, resp.StatusCode, want)
+		}
+	}
+	var doc map[string]any
+	resp, err := c.Get(h.issuer + "/.well-known/openid-configuration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if err := jsonDecode(resp, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["issuer"] != h.issuer || doc["authorization_endpoint"] != h.issuer+embedMount+"/authorize" ||
+		doc["token_endpoint"] != h.issuer+embedMount+"/token" || doc["jwks_uri"] != h.issuer+embedMount+"/jwks" {
+		t.Errorf("发现文档: issuer %v, authorize %v, token %v, jwks %v", doc["issuer"], doc["authorization_endpoint"], doc["token_endpoint"], doc["jwks_uri"])
+	}
+	if eps := h.engine.Endpoints(); len(eps) == 0 {
+		t.Error("Endpoints 为空")
+	} else {
+		for _, ep := range eps {
+			if !strings.HasPrefix(ep.Path, embedMount+"/") && !strings.HasPrefix(ep.Path, "/.well-known/") {
+				t.Errorf("Endpoints 里的 %s 不在前缀下", ep.Path)
+			}
+		}
+	}
+}
+
+// checkHandles 句柄与同意凭证: 伪造、改动、换用户、套到别的请求上都被拒; 正常的能续跑。
+func (h *embeddedHost) checkHandles(t *testing.T) {
+	ctx := t.Context()
+	alice, bob := h.newAppUser(t, "alice"), h.newAppUser(t, "bob")
+	who := idp.Authenticated{UserID: alice, At: time.Now()}
+
+	handle := h.park(t, h.target.Login, "")
+	payload, sig, _ := strings.Cut(handle, ".")
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"n":"/oauth/authorize?client_id=app-third-party","t":`+
+		strconv.FormatInt(time.Now().Unix(), 10)+`}`)) + "." + sig
+	for name, bad := range map[string]string{
+		"随便一个串":     "not-a-handle",
+		"签名被改":      payload + "." + flipLast(sig),
+		"内容被改、签名照旧": forged,
+		"空串":        "",
+	} {
+		if _, err := h.engine.ContinueAuthorize(ctx, bad, who); !errors.Is(err, idp.ErrInvalidHandle) {
+			t.Errorf("%s: %v, 期望 ErrInvalidHandle", name, err)
+		}
+		if _, err := h.engine.DenyAuthorize(ctx, bad, "access_denied", ""); !errors.Is(err, idp.ErrInvalidHandle) {
+			t.Errorf("%s (拒绝): %v, 期望 ErrInvalidHandle", name, err)
+		}
+	}
+	// 对照: 原样的句柄能续跑 (标了免同意的客户端: 直接签授权码)
+	res, err := h.engine.ContinueAuthorize(ctx, handle, who)
+	if err != nil || !strings.Contains(res.RedirectURL, "code=") {
+		t.Fatalf("对照: 原样的句柄续跑: %+v %v", res, err)
+	}
+	if _, err := h.engine.DenyAuthorize(ctx, handle, "not_a_code", ""); err == nil {
+		t.Error("不在允许之列的错误码被回投了")
+	}
+	if _, err := h.engine.DenyAuthorize(ctx, handle, "access_denied", "bad \"quote\""); err == nil {
+		t.Error("说明里的引号被放进了协议字段")
+	}
+
+	// 同意凭证: 要问同意的客户端
+	ticketFor := func(user account.UserID) string {
+		t.Helper()
+		// 每次一个不同的 state: 两个请求的内容不同
+		res, err := h.engine.ContinueAuthorize(ctx, h.parkWithState(t, h.target.ThirdParty, "", rand.Text()), idp.Authenticated{UserID: user, At: time.Now()})
+		if err != nil || res.Consent == nil || res.Consent.Ticket == "" {
+			t.Fatalf("没有交回要问的内容: %+v %v", res, err)
+		}
+		if strings.Contains(res.Consent.Ticket, string(user)) {
+			t.Error("同意凭证里有用户编号")
+		}
+		return res.Consent.Ticket
+	}
+	ticketA, ticketB := ticketFor(alice), ticketFor(alice)
+	if _, err := h.engine.ApproveConsent(ctx, ticketA, idp.Authenticated{UserID: bob, At: time.Now()}); !errors.Is(err, idp.ErrInvalidHandle) {
+		t.Errorf("给 alice 的凭证由 bob 允许: %v, 期望 ErrInvalidHandle", err)
+	}
+	if _, err := h.engine.DenyConsent(ctx, ticketA, idp.Authenticated{UserID: bob, At: time.Now()}); !errors.Is(err, idp.ErrInvalidHandle) {
+		t.Errorf("给 alice 的凭证由 bob 拒绝: %v, 期望 ErrInvalidHandle", err)
+	}
+	payloadA, _, _ := strings.Cut(ticketA, ".")
+	_, sigB, _ := strings.Cut(ticketB, ".")
+	if _, err := h.engine.ApproveConsent(ctx, payloadA+"."+sigB, who); !errors.Is(err, idp.ErrInvalidHandle) {
+		t.Errorf("一个请求的允许套到另一个请求上: %v, 期望 ErrInvalidHandle", err)
+	}
+	if _, err := h.engine.ApproveConsent(ctx, ticketA, idp.Authenticated{UserID: alice}); err == nil {
+		t.Error("没有登录时刻的允许被接受了")
+	}
+	target, err := h.engine.ApproveConsent(ctx, ticketA, who)
+	if err != nil || !strings.Contains(target, "code=") {
+		t.Errorf("对照: 本人允许: %q %v", target, err)
+	}
+	apps, err := h.engine.AuthorizedApps(ctx, alice)
+	if err != nil || len(apps) != 1 || apps[0].ClientID != h.target.ThirdParty.ID {
+		t.Errorf("允许之后 alice 授权过的应用: %+v %v", apps, err)
+	}
+	// 句柄不能当同意凭证用, 反之亦然 (两种密钥互相独立)
+	if _, err := h.engine.ApproveConsent(ctx, h.park(t, h.target.ThirdParty, ""), who); !errors.Is(err, idp.ErrInvalidHandle) {
+		t.Errorf("请求句柄当同意凭证: %v", err)
+	}
+	if _, err := h.engine.ContinueAuthorize(ctx, ticketB, who); !errors.Is(err, idp.ErrInvalidHandle) {
+		t.Errorf("同意凭证当请求句柄: %v", err)
+	}
+}
+
+// checkDisabledContinue 应用的会话还在, 账号却已停用: 续跑回投 access_denied (state 原样), 不签授权码。
+func (h *embeddedHost) checkDisabledContinue(t *testing.T) {
+	user := h.newAppUser(t, "disabled-later")
+	handle := h.park(t, h.target.Login, "")
+	if err := h.accounts.SetEnabled(user, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.engine.ContinueAuthorize(t.Context(), handle, idp.Authenticated{UserID: user, At: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(res.RedirectURL)
+	if err != nil || u.Query().Get("error") != "access_denied" || u.Query().Get("state") != "st-embedded" || u.Query().Has("code") {
+		t.Errorf("停用的用户续跑: %q, 期望回投 access_denied", res.RedirectURL)
+	}
+}
+
+// checkMaxAge 登录时刻超出 max_age 时要求重新确认身份; 新的登录时刻通过; 登录时刻为零值或在将来时拒绝。
+func (h *embeddedHost) checkMaxAge(t *testing.T) {
+	ctx := t.Context()
+	user := h.newAppUser(t, "max-age")
+	handle := h.park(t, h.target.Login, "60")
+	if _, err := h.engine.ContinueAuthorize(ctx, handle, idp.Authenticated{UserID: user, At: time.Now().Add(-2 * time.Minute)}); !errors.Is(err, idp.ErrReauthenticate) {
+		t.Errorf("两分钟前登录、max_age=60: %v, 期望 ErrReauthenticate", err)
+	}
+	for name, at := range map[string]time.Time{"零值": {}, "在将来": time.Now().Add(time.Hour)} {
+		if _, err := h.engine.ContinueAuthorize(ctx, handle, idp.Authenticated{UserID: user, At: at}); err == nil {
+			t.Errorf("登录时刻%s: 被接受了", name)
+		}
+	}
+	res, err := h.engine.ContinueAuthorize(ctx, handle, idp.Authenticated{UserID: user, At: time.Now()})
+	if err != nil || !strings.Contains(res.RedirectURL, "code=") {
+		t.Errorf("刚登录: %+v %v", res, err)
+	}
+}
+
+// newAppUser 在应用的账号存储里直接建一个可用的账号 (应用自己的本地账号)。
+func (h *embeddedHost) newAppUser(t *testing.T, label string) account.UserID {
+	t.Helper()
+	sum := sha256.Sum256([]byte(label + rand.Text()))
+	u := &account.User{InternalID: base64.RawURLEncoding.EncodeToString(sum[:]), Email: label + "@example.test", Enabled: true}
+	if err := h.accounts.CreateUserWithIdentity(context.Background(), u, &account.FederatedIdentity{Provider: "local", Subject: label + rand.Text()}); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.internal = append(h.internal, u.InternalID)
+	h.mu.Unlock()
+	return u.ID
+}
+
+// park 发一个授权请求 (c 是客户端; maxAge 非空时带上), 返回库交给应用的请求句柄。
+func (h *embeddedHost) park(t *testing.T, c conformance.ClientFixture, maxAge string) string {
+	t.Helper()
+	return h.parkWithState(t, c, maxAge, "st-embedded")
+}
+
+func (h *embeddedHost) parkWithState(t *testing.T, c conformance.ClientFixture, maxAge, state string) string {
+	t.Helper()
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {c.ID}, "redirect_uri": {c.RedirectURI}, "scope": {"openid"},
+		"state": {state}, "code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"},
+	}
+	if maxAge != "" {
+		q.Set("max_age", maxAge)
+	}
+	resp, err := h.client(t).Get(h.issuer + embedMount + "/authorize?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc, err := resp.Location()
+	if err != nil || loc.Path != "/app/continue" {
+		t.Fatalf("授权请求没有停车到应用的续跑页: %d %v", resp.StatusCode, err)
+	}
+	return loc.Query().Get("next")
+}
+
+// client 不跟随跳转、带 cookie 的客户端。
+func (h *embeddedHost) client(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func flipLast(s string) string {
+	if strings.HasSuffix(s, "A") {
+		return s[:len(s)-1] + "B"
+	}
+	return s[:len(s)-1] + "A"
+}
+
+func jsonDecode(resp *http.Response, v any) error { return json.NewDecoder(resp.Body).Decode(v) }

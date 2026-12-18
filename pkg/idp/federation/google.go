@@ -62,9 +62,7 @@ func (s GoogleSettings) OIDC() OIDCSettings {
 		IssuerURL:    GoogleIssuer,
 		ClientID:     s.ClientID,
 		ClientSecret: s.ClientSecret,
-		// openid 拿 id_token; email/profile 换取邮箱与展示名。
-		// 不多要 —— 请求越多权限, 用户越可能在同意页放弃。
-		Scopes:       []string{"openid", "email", "profile"},
+		Scopes:       googleScopes(),
 		Prompt:       googlePrompt,
 		Issuer:       s.Issuer,
 		CookieSecret: s.CookieSecret,
@@ -74,3 +72,7 @@ func (s GoogleSettings) OIDC() OIDCSettings {
 		Logger:       s.Logger,
 	}
 }
+
+// googleScopes 向 Google 要的范围: openid 拿 id_token; email/profile 换取邮箱与展示名。
+// 不多要 —— 请求越多权限, 用户越可能在同意页放弃。
+func googleScopes() []string { return []string{"openid", "email", "profile"} }

@@ -32,7 +32,6 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
-	"github.com/bukahou/akasha/pkg/idp/federation"
 )
 
 // TestConformance ⭐ HTTP 黑盒测试 (conformance.Run) 对着进程内起的完整 akasha 跑: 与生产相同的
@@ -187,11 +186,7 @@ func startAkasha(t *testing.T) *akashaHost {
 		clientLimiter: clientLimiter,
 		trace:         tracing.Middleware,
 		// 与生产相同的 Google 上游参数 (名字 google、范围、prompt), 只有 issuer 换成假上游
-		newUpstream: func(g federation.GoogleSettings) (*federation.OIDCProvider, error) {
-			o := g.OIDC()
-			o.IssuerURL = upstream.srv.URL
-			return federation.NewOIDCProvider(o)
-		},
+		googleIssuer:   upstream.srv.URL,
 		clientMetadata: idp.ClientMetadataTransport{Dial: docs.Dial, RootCAs: docs.RootCAs()},
 	})
 	if err != nil {

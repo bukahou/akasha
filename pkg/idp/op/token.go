@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 	"github.com/bukahou/akasha/pkg/idp/resource"
@@ -87,6 +88,8 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log().InfoContext(r.Context(), "签发 token", "client_id", c.ClientID)
+	audit.Notify(r.Context(), h.logger, h.events, audit.Event{Kind: audit.TokenIssued, UserID: ts.issued.userID,
+		ClientID: ts.issued.clientID, Resource: ts.issued.resource, Scope: ts.issued.scope, Grant: r.PostFormValue("grant_type")})
 	// RFC 6749 §5.1 REQUIRED: token 响应装着凭证, 绝不能被任何中间层缓存。
 	// (对比 /jwks 那边发的是 public max-age —— 公钥本就该被缓存, 两者刚好相反)
 	setNoStore(w)

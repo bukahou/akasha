@@ -30,7 +30,11 @@ import (
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
 	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
-	"idp": {"account", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "store"},
+	// 内置形的句柄与 rp 的默认回跳判据 (只认本站路径) 也在这里
+	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+
+	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
+	"audit": {"account"},
 
 	// 账号规则在最底层, 不知道任何人 (见 TestAccountIsLeaf); 存储经 account.Store 由调用方实现
 	"account": {},
@@ -52,14 +56,17 @@ var declaredDeps = map[string][]string{
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
 	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	"op": {"account", "client", "consent", "keys", "ratelimit", "resource", "rp"},
+	// 签发令牌的事件经 audit 通知
+	"op": {"account", "audit", "client", "consent", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
-	"consent": {"account", "i18n", "securityheaders"}, // account: 用户编号的类型 (account.UserID)
+	// 同意、拒绝、撤销的事件经 audit 通知
+	"consent": {"account", "audit", "i18n", "securityheaders"}, // account: 用户编号的类型 (account.UserID)
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由调用方注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
-	"federation": {"account", "rp"},
+	// 上游登录成功与失败的事件经 audit 通知
+	"federation": {"account", "audit", "rp"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由调用方注入, 不 import op。

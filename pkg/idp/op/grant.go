@@ -38,12 +38,17 @@ func isValidVerifier(v string) bool {
 // IssueCode 签发一次性授权码。由 CompleteAuthorize 在上游认证成功后立即调用,
 // 所以"现在"就是用户完成认证的时刻 (auth_time)。
 func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID account.UserID) (string, error) {
+	return s.IssueCodeAt(ctx, req, userID, time.Now())
+}
+
+// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 内置时是应用确认的登录时刻。
+func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID account.UserID, authenticatedAt time.Time) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
 		return "", err
 	}
 	// 截到秒: auth_time 以秒计 (OIDC Core §2), 库里的列也只存到秒
-	authTime := time.Now().Truncate(time.Second)
+	authTime := authenticatedAt.Truncate(time.Second)
 	ac := &AuthCode{
 		AuthTime:      &authTime,
 		CodeHash:      HashOpaque(code),

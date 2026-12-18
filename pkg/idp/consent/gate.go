@@ -2,10 +2,12 @@ package consent
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // Gate 给协议核心的两件事: 同意过没有 (Granted)、没有就去问 (Ask)。
@@ -66,4 +68,30 @@ func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID a
 	}
 	http.Redirect(w, r, consentPath+"?ticket="+id, http.StatusFound)
 	return nil
+}
+
+// Grant 记下 userID 对 p 的同意 (范围是 p.Scope) 并留痕、发事件。记不下来时留痕后返回错误 ——
+// 调用方就不签: 没有记录的授权撤销不了, 也查不到。
+func (g *Gate) Grant(ctx context.Context, logger *slog.Logger, events audit.Observer, userID account.UserID, p *Prompt) (*Record, error) {
+	rec := &Record{
+		UserID: userID, ClientID: p.ClientID, Resource: p.Resource, Scope: p.Scope,
+		CreatedAt: time.Now().UTC().Truncate(time.Second),
+	}
+	if err := g.store.Insert(ctx, rec); err != nil {
+		logger.ErrorContext(ctx, "记录同意失败", "event", eventFailed, "err", err, "client_id", p.ClientID)
+		return nil, err
+	}
+	logger.InfoContext(ctx, "用户同意授权", "event", eventGranted, "consent_id", rec.ID, "client_id", p.ClientID,
+		"resource", p.Resource, "scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
+	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentGranted, UserID: userID, ClientID: p.ClientID,
+		Resource: p.Resource, Scope: p.Scope})
+	return rec, nil
+}
+
+// LogDenied 用户拒绝了 p: 留痕、发事件。
+func LogDenied(ctx context.Context, logger *slog.Logger, events audit.Observer, userID account.UserID, p *Prompt) {
+	logger.InfoContext(ctx, "用户拒绝授权", "event", eventDenied, "client_id", p.ClientID, "resource", p.Resource,
+		"scope", p.Scope, "subject", p.Subject)
+	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentDenied, UserID: userID, ClientID: p.ClientID,
+		Resource: p.Resource, Scope: p.Scope})
 }

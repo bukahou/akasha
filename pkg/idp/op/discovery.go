@@ -56,7 +56,7 @@ func (h *Handler) discovery(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	for field, path := range discoveryEndpoints {
-		endpoint, err := url.JoinPath(h.issuer, path)
+		endpoint, err := url.JoinPath(h.issuer, mountedPath(h.mount, path))
 		if err != nil {
 			h.log().ErrorContext(r.Context(), "发现文档的端点地址拼不出来", "err", err, "field", field)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})

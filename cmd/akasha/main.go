@@ -212,8 +212,8 @@ type wiring struct {
 	clientLimiter ratelimit.Limiter
 	// trace 追踪的中间件; nil = 不追踪
 	trace func(http.Handler) http.Handler
-	// newUpstream 构造 Google 上游; nil = federation.NewGoogleProvider
-	newUpstream func(federation.GoogleSettings) (*federation.OIDCProvider, error)
+	// googleIssuer Google 上游的 issuer; 空 = federation.GoogleIssuer (测试换成假上游)
+	googleIssuer string
 	// clientMetadata 按网址认客户端时取说明文档的连接方式; 零值 = 只连公网地址、用系统根证书
 	clientMetadata idp.ClientMetadataTransport
 }
@@ -292,25 +292,13 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	}
 	slog.Info("资源登记就绪", "resources", resourceReg.Size())
 
-	// Google 上游 (akasha 当 RP 的那一侧)。往返状态用签名 cookie 保管, 密钥由 pairwise salt 派生
-	// (不新增配置项); cookie 是否 Secure 跟着 issuer 走; 回跳目标的判据与身份内核的相同。
-	// 构造不访问网络: 发现文档在下面有时限地取一次, 取不到也照常启动 —— 后台接着取 (见 ⑦)。
-	newUpstream := wire.newUpstream
-	if newUpstream == nil {
-		newUpstream = federation.NewGoogleProvider
-	}
-	googleProvider, err := newUpstream(federation.GoogleSettings{
-		ClientID:     cfg.GoogleClientID,
-		ClientSecret: cfg.GoogleClientSecret,
-		Issuer:       cfg.Issuer,
-		CookieSecret: cfg.PairwiseSalt,
-		CookieSecure: idp.IssuerIsHTTPS(cfg.Issuer),
-		FlowTTL:      cfg.FederationTTL,
-		SafeNext:     idp.SafeNext,
-		Logger:       slog.Default(),
-	})
-	if err != nil {
-		return nil, failStartup("初始化 Google 上游失败", err)
+	// Google 上游 (akasha 当 RP 的那一侧): 外壳只给凭证与往返时限, 由身份内核构造 —— 往返状态用签名
+	// cookie 保管, 密钥由 pairwise salt 派生 (不新增配置项); cookie 是否 Secure 跟着 issuer 走; 回跳目标的
+	// 判据与身份内核的相同。构造不访问网络: 发现文档在下面有时限地取一次, 取不到也照常启动 —— 后台接着取 (见 ⑦)。
+	google := federation.Google(cfg.GoogleClientID, cfg.GoogleClientSecret)
+	google.FlowTTL = cfg.FederationTTL
+	if wire.googleIssuer != "" {
+		google.IssuerURL = wire.googleIssuer
 	}
 
 	// ⑤ 装配 — 身份内核按依赖方向建出协议核心、同意页、登录页与上游往返 (见 idp.NewEngine)。
@@ -330,7 +318,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 		SourceKey:                server.SourceKeyFromContext,
 		MaxSourceKeys:            settings.rateLimits.maxKeys,
 		Resources:                resourceReg,
-		Upstreams:                []federation.Provider{googleProvider},
+		Upstreams:                []federation.OIDCUpstream{google},
 		TTL: op.TTLConfig{
 			IDToken:     cfg.IDTokenTTL,
 			AccessToken: cfg.AccessTokenTTL,
@@ -348,6 +336,9 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	if err != nil {
 		var se *idp.SetupError
 		if errors.As(err, &se) {
+			if se.Upstream == google.Name {
+				return nil, failStartup("初始化 Google 上游失败", se.Err)
+			}
 			return nil, failStartup(se.Step, se.Err)
 		}
 		return nil, err
@@ -357,7 +348,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 	}
 
 	discoverCtx, cancelDiscover := context.WithTimeout(context.Background(), upstreamDiscoveryWait)
-	if err := googleProvider.Discover(discoverCtx); err != nil {
+	if err := engine.DiscoverUpstream(discoverCtx, google.Name); err != nil {
 		slog.Warn("启动时没取到 Google 的发现文档, 后台继续取; 在此之前用 Google 登录不可用", "err", err)
 	}
 	cancelDiscover()
