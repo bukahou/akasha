@@ -183,7 +183,6 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 	accepted := []string{
 		"https://akasha.example.com",
 		"https://akasha.example.com:8443",
-		"https://akasha.example.com/tenant",
 		"http://localhost",
 		"http://localhost:9100",
 		"http://127.0.0.1:9100",
@@ -197,6 +196,8 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 	rejected := map[string]string{
 		"https://akasha.example.com/":       "结尾带斜杠, 端点地址会出现双斜杠",
 		"https://akasha.example.com/t/":     "路径结尾带斜杠",
+		"https://akasha.example.com/tenant": "带路径 (发现文档固定在根下, 身份内核拒绝)",
+		"https://akasha.example.com/%41":    "带转义的路径",
 		"http://akasha.example.com":         "非本机地址用 http",
 		"http://localhost:9100/":            "本机地址结尾带斜杠",
 		"http://localhost.example.com":      "形似 localhost 的域名",

@@ -337,6 +337,10 @@ func validateIssuer(raw string) error {
 		return fmt.Errorf("%w: 不得带 fragment", errInvalidIssuer)
 	case strings.HasSuffix(raw, "/"):
 		return fmt.Errorf("%w: 结尾不得带 /", errInvalidIssuer)
+	case u.Path != "" || u.RawPath != "":
+		// 与身份内核的装配同一条: 发现文档固定在根的 /.well-known/ 下, issuer 带路径时装配失败。
+		// 在这里先拦下, validate-config 当场就能报出来
+		return fmt.Errorf("%w: 不得带路径", errInvalidIssuer)
 	}
 	if !https && !isLocalDevHost(u.Hostname()) {
 		return fmt.Errorf("%w: 非本机地址必须用 https", errInvalidIssuer)
