@@ -25,12 +25,19 @@ jobs:
     steps:
       - name: 解析版本号
         id: ver
+        # 输入经环境变量交给 shell, 不直接拼进脚本 (表达式展开在 shell 解析之前, 拼进去的值会被当成脚本执行);
+        # 版本号只认 vX.Y.Z (可带预发布后缀) 的形状
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            v="${{ inputs.version }}"
+          if [ -n "$INPUT_VERSION" ]; then
+            v="$INPUT_VERSION"
           else
             # refs/tags/pkg/idp/v0.1.0 → v0.1.0
             v="${GITHUB_REF#refs/tags/pkg/idp/}"
+          fi
+          if ! printf '%s' "$v" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "版本号的形状不对: $v"; exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "将以外部消费者身份验证: $v"
@@ -60,9 +67,10 @@ jobs:
           GOFLAGS: ''
           GOPROXY: 'https://proxy.golang.org,direct'
           GOSUMDB: 'sum.golang.org'
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          v='${{ steps.ver.outputs.version }}'
+          v="$VERSION"
           work="$(mktemp -d)"
           cd "$work"
           go mod init consumercheck
