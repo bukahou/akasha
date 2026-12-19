@@ -1,0 +1,66 @@
+package embedapp
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+)
+
+// 应用自己的登录会话: 浏览器拿一个随机的会话号 (cookie), 服务端记着是谁、什么时候登录的、
+// 这个会话挡跨站提交用的令牌。示例放在进程内存里 (重启即全部登出); 真实的应用按自己的方式存。
+
+const (
+	sessionCookie = "app_session"
+	sessionTTL    = 12 * time.Hour
+)
+
+type session struct {
+	member account.UserID
+	// signedInAt 经上游登录的时刻: 交给身份内核当 auth_time, 也用来判断 max_age
+	signedInAt time.Time
+	// csrf 这个会话的表单都带它; 提交时比对 (cookie 是 SameSite=Lax, 再加一道)
+	csrf string
+}
+
+type sessions struct {
+	mu   sync.Mutex
+	byID map[string]*session
+}
+
+func newSessions() *sessions { return &sessions{byID: map[string]*session{}} }
+
+// start 新开一个会话, 写 cookie。
+func (s *sessions) start(w http.ResponseWriter, member account.UserID, secure bool) {
+	id := rand.Text()
+	s.mu.Lock()
+	s.byID[id] = &session{member: member, signedInAt: time.Now(), csrf: rand.Text()}
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", MaxAge: int(sessionTTL / time.Second),
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
+}
+
+// current 请求带的会话; 没有或已过期返回 nil。
+func (s *sessions) current(r *http.Request) *session {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess := s.byID[c.Value]
+	if sess == nil || time.Since(sess.signedInAt) > sessionTTL {
+		delete(s.byID, c.Value)
+		return nil
+	}
+	copied := *sess
+	return &copied
+}
+
+// checkCSRF 表单里的令牌与会话的相同。
+func (sess *session) checkCSRF(r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) == 1
+}
