@@ -22,6 +22,8 @@ var opaqueUsers = [3]account.UserID{
 
 func TestRecordsContract_Memory(t *testing.T) {
 	storetest.Run(t, func(*testing.T) storetest.Env {
-		return storetest.Env{Records: store.NewMemory(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano()), Users: opaqueUsers}
+		mem := store.NewMemory()
+		return storetest.Env{Records: mem, Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano()), Users: opaqueUsers,
+			ConsentByID: mem.ConsentByID}
 	})
 }

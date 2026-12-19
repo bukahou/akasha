@@ -4,7 +4,9 @@
 package sqlitestore_test
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -63,10 +65,38 @@ func newAccounts(t *testing.T, db *sql.DB) *sqlstore.Accounts {
 }
 
 func TestRecordsContract_SQLite(t *testing.T) {
-	records := newRecords(t, openDB(t))
+	db := openDB(t)
+	records := newRecords(t, db)
 	storetest.Run(t, func(*testing.T) storetest.Env {
-		return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users}
+		return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users,
+			ConsentByID: consentByID(db)}
 	})
+}
+
+// consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。
+func consentByID(db *sql.DB) func(ctx context.Context, id int64) (*consent.Record, error) {
+	return func(ctx context.Context, id int64) (*consent.Record, error) {
+		var (
+			rec     consent.Record
+			userID  string
+			created int64
+			revoked sql.NullInt64
+		)
+		err := db.QueryRowContext(ctx, `SELECT id, user_id, client_id, resource, scope, created_at, revoked_at FROM idp_consents WHERE id = ?`, id).
+			Scan(&rec.ID, &userID, &rec.ClientID, &rec.Resource, &rec.Scope, &created, &revoked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		rec.UserID, rec.CreatedAt = account.UserID(userID), time.Unix(created, 0).UTC()
+		if revoked.Valid {
+			at := time.Unix(revoked.Int64, 0).UTC()
+			rec.RevokedAt = &at
+		}
+		return &rec, nil
+	}
 }
 
 func TestGrantContract_SQLite(t *testing.T) {

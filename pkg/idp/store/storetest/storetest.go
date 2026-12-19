@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
@@ -32,6 +33,9 @@ type Env struct {
 	// 别的应用可能是 UUID), 用例只拿它们存取、比较, 不解释。存储必须原样存取: 取回的与写入的
 	// 逐字节相同 (不改大小写、不规范化、不按整数解析)。
 	Users [3]account.UserID
+	// ConsentByID 可选: 按行号取一条同意记录 (含已撤销的), 没有返回 nil 与 nil。经 consent.Store 看不到
+	// 已撤销的行, 给了它才验得到「撤销只写撤销时刻、不删行、别的字段不动」; nil = 跳过这一项 (测试日志里说明)。
+	ConsentByID func(ctx context.Context, id int64) (*consent.Record, error)
 }
 
 // NewEnv 为一个子测试造一套环境。

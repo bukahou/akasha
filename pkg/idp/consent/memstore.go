@@ -31,6 +31,20 @@ func (m *MemoryStore) Insert(_ context.Context, rec *Record) error {
 	return nil
 }
 
+// ConsentByID 按行号取一条记录 (含已撤销的), 没有返回 nil 与 nil。不在 Store 接口里: 给契约测试
+// (storetest.Env.ConsentByID) 看撤销之后的行。
+func (m *MemoryStore) ConsentByID(_ context.Context, id int64) (*Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.recs {
+		if r.ID == id {
+			out := r
+			return &out, nil
+		}
+	}
+	return nil, nil
+}
+
 func (m *MemoryStore) ActiveFor(_ context.Context, userID account.UserID, clientID, resource string) ([]Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
