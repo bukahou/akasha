@@ -1,0 +1,36 @@
+// Package sqlstore 协议状态存储 (store.Records) 与账号存储 (account.Store) 的现成实现,
+// 只用标准库的 database/sql。
+//
+// 本包不引入任何 SQL 驱动: 驱动由应用选、由应用注册, 连接 (*sql.DB) 由应用打开后交进来。
+// 库也不建表、不迁移: 建表语句由 Dialect 给出 (SQLite.RecordsSchema、SQLite.AccountsSchema),
+// 应用把它放进自己的迁移执行一次。
+//
+//	db, _ := sql.Open(驱动名, dsn)                 // 应用自己的连接
+//	records, _ := sqlstore.NewRecords(db, sqlstore.SQLite)   // → idp.Config.Records
+//	accounts, _ := sqlstore.NewAccounts(db, sqlstore.SQLite) // → idp.Config.Accounts (可选)
+//
+// Records 跑通 store/storetest 与 op/optest, Accounts 跑通 account/accounttest
+// (对 SQLite 的这几组测试在不发布的子模块 pkg/idp/examples 里跑, SQLite 驱动只出现在那里)。
+//
+// # SQLite 的连接设置
+//
+//   - busy_timeout 必须设 (例如 5000 毫秒): SQLite 同一时刻只允许一个写者, 不设时并发的写
+//     (同一张授权码被同时兑换、并发首登) 会立即得到 "database is locked", 而不是排队。
+//   - 建议 journal_mode=WAL: 读不挡写。
+//   - 建议 foreign_keys=ON: 上游身份关联指向用户的外键才生效。
+//   - 只给一个进程用 (单副本)。多个进程写同一个文件不在本实现的考虑之内。
+//
+// 以 modernc.org/sqlite 为例, 三项都可以写在连接串里:
+// "file:app.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"。
+//
+// # 存法
+//
+//   - 时刻一律存 UTC 的 Unix 秒 (整数), 比较按整数。写入时舍去不足一秒的部分 (过期时刻只会提前、
+//     不会推后); "过期没有" 的比较与舍去前的时刻结果相同。
+//   - 用户编号是应用给的不透明字符串, 原样存取 (逐字节), 最长 account.MaxUserIDBytes。
+//   - client_id 最长 512 字节、scope 255 字节 (与 akasha 的表相同), 由表上的 CHECK 守着。
+//   - 一次性消费 (授权码、refresh) 是一条带条件的 UPDATE: "未用过且未过期" 才标上, 看影响行数。
+//     并发时恰好一个调用者得到 true (SQLite 的写本来就串行; busy_timeout 让其余的排队而不是报错)。
+//   - 同意记录不删行: 撤销只写 revoked_at。
+//   - 用户名为空的账号存 NULL: 唯一约束只管非空的用户名 (不用用户名的应用不会撞约束)。
+package sqlstore
