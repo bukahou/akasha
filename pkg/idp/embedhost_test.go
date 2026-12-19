@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta/clientmetatest"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
+	"github.com/bukahou/akasha/pkg/idp/conformance/fakeupstream"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/op"
@@ -46,6 +47,7 @@ func TestConformance_内置宿主(t *testing.T) {
 	t.Run("内置_路径前缀", h.checkMount)
 	t.Run("内置_句柄与同意凭证", h.checkHandles)
 	t.Run("内置_停用的用户续跑回投access_denied", h.checkDisabledContinue)
+	t.Run("内置_停用的用户在同意界面拒绝", h.checkDisabledDenyConsent)
 	t.Run("内置_max_age", h.checkMaxAge)
 }
 
@@ -62,7 +64,7 @@ const (
 type embeddedHost struct {
 	target   conformance.Target
 	engine   *idp.Engine
-	upstream *fakeUpstream
+	upstream *fakeupstream.Server
 	accounts *account.MemoryStore
 	issuer   string
 	// identityKey 上游身份键 (上游的 issuer 网址)
@@ -86,7 +88,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	issuer := "http://" + srv.Listener.Addr().String()
-	upstream := newFakeUpstream(t)
+	upstream := fakeupstream.New(t)
 	docs := clientmetatest.NewServer(t)
 	docs.Handle(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -125,7 +127,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	}
 	h := &embeddedHost{
 		target: target, upstream: upstream, accounts: account.NewMemoryStore(), issuer: issuer,
-		identityKey: upstream.srv.URL, sessions: map[string]*appSession{},
+		identityKey: upstream.URL, sessions: map[string]*appSession{},
 	}
 	engine, err := idp.NewEngine(idp.Config{
 		Issuer:     issuer,
@@ -143,8 +145,8 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		ClientMetadataTransport:  idp.ClientMetadataTransport{Dial: docs.Dial, RootCAs: docs.RootCAs()},
 		Resources:                resources,
 		Upstreams: []federation.OIDCUpstream{{
-			Name: embedUpstream, IdentityKey: upstream.srv.URL, IssuerURL: upstream.srv.URL,
-			ClientID: upstream.clientID, ClientSecret: upstream.clientSecret, CookiePrefix: embedCookiePrefix,
+			Name: embedUpstream, IdentityKey: upstream.URL, IssuerURL: upstream.URL,
+			ClientID: upstream.ClientID, ClientSecret: upstream.ClientSecret, CookiePrefix: embedCookiePrefix,
 		}},
 		SignIn: idp.SignIn{
 			ResumeURL:      func(next string) string { return "/app/continue?next=" + url.QueryEscape(next) },
@@ -396,13 +398,13 @@ func (h *embeddedHost) signInVia(t *testing.T, b *conformance.Browser, returnTo 
 		}
 	}
 	toUpstream := conformance.MustLocation(t, begin)
-	if !strings.HasPrefix(toUpstream.String(), h.upstream.srv.URL+"/") {
+	if !strings.HasPrefix(toUpstream.String(), h.upstream.URL+"/") {
 		t.Fatalf("上游登录入口跳到了 %s", toUpstream)
 	}
 	if got := toUpstream.Query().Get("redirect_uri"); got != h.issuer+embedMount+"/federation/"+embedUpstream+"/callback" {
 		t.Errorf("给上游的回调地址 %s, 期望由 issuer 与前缀推出", got)
 	}
-	h.upstream.approve(toUpstream.Query().Get("state"), user)
+	h.upstream.Approve(toUpstream.Query().Get("state"), user)
 	back := conformance.MustLocation(t, b.Get(t, toUpstream.String()))
 	return b.Get(t, back.String())
 }

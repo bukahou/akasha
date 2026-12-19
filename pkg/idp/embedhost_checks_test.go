@@ -220,6 +220,37 @@ func (h *embeddedHost) checkDisabledContinue(t *testing.T) {
 	}
 }
 
+// checkDisabledDenyConsent 同意界面显示之后账号被停用, 用户再点拒绝: 回投的说明是账号停用 (不是用户拒绝),
+// 不记「用户拒绝了同意」的事件 —— 这次拒绝的原因是账号, 不是用户的决定。
+func (h *embeddedHost) checkDisabledDenyConsent(t *testing.T) {
+	ctx := t.Context()
+	user := h.newAppUser(t, "disabled-before-deny")
+	who := idp.Authenticated{UserID: user, At: time.Now()}
+	res, err := h.engine.ContinueAuthorize(ctx, h.parkWithState(t, h.target.ThirdParty, "", "st-deny"), who)
+	if err != nil || res.Consent == nil {
+		t.Fatalf("没有交回要问的内容: %+v %v", res, err)
+	}
+	if err := h.accounts.SetEnabled(user, false); err != nil {
+		t.Fatal(err)
+	}
+	target, err := h.engine.DenyConsent(ctx, res.Consent.Ticket, who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Query().Get("error") != "access_denied" || u.Query().Get("error_description") != "the account is disabled" ||
+		u.Query().Get("state") != "st-deny" || u.Query().Has("code") {
+		t.Errorf("停用的用户拒绝同意: %q, 期望回投 access_denied、说明是账号停用", target)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, e := range h.events {
+		if e.Kind == audit.ConsentDenied && e.UserID == user {
+			t.Errorf("停用的用户点拒绝, 记了「用户拒绝了同意」的事件: %+v", e)
+		}
+	}
+}
+
 // checkMaxAge 登录时刻超出 max_age 时要求重新确认身份; 新的登录时刻通过; 登录时刻为零值或在将来时拒绝。
 func (h *embeddedHost) checkMaxAge(t *testing.T) {
 	ctx := t.Context()
