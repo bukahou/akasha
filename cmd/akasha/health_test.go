@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
@@ -82,6 +83,7 @@ func testEngine(t *testing.T, signing *rsa.PrivateKey, keySet *keys.ActiveKeySet
 		Issuer: "https://idp.example.test", SigningKey: signing, PublicKeys: keySet,
 		Secret: strings.Repeat("s", idp.MinSecretBytes), Accounts: account.NewMemoryStore(), Records: store.NewMemory(),
 		Clients: &client.Registry{}, DefaultLocale: "en",
+		TTL: op.TTLConfig{IDToken: time.Minute, AccessToken: time.Minute, Refresh: time.Hour, AuthCode: time.Minute, RefreshMaxLifetime: time.Hour},
 	})
 	if err != nil {
 		t.Fatal(err)
