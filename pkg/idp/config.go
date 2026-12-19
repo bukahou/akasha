@@ -43,8 +43,9 @@ type Config struct {
 	// PublicKeys 在用公钥集 (/jwks 输出的、验签认的), 由调用方先载入第一份 (keys.OpenPublicKeys 等);
 	// Run 定期刷新它。nil = 只有 SigningKey 的公钥。
 	PublicKeys *keys.ActiveKeySet
-	// Secret 至少 MinSecretBytes 字节: 算 pairwise sub 的密钥, 也是同意页、「已授权的应用」页凭证的
-	// 密钥派生源。上游往返 cookie 的密钥由构造上游的调用方给 (akasha 给的也是它)。
+	// Secret 至少 MinSecretBytes 字节: 算 pairwise sub 的密钥, 也是库里各种凭证密钥的派生源 (经 HKDF,
+	// 各用途一把): 上游往返的状态 cookie、托管形的同意页与「已授权的应用」页凭证、内置形的请求句柄与同意凭证。
+	// 丢了 = 每个客户端看到的 sub 全变 (无法恢复), 与签名私钥同级保管
 	Secret string
 
 	// Accounts 账号存储 (应用实现; 契约见 account/accounttest)

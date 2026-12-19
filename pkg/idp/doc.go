@@ -19,8 +19,16 @@
 // SignIn.AfterUpstream, 由应用建自己的会话; 没成功交给 SignIn.UpstreamFailed (原因分开: 账号停用 banned、
 // 账号策略不准建号 not_admitted; 这次登录是为了一次授权时带着请求的句柄, 应用可直接 DenyAuthorize)。
 // 要问同意时交回的 ConsentPrompt 带着请求的句柄, 内容变了 (ErrPromptChanged) 用它重新续跑。不用用户名的应用
-// 把 account.NoUsername 当 AccountPolicy.Username。库相信应用传来的身份: 认出当前用户、挡跨站请求是应用的事;
-// 库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户与那一个请求有效。
+// 把 account.NoUsername 当 AccountPolicy.Username。RP 发起的登出合规时交给 SignIn.EndSession (可选), 应用
+// 结束自己的会话 (只能加 Set-Cookie, 回跳由库决定)。
+//
+// 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事 —— 续跑页与同意界面
+// 不许被别的站点嵌进框架 (CSP frame-ancestors 'none' 或 X-Frame-Options DENY; 透明 iframe 诱导用户点「允许」,
+// 同意凭证挡不住用户本人的点击); 同意界面的 CSP 若限制 form-action, 要放行这次回调的来源 (允许之后会 302 过去,
+// securityheaders.ContentSecurityPolicy 可以直接用)。库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户
+// 与那一个请求有效; 交出的跳转地址一定是 http(s)。不经上游建的账号, InternalID 的要求见 account.User。
+// 与托管形不同的几件事: prompt=none 照样回 login_required (库不知道应用有没有会话); /token 的
+// WWW-Authenticate 是 Basic realm="akasha"; 上游往返 cookie 的默认前缀是 akasha_fed_ (OIDCUpstream.CookiePrefix 可换)。
 //
 // 上游 (Config.Upstreams) 由库按说明构造 (federation.OIDCUpstream; Google 用 federation.Google):
 // 回调地址由 issuer 与前缀推出, 往返 cookie 的密钥由 Secret 派生。构造不访问网络, 发现文档由 Run 在后台取。
