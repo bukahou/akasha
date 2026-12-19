@@ -37,6 +37,9 @@
 // (account.Store、keys.KeyRegistry、op.GrantRecords、op.PairwiseSubStore、consent.Store) 交给调用方实现;
 // 协议状态的几个存储由 store 包合成一个 store.Records。每种存储都有内存实现与契约测试
 // (account/accounttest、store/storetest 逐个方法、op/optest 判定与存储合起来), 调用方的实现跑同一组。
+// 现成的实现在 store/sqlstore (只用 database/sql, 方言先只有 SQLite): 不带驱动、不建表, 建表语句
+// 由它给出, 应用放进自己的迁移。对 SQLite 的契约测试与一个示例内置应用在不发布的子模块 examples
+// (自带 go.mod, 不打 tag, 驱动只在那里)。
 // 日志写进 Config.Logger (nil = slog.Default()), 请求内的日志都带请求的 ctx。
 // akasha 服务自己就是「库 + 外壳」: 外壳负责配置、数据库、表结构与进程, 用的是同一套接口。
 //

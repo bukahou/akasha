@@ -50,6 +50,7 @@ audit       事件通知 (上游登录、同意、签发令牌)               �
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
 store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
+            (store/sqlstore: database/sql 上的现成实现, 先只有 SQLite; 不带驱动、不建表)
 ```
 
 以下几个不依赖库里别的包：
@@ -71,6 +72,8 @@ securityheaders  页面的安全响应头 (CSP)
 这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
 任何实现都要跑的契约测试：`account/accounttest`（账号存储）、`store/storetest`（逐个方法，用户编号由实现方给出）
 与 `op/optest`（判定与存储合起来）。
+现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言先只有 SQLite）：
+库不带 SQL 驱动、不建表，建表语句由 `sqlstore.SQLite.RecordsSchema()` / `AccountsSchema()` 给出，由应用放进自己的迁移。
 
 入口 `idp.NewEngine(idp.Config{…})` 校验配置并装配各包（不访问网络、不读写存储）；得到的 `Engine` 有
 `Register(mux)`（挂上全部端点）、`Endpoints()`（协议端点的种类，宿主据此配全局限流与跨源）、
@@ -225,12 +228,16 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 (cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
+(cd pkg/idp/examples && go test -race -count=1 ./...)  # 不发布的嵌套模块: 示例内置应用、sqlstore 在 SQLite 上的契约测试
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
 - 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
 - HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
-  （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它。
+  （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它，
+  `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着示例内置应用（SQLite 上的 `sqlstore`、
+  应用自己的用户模型）跑它。
+- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQLite 驱动只在它的依赖里。
 - `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
