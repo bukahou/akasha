@@ -1,0 +1,114 @@
+name: release-idp
+
+# pkg/idp (身份内核库) 是嵌套 Go 模块, 它的 tag 形如 pkg/idp/v0.1.0 ——
+# ⚠️ release.yml 的 'v*' 【匹配不到】它 (那个 tag 以 p 开头), 库的发布由本文件检查。
+# pkg/idp/examples 是库里的嵌套模块, 不打 tag、不随库发布 (模块的 zip 不含嵌套模块的目录)。
+on:
+  push:
+    tags: ['pkg/idp/v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要验证的已发布版本 (如 v0.1.0)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 与 release-oidcrp.yml 同一个理由: test.yml 的 test-idp 构建的是【checkout 出来的源码树】,
+  # 不是【外部消费者拉到的模块】。tag 忘了推、go.mod 里有 replace、go.sum 不一致、
+  # 嵌入的文件 (sqlstore 的建表语句) 没进模块的 zip —— 都只在消费者那一侧才暴露。
+  # 所以这里从【仓库之外】、以【已发布的版本号】、走【公共 proxy】拉一次。
+  consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 解析版本号
+        id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            v="${{ inputs.version }}"
+          else
+            # refs/tags/pkg/idp/v0.1.0 → v0.1.0
+            v="${GITHUB_REF#refs/tags/pkg/idp/}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "将以外部消费者身份验证: $v"
+
+      # 只取这个版本的 go.mod (读它声明的 Go 版本), 不取源码: 消费者在仓库之外的临时目录里构建
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/pkg/idp/${{ steps.ver.outputs.version }}
+          path: released
+          sparse-checkout: pkg/idp/go.mod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # 用模块自己声明的最低 Go 版本构建: 消费者至少要满足它
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: released/pkg/idp/go.mod
+          cache: false
+
+      - name: 以外部消费者身份拉取并编译
+        env:
+          # ⚠️ 显式清空这几项。runner 的默认配置若把本仓当私有/免校验,
+          # 就会把这个作业要检的东西恰好遮掉。
+          GOPRIVATE: ''
+          GONOSUMDB: ''
+          GONOSUMCHECK: ''
+          GOFLAGS: ''
+          GOPROXY: 'https://proxy.golang.org,direct'
+          GOSUMDB: 'sum.golang.org'
+        run: |
+          set -euo pipefail
+          v='${{ steps.ver.outputs.version }}'
+          work="$(mktemp -d)"
+          cd "$work"
+          go mod init consumercheck
+          cat > main.go <<'MAIN'
+          package main
+
+          import (
+          	"fmt"
+          	"strings"
+
+          	"github.com/bukahou/akasha/pkg/idp"
+          	"github.com/bukahou/akasha/pkg/idp/store/sqlstore"
+          )
+
+          // 调导出的符号: 只 import 不使用会被编译器优化掉, 检不出符号缺失。
+          // 建表语句是 embed 的文件: 读到它才说明文件进了模块的 zip。
+          func main() {
+          	if !idp.IssuerIsHTTPS("https://app.example.com") || idp.IssuerIsHTTPS("http://app.example.com") {
+          		panic("IssuerIsHTTPS 行为不符预期")
+          	}
+          	if !strings.Contains(sqlstore.SQLite.RecordsSchema(), "CREATE TABLE idp_auth_codes") ||
+          		!strings.Contains(sqlstore.SQLite.AccountsSchema(), "CREATE TABLE idp_users") {
+          		panic("sqlstore 的建表语句没有随模块发布")
+          	}
+          	fmt.Println("消费者视角验证通过")
+          }
+          MAIN
+
+          # 刚推的 tag 可能还没进 proxy 的缓存, 重试几次而不是直接失败
+          for i in 1 2 3 4 5; do
+            if go get "github.com/bukahou/akasha/pkg/idp@$v"; then
+              break
+            fi
+            echo "第 $i 次拉取失败 (proxy 可能尚未收录), 20 秒后重试"
+            sleep 20
+          done
+
+          go mod tidy
+          go run .
+
+          # go.sum 必须有该模块的条目 —— 它证明校验和数据库验证过这次拉取
+          grep -q "github.com/bukahou/akasha/pkg/idp $v" go.sum \
+            || { echo "✗ go.sum 中没有 $v 的条目"; exit 1; }
+          # 库不带 SQL 驱动、不带外壳的依赖: 消费者的模块图里不该出现它们
+          mods="$(go list -m all)"
+          if printf '%s\n' "$mods" | grep -E 'modernc.org/sqlite|mattn/go-sqlite3|gorm.io/|go-sql-driver/mysql|pressly/goose'; then
+            echo "✗ 消费者的模块图里出现了不该随库带来的依赖"; exit 1
+          fi
+          echo "✓ 已发布模块可被外部消费者拉取、编译、运行, 且校验和已验证"
