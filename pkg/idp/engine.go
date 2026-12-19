@@ -264,7 +264,7 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 		Pages: noticePages,
 		Host: &federation.HostHooks{
 			AfterUpstream:  cfg.SignIn.AfterUpstream,
-			UpstreamFailed: cfg.SignIn.UpstreamFailed,
+			UpstreamFailed: e.withParkedHandle(cfg.SignIn.UpstreamFailed),
 			FailedPage:     noticePages.SignInFailed,
 		},
 		Logger: cfg.Logger,

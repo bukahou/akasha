@@ -20,6 +20,12 @@ import (
 
 var ErrUserBanned = errors.New("账号已封禁")
 
+// NoUsername 给不用用户名的应用: 当 Policy.Username 用, 新账号的用户名一律为空 (账号存储要让多个空用户名
+// 不撞唯一约束)。
+func NoUsername(context.Context, UpstreamIdentity, func(string) (bool, error)) (string, error) {
+	return "", nil
+}
+
 // ErrNotAdmitted 账号策略不准这个新的上游身份建号 (Policy.Admit 返回 false)。
 var ErrNotAdmitted = errors.New("账号策略不准这个上游身份建号")
 

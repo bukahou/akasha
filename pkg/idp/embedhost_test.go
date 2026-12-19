@@ -48,6 +48,7 @@ func TestConformance_内置宿主(t *testing.T) {
 	t.Run("内置_句柄与同意凭证", h.checkHandles)
 	t.Run("内置_停用的用户续跑回投access_denied", h.checkDisabledContinue)
 	t.Run("内置_停用的用户在同意界面拒绝", h.checkDisabledDenyConsent)
+	t.Run("内置_准入不准与停用分开", h.checkNotAdmitted)
 	t.Run("内置_max_age", h.checkMaxAge)
 }
 
@@ -58,6 +59,8 @@ const (
 	embedResourceTTL  = 15 * time.Minute
 	embedScope        = "embedded.read"
 	embedMetaPrefix   = "https://client.example.test/oauth/"
+	// notAdmittedPrefix 上游编号以它开头的新身份, 账号策略不准建号
+	notAdmittedPrefix = "not-admitted-"
 )
 
 // embeddedHost 内置形的宿主: 库 + 一个假应用。
@@ -73,6 +76,8 @@ type embeddedHost struct {
 	mu       sync.Mutex
 	sessions map[string]*appSession
 	events   []audit.Event
+	// failures 应用收到的上游登录失败
+	failures []federation.UpstreamFailure
 	// internal 登录过的账号的内部稳定键 (事件里绝不能出现)
 	internal []string
 }
@@ -135,9 +140,9 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		SigningKey: key,
 		Secret:     rand.Text() + rand.Text(),
 		Accounts:   h.accounts,
-		// 这个应用不用用户名
-		AccountPolicy: account.Policy{Username: func(context.Context, account.UpstreamIdentity, func(string) (bool, error)) (string, error) {
-			return "", nil
+		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号
+		AccountPolicy: account.Policy{Username: account.NoUsername, Admit: func(_ context.Context, id account.UpstreamIdentity) bool {
+			return !strings.HasPrefix(id.Subject, notAdmittedPrefix)
 		}},
 		Records:                  store.NewMemory(),
 		Clients:                  clients,
@@ -265,11 +270,18 @@ func (h *embeddedHost) afterUpstream(w http.ResponseWriter, r *http.Request, use
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
-// upstreamFailed 上游登录没成功: 这次登录是为了一次授权的 (next 是续跑页), 就把拒绝回投给客户端;
-// 否则显示应用自己的错误页。
+// upstreamFailed 上游登录没成功: 这次登录是为了一次授权的 (库认出了句柄), 且原因是账号停用或不准建号,
+// 就把拒绝回投给客户端; 否则显示应用自己的错误页。
 func (h *embeddedHost) upstreamFailed(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure) {
-	if u, err := url.Parse(f.Next); err == nil && u.Path == "/app/continue" && f.Reason == federation.ReasonBanned {
-		target, err := h.engine.DenyAuthorize(r.Context(), u.Query().Get("next"), "access_denied", "the account is disabled")
+	h.mu.Lock()
+	h.failures = append(h.failures, f)
+	h.mu.Unlock()
+	desc := map[string]string{
+		federation.ReasonBanned:      "the account is disabled",
+		federation.ReasonNotAdmitted: "the account is not permitted to sign in",
+	}[f.Reason]
+	if f.Handle != "" && desc != "" {
+		target, err := h.engine.DenyAuthorize(r.Context(), f.Handle, "access_denied", desc)
 		if err == nil {
 			http.Redirect(w, r, target, http.StatusFound)
 			return

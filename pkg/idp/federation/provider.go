@@ -67,6 +67,9 @@ const (
 	ReasonUnavailable = "unavailable"
 	// ReasonBanned 账号被封禁, 且没有下游在等 (有的话按规范回投给下游)
 	ReasonBanned = "banned"
+	// ReasonNotAdmitted 账号策略不准这个新的上游身份建号 (account.Policy.Admit 返回 false)。
+	// 托管形里与 ReasonBanned 同样处理 (回投或回登录页), 只有事件与内置形的应用能分开它们
+	ReasonNotAdmitted = "not_admitted"
 	// ReasonInternal 本服务内部错误
 	ReasonInternal = "internal"
 )

@@ -3,10 +3,13 @@ package idp
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
+	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
@@ -48,6 +51,9 @@ type ConsentPrompt struct {
 	// Ticket 同意凭证: 用户决定后原样交回 ApproveConsent / DenyConsent。只对这个用户、这一次授权
 	// 有效, 5 分钟后过期。不含用户编号
 	Ticket string
+	// Handle 这次授权请求的句柄 (就是交给 ContinueAuthorize 的那个)。ApproveConsent 返回 ErrPromptChanged 时,
+	// 用它再调一次 ContinueAuthorize 重新问; 也可以交给 DenyAuthorize
+	Handle string
 	// ClientID / ClientName 要授权给谁。ClientByURL = 按网址认的客户端: ClientName 是网址的主机,
 	// ClaimedName 是它自称的名字 (未经核实, 显示时要标明)
 	ClientID    string
@@ -103,6 +109,7 @@ func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authe
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	return &AuthorizeResult{Consent: &ConsentPrompt{
 		Ticket:        e.handles.sealConsent(next, who.UserID, p.Scope),
+		Handle:        handle,
 		ClientID:      p.ClientID,
 		ClientName:    p.ClientName,
 		ClientByURL:   p.ClientByURL,
@@ -142,11 +149,19 @@ func (e *Engine) DenyConsent(ctx context.Context, ticket string, who Authenticat
 	if err != nil {
 		return "", err
 	}
-	p, target, err := e.op.DescribeParked(ctx, next, who.UserID)
-	if err != nil || p == nil {
-		return target, err
+	view, err := e.op.DescribeParked(ctx, next, who.UserID)
+	if err != nil {
+		return "", err
 	}
-	consent.LogDenied(ctx, e.log(), e.events, who.UserID, p)
+	if view.UserUnavailable {
+		// 账号这时已不可用: 回投的说明是账号停用, 事件写明原因 (不是用户自己的决定)
+		consent.LogDeniedUserUnavailable(ctx, e.log(), e.events, who.UserID, view.Prompt)
+		return view.RedirectURL, nil
+	}
+	if view.RedirectURL != "" {
+		return view.RedirectURL, nil
+	}
+	consent.LogDenied(ctx, e.log(), e.events, who.UserID, view.Prompt)
 	// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
 	return e.op.DenyParked(ctx, next, op.ErrCodeAccessDenied, "the user denied the request")
 }
@@ -201,4 +216,34 @@ func (e *Engine) openParked(handle string) (string, error) {
 		return "", ErrNotEmbedded
 	}
 	return e.handles.openParked(handle)
+}
+
+// withParkedHandle 把应用的 UpstreamFailed 包一层: 在 Next 里认出停车请求的句柄, 填进 Handle。
+// 应用没给 UpstreamFailed 时返回 nil (联邦端点改用库的提示页)。
+func (e *Engine) withParkedHandle(hook func(http.ResponseWriter, *http.Request, federation.UpstreamFailure)) func(
+	http.ResponseWriter, *http.Request, federation.UpstreamFailure) {
+	if hook == nil {
+		return nil
+	}
+	return func(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure) {
+		f.Handle = e.handleIn(f.Next)
+		hook(w, r, f)
+	}
+}
+
+// handleIn next (应用的续跑页地址) 的查询参数里, 库签过、未过期的停车请求句柄; 没有返回空串。
+// 只认签名对得上的: next 是浏览器带回来的, 里面的别的值不可信。
+func (e *Engine) handleIn(next string) string {
+	u, err := url.Parse(next)
+	if err != nil {
+		return ""
+	}
+	for _, values := range u.Query() {
+		for _, v := range values {
+			if _, err := e.handles.openParked(v); err == nil {
+				return v
+			}
+		}
+	}
+	return ""
 }

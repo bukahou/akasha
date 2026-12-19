@@ -117,6 +117,10 @@ type UpstreamFailure struct {
 	Reason string
 	// Next 发起时带的 next (还拿得到时; 上下文丢了为空串)
 	Next string
+	// Handle 这次登录是为了一次停车的授权请求时, 那个请求的句柄 (库在 Next 的查询参数里认出自己签过的、
+	// 未过期的句柄; ResumeURL 把句柄放在查询参数里时才认得出)。非空时应用可以直接调
+	// Engine.DenyAuthorize(ctx, Handle, …) 把拒绝回投给客户端; 空 = 不是为了授权, 或句柄已过期
+	Handle string
 }
 
 // Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
@@ -249,11 +253,15 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	user, created, err := h.accounts.SignInWithUpstream(r.Context(), upstream)
 	if err != nil {
 		if errors.Is(err, account.ErrUserBanned) || errors.Is(err, account.ErrNotAdmitted) {
+			reason := ReasonBanned
+			if errors.Is(err, account.ErrNotAdmitted) {
+				reason = ReasonNotAdmitted
+			}
 			if h.host != nil {
-				h.fail(w, r, name, ReasonBanned, next)
+				h.fail(w, r, name, reason, next)
 				return
 			}
-			h.notifyFailed(r, name, ReasonBanned)
+			h.notifyFailed(r, name, reason)
 			// 封禁是【下游有权知道】的结论: 重试没有意义, 换个 provider 也进不去。
 			// 按规范回投 access_denied, 让下游用自己的页面向用户解释 ——
 			// 把人留在 akasha 的裸页面上, RP 永远不知道发生了什么。

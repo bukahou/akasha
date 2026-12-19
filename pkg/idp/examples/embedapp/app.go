@@ -115,9 +115,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Secret:     cfg.Secret,
 		Accounts:   a.members,
 		// 没有用户名
-		AccountPolicy: account.Policy{Username: func(context.Context, account.UpstreamIdentity, func(string) (bool, error)) (string, error) {
-			return "", nil
-		}},
+		AccountPolicy:            account.Policy{Username: account.NoUsername},
 		Records:                  records,
 		Clients:                  cfg.Clients,
 		TrustedClientURLPrefixes: cfg.TrustedClientURLPrefixes,

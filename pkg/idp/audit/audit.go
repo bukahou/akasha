@@ -27,7 +27,8 @@ const (
 	UpstreamFailed Kind = "upstream.failed"
 	// ConsentGranted 用户同意了一次授权, 同意已记下 (UserID、ClientID、Resource、Scope)
 	ConsentGranted Kind = "consent.granted"
-	// ConsentDenied 用户拒绝了一次授权 (UserID、ClientID、Resource、Scope)
+	// ConsentDenied 用户拒绝了一次授权 (UserID、ClientID、Resource、Scope)。Reason 空 = 用户自己拒绝;
+	// ReasonAccountDisabled = 用户点了拒绝, 而账号这时已不可用 (回投的说明是账号停用)
 	ConsentDenied Kind = "consent.denied"
 	// ConsentRevoked 用户收回了对一个 (客户端, 资源) 的授权 (UserID、ClientID、Resource)
 	ConsentRevoked Kind = "consent.revoked"
@@ -44,7 +45,8 @@ type Event struct {
 	UserID account.UserID
 	// Provider 上游名 (上游登录的事件)
 	Provider string
-	// Reason 失败的原因码 (UpstreamFailed: cancelled、state、upstream、unavailable、banned、internal)
+	// Reason 原因码。UpstreamFailed: cancelled、state、upstream、unavailable、banned、not_admitted、internal;
+	// ConsentDenied: 空或 ReasonAccountDisabled
 	Reason string
 	// Created 这次登录新建了账号 (UpstreamSignedIn)
 	Created bool
@@ -57,6 +59,9 @@ type Event struct {
 	// Grant 签令牌用的授权方式 (TokenIssued): authorization_code 或 refresh_token
 	Grant string
 }
+
+// ReasonAccountDisabled ConsentDenied 的原因: 账号已不可用 (停用或已不存在)。
+const ReasonAccountDisabled = "account_disabled"
 
 // Observer 接收事件。nil = 不通知。
 type Observer func(ctx context.Context, e Event)

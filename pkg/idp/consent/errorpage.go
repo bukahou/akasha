@@ -31,12 +31,13 @@ var noticeKeys = append([]string{
 // signInFailedStatus 内置时上游登录没成功的提示页: 原因码 → 状态码。文案与登录页的提示相同
 // (键 login.error.<原因码>)。
 var signInFailedStatus = map[string]int{
-	"cancelled":   http.StatusBadRequest,
-	"state":       http.StatusBadRequest,
-	"upstream":    http.StatusBadGateway,
-	"unavailable": http.StatusServiceUnavailable,
-	"banned":      http.StatusForbidden,
-	"internal":    http.StatusInternalServerError,
+	"cancelled":    http.StatusBadRequest,
+	"state":        http.StatusBadRequest,
+	"upstream":     http.StatusBadGateway,
+	"unavailable":  http.StatusServiceUnavailable,
+	"banned":       http.StatusForbidden,
+	"not_admitted": http.StatusForbidden,
+	"internal":     http.StatusInternalServerError,
 }
 
 func signInFailedKeys() []string {

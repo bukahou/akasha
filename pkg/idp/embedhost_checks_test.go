@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
+	"github.com/bukahou/akasha/pkg/idp/federation"
 )
 
 // checkEvents 套件跑完后的事件: 各种事件都出现过; 没有一个事件带令牌形状的串或内部稳定键。
@@ -221,14 +222,18 @@ func (h *embeddedHost) checkDisabledContinue(t *testing.T) {
 }
 
 // checkDisabledDenyConsent 同意界面显示之后账号被停用, 用户再点拒绝: 回投的说明是账号停用 (不是用户拒绝),
-// 不记「用户拒绝了同意」的事件 —— 这次拒绝的原因是账号, 不是用户的决定。
+// 记一条 consent.denied 事件, 原因是账号停用 (不是用户自己的决定)。
 func (h *embeddedHost) checkDisabledDenyConsent(t *testing.T) {
 	ctx := t.Context()
 	user := h.newAppUser(t, "disabled-before-deny")
 	who := idp.Authenticated{UserID: user, At: time.Now()}
-	res, err := h.engine.ContinueAuthorize(ctx, h.parkWithState(t, h.target.ThirdParty, "", "st-deny"), who)
+	handle := h.parkWithState(t, h.target.ThirdParty, "", "st-deny")
+	res, err := h.engine.ContinueAuthorize(ctx, handle, who)
 	if err != nil || res.Consent == nil {
 		t.Fatalf("没有交回要问的内容: %+v %v", res, err)
+	}
+	if res.Consent.Handle != handle {
+		t.Errorf("要问的内容里的句柄 %q, 期望就是续跑用的那个", res.Consent.Handle)
 	}
 	if err := h.accounts.SetEnabled(user, false); err != nil {
 		t.Fatal(err)
@@ -244,10 +249,47 @@ func (h *embeddedHost) checkDisabledDenyConsent(t *testing.T) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	var denied []audit.Event
 	for _, e := range h.events {
 		if e.Kind == audit.ConsentDenied && e.UserID == user {
-			t.Errorf("停用的用户点拒绝, 记了「用户拒绝了同意」的事件: %+v", e)
+			denied = append(denied, e)
 		}
+	}
+	if len(denied) != 1 || denied[0].Reason != audit.ReasonAccountDisabled || denied[0].ClientID != h.target.ThirdParty.ID {
+		t.Errorf("停用的用户点拒绝之后的 consent.denied 事件: %+v, 期望一条、原因 %s", denied, audit.ReasonAccountDisabled)
+	}
+}
+
+// checkNotAdmitted 账号策略不准建号的新身份在一次授权中经上游登录: 应用收到的原因是 not_admitted
+// (与账号停用的 banned 分开), 带着这次请求的句柄; 应用据此回投的说明是「不准登录」。
+func (h *embeddedHost) checkNotAdmitted(t *testing.T) {
+	b := conformance.NewBrowser(t, nil)
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {h.target.Login.ID}, "redirect_uri": {h.target.Login.RedirectURI}, "scope": {"openid"},
+		"state": {"st-not-admitted"}, "code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"},
+	}
+	resume := conformance.MustLocation(t, b.Get(t, h.issuer+embedMount+"/authorize?"+q.Encode()))
+	user := conformance.TestUser{Key: notAdmittedPrefix + rand.Text(), Email: "na@example.test", Name: "Not Admitted"}
+	back := conformance.MustLocation(t, h.signInVia(t, b, resume.RequestURI(), user))
+	if back.Query().Get("error") != "access_denied" || back.Query().Get("error_description") != "the account is not permitted to sign in" ||
+		back.Query().Get("state") != "st-not-admitted" {
+		t.Errorf("不准建号的身份: 回到了 %s, 期望回投 access_denied、说明是不准登录", back)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	last := h.failures[len(h.failures)-1]
+	if last.Reason != federation.ReasonNotAdmitted || last.Handle != resume.Query().Get("next") {
+		t.Errorf("应用收到的失败: 原因 %q、句柄对得上 = %v; 期望 %q 与这次请求的句柄", last.Reason,
+			last.Handle == resume.Query().Get("next"), federation.ReasonNotAdmitted)
+	}
+	notified := false
+	for _, e := range h.events {
+		if e.Kind == audit.UpstreamFailed && e.Reason == federation.ReasonNotAdmitted {
+			notified = true
+		}
+	}
+	if !notified {
+		t.Error("没有 upstream.failed / not_admitted 事件")
 	}
 }
 

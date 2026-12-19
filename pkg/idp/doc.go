@@ -16,7 +16,10 @@
 // 前缀下 (Config.Mount)。停车的请求经 ResumeURL 交给应用的页面; 应用确认是谁之后调 ContinueAuthorize,
 // 要问同意时自己画界面, 用户决定后调 ApproveConsent / DenyConsent; 「已授权的应用」用 AuthorizedApps /
 // RevokeAuthorization。这些入口不写 HTTP 响应, 交回浏览器该去的地址。上游登录成功后交给
-// SignIn.AfterUpstream, 由应用建自己的会话。库相信应用传来的身份: 认出当前用户、挡跨站请求是应用的事;
+// SignIn.AfterUpstream, 由应用建自己的会话; 没成功交给 SignIn.UpstreamFailed (原因分开: 账号停用 banned、
+// 账号策略不准建号 not_admitted; 这次登录是为了一次授权时带着请求的句柄, 应用可直接 DenyAuthorize)。
+// 要问同意时交回的 ConsentPrompt 带着请求的句柄, 内容变了 (ErrPromptChanged) 用它重新续跑。不用用户名的应用
+// 把 account.NoUsername 当 AccountPolicy.Username。库相信应用传来的身份: 认出当前用户、挡跨站请求是应用的事;
 // 库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户与那一个请求有效。
 //
 // 上游 (Config.Upstreams) 由库按说明构造 (federation.OIDCUpstream; Google 用 federation.Google):

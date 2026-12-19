@@ -95,3 +95,12 @@ func LogDenied(ctx context.Context, logger *slog.Logger, events audit.Observer, 
 	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentDenied, UserID: userID, ClientID: p.ClientID,
 		Resource: p.Resource, Scope: p.Scope})
 }
+
+// LogDeniedUserUnavailable 用户在同意界面点了拒绝, 而账号这时已不可用 (回投的说明是账号停用):
+// 留痕、发 ConsentDenied 事件, 原因 audit.ReasonAccountDisabled。p 只用客户端、资源与范围。
+func LogDeniedUserUnavailable(ctx context.Context, logger *slog.Logger, events audit.Observer, userID account.UserID, p *Prompt) {
+	logger.InfoContext(ctx, "用户拒绝授权, 账号已不可用", "event", eventDenied, "reason", audit.ReasonAccountDisabled,
+		"client_id", p.ClientID, "resource", p.Resource, "scope", p.Scope)
+	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentDenied, Reason: audit.ReasonAccountDisabled,
+		UserID: userID, ClientID: p.ClientID, Resource: p.Resource, Scope: p.Scope})
+}

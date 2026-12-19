@@ -100,23 +100,39 @@ func (h *Handler) ApproveParked(ctx context.Context, next string, userID account
 // ErrPromptChanged 用户看到之后, 授权的内容变了 (资源登记改了范围等): 要重新给用户看。
 var ErrPromptChanged = errors.New("授权的内容在用户看到之后变了, 要重新问")
 
-// DescribeParked 停车的请求给 userID 看的内容 (不论要不要问)。请求已失效时返回 *ParkedError 或
-// 能回投的地址 (此时 Prompt 为 nil)。
-func (h *Handler) DescribeParked(ctx context.Context, next string, userID account.UserID) (*consent.Prompt, string, error) {
+// ParkedView DescribeParked 的结果, 三种之一:
+//   - 正常: Prompt 是给用户看的内容, RedirectURL 为空
+//   - 请求已失效但能回投: RedirectURL 是回投的地址, Prompt 为 nil
+//   - 用户不可用 (不存在或已停用): UserUnavailable, RedirectURL 是 access_denied 的回投 (说明是账号停用),
+//     Prompt 只有这次授权的客户端、资源与范围 (给留痕用, 不含账号的资料)
+type ParkedView struct {
+	Prompt          *consent.Prompt
+	RedirectURL     string
+	UserUnavailable bool
+}
+
+// DescribeParked 停车的请求给 userID 看的内容 (不论要不要问)。请求已失效又不能回投时返回 *ParkedError。
+func (h *Handler) DescribeParked(ctx context.Context, next string, userID account.UserID) (*ParkedView, error) {
 	a, q, err := h.parkedAuthorization(ctx, next)
 	if err != nil {
 		target, perr := h.parkedFailure(ctx, q, err)
-		return nil, target, perr
+		if perr != nil {
+			return nil, perr
+		}
+		return &ParkedView{RedirectURL: target}, nil
 	}
 	u, err := h.svc.users.GetUserByID(ctx, userID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if !u.Usable() {
 		target, err := h.denyURL(ctx, a, ErrCodeAccessDenied, accountDisabledDesc)
-		return nil, target, err
+		if err != nil {
+			return nil, err
+		}
+		return &ParkedView{Prompt: h.describe(a, &account.User{}), RedirectURL: target, UserUnavailable: true}, nil
 	}
-	return h.describe(a, u), "", nil
+	return &ParkedView{Prompt: h.describe(a, u)}, nil
 }
 
 // DenyParked 把拒绝回投给客户端 (用户拒绝、应用不让继续)。errCode 与 desc 由调用方核对过。

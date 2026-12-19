@@ -3,6 +3,7 @@ package idp
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -99,5 +100,25 @@ func TestHandleSealer(t *testing.T) {
 	other.now = func() time.Time { return now }
 	if _, err := other.openParked(h); !errors.Is(err, ErrInvalidHandle) {
 		t.Errorf("别的密钥签的句柄被认了: %v", err)
+	}
+}
+
+// TestHandleIn 上游登录失败时库在 next 的查询参数里认出停车请求的句柄: 只认签名对得上的。
+func TestHandleIn(t *testing.T) {
+	e := &Engine{handles: newHandleSealer("0123456789abcdef0123456789abcdef", 0)}
+	handle := e.handles.sealParked("/oauth/authorize?client_id=c")
+	forged := newHandleSealer("another-secret-another-secret-xx", 0).sealParked("/oauth/authorize?client_id=c")
+	for name, c := range map[string]struct{ next, want string }{
+		"续跑页带着句柄":      {"/app/continue?next=" + url.QueryEscape(handle), handle},
+		"别的参数在前":       {"/app/continue?lang=en&h=" + url.QueryEscape(handle), handle},
+		"别的密钥签的":       {"/app/continue?next=" + url.QueryEscape(forged), ""},
+		"随便一个串":        {"/app/continue?next=not-a-handle", ""},
+		"没有查询参数":       {"/app/apps", ""},
+		"空串":           {"", ""},
+		"句柄放在路径里 (不认)": {"/app/continue/" + handle, ""},
+	} {
+		if got := e.handleIn(c.next); got != c.want {
+			t.Errorf("%s: 认出 %q, 期望 %q", name, got, c.want)
+		}
 	}
 }

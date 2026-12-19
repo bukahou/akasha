@@ -35,20 +35,20 @@ func (a *App) afterUpstream(w http.ResponseWriter, r *http.Request, user *accoun
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
-// upstreamFailed 上游登录没成功。这次登录是为了一次授权 (回到「继续授权」页)、而原因是账号被停用时,
-// 把拒绝回投给客户端; 其余的显示应用自己的错误页。
+// upstreamFailed 上游登录没成功。这次登录是为了一次授权 (库认出了请求的句柄)、而原因是账号停用或
+// 不准建号时, 把拒绝回投给客户端; 其余的显示应用自己的错误页。
 func (a *App) upstreamFailed(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure) {
-	if u, err := url.Parse(f.Next); err == nil && u.Path == pathContinue && f.Reason == federation.ReasonBanned {
-		target, err := a.engine.DenyAuthorize(r.Context(), u.Query().Get("next"), "access_denied", "the account is disabled")
+	if desc := denialFor[f.Reason]; f.Handle != "" && desc != "" {
+		target, err := a.engine.DenyAuthorize(r.Context(), f.Handle, "access_denied", desc)
 		if err == nil {
 			http.Redirect(w, r, target, http.StatusFound)
 			return
 		}
-		a.logger.WarnContext(r.Context(), "回投账号停用失败", "err", err)
+		a.logger.WarnContext(r.Context(), "回投拒绝失败", "reason", f.Reason, "err", err)
 	}
 	status := http.StatusBadRequest
 	switch f.Reason {
-	case federation.ReasonBanned:
+	case federation.ReasonBanned, federation.ReasonNotAdmitted:
 		status = http.StatusForbidden
 	case federation.ReasonUpstream:
 		status = http.StatusBadGateway
@@ -58,6 +58,12 @@ func (a *App) upstreamFailed(w http.ResponseWriter, r *http.Request, f federatio
 		status = http.StatusInternalServerError
 	}
 	render(w, status, messagePage, map[string]string{"Title": "登录没有成功", "Detail": "原因: " + f.Reason})
+}
+
+// denialFor 上游登录失败的原因 → 回投给客户端的说明 (只有这两种回投; 别的原因重试可能就好, 留在应用里)。
+var denialFor = map[string]string{
+	federation.ReasonBanned:      "the account is disabled",
+	federation.ReasonNotAdmitted: "the account is not permitted to sign in",
 }
 
 // continueAuthorize 「继续授权」页: 没登录先登录; 登录了就把会话里的身份交给身份内核续跑。
@@ -83,7 +89,7 @@ func (a *App) continueAuthorize(w http.ResponseWriter, r *http.Request) {
 	case res.RedirectURL != "":
 		http.Redirect(w, r, res.RedirectURL, http.StatusFound)
 	default:
-		render(w, http.StatusOK, consentPage, map[string]any{"P": res.Consent, "CSRF": sess.csrf, "Handle": handle, "Action": pathConsent})
+		render(w, http.StatusOK, consentPage, map[string]any{"P": res.Consent, "CSRF": sess.csrf, "Action": pathConsent})
 	}
 }
 
@@ -183,7 +189,7 @@ var consentPage = template.Must(template.New("consent").Funcs(template.FuncMap{
 {{if .P.Resource}}<p>要访问: {{.P.ResourceName}}</p>{{end}}
 <ul>{{range .P.Scopes}}<li>{{scopeText .}}</li>{{end}}</ul>
 {{if .P.LocalRedirect}}<p>结果会送回这台设备上的程序 ({{.P.RedirectURI}}), 请确认是你自己启动的。</p>{{end}}
-<form method="post" action="{{.Action}}"><input type="hidden" name="ticket" value="{{.P.Ticket}}"><input type="hidden" name="next" value="{{.Handle}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<form method="post" action="{{.Action}}"><input type="hidden" name="ticket" value="{{.P.Ticket}}"><input type="hidden" name="next" value="{{.P.Handle}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <button name="decision" value="allow">允许</button><button name="decision" value="deny">拒绝</button></form></html>`))
 
 var appsPage = template.Must(template.New("apps").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>已授权的应用</title>
