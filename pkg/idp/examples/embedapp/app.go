@@ -126,6 +126,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			ResumeURL:      func(next string) string { return pathContinue + "?next=" + url.QueryEscape(next) },
 			AfterUpstream:  a.afterUpstream,
 			UpstreamFailed: a.upstreamFailed,
+			EndSession:     a.endSession,
 		},
 		Events:        a.logEvent,
 		TTL:           cfg.TTL,

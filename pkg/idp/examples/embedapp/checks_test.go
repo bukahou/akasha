@@ -141,6 +141,11 @@ func (h *host) checkTicketOwner(t *testing.T) {
 	bobUser := conformance.TestUser{Key: "ticket-bob-" + rand.Text(), Email: "bob@example.test", Name: "Bob"}
 
 	page := h.consentPageFor(t, alice, aliceUser)
+	// 同意界面不许被嵌进框架 (点击劫持); 允许之后的 302 去回调来源, form-action 要放行它
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") ||
+		!strings.Contains(csp, "https://partner.example.test") || page.Header.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("同意界面的安全头: CSP %q, X-Frame-Options %q", csp, page.Header.Get("X-Frame-Options"))
+	}
 	aliceFields := formFields(conformance.Body(t, page))
 	bobFields := formFields(conformance.Body(t, h.consentPageFor(t, bob, bobUser)))
 

@@ -60,6 +60,21 @@ func (s *sessions) current(r *http.Request) *session {
 	return &copied
 }
 
+// endFor 请求带的会话属于 member 时结束它 (删掉记录、清 cookie); 别人的会话不动。
+func (s *sessions) endFor(w http.ResponseWriter, r *http.Request, member account.UserID, secure bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess := s.byID[c.Value]; sess != nil && sess.member == member {
+		delete(s.byID, c.Value)
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+			HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
+	}
+}
+
 // checkCSRF 表单里的令牌与会话的相同。
 func (sess *session) checkCSRF(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) == 1

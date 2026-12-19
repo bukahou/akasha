@@ -117,6 +117,26 @@ type SignIn struct {
 	// SafeNext 发起上游登录时带的 next 能不能去; nil = 只认本站路径 (rp.DefaultSafeNext: 以单个 / 开头、
 	// 没有 scheme 与主机、不含控制字符与反斜杠)
 	SafeNext func(next string) bool
+	// EndSession 可选: RP 发起的登出 (/end_session) 合规时, 让应用结束自己的登录会话。nil = 不调 (库只按规范
+	// 把人送回 RP 或显示已登出页, 应用的会话不受影响)。
+	//
+	// 只在请求合规时调: 表单读得出、参数不重复、给了 id_token_hint 就必须是本服务签的 id_token 且与 client_id
+	// 一致; 带了 post_logout_redirect_uri 时客户端认得出、地址在它的白名单里。在库写响应之前调;
+	// w 只收 Set-Cookie (例如清掉应用的会话 cookie), 别的响应头、状态码与正文都被丢掉 —— 回跳与否由库决定。
+	// 返回错误或 panic 时登出流程照常完成, 库记日志与 session.ended 事件 (Reason hook_failed)。
+	//
+	// ⚠️ 任何网页都能让浏览器打开 /end_session (GET)。s.UserID 为空 (没有可信的 id_token_hint) 时, 直接结束
+	// 当前会话等于允许跨站让用户登出; 建议只在 s.UserID 与当前会话的用户相同时结束, 否则让用户确认。
+	EndSession func(w http.ResponseWriter, r *http.Request, s EndSessionRequest) error
+}
+
+// EndSessionRequest 一次合规的 RP 发起的登出。
+type EndSessionRequest struct {
+	// UserID 经 id_token_hint 认出的用户 (本服务签的 id_token, 不看过期; 它的 sub 按 aud 反查 pairwise 映射);
+	// 没给 hint、映射里没有时为空
+	UserID account.UserID
+	// ClientID 发起登出的客户端 (client_id 参数, 或 hint 的 aud); 认不出为空
+	ClientID string
 }
 
 // DefaultRequestTTL 停车的请求句柄交给应用之后默认的有效期 (含用户在应用里登录的时间)。
@@ -160,7 +180,7 @@ var (
 	errNoRecords          = errors.New("Records 为空")
 	errNoClients          = errors.New("Clients 为空")
 	errDupUpstream        = errors.New("Upstreams 里有重名的上游")
-	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、UpstreamFailed、SafeNext 只在内置形 (ResumeURL 非 nil) 时有意义")
+	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、UpstreamFailed、SafeNext、EndSession 只在内置形 (ResumeURL 非 nil) 时有意义")
 	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 必填")
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
@@ -188,7 +208,7 @@ func (c *Config) validate() error {
 		errs = append(errs, errNegativeRequestTTL)
 	}
 	if !c.SignIn.embedded() && (c.SignIn.RequestTTL != 0 || c.SignIn.AfterUpstream != nil ||
-		c.SignIn.UpstreamFailed != nil || c.SignIn.SafeNext != nil) {
+		c.SignIn.UpstreamFailed != nil || c.SignIn.SafeNext != nil || c.SignIn.EndSession != nil) {
 		errs = append(errs, errSignInHostedOnly)
 	}
 	if c.SignIn.embedded() && len(c.Upstreams) > 0 && c.SignIn.AfterUpstream == nil {

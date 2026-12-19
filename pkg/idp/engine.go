@@ -137,7 +137,14 @@ func NewEngine(cfg Config) (*Engine, error) {
 		loginLinks = op.LoginLinks{Resume: resume, InternalError: resume("")}
 	}
 
+	var endSession op.EndSessionHook
+	if hook := cfg.SignIn.EndSession; hook != nil && e.embedded {
+		endSession = func(w http.ResponseWriter, r *http.Request, userID account.UserID, clientID string) error {
+			return hook(w, r, EndSessionRequest{UserID: userID, ClientID: clientID})
+		}
+	}
 	opHandler, err := op.NewHandler(op.HandlerDeps{
+		EndSession:              endSession,
 		Service:                 opSvc,
 		Clients:                 frontClients,
 		BackChannelClients:      backClients,

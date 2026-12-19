@@ -48,6 +48,8 @@ type HandlerDeps struct {
 	Logger *slog.Logger
 	// Events 签发令牌的事件通知; nil = 不通知
 	Events audit.Observer
+	// EndSession 内置形: 登出请求合规时让应用结束自己的登录会话 (见 EndSessionHook); nil = 不调
+	EndSession EndSessionHook
 }
 
 // LoginLinks 把人送去登录页的地址。登录页归 login 包, 由装配方从它那里取来注入 (op 不依赖它)。
@@ -81,6 +83,8 @@ type Handler struct {
 	login         LoginLinks
 	logger        *slog.Logger
 	events        audit.Observer
+	// endSessionHook 内置形的应用登出钩子; nil = 没有
+	endSessionHook EndSessionHook
 }
 
 // errMissingLoginLinks 没给登录页地址: 要把人送去登录页时 (每一次授权都要) 才会发现, 所以在构造时就拒绝。
@@ -107,6 +111,7 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 		metadataLog:             ratelimit.NewLogGate(),
 		logger:                  d.Logger,
 		events:                  d.Events,
+		endSessionHook:          d.EndSession,
 	}, nil
 }
 

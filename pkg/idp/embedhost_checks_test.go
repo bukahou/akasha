@@ -56,7 +56,8 @@ func (h *embeddedHost) checkEvents(t *testing.T) {
 				}
 			}
 		}
-		if e.Kind != audit.UpstreamFailed && e.UserID == "" {
+		// 上游登录失败时不知道是谁; 登出时 id_token_hint 认不出 (或没给) 也不知道
+		if e.Kind != audit.UpstreamFailed && e.Kind != audit.SessionEnded && e.UserID == "" {
 			t.Errorf("事件 %s 没有用户编号", e.Kind)
 		}
 	}
@@ -454,4 +455,124 @@ func (h *embeddedHost) checkLongestRoundTrip(t *testing.T) {
 	if code.Query().Get("code") == "" || code.Query().Get("state") != q.Get("state") {
 		t.Errorf("最长的请求续跑之后: %.200s, 期望带授权码与原样的 state 回到客户端", code)
 	}
+}
+
+// checkEndSession 应用的登出钩子: 只在登出请求合规时调; 拿到的用户是 id_token_hint 认出的那个; 钩子能清
+// 应用的会话 cookie, 改不了库的回跳; 钩子 panic 或出错时登出照常回跳, 记 session.ended (hook_failed)。
+func (h *embeddedHost) checkEndSession(t *testing.T) {
+	b := conformance.NewBrowser(t, nil)
+	user := conformance.TestUser{Key: "logout-" + rand.Text(), Email: "logout@example.test", Name: "Logout"}
+	idToken := h.idTokenFor(t, b, user)
+	member := h.userOf(t, user).ID
+	login := h.target.Login
+	calls := func() []idp.EndSessionRequest {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		out := append([]idp.EndSessionRequest(nil), h.endSessions...)
+		h.endSessions = nil
+		return out
+	}
+	calls()
+	logout := func(q url.Values) *http.Response {
+		return b.Get(t, h.issuer+embedMount+"/end_session?"+q.Encode())
+	}
+	valid := url.Values{"id_token_hint": {idToken}, "client_id": {login.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}, "state": {"st-out"}}
+
+	// 不合规的请求: 照旧不回跳 (或照旧回跳), 但不调钩子
+	tampered := idToken[:len(idToken)-2] + map[bool]string{true: "AA", false: "BB"}[strings.HasSuffix(idToken, "BB")]
+	for name, q := range map[string]url.Values{
+		"hint 签名被改":            {"id_token_hint": {tampered}, "client_id": {login.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}},
+		"hint 与 client_id 对不上": {"id_token_hint": {idToken}, "client_id": {h.target.OtherLogin.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}},
+		"参数重复":                 {"id_token_hint": {idToken}, "client_id": {login.ID, login.ID}},
+		"回跳不在名单里":              {"id_token_hint": {idToken}, "client_id": {login.ID}, "post_logout_redirect_uri": {"https://evil.example.test/"}},
+	} {
+		logout(q)
+		if got := calls(); len(got) != 0 {
+			t.Errorf("%s: 调了登出钩子 %+v", name, got)
+		}
+	}
+	if h.session(b.Get(t, h.issuer+"/app/apps").Request) == nil {
+		t.Fatal("对照: 不合规的登出之后应用的会话应当还在")
+	}
+
+	// 合规的请求: 调钩子 (认出的是这个用户), 应用清掉会话, 库照常回跳
+	resp := logout(valid)
+	if loc := conformance.MustLocation(t, resp); !strings.HasPrefix(loc.String(), login.PostLogoutRedirectURI) || loc.Query().Get("state") != "st-out" {
+		t.Errorf("合规的登出回跳到 %s", loc)
+	}
+	if got := calls(); len(got) != 1 || got[0].UserID != member || got[0].ClientID != login.ID {
+		t.Errorf("登出钩子收到 %+v, 期望一次、用户 %q、客户端 %q", got, member, login.ID)
+	}
+	cleared := false
+	for _, c := range resp.Cookies() {
+		cleared = cleared || (c.Name == sessionCookie && c.MaxAge < 0)
+	}
+	if !cleared {
+		t.Error("合规的登出响应里没有清应用会话的 cookie")
+	}
+	// 没有回跳目标、没有 hint 也合规: 调钩子, 用户为空 (应用不动会话)
+	logout(url.Values{})
+	if got := calls(); len(got) != 1 || got[0].UserID != "" {
+		t.Errorf("没有参数的登出: 钩子收到 %+v, 期望一次、用户为空", got)
+	}
+
+	// 钩子 panic 或出错 (还想改响应): 照常回跳, 记 session.ended / hook_failed
+	for _, mode := range []string{"panic", "error"} {
+		h.mu.Lock()
+		h.endSessionMode = mode
+		h.mu.Unlock()
+		resp := logout(valid)
+		if loc, err := resp.Location(); err != nil || !strings.HasPrefix(loc.String(), login.PostLogoutRedirectURI) || resp.StatusCode != http.StatusFound {
+			t.Errorf("钩子 %s: %d %v, 期望照常回跳到登出回跳地址", mode, resp.StatusCode, loc)
+		}
+		if body := conformance.Body(t, resp); strings.Contains(body, "app error") {
+			t.Errorf("钩子 %s: 它写的正文进了响应", mode)
+		}
+	}
+	h.mu.Lock()
+	h.endSessionMode = ""
+	failed := 0
+	for _, e := range h.events {
+		if e.Kind == audit.SessionEnded && e.Reason == audit.ReasonHookFailed && e.UserID == member {
+			failed++
+		}
+	}
+	h.mu.Unlock()
+	if failed != 2 {
+		t.Errorf("hook_failed 的 session.ended 事件 %d 条, 期望 2", failed)
+	}
+}
+
+// idTokenFor 经应用登录 user, 走完一次授权码换令牌, 返回 id_token。
+func (h *embeddedHost) idTokenFor(t *testing.T, b *conformance.Browser, user conformance.TestUser) string {
+	t.Helper()
+	verifier := rand.Text() + rand.Text()
+	sum := sha256.Sum256([]byte(verifier))
+	c := h.target.Login
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {c.ID}, "redirect_uri": {c.RedirectURI}, "scope": {"openid"}, "state": {"st"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+	}
+	back := h.signIn(t, b, b.Get(t, h.issuer+embedMount+"/authorize?"+q.Encode()), user)
+	code := conformance.MustLocation(t, b.Get(t, h.issuer+conformance.MustLocation(t, back).RequestURI())).Query().Get("code")
+	req, err := http.NewRequest(http.MethodPost, h.issuer+embedMount+"/token", strings.NewReader(url.Values{
+		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {c.RedirectURI}, "code_verifier": {verifier},
+	}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(c.ID), url.QueryEscape(c.Secret))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var tokens struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil || tokens.IDToken == "" {
+		t.Fatalf("换令牌: %d %v", resp.StatusCode, err)
+	}
+	return tokens.IDToken
 }

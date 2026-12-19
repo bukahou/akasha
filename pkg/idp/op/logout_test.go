@@ -57,7 +57,7 @@ func newLogoutMux(t *testing.T, pages ...NoticePages) *http.ServeMux {
 	return mux
 }
 
-// logoutHint 一张 id_token_hint (已过期也照样用于识别, 见 clientFromIDTokenHint)。
+// logoutHint 一张 id_token_hint (已过期也照样用于识别, 见 idTokenHint)。
 func logoutHint(t *testing.T, typ, iss, aud string) string {
 	t.Helper()
 	tok, err := testSigner{}.SignClaims(typ, jwt.MapClaims{

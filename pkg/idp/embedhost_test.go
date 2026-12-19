@@ -50,6 +50,7 @@ func TestConformance_内置宿主(t *testing.T) {
 	t.Run("内置_停用的用户在同意界面拒绝", h.checkDisabledDenyConsent)
 	t.Run("内置_准入不准与停用分开", h.checkNotAdmitted)
 	t.Run("内置_最长请求的上游往返", h.checkLongestRoundTrip)
+	t.Run("内置_登出钩子", h.checkEndSession)
 	t.Run("内置_max_age", h.checkMaxAge)
 }
 
@@ -79,6 +80,9 @@ type embeddedHost struct {
 	events   []audit.Event
 	// failures 应用收到的上游登录失败
 	failures []federation.UpstreamFailure
+	// endSessions 应用的登出钩子收到的; endSessionMode 测试让它 panic ("panic") 或出错 ("error")
+	endSessions    []idp.EndSessionRequest
+	endSessionMode string
 	// internal 登录过的账号的内部稳定键 (事件里绝不能出现)
 	internal []string
 }
@@ -158,6 +162,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 			ResumeURL:      func(next string) string { return "/app/continue?next=" + url.QueryEscape(next) },
 			AfterUpstream:  h.afterUpstream,
 			UpstreamFailed: h.upstreamFailed,
+			EndSession:     h.endSession,
 		},
 		TTL: op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 24 * time.Hour,
 			AuthCode: time.Minute, RefreshMaxLifetime: 48 * time.Hour},
@@ -377,6 +382,36 @@ func (h *embeddedHost) revokeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/app/apps?revoked=1", http.StatusSeeOther)
+}
+
+// endSession 应用的登出钩子: id_token_hint 认出的就是当前会话的用户时结束会话 (清 cookie); 认不出不动会话
+// (任何网页都能让浏览器打开 /end_session)。
+func (h *embeddedHost) endSession(w http.ResponseWriter, r *http.Request, s idp.EndSessionRequest) error {
+	h.mu.Lock()
+	h.endSessions = append(h.endSessions, s)
+	mode := h.endSessionMode
+	h.mu.Unlock()
+	switch mode {
+	case "panic":
+		panic("app logout broke")
+	case "error":
+		// 想改响应: 库不让 (只收 Set-Cookie)
+		w.Header().Set("Location", "https://evil.example.test/")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("app error"))
+		return errors.New("app logout failed")
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if sess := h.sessions[c.Value]; sess != nil && s.UserID != "" && sess.userID == s.UserID {
+		delete(h.sessions, c.Value)
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	}
+	return nil
 }
 
 func (h *embeddedHost) recordEvent(_ context.Context, e audit.Event) {

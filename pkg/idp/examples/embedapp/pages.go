@@ -10,6 +10,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
 
 // 应用自己的页面。身份内核不画页面 (内置形): 停车的授权请求交到「继续授权」页, 同意界面与
@@ -89,6 +90,8 @@ func (a *App) continueAuthorize(w http.ResponseWriter, r *http.Request) {
 	case res.RedirectURL != "":
 		http.Redirect(w, r, res.RedirectURL, http.StatusFound)
 	default:
+		// 允许之后本站会 302 去客户端的回调地址: CSP 的 form-action 要放行那个来源, 否则浏览器拦下这一跳
+		w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(res.Consent.RedirectURI)))
 		render(w, http.StatusOK, consentPage, map[string]any{"P": res.Consent, "CSRF": sess.csrf, "Action": pathConsent})
 	}
 }
@@ -166,7 +169,14 @@ func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	render(w, http.StatusInternalServerError, messagePage, map[string]string{"Title": "出错了", "Detail": "请稍后再试。"})
 }
 
+// render 写一个页面。所有页面都不许被别的站点嵌进框架 (同意界面是点击劫持的标准目标: 透明 iframe 诱导
+// 用户点「允许」; 同意凭证挡得住跨站请求, 挡不住用户本人的点击): CSP frame-ancestors 'none' 与
+// X-Frame-Options DENY。CSP 用库的那一份 (与库自己的页面相同); 调用方已设了 (同意界面要放行回调来源) 就不覆盖。
 func render(w http.ResponseWriter, status int, page *template.Template, data any) {
+	if w.Header().Get("Content-Security-Policy") == "" {
+		w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy())
+	}
+	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -203,6 +213,24 @@ var identityScopeText = map[string]string{
 	"email":          "你的邮箱地址",
 	"profile":        "你的名字与头像",
 	"offline_access": "在你不在线时继续访问",
+}
+
+// originOf 地址的来源 (scheme://host[:port]); 解析不了返回空串 (CSP 不放行任何额外来源)。
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// endSession RP 发起的登出 (库的 /end_session 合规时调): id_token_hint 认出的就是当前会话的成员时结束会话。
+// 认不出 (没给 hint) 时不动会话 —— 任何网页都能让浏览器打开 /end_session, 直接结束就是允许跨站让用户登出。
+func (a *App) endSession(w http.ResponseWriter, r *http.Request, s idp.EndSessionRequest) error {
+	if s.UserID != "" {
+		a.sessions.endFor(w, r, s.UserID, a.secure)
+	}
+	return nil
 }
 
 func scopeText(s consent.ScopeInfo) string {
