@@ -93,11 +93,14 @@ type ParkedError = op.ParkedError
 // 重新校验客户端、回调地址与资源; 用户不可用时回投 access_denied; 要问同意时交回 ConsentPrompt;
 // 不用问 (标了免同意的客户端、同意过且范围没扩大) 就签授权码。
 func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authenticated) (*AuthorizeResult, error) {
-	next, err := e.openParked(handle)
+	if !e.embedded {
+		return nil, ErrNotEmbedded
+	}
+	next, parkedAt, err := e.handles.openParkedAt(handle)
 	if err != nil {
 		return nil, err
 	}
-	res, err := e.op.ResumeParked(ctx, next, who.UserID, who.At)
+	res, err := e.op.ResumeParked(ctx, next, who.UserID, who.At, parkedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +111,7 @@ func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authe
 	e.log().InfoContext(ctx, "交给应用问用户同意", "event", "consent.prompted", "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 	return &AuthorizeResult{Consent: &ConsentPrompt{
-		Ticket:        e.handles.sealConsent(next, who.UserID, p.Scope),
+		Ticket:        e.handles.sealConsent(next, who.UserID, p.Scope, parkedAt),
 		Handle:        handle,
 		ClientID:      p.ClientID,
 		ClientName:    p.ClientName,
@@ -129,11 +132,11 @@ func (e *Engine) ApproveConsent(ctx context.Context, ticket string, who Authenti
 	if !e.embedded {
 		return "", ErrNotEmbedded
 	}
-	next, scope, err := e.handles.openConsent(ticket, who.UserID)
+	next, scope, parkedAt, err := e.handles.openConsent(ticket, who.UserID)
 	if err != nil {
 		return "", err
 	}
-	return e.op.ApproveParked(ctx, next, who.UserID, who.At, scope, func(p *consent.Prompt) error {
+	return e.op.ApproveParked(ctx, next, who.UserID, who.At, parkedAt, scope, func(p *consent.Prompt) error {
 		_, err := e.consent.Grant(ctx, e.log(), e.events, who.UserID, p)
 		return err
 	})
@@ -145,7 +148,7 @@ func (e *Engine) DenyConsent(ctx context.Context, ticket string, who Authenticat
 	if !e.embedded {
 		return "", ErrNotEmbedded
 	}
-	next, _, err := e.handles.openConsent(ticket, who.UserID)
+	next, _, _, err := e.handles.openConsent(ticket, who.UserID)
 	if err != nil {
 		return "", err
 	}

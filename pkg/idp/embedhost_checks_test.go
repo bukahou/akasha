@@ -310,6 +310,27 @@ func (h *embeddedHost) checkMaxAge(t *testing.T) {
 	if err != nil || !strings.Contains(res.RedirectURL, "code=") {
 		t.Errorf("刚登录: %+v %v", res, err)
 	}
+
+	// max_age=0: 停车之后才登录的算满足 (否则永远要重新登录); 停车之前登录的要重新登录
+	zero := h.park(t, h.target.Login, "0")
+	if _, err := h.engine.ContinueAuthorize(ctx, zero, idp.Authenticated{UserID: user, At: time.Now().Add(-2 * time.Minute)}); !errors.Is(err, idp.ErrReauthenticate) {
+		t.Errorf("两分钟前登录、max_age=0: %v, 期望 ErrReauthenticate", err)
+	}
+	if res, err := h.engine.ContinueAuthorize(ctx, zero, idp.Authenticated{UserID: user, At: time.Now()}); err != nil || !strings.Contains(res.RedirectURL, "code=") {
+		t.Errorf("停车之后登录、max_age=0: %+v %v, 期望签出授权码", res, err)
+	}
+
+	// 同意界面: 停车之后登录, 在界面上停留得比 max_age 久, 点允许照样签码 (不回到重新登录的循环)
+	consentHandle := h.parkWithState(t, h.target.ThirdParty, "0", rand.Text())
+	signedIn := idp.Authenticated{UserID: user, At: time.Now()}
+	asked, err := h.engine.ContinueAuthorize(ctx, consentHandle, signedIn)
+	if err != nil || asked.Consent == nil {
+		t.Fatalf("max_age=0 的同意: %+v %v", asked, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if target, err := h.engine.ApproveConsent(ctx, asked.Consent.Ticket, signedIn); err != nil || !strings.Contains(target, "code=") {
+		t.Errorf("在同意界面停留之后允许、max_age=0: %q %v, 期望签出授权码", target, err)
+	}
 }
 
 // newAppUser 在应用的账号存储里直接建一个可用的账号 (应用自己的本地账号)。

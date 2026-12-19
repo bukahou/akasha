@@ -55,9 +55,9 @@ type Resume struct {
 	Consent *consent.Prompt
 }
 
-// ResumeParked 应用确认了 userID (在 authTime 登录) 之后续跑停车的请求 next。
-func (h *Handler) ResumeParked(ctx context.Context, next string, userID account.UserID, authTime time.Time) (*Resume, error) {
-	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime)
+// ResumeParked 应用确认了 userID (在 authTime 登录) 之后续跑停车的请求 next (在 parkedAt 停车)。
+func (h *Handler) ResumeParked(ctx context.Context, next string, userID account.UserID, authTime, parkedAt time.Time) (*Resume, error) {
+	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime, parkedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +81,10 @@ func (h *Handler) ResumeParked(ctx context.Context, next string, userID account.
 // ApproveParked 用户在应用画的同意界面上点了允许: 重新校验, 内容与用户看到的 (shownScope) 不同时
 // 返回 ErrPromptChanged; 否则 record 记下同意 (记不下来就不签), 再签授权码, 返回回调地址。
 // 不再问 (同意刚给过)。
-func (h *Handler) ApproveParked(ctx context.Context, next string, userID account.UserID, authTime time.Time,
+// 停车的时刻 parkedAt 由同意凭证带来: 用户在同意界面停留多久都不影响 max_age 的判断。
+func (h *Handler) ApproveParked(ctx context.Context, next string, userID account.UserID, authTime, parkedAt time.Time,
 	shownScope string, record func(*consent.Prompt) error) (string, error) {
-	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime)
+	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime, parkedAt)
 	if err != nil || target != "" {
 		return target, err
 	}
@@ -149,7 +150,12 @@ const accountDisabledDesc = "the account is disabled"
 
 // parkedForUser 续跑前的共同核对: 解析并重新校验停车的请求; 登录时刻合法且满足 max_age; 用户存在且可用。
 // 请求已失效但能回投, 或用户不可用 (回投 access_denied) 时 target 非空。
-func (h *Handler) parkedForUser(ctx context.Context, next string, userID account.UserID, authTime time.Time) (
+//
+// max_age (OIDC Core §3.1.2.1) 的判据: 这次请求停车之后才登录的 (登录时刻不早于停车时刻) 就算满足 ——
+// 用户正是为这次请求登录的; 否则登录到现在不能超过 max_age。只按「到现在多久」判时, max_age=0 永远
+// 不满足 (刚登录也已过去几纳秒), 用户会陷入「登录 → 续跑 → 再登录」的循环。停车时刻是整秒 (句柄里存的),
+// 同一秒内略早的登录也算在停车之后。
+func (h *Handler) parkedForUser(ctx context.Context, next string, userID account.UserID, authTime, parkedAt time.Time) (
 	a *authorization, u *account.User, target string, err error) {
 	if authTime.IsZero() || authTime.After(time.Now().Add(authTimeSkew)) {
 		return nil, nil, "", errBadAuthTime
@@ -159,7 +165,8 @@ func (h *Handler) parkedForUser(ctx context.Context, next string, userID account
 		target, err = h.parkedFailure(ctx, q, err)
 		return nil, nil, target, err
 	}
-	if maxAge, ok := maxAgeOf(q); ok && time.Since(authTime) > maxAge {
+	signedInForThis := !parkedAt.IsZero() && !authTime.Before(parkedAt)
+	if maxAge, ok := maxAgeOf(q); ok && !signedInForThis && time.Since(authTime) > maxAge {
 		return nil, nil, "", ErrReauthenticate
 	}
 	u, err = h.svc.users.GetUserByID(ctx, userID)

@@ -88,12 +88,12 @@ func TestHandleSealer(t *testing.T) {
 		t.Errorf("签发时刻在将来: %v", err)
 	}
 	s.now = func() time.Time { return now }
-	ticket := s.sealConsent("/authorize?client_id=x", "u-1", "openid")
-	if _, _, err := s.openConsent(ticket, "u-1"); err != nil {
+	ticket := s.sealConsent("/authorize?client_id=x", "u-1", "openid", time.Now())
+	if _, _, _, err := s.openConsent(ticket, "u-1"); err != nil {
 		t.Fatalf("对照: %v", err)
 	}
 	s.now = func() time.Time { return now.Add(consentTicketTTL) }
-	if _, _, err := s.openConsent(ticket, "u-1"); !errors.Is(err, ErrInvalidHandle) {
+	if _, _, _, err := s.openConsent(ticket, "u-1"); !errors.Is(err, ErrInvalidHandle) {
 		t.Errorf("同意凭证过了有效期: %v", err)
 	}
 	other := newHandleSealer("another-secret-another-secret-xx", 0)

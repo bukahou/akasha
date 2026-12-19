@@ -73,6 +73,8 @@ type handleBody struct {
 	Next  string `json:"n"`
 	Scope string `json:"s,omitempty"`
 	At    int64  `json:"t"`
+	// Parked 同意凭证里: 这次请求停车的时刻 (Unix 秒)。max_age 的判据要它 (见 op.Handler.ApproveParked)
+	Parked int64 `json:"p,omitempty"`
 }
 
 // sealParked 停车的请求 next 的句柄。
@@ -82,25 +84,31 @@ func (s *handleSealer) sealParked(next string) string {
 
 // openParked 核对请求句柄, 返回停车的请求。
 func (s *handleSealer) openParked(handle string) (string, error) {
+	next, _, err := s.openParkedAt(handle)
+	return next, err
+}
+
+// openParkedAt 同 openParked, 另返回停车的时刻 (整秒)。
+func (s *handleSealer) openParkedAt(handle string) (string, time.Time, error) {
 	b, err := s.open(s.parkedKey, "", handle, s.requestTTL)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	return b.Next, nil
+	return b.Next, time.Unix(b.At, 0), nil
 }
 
-// sealConsent 给 userID 看的一次授权 (停车的请求 next, 给用户看的范围 scope) 的同意凭证。
-func (s *handleSealer) sealConsent(next string, userID account.UserID, scope string) string {
-	return s.seal(s.consentKey, string(userID), handleBody{Next: next, Scope: scope, At: s.now().Unix()})
+// sealConsent 给 userID 看的一次授权 (停车的请求 next、停车的时刻 parkedAt、给用户看的范围 scope) 的同意凭证。
+func (s *handleSealer) sealConsent(next string, userID account.UserID, scope string, parkedAt time.Time) string {
+	return s.seal(s.consentKey, string(userID), handleBody{Next: next, Scope: scope, At: s.now().Unix(), Parked: parkedAt.Unix()})
 }
 
-// openConsent 核对同意凭证是给 userID 的, 返回停车的请求与给用户看过的范围。
-func (s *handleSealer) openConsent(ticket string, userID account.UserID) (next, scope string, err error) {
+// openConsent 核对同意凭证是给 userID 的, 返回停车的请求、给用户看过的范围与停车的时刻。
+func (s *handleSealer) openConsent(ticket string, userID account.UserID) (next, scope string, parkedAt time.Time, err error) {
 	b, err := s.open(s.consentKey, string(userID), ticket, consentTicketTTL)
 	if err != nil {
-		return "", "", err
+		return "", "", time.Time{}, err
 	}
-	return b.Next, b.Scope, nil
+	return b.Next, b.Scope, time.Unix(b.Parked, 0), nil
 }
 
 // seal base64url(内容) "." base64url(HMAC(key, bound \0 内容的 base64url))。
