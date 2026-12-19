@@ -1,7 +1,7 @@
 // Package accounttest 账号存储 (account.Store) 的契约测试, 只给测试用。
 //
 // account.Service 靠这几条约定裁决身份 (见 account.Store): 建号写回编号; 同一上游身份第二次建号
-// 报错且什么都不留 (并发首登靠它); 查不到返回 nil 与 nil; 改资料不动用户名与能否使用;
+// 报错且什么都不留 (并发首登靠它); 内部稳定标识 (InternalID) 与已有用户相同时建号报错 (两个人共用一个 sub); 查不到返回 nil 与 nil; 改资料不动用户名与能否使用;
 // 编号原样存取。任何实现都跑同一组断言: 库里跑内存实现, akasha 外壳用它的数据库实现对着
 // 真实数据库跑。
 //
@@ -110,6 +110,25 @@ func Run(t *testing.T, newEnv NewEnv) {
 		}
 		if got, err := e.Store.GetIdentity(ctx, Provider, fi.Subject); err != nil || got == nil || got.UserID != u.ID {
 			t.Errorf("上游身份现在指向 (%+v, %v), 期望仍是用户 %q", got, err, u.ID)
+		}
+	})
+
+	t.Run("内部稳定标识与已有用户相同: 建号报错, 什么都不留", func(t *testing.T) {
+		e := newEnv(t)
+		u, fi := e.newUser("a")
+		if err := e.Store.CreateUserWithIdentity(ctx, u, fi); err != nil {
+			t.Fatal(err)
+		}
+		dup, dupFI := e.newUser("same-internal")
+		dup.InternalID = u.InternalID
+		if err := e.Store.CreateUserWithIdentity(ctx, dup, dupFI); err == nil {
+			t.Fatal("两个用户建成了同一个内部稳定标识 —— 他们在每个客户端看到的 sub 相同, 会被当成一个人")
+		}
+		if ok, err := e.Store.ExistsUsername(ctx, dup.Username); err != nil || ok {
+			t.Errorf("失败的建号留下了用户 %q (%v)", dup.Username, err)
+		}
+		if got, err := e.Store.GetIdentity(ctx, Provider, dupFI.Subject); err != nil || got != nil {
+			t.Errorf("失败的建号留下了上游身份关联 (%+v, %v)", got, err)
 		}
 	})
 

@@ -26,9 +26,15 @@ const MaxUserIDBytes = 128
 // (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 type User struct {
 	ID UserID
-	// InternalID 内部稳定标识 = SHA256(provider \x00 upstream_subject)。
-	// 由上游身份派生而非随机: 删库重建后同一个上游账号能算出同一个值,
-	// 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
+	// InternalID 内部稳定标识: 算每个客户端看到的 pairwise sub 用。经上游建的账号由库给出
+	// = SHA256(provider \x00 upstream_subject): 由上游身份派生而非随机, 删库重建后同一个上游账号能算出
+	// 同一个值, 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
+	//
+	// 不经上游建的账号 (应用自己的本地账号) 由应用给, 必须: 非空; 各用户之间唯一; 永不改变; 不复用
+	// (账号删了也不给别人)。推荐建号时生成 32 字节的随机值存一次, 不要由邮箱、用户名这类会变、会复用的值派生。
+	// 两个用户给了同一个值, 对每个客户端都会算出同一个 sub: 资源服务器把两个人当成一个人, /userinfo 可能
+	// 回别人的资料。库只挡得住空值; 账号存储要给它加唯一约束 (accounttest 核对建号时撞同一个值会失败)。
+	//
 	// 永不外泄 (泄漏 = 下游可比对出同一个人, pairwise 立即破功)。
 	InternalID    string
 	Username      string
