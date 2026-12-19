@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestOIDCUpstream_Build 由说明构造上游: 回调地址由 issuer 与前缀推出; 显式给的回调地址 scheme 与主机
-// 必须与 issuer 相同, 否则构造失败; 名字只认 URL 路径里安全的形状; 身份键默认是名字。
+// TestOIDCUpstream_Build 由说明构造上游: 回调地址只由 issuer 与前缀推出 (底层的 OIDCSettings 显式给的只能
+// 与它完全相同); CookiePath 必须是回调路径的前缀; 名字只认 URL 路径里安全的形状; 身份键默认是名字。
 func TestOIDCUpstream_Build(t *testing.T) {
 	host := HostSettings{Issuer: "https://idp.example.test", Mount: "/oauth", CookieSecret: strings.Repeat("k", 32), SafeNext: spySafeNext}
 	up := OIDCUpstream{Name: "up", IssuerURL: "https://upstream.example.test", ClientID: "c", ClientSecret: "s"}
@@ -24,23 +24,39 @@ func TestOIDCUpstream_Build(t *testing.T) {
 	}
 
 	explicit := up
-	explicit.RedirectURL, explicit.IdentityKey, explicit.CookiePrefix, explicit.CookiePath =
-		"https://idp.example.test/custom/cb", "https://upstream.example.test", "app_fed_", "/custom/"
-	if p, err := explicit.Build(host); err != nil || p.cfg.RedirectURL != explicit.RedirectURL || p.identityKey != explicit.IdentityKey ||
-		p.cfg.CookiePrefix != "app_fed_" || p.cfg.CookiePath != "/custom/" {
+	explicit.IdentityKey, explicit.CookiePrefix, explicit.CookiePath = "https://upstream.example.test", "app_fed_", "/oauth/"
+	if p, err := explicit.Build(host); err != nil || p.identityKey != explicit.IdentityKey ||
+		p.cfg.CookiePrefix != "app_fed_" || p.cfg.CookiePath != "/oauth/" {
 		t.Errorf("显式给的参数没有照用: %v", err)
 	}
+	// CookiePath 不是回调路径的前缀: 状态 cookie 不随回调发送, 构造失败
+	for _, path := range []string{"/custom/", "/oauth/federation/other/", "/oauth/federation/up/start"} {
+		bad := up
+		bad.CookiePath = path
+		if _, err := bad.Build(host); !errors.Is(err, errCookiePath) {
+			t.Errorf("CookiePath %q: %v, 期望 errCookiePath", path, err)
+		}
+	}
+	// 底层的 OIDCSettings: 显式给的回调地址只能与推出的完全相同
+	settings := OIDCSettings{Name: "up", IssuerURL: up.IssuerURL, ClientID: "c", ClientSecret: "s", Issuer: host.Issuer, Mount: host.Mount,
+		CookieSecret: host.CookieSecret, SafeNext: spySafeNext}
 	for name, redirect := range map[string]string{
 		"别的主机": "https://evil.example.test/oauth/federation/up/callback",
 		"http": "http://idp.example.test/oauth/federation/up/callback",
 		"端口不同": "https://idp.example.test:8443/oauth/federation/up/callback",
 		"相对地址": "/oauth/federation/up/callback",
+		"路径不同": "https://idp.example.test/custom/cb",
 	} {
-		bad := up
+		bad := settings
 		bad.RedirectURL = redirect
-		if _, err := bad.Build(host); !errors.Is(err, errRedirectHost) {
+		if _, err := NewOIDCProvider(bad); !errors.Is(err, errRedirectHost) {
 			t.Errorf("%s (%s): %v, 期望 errRedirectHost", name, redirect, err)
 		}
+	}
+	same := settings
+	same.RedirectURL = "https://idp.example.test/oauth/federation/up/callback"
+	if _, err := NewOIDCProvider(same); err != nil {
+		t.Errorf("与推出的相同的回调地址: %v", err)
 	}
 	for _, name := range []string{"", "Up", "a/b", "a b", "../x", "-x"} {
 		bad := up

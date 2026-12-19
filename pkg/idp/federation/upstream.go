@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -96,8 +94,8 @@ type OIDCSettings struct {
 	Issuer string
 	// Mount 联邦端点挂在哪个路径前缀下 (空串 = 根)
 	Mount string
-	// RedirectURL 给上游登记的回调地址; 空 = 由 Issuer、Mount 与 Name 推出 (推荐)。显式给出时它的
-	// scheme 与主机必须与 Issuer 相同, 否则构造失败 (回调落不到本服务上, 登录永远走不完)
+	// RedirectURL 给上游登记的回调地址; 空 = 由 Issuer、Mount 与 Name 推出。回调端点只挂在推出的那个地址上,
+	// 显式给出时必须与它完全相同, 否则构造失败 (别的地址回调落不到端点上, 登录永远走不完)
 	RedirectURL string
 	// CookieSecret 往返状态 cookie 的签名密钥 (经 HKDF 派生后才使用)
 	CookieSecret string
@@ -146,27 +144,19 @@ func NewOIDCProvider(s OIDCSettings) (*OIDCProvider, error) {
 }
 
 // errRedirectHost 显式给的回调地址不在本服务上。
-var errRedirectHost = errors.New("上游的回调地址与 issuer 的 scheme 或主机不同")
+var errRedirectHost = errors.New("上游的回调地址不是由 issuer、前缀与名字推出的那个")
 
-// redirectURLOf 给上游登记的回调地址: 显式给的先核对 scheme 与主机和 issuer 相同, 没给的由 issuer、
-// 前缀与名字推出。
+// redirectURLOf 给上游登记的回调地址: 由 issuer、前缀与名字推出。回调端点只挂在那一个地址上, 显式给的
+// 只能与它完全相同 (不同的地址登录永远走不完), 不同就返回错误。
 func redirectURLOf(s OIDCSettings) (string, error) {
-	if s.RedirectURL == "" {
-		return CallbackURLAt(s.Issuer, s.Mount, s.Name)
-	}
-	got, err := url.Parse(s.RedirectURL)
+	derived, err := CallbackURLAt(s.Issuer, s.Mount, s.Name)
 	if err != nil {
-		return "", fmt.Errorf("上游 %s 的回调地址不合法: %w", s.Name, err)
+		return "", err
 	}
-	issuer, err := url.Parse(s.Issuer)
-	if err != nil {
-		return "", fmt.Errorf("issuer 不合法: %w", err)
+	if s.RedirectURL != "" && s.RedirectURL != derived {
+		return "", fmt.Errorf("%w: 上游 %s 的回调地址 %s, 推出的是 %s", errRedirectHost, s.Name, s.RedirectURL, derived)
 	}
-	if got.Scheme != issuer.Scheme || !strings.EqualFold(got.Host, issuer.Host) {
-		return "", fmt.Errorf("%w: 上游 %s 的回调地址在 %s://%s, issuer 在 %s://%s", errRedirectHost, s.Name,
-			got.Scheme, got.Host, issuer.Scheme, issuer.Host)
-	}
-	return s.RedirectURL, nil
+	return derived, nil
 }
 
 // newOIDCProvider 校验配置并构造; 不访问网络。配置错误 (凭证、cookie 密钥为空) 在这里

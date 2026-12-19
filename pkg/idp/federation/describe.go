@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strings"
 	"time"
 )
 
-// OIDCUpstream 一个标准 OIDC 上游的说明。应用只给这些, 上游由库构造 (见 Build): 给上游登记的回调地址、
+// OIDCUpstream 一个标准 OIDC 上游的说明。应用只给这些, 上游由库构造 (见 Build): 给上游登记的回调地址
+// (只由库的 issuer、路径前缀与 Name 推出: <issuer><mount>/federation/<Name>/callback)、
 // 往返状态 cookie 的密钥与 Secure、回跳目标的判据与日志, 都由库按自己的配置补上 —— 应用不用、也不能
 // 各填一份 (填错了登录走不完, 或者回跳判据与库的不一致)。
 type OIDCUpstream struct {
@@ -26,12 +28,10 @@ type OIDCUpstream struct {
 	Scopes []string
 	// Prompt 发给上游授权页的 prompt (空 = 不带)
 	Prompt string
-	// RedirectURL 给上游登记的回调地址; 空 = 由库的 issuer 与路径前缀推出 (推荐)。
-	// 显式给出时 scheme 与主机必须与库的 issuer 相同, 否则装配失败
-	RedirectURL string
 	// CookiePrefix 往返状态 cookie 名的前缀; 空 = DefaultCookiePrefix
 	CookiePrefix string
-	// CookiePath 往返状态 cookie 的 Path; 空 = 联邦端点的路径 (<mount>/federation/)
+	// CookiePath 往返状态 cookie 的 Path; 空 = 联邦端点的路径 (<mount>/federation/)。必须是回调路径
+	// (<mount>/federation/<Name>/callback) 的前缀, 否则状态 cookie 不随回调发送, 装配失败
 	CookiePath string
 	// FlowTTL 一次往返的有效期 (含用户在上游选账号、过 MFA 的时间); 0 = DefaultFlowTTL
 	FlowTTL time.Duration
@@ -61,6 +61,8 @@ type HostSettings struct {
 
 var errUpstreamName = errors.New("上游名只能用小写字母、数字、- 与 _, 且不能为空")
 
+var errCookiePath = errors.New("往返状态 cookie 的 Path 不是回调路径的前缀 (cookie 不会随回调发送)")
+
 // upstreamName 上游名的形状: 进 URL 路径, 也是日志里的 provider 字段。
 var upstreamName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -77,6 +79,9 @@ func (u OIDCUpstream) Build(host HostSettings) (*OIDCProvider, error) {
 	if ttl <= 0 {
 		ttl = DefaultFlowTTL
 	}
+	if callback := CookiePath(host.Mount) + u.Name + "/callback"; u.CookiePath != "" && !strings.HasPrefix(callback, u.CookiePath) {
+		return nil, fmt.Errorf("%w: 上游 %s 的 CookiePath %q, 回调路径 %s", errCookiePath, u.Name, u.CookiePath, callback)
+	}
 	return NewOIDCProvider(OIDCSettings{
 		Name:         u.Name,
 		IdentityKey:  u.IdentityKey,
@@ -87,7 +92,6 @@ func (u OIDCUpstream) Build(host HostSettings) (*OIDCProvider, error) {
 		Prompt:       u.Prompt,
 		Issuer:       host.Issuer,
 		Mount:        host.Mount,
-		RedirectURL:  u.RedirectURL,
 		CookieSecret: host.CookieSecret,
 		CookiePrefix: u.CookiePrefix,
 		CookiePath:   u.CookiePath,

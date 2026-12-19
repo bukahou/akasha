@@ -51,15 +51,15 @@ func TestNewEngine_内置形的配置(t *testing.T) {
 		})
 	}
 
-	// 上游的回调地址不在 issuer 的主机上: 构造上游那一步失败, 指明是哪个上游
+	// 上游的说明不合法 (状态 cookie 的 Path 盖不住回调路径): 构造上游那一步失败, 指明是哪个上游
 	cfg := minimalConfig(t)
 	bad := testUpstream("up")
-	bad.RedirectURL = "https://evil.example.test/federation/up/callback"
+	bad.CookiePath = "/elsewhere/"
 	cfg.Upstreams = []federation.OIDCUpstream{bad}
 	_, err := NewEngine(cfg)
 	var se *SetupError
 	if !errors.As(err, &se) || se.Step != stepUpstream || se.Upstream != "up" {
-		t.Errorf("回调主机不一致: %v, 期望构造上游 up 那一步失败", err)
+		t.Errorf("CookiePath 不对: %v, 期望构造上游 up 那一步失败", err)
 	}
 
 	// 对照: 内置形的最小配置 (挂在前缀下、有上游) 能装配
