@@ -37,12 +37,14 @@ type Engine struct {
 	// 内置形的入口要用的 (见 embed.go)
 	embedded bool
 	handles  *handleSealer
-	op       *op.Handler
-	consent  *consent.Gate
-	lookup   consent.Lookup
-	grants   consent.GrantRevoker
-	logger   *slog.Logger
-	events   audit.Observer
+	// parked 内置形的上游往返: next 里的句柄另放 cookie (见 parkedcookie.go)
+	parked  *parkedCookies
+	op      *op.Handler
+	consent *consent.Gate
+	lookup  consent.Lookup
+	grants  consent.GrantRevoker
+	logger  *slog.Logger
+	events  audit.Observer
 }
 
 // signingKey 当前签名私钥: 签令牌, 并报出它的 kid (就绪检查核对它在公布的公钥集里)。
@@ -258,6 +260,7 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 	if err != nil {
 		return err
 	}
+	e.parked = newParkedCookies(e.handles, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer))
 	fedHandler, err := federation.NewHandler(federation.Deps{
 		Registry: providerRegistry, Accounts: accountSvc,
 		OP:    federation.OPBridge{SafeNext: safeNext},
@@ -266,6 +269,8 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 			AfterUpstream:  cfg.SignIn.AfterUpstream,
 			UpstreamFailed: e.withParkedHandle(cfg.SignIn.UpstreamFailed),
 			FailedPage:     noticePages.SignInFailed,
+			PackNext:       e.parked.pack,
+			UnpackNext:     e.parked.unpack,
 		},
 		Logger: cfg.Logger,
 		Mount:  cfg.Mount,

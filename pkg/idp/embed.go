@@ -237,13 +237,21 @@ func (e *Engine) withParkedHandle(hook func(http.ResponseWriter, *http.Request, 
 // handleIn next (应用的续跑页地址) 的查询参数里, 库签过、未过期的停车请求句柄; 没有返回空串。
 // 只认签名对得上的: next 是浏览器带回来的, 里面的别的值不可信。
 func (e *Engine) handleIn(next string) string {
+	return handleInQuery(next, func(v string) bool {
+		_, err := e.handles.openParked(v)
+		return err == nil
+	})
+}
+
+// handleInQuery next 的查询参数里第一个让 valid 返回 true 的值; 没有返回空串。
+func handleInQuery(next string, valid func(string) bool) string {
 	u, err := url.Parse(next)
 	if err != nil {
 		return ""
 	}
 	for _, values := range u.Query() {
 		for _, v := range values {
-			if _, err := e.handles.openParked(v); err == nil {
+			if valid(v) {
 				return v
 			}
 		}

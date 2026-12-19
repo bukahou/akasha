@@ -21,6 +21,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
 	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/op"
 )
 
 // checkEvents 套件跑完后的事件: 各种事件都出现过; 没有一个事件带令牌形状的串或内部稳定键。
@@ -401,3 +402,56 @@ func flipLast(s string) string {
 }
 
 func jsonDecode(resp *http.Response, v any) error { return json.NewDecoder(resp.Body).Decode(v) }
+
+// maxCookieBytes 浏览器对单个 cookie (名字 + 值) 的上限约 4096 字节; 留出余量 (与 cmd/akasha 的同名常量相同)。
+const maxCookieBytes = 4000
+
+// checkLongestRoundTrip 查询串到上限 (op.MaxAuthorizeQueryLength) 的授权请求, 经应用的登录页走一趟上游:
+// 出发时写下的每个 cookie 都不超过浏览器的上限; 回来之后应用拿到的续跑地址与出发前逐字相同 (句柄完整),
+// 放句柄的 cookie 被清掉, 续跑签出授权码。
+func (h *embeddedHost) checkLongestRoundTrip(t *testing.T) {
+	b := conformance.NewBrowser(t, nil)
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {h.target.Login.ID}, "redirect_uri": {h.target.Login.RedirectURI},
+		"scope": {"openid email profile offline_access"}, "nonce": {"n"}, "code_challenge": {strings.Repeat("c", 43)},
+		"code_challenge_method": {"S256"}, "ui_locales": {"ja en"},
+	}
+	q.Set("state", strings.Repeat("s", op.MaxAuthorizeQueryLength-len(q.Encode())-len("&state=")))
+	if n := len(q.Encode()); n != op.MaxAuthorizeQueryLength {
+		t.Fatalf("装置不对: 查询串 %d 字节", n)
+	}
+	resume := conformance.MustLocation(t, b.Get(t, h.issuer+embedMount+"/authorize?"+q.Encode()))
+	if resume.Path != "/app/continue" {
+		t.Fatalf("最长的请求没有停车到续跑页: %s", resume)
+	}
+	start := conformance.MustLocation(t, b.Get(t, h.issuer+"/app/login?return="+url.QueryEscape(resume.RequestURI())))
+	begin := b.Get(t, h.issuer+start.RequestURI())
+	cookies := begin.Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("出发时没有写 cookie")
+	}
+	for _, c := range cookies {
+		if n := len(c.Name) + 1 + len(c.Value); n > maxCookieBytes {
+			t.Errorf("上游往返的 cookie %s… 有 %d 字节, 超过 %d —— 浏览器会悄悄丢掉它", c.Name[:min(len(c.Name), 16)], n, maxCookieBytes)
+		} else {
+			t.Logf("上游往返的 cookie: %d 字节", n)
+		}
+	}
+	toUpstream := conformance.MustLocation(t, begin)
+	user := conformance.TestUser{Key: "longest-" + rand.Text(), Email: "longest@example.test", Name: "Longest"}
+	h.upstream.Approve(toUpstream.Query().Get("state"), user)
+	back := conformance.MustLocation(t, b.Get(t, toUpstream.String()))
+	done := b.Get(t, back.String())
+	if got := conformance.MustLocation(t, done); got.RequestURI() != resume.RequestURI() {
+		t.Fatalf("回来之后的续跑地址与出发前不同 (句柄没有完整换回)\n  得到 %.120s…\n  期望 %.120s…", got.RequestURI(), resume.RequestURI())
+	}
+	for _, c := range done.Cookies() {
+		if strings.HasPrefix(c.Name, embedCookiePrefix+"h_") && c.MaxAge >= 0 {
+			t.Errorf("放句柄的 cookie 没有清掉: %s", c.Name)
+		}
+	}
+	code := conformance.MustLocation(t, b.Get(t, h.issuer+resume.RequestURI()))
+	if code.Query().Get("code") == "" || code.Query().Get("state") != q.Get("state") {
+		t.Errorf("最长的请求续跑之后: %.200s, 期望带授权码与原样的 state 回到客户端", code)
+	}
+}

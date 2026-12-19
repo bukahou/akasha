@@ -107,6 +107,11 @@ type HostHooks struct {
 	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f UpstreamFailure)
 	// FailedPage UpstreamFailed 为 nil 时显示的提示页 (reason 是 Reason* 之一)
 	FailedPage func(w http.ResponseWriter, r *http.Request, reason string)
+	// PackNext 可选: 上游登录出发前, 把 next 换成短的形式再放进往返状态 cookie (换下来的部分可另写 cookie);
+	// 回调时 UnpackNext 换回, 换回之后才交给 AfterUpstream / UpstreamFailed。浏览器对单个 cookie 有约 4KB 的
+	// 上限, 内置形的 next 里带着停车请求的句柄, 原样放进状态 cookie 可能超限 (超了浏览器悄悄丢掉)。
+	PackNext   func(w http.ResponseWriter, provider, next string) string
+	UnpackNext func(w http.ResponseWriter, r *http.Request, provider, next string) string
 }
 
 // UpstreamFailure 一次没成功的上游登录。
@@ -201,7 +206,11 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	authURL, err := provider.Begin(w, next)
+	stored := next
+	if h.host != nil && h.host.PackNext != nil {
+		stored = h.host.PackNext(w, name, next)
+	}
+	authURL, err := provider.Begin(w, stored)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
 		h.log().WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
@@ -288,7 +297,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 
 	// 内置: 应用建自己的登录状态, 再把浏览器送回 next (库不在这里续跑授权请求)
 	if h.host != nil {
-		h.host.AfterUpstream(w, r, user, next)
+		h.host.AfterUpstream(w, r, user, h.unpackNext(w, r, name, next))
 		return
 	}
 
@@ -329,10 +338,18 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, provider, reason,
 		return
 	}
 	if h.host.UpstreamFailed != nil {
-		h.host.UpstreamFailed(w, r, UpstreamFailure{Provider: provider, Reason: reason, Next: next})
+		h.host.UpstreamFailed(w, r, UpstreamFailure{Provider: provider, Reason: reason, Next: h.unpackNext(w, r, provider, next)})
 		return
 	}
 	h.host.FailedPage(w, r, reason)
+}
+
+// unpackNext 内置形: 把 PackNext 换短的 next 换回来 (没给 UnpackNext 时原样)。
+func (h *Handler) unpackNext(w http.ResponseWriter, r *http.Request, provider, next string) string {
+	if h.host == nil || h.host.UnpackNext == nil || next == "" {
+		return next
+	}
+	return h.host.UnpackNext(w, r, provider, next)
 }
 
 // notifyFailed 发「上游登录没成功」的事件。

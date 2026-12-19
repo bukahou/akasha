@@ -49,6 +49,7 @@ func TestConformance_内置宿主(t *testing.T) {
 	t.Run("内置_停用的用户续跑回投access_denied", h.checkDisabledContinue)
 	t.Run("内置_停用的用户在同意界面拒绝", h.checkDisabledDenyConsent)
 	t.Run("内置_准入不准与停用分开", h.checkNotAdmitted)
+	t.Run("内置_最长请求的上游往返", h.checkLongestRoundTrip)
 	t.Run("内置_max_age", h.checkMaxAge)
 }
 

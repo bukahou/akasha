@@ -3,7 +3,9 @@ package idp
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +122,45 @@ func TestHandleIn(t *testing.T) {
 		if got := e.handleIn(c.next); got != c.want {
 			t.Errorf("%s: 认出 %q, 期望 %q", name, got, c.want)
 		}
+	}
+}
+
+// TestParkedCookies 句柄换成记号另放 cookie, 回调时换回; 取不到 cookie、cookie 被换掉时原样 (应用续跑得到 ErrInvalidHandle)。
+func TestParkedCookies(t *testing.T) {
+	sealer := newHandleSealer("0123456789abcdef0123456789abcdef", 0)
+	p := newParkedCookies(sealer, []federation.OIDCUpstream{{Name: "up", CookiePrefix: "app_"}}, "/oauth", true)
+	handle := sealer.sealParked("/oauth/authorize?client_id=c")
+	next := "/app/continue?lang=en&next=" + handle
+	w := httptest.NewRecorder()
+	packed := p.pack(w, "up", next)
+	if strings.Contains(packed, handle) || len(packed) > len("/app/continue?lang=en&next=")+1+parkedDigestLen {
+		t.Fatalf("换短之后 %q", packed)
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Value != handle || cookies[0].Path != "/oauth/federation/" || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("放句柄的 cookie: %+v", cookies)
+	}
+	back := func(c *http.Cookie) string {
+		r := httptest.NewRequest(http.MethodGet, "/oauth/federation/up/callback", nil)
+		if c != nil {
+			r.AddCookie(c)
+		}
+		return p.unpack(httptest.NewRecorder(), r, "up", packed)
+	}
+	if got := back(cookies[0]); got != next {
+		t.Errorf("换回 %q, 期望 %q", got, next)
+	}
+	if got := back(nil); got != packed {
+		t.Errorf("没有 cookie 时换回了 %q", got)
+	}
+	other := sealer.sealParked("/oauth/authorize?client_id=other")
+	if got := back(&http.Cookie{Name: cookies[0].Name, Value: other}); got != packed {
+		t.Errorf("cookie 被换成别的句柄时换回了 %q", got)
+	}
+	if got := p.pack(httptest.NewRecorder(), "up", "/app/apps"); got != "/app/apps" {
+		t.Errorf("没有句柄的 next 被改成 %q", got)
+	}
+	if got := p.pack(httptest.NewRecorder(), "unknown", next); got != next {
+		t.Errorf("不认识的上游也换了: %q", got)
 	}
 }
