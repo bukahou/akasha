@@ -343,3 +343,30 @@ func TestConnection_写锁被占时排队(t *testing.T) {
 		t.Errorf("写锁被占时消费: (%v, %v), 期望排队后标上", ok, err)
 	}
 }
+
+// TestAccounts_资料按字符计 名字的上限按字符 (128 个) 而不是字节: 43 个以上的汉字 (129 字节以上) 也能建号、改资料;
+// 129 个字符的不行。
+func TestAccounts_资料按字符计(t *testing.T) {
+	ctx := t.Context()
+	a := newAccounts(t, openDB(t))
+	create := func(subject, name string) error {
+		u := &account.User{InternalID: account.DeriveInternalID("p", subject), Name: name, Enabled: true}
+		return a.CreateUserWithIdentity(ctx, u, &account.FederatedIdentity{Provider: "p", Subject: subject})
+	}
+	if err := create("han-43", strings.Repeat("汉", 43)); err != nil {
+		t.Errorf("43 个汉字 (129 字节) 的名字建号失败: %v", err)
+	}
+	if err := create("han-128", strings.Repeat("汉", 128)); err != nil {
+		t.Errorf("128 个汉字的名字建号失败: %v", err)
+	}
+	if err := create("han-129", strings.Repeat("汉", 129)); err == nil {
+		t.Error("129 个字符的名字建号成功了")
+	}
+	u := &account.User{InternalID: account.DeriveInternalID("p", "rename"), Enabled: true}
+	if err := a.CreateUserWithIdentity(ctx, u, &account.FederatedIdentity{Provider: "p", Subject: "rename"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.UpdateProfile(ctx, u.ID, account.Profile{Name: strings.Repeat("名", 100), Email: strings.Repeat("é", 60) + "@example.test"}); err != nil {
+		t.Errorf("100 个汉字的名字、带非 ASCII 的邮箱改资料失败: %v", err)
+	}
+}
