@@ -87,6 +87,7 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   int64(s.ttl.AccessToken.Seconds()),
+		issued:      issuedGrant{userID: u.ID, clientID: g.ClientID, scope: g.Scope},
 	}
 	// refresh 只发给申请了 offline_access 的授权 (OIDC Core §11)。刷新时 scope 原样继承,
 	// 所以一条链一旦开始, 滚动时照样续发。
@@ -127,6 +128,7 @@ func (s *Service) issueResourceTokens(ctx context.Context, g tokenGrant, u *acco
 		TokenType:   "Bearer",
 		ExpiresIn:   int64(res.AccessTokenTTL.Seconds()),
 		Scope:       g.Scope,
+		issued:      issuedGrant{userID: u.ID, clientID: g.ClientID, resource: res.URI, scope: g.Scope},
 	}
 	if ts.RefreshToken, err = s.issueRefresh(ctx, g, u.ID, g.FamilyID, now); err != nil {
 		return nil, err

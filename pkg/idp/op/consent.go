@@ -26,6 +26,11 @@ func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID acc
 	if !u.Usable() {
 		return nil, ErrUserUnavailable
 	}
+	return h.describe(a, u), nil
+}
+
+// describe 把一次校验通过的授权整理成要给用户看的内容 (u 是可用的用户)。
+func (h *Handler) describe(a *authorization, u *account.User) *consent.Prompt {
 	req := a.req
 	p := &consent.Prompt{
 		ClientID:      req.ClientID,
@@ -60,7 +65,7 @@ func (h *Handler) DescribeAuthorize(ctx context.Context, next string, userID acc
 			p.Scopes = append(p.Scopes, consent.ScopeInfo{Name: name})
 		}
 	}
-	return p, nil
+	return p
 }
 
 // identityScopes 登录请求里有意义的范围 (决定 id_token 与 /userinfo 给哪些资料, 以及签不签 refresh)。

@@ -15,6 +15,7 @@ login.error.cancelled: "Sign-in was cancelled. You can choose a sign-in method a
 login.error.state: "The sign-in attempt expired or is no longer valid. Please sign in again."
 login.error.upstream: "Sign-in with the external service failed. Please try again later."
 login.error.banned: "This account has been suspended."
+login.error.not_admitted: "This account is not permitted to sign in here."
 login.error.internal: "A server error occurred. Please try again later."
 login.error.unavailable: "Sign-in is temporarily unavailable. Please try again later."
 

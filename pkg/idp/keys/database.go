@@ -5,8 +5,9 @@ import (
 	"errors"
 )
 
-// KeyRegistry 公钥登记簿: 用过的签名公钥都登记在这里, 留作历史 (akasha 的实现是 signing_keys 表)。
+// KeyRegistry 公钥登记簿: 用过的签名公钥都登记在这里, 留作历史 (例如数据库里的一张表)。
 // 在用公钥集以数据库为准 (SourceDatabase) 与比对 (SourceCompare) 时从这里读在用的公钥。
+// 实现方可另实现 Label() string: 日志里用它称呼登记簿 (例如表名); 不实现时用通称。
 //
 // 登记簿里**只有公钥** —— 私钥入库等于把保险箱钥匙锁进保险箱里, 一次拖库全线失守。
 // 实现方只管存取, 不解析也不校验 PEM: 用不了的登记由本包在读取时跳过 (ReadActivePublicKeys)。
@@ -26,7 +27,16 @@ type KeyRecord struct {
 }
 
 // errNoKeyStore 没有配置公钥登记簿。
-var errNoKeyStore = errors.New("未配置数据库, 无法读写 signing_keys")
+var errNoKeyStore = errors.New("未配置公钥登记簿 (Settings.Registry), 无法读写登记的公钥")
+
+// registryLabel 日志里怎么称呼登记簿: 实现方另实现了 Label() string (例如返回它的表名) 时用它,
+// 否则用通称。
+func registryLabel(r KeyRegistry) string {
+	if l, ok := r.(interface{ Label() string }); ok && l.Label() != "" {
+		return l.Label()
+	}
+	return "公钥登记簿 (KeyRegistry)"
+}
 
 // errKidMismatch 登记的 kid 不是它那把公钥算出来的。
 // 正常登记的两者一定一致; 不一致只可能是手工改过, 这样的登记不能拿出去公布。

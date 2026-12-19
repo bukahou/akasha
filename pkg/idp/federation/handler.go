@@ -7,37 +7,50 @@ import (
 	"net/url"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // 联邦端点的路径。路由、给上游登记的回调地址与状态 cookie 的作用域都从这里来,
-// 三处不会各写各的。
+// 三处不会各写各的。端点挂在路径前缀下时 (Deps.Mount), 三者都在前面加上它。
 const (
-	// pathPrefix 联邦端点的公共前缀, 也是状态 cookie 的 Path: cookie 只随联邦端点发送
+	// pathPrefix 联邦端点的公共前缀, 也是状态 cookie 的默认 Path: cookie 只随联邦端点发送
 	pathPrefix = "/federation/"
-	// routeStart / routeCallback 路由模式; {provider} 是上游名
+	// routeStart / routeCallback 挂在根下时的路由模式; {provider} 是上游名 (Register 按前缀拼出同样的形状)
 	routeStart    = "GET " + pathPrefix + "{provider}/" + segmentStart
 	routeCallback = "GET " + pathPrefix + "{provider}/" + segmentCallback
 
 	segmentStart    = "start"
 	segmentCallback = "callback"
 
-	// cookiePrefix 状态 cookie 名的前缀, 后面接 state 的前几位: 每个往返一个 cookie,
+	// DefaultCookiePrefix 状态 cookie 名的默认前缀, 后面接 state 的前几位: 每个往返一个 cookie,
 	// 两个标签页同时登录不会互相覆盖
-	cookiePrefix = "akasha_fed_"
+	DefaultCookiePrefix = "akasha_fed_"
+	cookiePrefix        = DefaultCookiePrefix
 )
 
 // CallbackURL 给上游登记的回调地址: <issuer>/federation/<provider>/callback。
 // 必须与在上游处登记的逐字一致。
 func CallbackURL(issuer, provider string) (string, error) {
-	return url.JoinPath(issuer, pathPrefix, provider, segmentCallback)
+	return CallbackURLAt(issuer, "", provider)
+}
+
+// CallbackURLAt 同 CallbackURL, 端点挂在路径前缀 mount 下时: <issuer><mount>/federation/<provider>/callback。
+func CallbackURLAt(issuer, mount, provider string) (string, error) {
+	return url.JoinPath(issuer, mount+pathPrefix, provider, segmentCallback)
 }
 
 // StartURL 登录页上「用某个上游登录」的本站地址: /federation/<provider>/start?next=<next>。
 // 登录页归 login 包, 由装配方把这个函数注入过去 (login 不依赖本包), 路径只在本包写一次。
-func StartURL(provider, next string) string {
-	u := url.URL{Path: pathPrefix + provider + "/" + segmentStart, RawQuery: url.Values{"next": {next}}.Encode()}
+func StartURL(provider, next string) string { return StartURLAt("", provider, next) }
+
+// StartURLAt 同 StartURL, 端点挂在路径前缀 mount 下时: <mount>/federation/<provider>/start?next=<next>。
+func StartURLAt(mount, provider, next string) string {
+	u := url.URL{Path: mount + pathPrefix + provider + "/" + segmentStart, RawQuery: url.Values{"next": {next}}.Encode()}
 	return u.String()
 }
+
+// CookiePath 状态 cookie 的默认 Path: 端点挂在 mount 下时是 <mount>/federation/ (cookie 只随联邦端点发送)。
+func CookiePath(mount string) string { return mount + pathPrefix }
 
 // LoginURL 登录页的本站地址: next 是停车的断点, reason 是失败原因码 (Reason*); 空串的不带。
 // 登录页归 login 包, 由装配方注入 (本包不依赖它)。
@@ -76,6 +89,43 @@ type Deps struct {
 	Pages Pages
 	// Logger 联邦端点的日志; nil = 写日志那一刻的 slog.Default()
 	Logger *slog.Logger
+	// Mount 端点挂在哪个路径前缀下 (如 "/oauth"; 空串 = 根)
+	Mount string
+	// Host 内置时由应用接手上游登录的结果; nil = 库自己接着走 (OP、LoginURL、AuthenticatedURL 生效)
+	Host *HostHooks
+	// Events 上游登录成功与失败的事件通知; nil = 不通知
+	Events audit.Observer
+}
+
+// HostHooks 内置时上游登录之后交给应用的地方。应用有自己的登录状态, 上游登录只是它登录的一种方式:
+// 成功后由应用建自己的会话再把浏览器送回 next (库不续跑授权请求); 失败时由应用显示。
+type HostHooks struct {
+	// AfterUpstream 上游登录成功、账号可用 (必填)。next 是发起时带的、过了回跳判据的地址; 没有时为空串
+	AfterUpstream func(w http.ResponseWriter, r *http.Request, user *account.User, next string)
+	// UpstreamFailed 上游登录没成功 (用户取消、状态校验失败、上游出错或暂不可用、账号不可用、
+	// 本服务出错)。nil = FailedPage
+	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f UpstreamFailure)
+	// FailedPage UpstreamFailed 为 nil 时显示的提示页 (reason 是 Reason* 之一)
+	FailedPage func(w http.ResponseWriter, r *http.Request, reason string)
+	// PackNext 可选: 上游登录出发前, 把 next 换成短的形式再放进往返状态 cookie (换下来的部分可另写 cookie);
+	// 回调时 UnpackNext 换回, 换回之后才交给 AfterUpstream / UpstreamFailed。浏览器对单个 cookie 有约 4KB 的
+	// 上限, 内置形的 next 里带着停车请求的句柄, 原样放进状态 cookie 可能超限 (超了浏览器悄悄丢掉)。
+	PackNext   func(w http.ResponseWriter, provider, next string) string
+	UnpackNext func(w http.ResponseWriter, r *http.Request, provider, next string) string
+}
+
+// UpstreamFailure 一次没成功的上游登录。
+type UpstreamFailure struct {
+	// Provider 上游名
+	Provider string
+	// Reason 原因码, Reason* 之一
+	Reason string
+	// Next 发起时带的 next (还拿得到时; 上下文丢了为空串)
+	Next string
+	// Handle 这次登录是为了一次停车的授权请求时, 那个请求的句柄 (库在 Next 的查询参数里认出自己签过的、
+	// 未过期的句柄; ResumeURL 把句柄放在查询参数里时才认得出)。非空时应用可以直接调
+	// Engine.DenyAuthorize(ctx, Handle, …) 把拒绝回投给客户端; 空 = 不是为了授权, 或句柄已过期
+	Handle string
 }
 
 // Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
@@ -100,6 +150,9 @@ type Handler struct {
 	authenticatedURL string
 	pages            Pages
 	logger           *slog.Logger
+	mount            string
+	host             *HostHooks
+	events           audit.Observer
 }
 
 // log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
@@ -113,17 +166,27 @@ func (h *Handler) log() *slog.Logger {
 // errMissingLinks 没给登录页或说明页的地址: 要用到时才会发现, 所以在构造时就拒绝。
 var errMissingLinks = errors.New("联邦端点缺少登录页或说明页的地址 (Deps.LoginURL、Deps.AuthenticatedURL 都必填)")
 
+// errMissingHostHooks 内置时没给上游登录成功之后的去处, 或失败时既没有应用的处理也没有提示页。
+var errMissingHostHooks = errors.New("联邦端点缺少应用的处理 (HostHooks.AfterUpstream 必填, UpstreamFailed 与 FailedPage 至少一个)")
+
 func NewHandler(d Deps) (*Handler, error) {
-	if d.LoginURL == nil || d.AuthenticatedURL == "" {
+	if d.Host != nil {
+		if d.Host.AfterUpstream == nil || (d.Host.UpstreamFailed == nil && d.Host.FailedPage == nil) {
+			return nil, errMissingHostHooks
+		}
+	} else if d.LoginURL == nil || d.AuthenticatedURL == "" {
 		return nil, errMissingLinks
 	}
 	return &Handler{registry: d.Registry, accounts: d.Accounts, op: d.OP, loginURL: d.LoginURL,
-		authenticatedURL: d.AuthenticatedURL, pages: d.Pages, logger: d.Logger}, nil
+		authenticatedURL: d.AuthenticatedURL, pages: d.Pages, logger: d.Logger, mount: d.Mount,
+		host: d.Host, events: d.Events}, nil
 }
 
+// Register 挂上两个端点: <mount>/federation/{provider}/start 与 …/callback ({provider} 是上游名)。
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc(routeStart, h.start)
-	mux.HandleFunc(routeCallback, h.callback)
+	prefix := h.mount + pathPrefix
+	mux.HandleFunc("GET "+prefix+"{provider}/"+segmentStart, h.start)
+	mux.HandleFunc("GET "+prefix+"{provider}/"+segmentCallback, h.callback)
 }
 
 // start 前信道出发: 让上游 provider 保管 state/nonce/next, 然后把用户送去上游。
@@ -143,11 +206,15 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	authURL, err := provider.Begin(w, next)
+	stored := next
+	if h.host != nil && h.host.PackNext != nil {
+		stored = h.host.PackNext(w, name, next)
+	}
+	authURL, err := provider.Begin(w, stored)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
 		h.log().WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
-		h.failBack(w, r, ReasonUnavailable, next)
+		h.fail(w, r, name, ReasonUnavailable, next)
 		return
 	}
 	if err != nil {
@@ -178,7 +245,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		var f *CallbackFailure
 		if !errors.As(err, &f) {
 			h.log().ErrorContext(r.Context(), "上游回调失败", "err", err, "provider", name)
-			h.failBack(w, r, ReasonUpstream, "")
+			h.fail(w, r, name, ReasonUpstream, "")
 			return
 		}
 		level := slog.LevelInfo
@@ -187,31 +254,52 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		}
 		h.log().Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
 			"provider", name, "reason", f.Reason)
-		h.failBack(w, r, f.Reason, f.Next)
+		h.fail(w, r, name, f.Reason, f.Next)
 		return
 	}
 
 	// 身份权威裁决: 命中已关联身份即登录, 否则建号。account 不认亲、无 provider 分支
-	user, err := h.accounts.ResolveUpstreamIdentity(r.Context(), upstream)
+	user, created, err := h.accounts.SignInWithUpstream(r.Context(), upstream)
 	if err != nil {
-		if errors.Is(err, account.ErrUserBanned) {
+		if errors.Is(err, account.ErrUserBanned) || errors.Is(err, account.ErrNotAdmitted) {
+			reason := ReasonBanned
+			if errors.Is(err, account.ErrNotAdmitted) {
+				reason = ReasonNotAdmitted
+			}
+			if h.host != nil {
+				h.fail(w, r, name, reason, next)
+				return
+			}
+			h.notifyFailed(r, name, reason)
 			// 封禁是【下游有权知道】的结论: 重试没有意义, 换个 provider 也进不去。
 			// 按规范回投 access_denied, 让下游用自己的页面向用户解释 ——
 			// 把人留在 akasha 的裸页面上, RP 永远不知道发生了什么。
 			if next != "" {
 				// 说明进协议字段 error_description: 只用 ASCII 可打印字符 (RFC 6749 §4.1.2.1)
-				h.op.Deny(w, r, next, "access_denied", "the account is disabled")
+				desc := "the account is disabled"
+				if errors.Is(err, account.ErrNotAdmitted) {
+					desc = "the account is not permitted to sign in"
+				}
+				h.op.Deny(w, r, next, "access_denied", desc)
 				return
 			}
 			h.failBack(w, r, ReasonBanned, "")
 			return
 		}
 		h.log().ErrorContext(r.Context(), "裁决上游身份失败", "err", err, "provider", name)
-		h.failBack(w, r, ReasonInternal, next)
+		h.fail(w, r, name, ReasonInternal, next)
 		return
 	}
 
 	h.log().InfoContext(r.Context(), "上游认证成功", "provider", name)
+	audit.Notify(r.Context(), h.logger, h.events, audit.Event{Kind: audit.UpstreamSignedIn, Provider: name,
+		UserID: user.ID, Created: created})
+
+	// 内置: 应用建自己的登录状态, 再把浏览器送回 next (库不在这里续跑授权请求)
+	if h.host != nil {
+		h.host.AfterUpstream(w, r, user, h.unpackNext(w, r, name, next))
+		return
+	}
 
 	// 无 next = 用户直接访问登录页点了上游按钮, 没有任何应用在等这次认证。
 	// 无会话设计下这种认证没有归宿 (它不产生登录态), 只能告知用户从应用发起。
@@ -240,6 +328,33 @@ func (h *Handler) showServerError(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.pages.ServerError(w, r, "")
+}
+
+// fail 上游登录没成功: 发事件; 内置时交给应用 (或显示提示页), 否则回登录页 (见 failBack)。
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, provider, reason, next string) {
+	h.notifyFailed(r, provider, reason)
+	if h.host == nil {
+		h.failBack(w, r, reason, next)
+		return
+	}
+	if h.host.UpstreamFailed != nil {
+		h.host.UpstreamFailed(w, r, UpstreamFailure{Provider: provider, Reason: reason, Next: h.unpackNext(w, r, provider, next)})
+		return
+	}
+	h.host.FailedPage(w, r, reason)
+}
+
+// unpackNext 内置形: 把 PackNext 换短的 next 换回来 (没给 UnpackNext 时原样)。
+func (h *Handler) unpackNext(w http.ResponseWriter, r *http.Request, provider, next string) string {
+	if h.host == nil || h.host.UnpackNext == nil || next == "" {
+		return next
+	}
+	return h.host.UnpackNext(w, r, provider, next)
+}
+
+// notifyFailed 发「上游登录没成功」的事件。
+func (h *Handler) notifyFailed(r *http.Request, provider, reason string) {
+	audit.Notify(r.Context(), h.logger, h.events, audit.Event{Kind: audit.UpstreamFailed, Provider: provider, Reason: reason})
 }
 
 // failBack 联邦失败时回到登录页, 而不是甩一个白底黑字的错误页给用户。

@@ -17,6 +17,13 @@ type Browser struct {
 	client *http.Client
 }
 
+// NewBrowser 用 transport (nil = http.DefaultTransport) 建一个空 cookie 的浏览器。套件自己用它,
+// 宿主在套件之外的自查 (例如经自己的页面走完一次授权) 也可以用它, 与钩子拿到的是同一种浏览器。
+func NewBrowser(t *testing.T, transport http.RoundTripper) *Browser {
+	t.Helper()
+	return newBrowser(t, transport)
+}
+
 // newBrowser 用 transport 建一个空 cookie 的浏览器。
 func newBrowser(t *testing.T, transport http.RoundTripper) *Browser {
 	t.Helper()

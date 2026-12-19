@@ -43,12 +43,14 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 ```
 idp         入口 (idp.NewEngine: 一次装配, 对外只有一个 Engine)   → 下面各包 (conformance 除外)
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
-            → consent / account / client / keys / ratelimit / resource / rp
-consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / i18n / securityheaders
-federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / rp
+            → consent / account / audit / client / keys / ratelimit / resource / rp
+consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / audit / i18n / securityheaders
+federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → account / audit / rp
+audit       事件通知 (上游登录、同意、签发令牌)               → account
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
 store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
+            (store/sqlstore: database/sql 上的现成实现, 先只有 SQLite; 不带驱动、不建表)
 ```
 
 以下几个不依赖库里别的包：
@@ -70,13 +72,29 @@ securityheaders  页面的安全响应头 (CSP)
 这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
 任何实现都要跑的契约测试：`account/accounttest`（账号存储）、`store/storetest`（逐个方法，用户编号由实现方给出）
 与 `op/optest`（判定与存储合起来）。
+现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言先只有 SQLite）：
+库不带 SQL 驱动、不建表，建表语句由 `sqlstore.SQLite.RecordsSchema()` / `AccountsSchema()` 给出，由应用放进自己的迁移。
 
 入口 `idp.NewEngine(idp.Config{…})` 校验配置并装配各包（不访问网络、不读写存储）；得到的 `Engine` 有
 `Register(mux)`（挂上全部端点）、`Endpoints()`（协议端点的种类，宿主据此配全局限流与跨源）、
 `Run(ctx)`（后台任务：清理过期记录、刷新在用公钥集、取上游的发现文档）、`Readiness()`（就绪检查项）。
-库里的日志写进 `Config.Logger`。`conformance.Run` 是 HTTP 黑盒测试，任何宿主都能对着自己的服务跑。
+上游由库按说明构造（`Config.Upstreams` 是 `federation.OIDCUpstream`，Google 用 `federation.Google`）。
+库里的日志写进 `Config.Logger`，事件（上游登录、同意、签发令牌）交给 `Config.Events`。
+`conformance.Run` 是 HTTP 黑盒测试，任何宿主都能对着自己的服务跑。
 
-外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、构造上游，交给 `idp.NewEngine`，
+库有两种形态，由 `Config.SignIn` 选：
+
+- 托管形（零值，akasha 用的）：授权请求停车后去库的登录页，每次都经上游登录，回来后库自己续跑；同意页、
+  「已授权的应用」页也是库的。端点挂在根下。
+- 内置形（`SignIn.ResumeURL` 非 nil）：应用有自己的账号与登录状态。端点可以挂在路径前缀下（`Config.Mount`，
+  如 `/oauth`；发现文档仍在根的 `/.well-known/` 下）。停车的请求交给应用的页面，应用确认是谁之后调
+  `Engine.ContinueAuthorize`；要问同意时库交回要显示的内容，应用自己画，用户决定后调 `ApproveConsent` /
+  `DenyConsent`；「已授权的应用」用 `AuthorizedApps` / `RevokeAuthorization`。这些入口返回浏览器该去的地址，
+  不写 HTTP 响应。上游登录成功后交给 `SignIn.AfterUpstream`（应用建自己的会话）。认出当前用户与挡跨站请求是应用的事。
+  账号的起名、准入与登录通知可以经 `Config.AccountPolicy` 换；签名私钥的生成与保存读回用 `keys` 包的
+  `GenerateSigningKey`、`MarshalPrivateKey` / `ParsePrivateKey`、`MarshalPublicKeys` / `ParsePublicKeys`。
+
+外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、给出上游的说明，交给 `idp.NewEngine`，
 再挂健康探针、套全局中间件、起服务；命令行子命令也在这里。`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
 
 ```
@@ -210,12 +228,16 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 (cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
+(cd pkg/idp/examples && go test -race -count=1 ./...)  # 不发布的嵌套模块: 示例内置应用、sqlstore 在 SQLite 上的契约测试
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
 - 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
 - HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
-  （真实的临时库、假的上游）跑它。
+  （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它，
+  `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着示例内置应用（SQLite 上的 `sqlstore`、
+  应用自己的用户模型）跑它。
+- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQLite 驱动只在它的依赖里。
 - `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。

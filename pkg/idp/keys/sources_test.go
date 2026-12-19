@@ -165,6 +165,10 @@ func TestDatabaseKeySource_坏行留痕去重(t *testing.T) {
 	if rec.attrs["kid"] != "bad-1" || rec.attrs["reason"] != errKidMismatch.Error() {
 		t.Errorf("字段 = %+v", rec.attrs)
 	}
+	// 登记簿没有报自己的名字时, 日志用通称
+	if rec.msg != "公钥登记簿 (KeyRegistry) 里有在用的行用不了, 已跳过" {
+		t.Errorf("msg = %q", rec.msg)
+	}
 	d.reportInvalid(t.Context(), bad)
 	if n := len(logs.withEvent(eventKeySetInvalidRow)); n != 2 {
 		t.Error("同样的坏行每次载入都记了一遍")

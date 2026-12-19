@@ -46,16 +46,29 @@ func TestNewEngine_配置不完整(t *testing.T) {
 		mutate func(*Config)
 		want   error
 	}{
-		"没有 issuer": {func(c *Config) { c.Issuer = "" }, errNoIssuer},
-		"没有签名私钥":    {func(c *Config) { c.SigningKey = nil }, errNoSigningKey},
-		"密钥太短":      {func(c *Config) { c.Secret = strings.Repeat("s", MinSecretBytes-1) }, errShortSecret},
-		"没有账号存储":    {func(c *Config) { c.Accounts = nil }, errNoAccounts},
-		"没有协议状态存储":  {func(c *Config) { c.Records = nil }, errNoRecords},
-		"没有客户端名单":   {func(c *Config) { c.Clients = nil }, errNoClients},
-		"上游里有 nil":  {func(c *Config) { c.Upstreams = append(c.Upstreams, nil) }, errNilUpstream},
-		"默认语言不支持":   {func(c *Config) { c.DefaultLocale = "xx" }, nil},
+		"没有 issuer":         {func(c *Config) { c.Issuer = "" }, errNoIssuer},
+		"没有签名私钥":            {func(c *Config) { c.SigningKey = nil }, errNoSigningKey},
+		"密钥太短":              {func(c *Config) { c.Secret = strings.Repeat("s", MinSecretBytes-1) }, errShortSecret},
+		"没有账号存储":            {func(c *Config) { c.Accounts = nil }, errNoAccounts},
+		"没有协议状态存储":          {func(c *Config) { c.Records = nil }, errNoRecords},
+		"没有客户端名单":           {func(c *Config) { c.Clients = nil }, errNoClients},
+		"上游名不合法":            {func(c *Config) { c.Upstreams = []federation.OIDCUpstream{testUpstream("Bad/Name")} }, nil},
+		"默认语言不支持":           {func(c *Config) { c.DefaultLocale = "xx" }, nil},
+		"issuer 的协议是大写":     {func(c *Config) { c.Issuer = "HTTPS://idp.example.test" }, errIssuerScheme},
+		"issuer 的协议大小写混用":   {func(c *Config) { c.Issuer = "Https://idp.example.test" }, errIssuerScheme},
+		"issuer 不是 http(s)": {func(c *Config) { c.Issuer = "ftp://idp.example.test" }, errIssuerScheme},
+		"授权码时长为零":           {func(c *Config) { c.TTL.AuthCode = 0 }, errBadTTL},
+		"access_token 时长为负": {func(c *Config) { c.TTL.AccessToken = -time.Second }, errBadTTL},
+		"refresh 链总寿命为零":    {func(c *Config) { c.TTL.RefreshMaxLifetime = 0 }, errBadTTL},
+		"签名私钥模长不足": {func(c *Config) {
+			small, err := rsa.GenerateKey(rand.Reader, 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.SigningKey = small
+		}, errWeakSigningKey},
 		"上游重名": {func(c *Config) {
-			c.Upstreams = []federation.Provider{testUpstream(t, "same"), testUpstream(t, "same")}
+			c.Upstreams = []federation.OIDCUpstream{testUpstream("same"), testUpstream("same")}
 		}, errDupUpstream},
 	}
 	for name, tc := range cases {
@@ -77,17 +90,10 @@ func TestNewEngine_配置不完整(t *testing.T) {
 	}
 }
 
-// testUpstream 一个标准 OIDC 上游 (构造不访问网络)。
-func testUpstream(t *testing.T, name string) federation.Provider {
-	t.Helper()
-	p, err := federation.NewOIDCProvider(federation.OIDCSettings{
-		Name: name, IssuerURL: "https://upstream.example.test", ClientID: "c", ClientSecret: "s",
-		Issuer: "https://idp.example.test", CookieSecret: strings.Repeat("k", 32), FlowTTL: time.Minute, SafeNext: SafeNext,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+// testUpstream 一个标准 OIDC 上游的说明 (构造不访问网络)。
+func testUpstream(name string) federation.OIDCUpstream {
+	return federation.OIDCUpstream{Name: name, IssuerURL: "https://upstream.example.test", ClientID: "c", ClientSecret: "s",
+		FlowTTL: time.Minute}
 }
 
 // TestEngine_端点与就绪 装配好的内核: 发现文档与公钥集可用、/jwks 里有签名公钥; 就绪检查通过;
@@ -121,7 +127,7 @@ func TestEngine_端点与就绪(t *testing.T) {
 		}
 	}
 	// 上游: 非必需项, 没取到发现文档之前不就绪
-	cfg.Upstreams = []federation.Provider{testUpstream(t, "up")}
+	cfg.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
 	withUpstream, err := NewEngine(cfg)
 	if err != nil {
 		t.Fatal(err)

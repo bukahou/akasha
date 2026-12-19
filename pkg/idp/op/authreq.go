@@ -217,9 +217,19 @@ func UILocalesFromNext(next string) string {
 //
 // issuer 作为 iss 参数带上 (RFC 9207), 与成功的回跳一样。
 func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state, issuer string) error {
+	target, err := ErrorRedirectURL(redirectURI, ae, state, issuer)
+	if err != nil {
+		return err
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+	return nil
+}
+
+// ErrorRedirectURL RedirectWithError 跳去的地址: 回调地址带上 error、error_description、state 与 iss。
+func ErrorRedirectURL(redirectURI string, ae *AuthorizeError, state, issuer string) (string, error) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
-		return fmt.Errorf("redirect_uri 解析失败: %w", err)
+		return "", fmt.Errorf("redirect_uri 解析失败: %w", err)
 	}
 	q := u.Query()
 	q.Set("error", ae.Code)
@@ -232,8 +242,7 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 	}
 	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
-	return nil
+	return u.String(), nil
 }
 
 // SafeLocalNext 登录后要续跑的断点必须是本站的 /authorize 请求 (防开放重定向)。
@@ -242,7 +251,15 @@ func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI strin
 // 反斜杠、是本站绝对路径、解析后没有 scheme 与 host), 再要求原样的路径正好是
 // /authorize、带查询串、不带片段。停车时的断点是 "/authorize?" 加原请求的查询串,
 // 浏览器不会把片段发给服务端, 所以合法的断点都满足这几条。
-func SafeLocalNext(next string) bool {
+func SafeLocalNext(next string) bool { return safeParkedNext(next, "") }
+
+// SafeLocalNextAt 同 SafeLocalNext, 端点挂在路径前缀 mount 下时 (见 HandlerDeps.Mount): 断点的路径是
+// mount + /authorize。
+func SafeLocalNextAt(mount string) func(next string) bool {
+	return func(next string) bool { return safeParkedNext(next, mount) }
+}
+
+func safeParkedNext(next, mount string) bool {
 	if !rp.DefaultSafeNext(next) || strings.Contains(next, "#") {
 		return false
 	}
@@ -250,7 +267,7 @@ func SafeLocalNext(next string) bool {
 	if err != nil {
 		return false
 	}
-	return u.EscapedPath() == authorizePath && u.RawQuery != ""
+	return u.EscapedPath() == mount+authorizePath && u.RawQuery != ""
 }
 
 // RedirectWithCode 把 code(+state) 送回 RP 回调 (前信道, 只带非机密)。
@@ -264,9 +281,19 @@ func SafeLocalNext(next string) bool {
 // 客户端靠它识破「把别处的授权码混进来」(mix-up 攻击); 不认它的客户端按 RFC 6749
 // 忽略不认识的参数, 不受影响。
 func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state, issuer string) error {
+	target, err := CodeRedirectURL(redirectURI, code, state, issuer)
+	if err != nil {
+		return err
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+	return nil
+}
+
+// CodeRedirectURL RedirectWithCode 跳去的地址: 回调地址带上 code、state 与 iss。
+func CodeRedirectURL(redirectURI, code, state, issuer string) (string, error) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
-		return fmt.Errorf("redirect_uri 解析失败: %w", err)
+		return "", fmt.Errorf("redirect_uri 解析失败: %w", err)
 	}
 	q := u.Query()
 	q.Set("code", code)
@@ -275,6 +302,5 @@ func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code,
 	}
 	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
-	return nil
+	return u.String(), nil
 }

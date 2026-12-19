@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+
+	"github.com/bukahou/akasha/pkg/idp"
 )
 
 // 测试用的占位值, 一眼即假; 盐取 64 个十六进制字符, 与 openssl rand -hex 32 同形。
@@ -46,7 +48,7 @@ func TestLoadConfig_合法配置通过(t *testing.T) {
 	if err != nil {
 		t.Fatalf("合法配置被拒: %v", err)
 	}
-	if !cfg.IssuerIsHTTPS() {
+	if !idp.IssuerIsHTTPS(cfg.Issuer) {
 		t.Error("https 的 issuer 被判为非 https —— cookie 的 Secure 与 HSTS 都会因此关掉")
 	}
 }
@@ -181,7 +183,6 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 	accepted := []string{
 		"https://akasha.example.com",
 		"https://akasha.example.com:8443",
-		"https://akasha.example.com/tenant",
 		"http://localhost",
 		"http://localhost:9100",
 		"http://127.0.0.1:9100",
@@ -195,6 +196,8 @@ func TestLoadConfig_issuer格式(t *testing.T) {
 	rejected := map[string]string{
 		"https://akasha.example.com/":       "结尾带斜杠, 端点地址会出现双斜杠",
 		"https://akasha.example.com/t/":     "路径结尾带斜杠",
+		"https://akasha.example.com/tenant": "带路径 (发现文档固定在根下, 身份内核拒绝)",
+		"https://akasha.example.com/%41":    "带转义的路径",
 		"http://akasha.example.com":         "非本机地址用 http",
 		"http://localhost:9100/":            "本机地址结尾带斜杠",
 		"http://localhost.example.com":      "形似 localhost 的域名",
@@ -233,7 +236,7 @@ func TestLoadConfig_不再读取COOKIE_SECURE(t *testing.T) {
 		if err != nil {
 			t.Fatalf("环境里留着 AKASHA_COOKIE_SECURE=%s 时启动失败: %v", v, err)
 		}
-		if !cfg.IssuerIsHTTPS() {
+		if !idp.IssuerIsHTTPS(cfg.Issuer) {
 			t.Errorf("AKASHA_COOKIE_SECURE=%s 改变了 https 判定", v)
 		}
 	}
@@ -250,7 +253,7 @@ func TestIssuerIsHTTPS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", issuer, err)
 		}
-		if got := cfg.IssuerIsHTTPS(); got != want {
+		if got := idp.IssuerIsHTTPS(cfg.Issuer); got != want {
 			t.Errorf("%q: IssuerIsHTTPS = %v, 期望 %v", issuer, got, want)
 		}
 	}

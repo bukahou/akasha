@@ -7,6 +7,7 @@ import (
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
@@ -26,7 +27,7 @@ func grantStoreEnv(db *gorm.DB) optest.NewEnv {
 	return func(t *testing.T) optest.Env {
 		tag := optest.UniqueTag("contract")
 		t.Cleanup(func() { deleteTaggedGrantRows(t, db, tag) })
-		return optest.Env{Store: optest.NewStore(storage.NewGrantStore(db)), Tag: tag}
+		return optest.Env{Store: optest.NewStore(storage.NewGrantStore(db)), Tag: tag, Users: [2]account.UserID{"7", "8"}}
 	}
 }
 

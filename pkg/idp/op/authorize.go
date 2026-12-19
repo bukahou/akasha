@@ -20,7 +20,7 @@ import (
 // 重新走一遍上游认证 —— 没有"已登录用户"这种状态可查, 自然也就没有"直接发 code"
 // 这条分支。
 //
-// 代价是放弃 SSO (从 geass 登录后再进 atlhyper 不会免登录), 换来的是:
+// 代价是放弃 SSO (从一个应用登录后再进另一个应用不会免登录), 换来的是:
 //   - 应用之间彻底无关联, 与 pairwise sub 的隔离立场一致
 //   - 用户随时能换上游账号 —— 中枢会话会把人静默钉死在第一次登录的那个账号上
 //   - akasha 无状态, 无需登出机制, 也没有"30 天窗口"这种攻击面
@@ -55,11 +55,11 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 
 	// 停车: 原始请求整体作为 next 穿过登录页与上游往返, 认证完成后由
 	// CompleteAuthorize 就地续跑 (不再回跳本端点 —— 无会话下那会死循环)
-	next := authorizePath + "?" + r.URL.RawQuery
+	next := h.mount + authorizePath + "?" + r.URL.RawQuery
 	// 登录页与联邦流程只认过得了 SafeLocalNext 的断点, 过不了的会被当成不合法的 next 丢掉:
 	// 用户认证完回不到应用, 应用也收不到响应。所以停车前先核一遍, 过不了就现在回投
 	// (回调地址上面已经核对过)。实际会碰到的是查询串里没编码的反斜杠 (RFC 3986 要求编码)
-	if !SafeLocalNext(next) {
+	if !safeParkedNext(next, h.mount) {
 		h.failAuthorize(w, r, r.URL.Query(), authErr(ErrCodeInvalidRequest,
 			"the authorization request cannot be resumed after sign-in; percent-encode characters such as backslash"))
 		return
@@ -89,31 +89,46 @@ func (h *Handler) failAuthorize(w http.ResponseWriter, r *http.Request, q url.Va
 		h.showClientMetadataFailure(w, r, q, mf.cause)
 		return
 	}
+	ae := h.authorizeErrorOf(r.Context(), err)
+	if target, ok := h.rejectionTarget(r.Context(), q, ae); ok {
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
+	h.showAuthorizeInvalid(w, r, uiLocalesOf(q), ae)
+}
+
+// authorizeErrorOf 校验失败的原因 → 协议错误。内部错误的原文不进协议字段 (可能含非 ASCII 文字与
+// 内部细节), 只进日志。
+func (h *Handler) authorizeErrorOf(ctx context.Context, err error) *AuthorizeError {
 	var ae *AuthorizeError
 	if !errors.As(err, &ae) {
-		// 内部错误的原文不进协议字段 (可能含非 ASCII 文字与内部细节), 只进日志
-		h.log().ErrorContext(r.Context(), "authorize 内部错误", "err", err)
+		h.log().ErrorContext(ctx, "authorize 内部错误", "err", err)
 		ae = &AuthorizeError{Code: ErrCodeServerError, Desc: "internal server error"}
 	}
+	return ae
+}
 
+// rejectionTarget 一个 authorize 错误能不能回投: 能就返回回投的地址 (并留痕), 不能返回 false (也留痕,
+// 调用方只能在本站显示)。判据见 failAuthorize。
+func (h *Handler) rejectionTarget(ctx context.Context, q url.Values, ae *AuthorizeError) (string, bool) {
 	// client_id 或 redirect_uri 重复出现时不知道该信哪一个, 一律不回投
 	clientID, redirectURI := q.Get("client_id"), q.Get("redirect_uri")
 	if len(q["client_id"]) == 1 && len(q["redirect_uri"]) == 1 && clientID != "" && redirectURI != "" {
-		if c, cerr := h.clients.FindByClientID(r.Context(), clientID); cerr == nil {
+		if c, cerr := h.clients.FindByClientID(ctx, clientID); cerr == nil {
 			if c.ValidateRedirectURI(redirectURI) == nil {
 				// 目标可信, 按规范回投
-				if rerr := RedirectWithError(w, r, redirectURI, ae, q.Get("state"), h.issuer); rerr == nil {
-					h.log().InfoContext(r.Context(), "回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
+				if target, rerr := ErrorRedirectURL(redirectURI, ae, q.Get("state"), h.issuer); rerr == nil {
+					h.log().InfoContext(ctx, "回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
 						"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
-					return
+					return target, true
 				}
 			}
 		}
 	}
 	// 目标不可信或不可用 —— 只能在本站显示
-	h.log().WarnContext(r.Context(), "authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
+	h.log().WarnContext(ctx, "authorize 请求不合法且无法回投", "event", eventAuthorizeRejected, "reason", ae.Code,
 		"desc", ae.Desc, "client_id", clientID, "resource", q.Get("resource"))
-	h.showAuthorizeInvalid(w, r, uiLocalesOf(q), ae)
+	return "", false
 }
 
 // uiLocalesOf 请求里的 ui_locales; 出现不止一次时不知道该信哪一个, 当没提供。
@@ -256,7 +271,7 @@ func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authoriza
 // 由 federation 在【下游有权知道】的失败上调用 (经 main 注入)。
 // 典型场景是账号被封禁: 重试没有意义, 换一个上游 provider 也照样进不去,
 // 把人留在 akasha 的裸页面上只会让 RP 永远不知道发生了什么 ——
-// 而 geass 用自己的页面告诉用户"该账号无法登录"显然更合适。
+// 而应用用自己的页面告诉用户"该账号无法登录"显然更合适。
 // 同意页上用户点了拒绝, 也经这里回投 access_denied。
 //
 // 与 CompleteAuthorize 同样【重新校验】client 与白名单: 回投的前提永远是
@@ -304,8 +319,8 @@ func (h *Handler) failParked(w http.ResponseWriter, r *http.Request, q url.Value
 // ClientNameFromNext 由停车的 authorize 请求取出该 client 的展示名。
 //
 // 登录页拿它渲染"继续前往 xx"。这【不只是 UX】—— 让用户看见自己正在登录到
-// 哪个应用是反钓鱼的一环: 攻击者诱导你点一个看似 atlhyper 的链接, 页面上却
-// 写着 geass, 那一刻是唯一能察觉的机会。
+// 哪个应用是反钓鱼的一环: 攻击者诱导你点一个看似应用甲的链接, 页面上却
+// 写着应用乙, 那一刻是唯一能察觉的机会。
 //
 // 由 op 提供并经 main 注入, 因为查客户端登记是它的事 ——
 // login 是个不依赖任何内部包的渲染器, 不该为此认识数据库。

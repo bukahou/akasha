@@ -1,6 +1,9 @@
 package account
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 // UserID 应用自己的用户编号。库把它当不透明的字符串: 整数、UUID 都行 —— 不解释它的内容、
 // 不拿它算任何东西, 只原样交还给应用的存储。空串 = 没有。最长 MaxUserIDBytes 字节。
@@ -23,9 +26,15 @@ const MaxUserIDBytes = 128
 // (A 用户登入 B 用户的账号), 且违反 OIDC Core §2 的 never-reassigned 要求。
 type User struct {
 	ID UserID
-	// InternalID 内部稳定标识 = SHA256(provider \x00 upstream_subject)。
-	// 由上游身份派生而非随机: 删库重建后同一个上游账号能算出同一个值,
-	// 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
+	// InternalID 内部稳定标识: 算每个客户端看到的 pairwise sub 用。经上游建的账号由库给出
+	// = SHA256(provider \x00 upstream_subject): 由上游身份派生而非随机, 删库重建后同一个上游账号能算出
+	// 同一个值, 于是各下游的 pairwise sub 也不变 —— 用户重新登录即自动认回原档案。
+	//
+	// 不经上游建的账号 (应用自己的本地账号) 由应用给, 必须: 非空; 各用户之间唯一; 永不改变; 不复用
+	// (账号删了也不给别人)。推荐建号时生成 32 字节的随机值存一次, 不要由邮箱、用户名这类会变、会复用的值派生。
+	// 两个用户给了同一个值, 对每个客户端都会算出同一个 sub: 资源服务器把两个人当成一个人, /userinfo 可能
+	// 回别人的资料。库只挡得住空值; 账号存储要给它加唯一约束 (accounttest 核对建号时撞同一个值会失败)。
+	//
 	// 永不外泄 (泄漏 = 下游可比对出同一个人, pairwise 立即破功)。
 	InternalID    string
 	Username      string
@@ -39,6 +48,13 @@ type User struct {
 	// 库每次用到都重新从存储读 (上游登录回来、同意页、用授权码或 refresh 换令牌、/userinfo),
 	// 停用之后已签出的 access_token 在它的有效期内仍可被下游离线验过。
 	Enabled bool
+}
+
+// LogValue 写进日志时只露出「能不能用」: 编号、稳定键 (InternalID)、用户名与资料一律不出现 ——
+// 应用在 AfterUpstream、AccountPolicy.OnSignIn 里顺手把 *User 交给 slog 时, 不会把稳定键写进日志
+// (稳定键泄漏了, 下游就能比对出同一个人)。要记哪些字段由调用方逐个写明。
+func (u User) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("enabled", u.Enabled), slog.String("redacted", "account.User"))
 }
 
 // Usable 这个用户现在能不能用: 存在且可用。登录、签发令牌、/userinfo、同意页

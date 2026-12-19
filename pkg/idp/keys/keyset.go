@@ -73,7 +73,7 @@ func NewPublicKey(pub *rsa.PublicKey) (PublicKey, error) {
 	return PublicKey{Kid: kid, Key: pub, pem: publicPEM}, nil
 }
 
-// PEM 公钥的 PKIX PEM (登记进 signing_keys 的形式)。
+// PEM 公钥的 PKIX PEM (登记进公钥登记簿的形式)。
 func (k PublicKey) PEM() string { return k.pem }
 
 // PublicKeySource 在用公钥集的来源。三种模式各一个实现, 由 NewPublicKeySource 按模式挑。
@@ -93,7 +93,7 @@ const (
 	eventKeySetMismatch = "keyset.mismatch"
 	// eventKeySetMatch 比对模式: 两边一致 (启动时第一次比对, 以及从不一致恢复时)
 	eventKeySetMatch = "keyset.match"
-	// eventKeySetInvalidRow signing_keys 里有在用的行用不了 (已跳过)
+	// eventKeySetInvalidRow 公钥登记簿里有在用的行用不了 (已跳过)
 	eventKeySetInvalidRow = "keyset.invalid_row"
 	// eventKeySetRefreshFailed 刷新在用公钥集失败, 继续用上一份
 	eventKeySetRefreshFailed = "keyset.refresh_failed"

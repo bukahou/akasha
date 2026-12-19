@@ -1,12 +1,15 @@
 package consent
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // # 「已授权的应用」页
@@ -97,63 +100,90 @@ func (h *Handler) showApps(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, h.deps.Login.Resume(accountPagePath), http.StatusFound)
 		return
 	}
-	recs, err := h.store.ListActive(r.Context(), account.UserID(t.UserID))
+	apps, err := h.deps.Gate.AuthorizedApps(r.Context(), h.deps.Lookup, account.UserID(t.UserID))
 	if err != nil {
 		h.log().ErrorContext(r.Context(), "读取同意记录失败", "event", eventFailed, "err", err)
 		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
 		return
+	}
+	rows := make([]appRow, 0, len(apps))
+	for _, app := range apps {
+		rows = append(rows, appRow{
+			ClientID: app.ClientID, ClientName: app.ClientName, Resource: app.Resource, ResourceName: app.ResourceName,
+			Scopes: strings.Join(app.Scopes, " "), Since: app.Since.UTC().Format("2006-01-02 15:04 UTC"),
+		})
 	}
 	lang := h.deps.Bundle.Negotiate("", r.Header.Get("Accept-Language"))
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "apps.html", appsPageData{
 		CSRF:         t.CSRF,
 		AccountLabel: h.deps.Lookup.AccountLabel(r.Context(), account.UserID(t.UserID)),
-		Rows:         h.appRows(r, recs),
+		Rows:         rows,
 		Revoked:      r.URL.Query().Get("revoked") == "1",
 	})
 }
 
-// appRows 按 (客户端, 资源) 合并: 同一个授权多次同意 (每次都问的客户端) 只占一行。
-func (h *Handler) appRows(r *http.Request, recs []Record) []appRow {
+// AuthorizedApp 用户授权过的一个 (客户端, 资源): 它的全部仍有效的同意合在一起。
+type AuthorizedApp struct {
+	ClientID string
+	// ClientName 客户端的展示名; 登记已删掉时是 ClientID
+	ClientName string
+	// Resource 资源地址; 空 = 只是登录 (把身份交给这个客户端)
+	Resource string
+	// ResourceName 资源的展示名; 登记已删掉时是资源地址; 只是登录时为空
+	ResourceName string
+	// Scopes 同意过的范围 (去重、排序)
+	Scopes []string
+	// Since 最早一次同意的时刻
+	Since time.Time
+}
+
+// AuthorizedApps userID 授权过的应用, 按 (客户端, 资源) 合并: 同一个授权多次同意 (每次都问的客户端)
+// 只占一项, 顺序按最早出现的那条同意记录。名字经 lookup 取。
+func (g *Gate) AuthorizedApps(ctx context.Context, lookup Lookup, userID account.UserID) ([]AuthorizedApp, error) {
+	recs, err := g.store.ListActive(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	type key struct{ client, resource string }
-	rows := map[key]*appRow{}
+	apps := map[key]*AuthorizedApp{}
 	scopes := map[key]map[string]bool{}
 	var order []key
 	for _, rec := range recs {
 		k := key{rec.ClientID, rec.Resource}
-		row, ok := rows[k]
+		app, ok := apps[k]
 		if !ok {
-			row = &appRow{
-				ClientID: rec.ClientID, ClientName: h.deps.Lookup.ClientName(r.Context(), rec.ClientID),
-				Resource: rec.Resource, Since: rec.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"),
+			app = &AuthorizedApp{
+				ClientID: rec.ClientID, ClientName: lookup.ClientName(ctx, rec.ClientID),
+				Resource: rec.Resource, Since: rec.CreatedAt,
 			}
 			if rec.Resource != "" {
-				row.ResourceName = h.deps.Lookup.ResourceName(rec.Resource)
-				if row.ResourceName == "" {
-					row.ResourceName = rec.Resource // 登记已删掉: 显示地址, 仍可撤销
+				app.ResourceName = lookup.ResourceName(rec.Resource)
+				if app.ResourceName == "" {
+					app.ResourceName = rec.Resource // 登记已删掉: 显示地址, 仍可撤销
 				}
 			}
-			if row.ClientName == "" {
-				row.ClientName = rec.ClientID
+			if app.ClientName == "" {
+				app.ClientName = rec.ClientID
 			}
-			rows[k], scopes[k] = row, map[string]bool{}
+			apps[k], scopes[k] = app, map[string]bool{}
 			order = append(order, k)
 		}
 		for _, s := range strings.Fields(rec.Scope) {
 			scopes[k][s] = true
 		}
 	}
-	out := make([]appRow, 0, len(order))
+	out := make([]AuthorizedApp, 0, len(order))
 	for _, k := range order {
 		names := make([]string, 0, len(scopes[k]))
 		for s := range scopes[k] {
 			names = append(names, s)
 		}
 		sort.Strings(names)
-		rows[k].Scopes = strings.Join(names, " ")
-		out = append(out, *rows[k])
+		apps[k].Scopes = names
+		out = append(out, *apps[k])
 	}
-	return out
+	return out, nil
 }
 
 func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
@@ -168,27 +198,39 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientID, resource := r.PostForm.Get("client_id"), r.PostForm.Get("resource")
+	if err := h.deps.Gate.Revoke(r.Context(), h.log(), h.deps.Events, h.deps.Grants, account.UserID(t.UserID), clientID, resource); err != nil {
+		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
+		return
+	}
+	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
+}
+
+// Revoke userID 收回对 (clientID, resource) 的授权: 同意记录写撤销时刻, 这个授权签出的 refresh 与
+// 未兑换的授权码立即过期; 留痕、发事件。已签出的访问令牌收不回 (应用离线验签), 到期后失效。
+// 失败时留痕后返回错误。
+func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Observer, grants GrantRevoker,
+	userID account.UserID, clientID, resource string) error {
 	now := time.Now().UTC().Truncate(time.Second)
 	// 顺序: 先作废凭证, 再撤销同意, 再作废一次。
 	//   - 撤销同意这一步失败时, 这一行还在页面上, 用户可以再点 (先撤销同意的话, 行没了,
 	//     凭证却可能没作废, 用户再也点不到)
 	//   - 两步之间, 仍有效的同意可能让一次新的授权自动通过并签出 refresh; 最后再作废一次收掉它
-	expired, err := h.deps.Grants.ExpireGrant(r.Context(), account.UserID(t.UserID), clientID, resource, now)
+	expired, err := grants.ExpireGrant(ctx, userID, clientID, resource, now)
 	var ids []int64
 	if err == nil {
-		ids, err = h.store.RevokeActive(r.Context(), account.UserID(t.UserID), clientID, resource, now)
+		ids, err = g.store.RevokeActive(ctx, userID, clientID, resource, now)
 	}
 	if err == nil {
 		var more int64
-		more, err = h.deps.Grants.ExpireGrant(r.Context(), account.UserID(t.UserID), clientID, resource, now)
+		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, now)
 		expired += more
 	}
 	if err != nil {
-		h.log().ErrorContext(r.Context(), "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
-		return
+		logger.ErrorContext(ctx, "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
+		return err
 	}
-	h.log().InfoContext(r.Context(), "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
+	logger.InfoContext(ctx, "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
 		"resource", resource, "tokens_expired", expired)
-	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
+	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
+	return nil
 }

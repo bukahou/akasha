@@ -37,6 +37,17 @@ type TokenSet struct {
 	// Scope 给资源的授权实际给了哪些范围 (RFC 6749 §5.1: 与请求的不同时必须回)。
 	// 登录响应不带这个字段 (范围就是请求的)。
 	Scope string `json:"scope,omitempty"`
+
+	// issued 这次签给了谁、什么授权 (事件通知用; 不进响应)
+	issued issuedGrant
+}
+
+// issuedGrant 一次签发的归属: 用户 (应用自己的编号)、客户端、资源与范围。
+type issuedGrant struct {
+	userID   account.UserID
+	clientID string
+	resource string
+	scope    string
 }
 
 // 以下都是"请求方的错", 映射成 400 而非 500 —— 见 handler.grantErrors。

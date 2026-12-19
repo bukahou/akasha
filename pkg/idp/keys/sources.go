@@ -52,7 +52,7 @@ func (g *repeatGate) due(content string, now time.Time) bool {
 	return true
 }
 
-// databaseKeySource 以公钥登记簿 (signing_keys 表) 里未停用的登记为准。坏行跳过并留痕 (ReadActivePublicKeys)。
+// databaseKeySource 以公钥登记簿里未停用的登记为准。坏行跳过并留痕 (ReadActivePublicKeys)。
 type databaseKeySource struct {
 	registry KeyRegistry
 	logger   *slog.Logger
@@ -90,7 +90,7 @@ func (d *databaseKeySource) reportInvalid(ctx context.Context, invalid []Invalid
 		return
 	}
 	for _, row := range invalid {
-		d.logger.ErrorContext(ctx, "signing_keys 里有在用的行用不了, 已跳过", "event", eventKeySetInvalidRow,
+		d.logger.ErrorContext(ctx, registryLabel(d.registry)+" 里有在用的行用不了, 已跳过", "event", eventKeySetInvalidRow,
 			"kid", row.Kid, "reason", row.Reason.Error())
 	}
 }

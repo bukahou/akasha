@@ -1,3 +1,4 @@
+// Deprecated: 已并入 github.com/bukahou/akasha/pkg/idp/rp (对外接口相同, 改 import 路径即可)。
 module github.com/bukahou/akasha/pkg/oidcrp
 
 go 1.26.6

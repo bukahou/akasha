@@ -22,7 +22,9 @@ var _ Store = (*MemoryStore)(nil)
 var (
 	errMemIdentityTaken = errors.New("上游身份已关联到别的账号")
 	errMemUsernameTaken = errors.New("用户名已被占用")
-	errMemNoSuchUser    = errors.New("用户不存在")
+	// errMemInternalIDTaken 稳定键已属于别的用户 (两个用户共用一个稳定键 = 共用每个客户端的 sub)
+	errMemInternalIDTaken = errors.New("内部稳定标识已属于别的用户")
+	errMemNoSuchUser      = errors.New("用户不存在")
 )
 
 func NewMemoryStore() *MemoryStore {
@@ -67,7 +69,7 @@ func (m *MemoryStore) usernameTaken(username string) bool {
 }
 
 // CreateUserWithIdentity 同一 (provider, subject) 已有关联、或用户名已被占用时报错, 什么都不留
-// (与数据库实现的唯一约束相当)。
+// (与数据库实现的唯一约束相当)。用户名为空 = 没有用户名 (账号策略可以不起), 不参与唯一性。
 func (m *MemoryStore) CreateUserWithIdentity(_ context.Context, u *User, fi *FederatedIdentity) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -75,8 +77,13 @@ func (m *MemoryStore) CreateUserWithIdentity(_ context.Context, u *User, fi *Fed
 	if _, ok := m.identities[key]; ok {
 		return errMemIdentityTaken
 	}
-	if m.usernameTaken(u.Username) {
+	if u.Username != "" && m.usernameTaken(u.Username) {
 		return errMemUsernameTaken
+	}
+	for _, other := range m.users {
+		if other.InternalID == u.InternalID {
+			return errMemInternalIDTaken
+		}
 	}
 	m.nextID++
 	id := UserID(fmt.Sprintf("mem-user-%d", m.nextID))

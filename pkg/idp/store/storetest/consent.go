@@ -49,6 +49,7 @@ func runConsents(t *testing.T, newEnv NewEnv) {
 		if err != nil || len(ids) != 2 {
 			t.Fatalf("撤销了 %v (%v), 期望两行", ids, err)
 		}
+		checkRevokedRows(t, e, map[int64]*consent.Record{a.ID: a, b.ID: b}, ids, at.Add(time.Hour))
 		if got, _ := s.ActiveFor(ctx, user, tag+"-a", a.Resource); len(got) != 0 {
 			t.Errorf("撤销后还有 %d 条有效", len(got))
 		}
@@ -86,6 +87,34 @@ func runConsents(t *testing.T, newEnv NewEnv) {
 			t.Error("登录的同意被当成了资源的同意")
 		}
 	})
+}
+
+// checkRevokedRows 撤销之后被撤销的行还在: 只多了撤销时刻, 别的字段与记下时相同 (经 Env.ConsentByID 读)。
+func checkRevokedRows(t *testing.T, e Env, inserted map[int64]*consent.Record, revoked []int64, at time.Time) {
+	t.Helper()
+	if e.ConsentByID == nil {
+		t.Log("实现方没给 Env.ConsentByID: 跳过「撤销不删行」的检查")
+		return
+	}
+	for _, id := range revoked {
+		want, ok := inserted[id]
+		if !ok {
+			t.Errorf("撤销交回了不该撤销的行 %d", id)
+			continue
+		}
+		got, err := e.ConsentByID(context.Background(), id)
+		if err != nil || got == nil {
+			t.Errorf("撤销之后按行号取 %d: (%+v, %v) —— 撤销只写撤销时刻, 不删行", id, got, err)
+			continue
+		}
+		if got.RevokedAt == nil || !got.RevokedAt.Equal(at) {
+			t.Errorf("行 %d 的撤销时刻 = %v, 期望 %v", id, got.RevokedAt, at)
+		}
+		if got.UserID != want.UserID || got.ClientID != want.ClientID || got.Resource != want.Resource ||
+			got.Scope != want.Scope || !got.CreatedAt.Equal(want.CreatedAt) {
+			t.Errorf("行 %d 撤销之后别的字段变了: %+v, 记下时是 %+v", id, *got, *want)
+		}
+	}
 }
 
 func countTagged(recs []consent.Record, tag string) int {

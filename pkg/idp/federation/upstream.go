@@ -24,7 +24,9 @@ import (
 // 照常工作 —— 上游或出站网络抖动时, 重启中的实例不会因此起不来。
 type OIDCProvider struct {
 	name string
-	cfg  rp.Config
+	// identityKey 交给账号存储的上游身份键 (UpstreamIdentity.Provider)
+	identityKey string
+	cfg         rp.Config
 	// prompt 发给这个上游授权页的 prompt (空 = 不带)
 	prompt string
 
@@ -53,8 +55,9 @@ const (
 
 // oidcSettings 一个 OIDC 上游的构造参数。
 type oidcSettings struct {
-	name      string
-	issuerURL string
+	name        string
+	identityKey string
+	issuerURL   string
 	// redirectURL 给上游登记的回调地址 (由 CallbackURL 生成)
 	redirectURL  string
 	clientID     string
@@ -64,6 +67,8 @@ type oidcSettings struct {
 	prompt string
 
 	cookieSecret string
+	cookiePrefix string
+	cookiePath   string
 	cookieSecure bool
 	flowTTL      time.Duration
 	safeNext     func(next string) bool
@@ -72,8 +77,11 @@ type oidcSettings struct {
 
 // OIDCSettings 一个标准 OIDC 上游的部署参数。
 type OIDCSettings struct {
-	// Name 上游在 URL 路径与 federated_identities.provider 列里的名字 (见 Provider.Name)
+	// Name 上游在 URL 路径里的名字 (见 Provider.Name); IdentityKey 为空时也是上游身份键
 	Name string
+	// IdentityKey 交给账号存储的上游身份键 (UpstreamIdentity.Provider, 例如 federated_identities.provider 列;
+	// 也参与 internal_id 的派生)。空 = Name
+	IdentityKey string
 	// IssuerURL 上游的 issuer; 它的发现文档据此取得
 	IssuerURL    string
 	ClientID     string
@@ -82,10 +90,19 @@ type OIDCSettings struct {
 	Scopes []string
 	// Prompt 发给上游授权页的 prompt (空 = 不带)
 	Prompt string
-	// Issuer akasha 自己的 issuer; 给上游登记的回调地址由它与 Name 生成 (见 CallbackURL)
+	// Issuer 本服务自己的 issuer; 给上游登记的回调地址由它、Mount 与 Name 生成 (见 CallbackURLAt)
 	Issuer string
+	// Mount 联邦端点挂在哪个路径前缀下 (空串 = 根)
+	Mount string
+	// RedirectURL 给上游登记的回调地址; 空 = 由 Issuer、Mount 与 Name 推出。回调端点只挂在推出的那个地址上,
+	// 显式给出时必须与它完全相同, 否则构造失败 (别的地址回调落不到端点上, 登录永远走不完)
+	RedirectURL string
 	// CookieSecret 往返状态 cookie 的签名密钥 (经 HKDF 派生后才使用)
 	CookieSecret string
+	// CookiePrefix 状态 cookie 名的前缀; 空 = DefaultCookiePrefix
+	CookiePrefix string
+	// CookiePath 状态 cookie 的 Path; 空 = CookiePath(Mount) (只随联邦端点发送)
+	CookiePath string
 	// CookieSecure 状态 cookie 是否只走 https
 	CookieSecure bool
 	// FlowTTL 一次往返的有效期
@@ -99,12 +116,17 @@ type OIDCSettings struct {
 // NewOIDCProvider 构造一个标准 OIDC 上游。不访问网络 (发现文档由 Discover / RunDiscovery 去取);
 // 配置错误在这里就返回。
 func NewOIDCProvider(s OIDCSettings) (*OIDCProvider, error) {
-	redirectURL, err := CallbackURL(s.Issuer, s.Name)
+	redirectURL, err := redirectURLOf(s)
 	if err != nil {
 		return nil, err
 	}
+	path := s.CookiePath
+	if path == "" {
+		path = CookiePath(s.Mount)
+	}
 	return newOIDCProvider(oidcSettings{
 		name:         s.Name,
+		identityKey:  s.IdentityKey,
 		issuerURL:    s.IssuerURL,
 		redirectURL:  redirectURL,
 		clientID:     s.ClientID,
@@ -112,11 +134,29 @@ func NewOIDCProvider(s OIDCSettings) (*OIDCProvider, error) {
 		scopes:       s.Scopes,
 		prompt:       s.Prompt,
 		cookieSecret: s.CookieSecret,
+		cookiePrefix: s.CookiePrefix,
+		cookiePath:   path,
 		cookieSecure: s.CookieSecure,
 		flowTTL:      s.FlowTTL,
 		safeNext:     s.SafeNext,
 		logger:       s.Logger,
 	})
+}
+
+// errRedirectHost 显式给的回调地址不在本服务上。
+var errRedirectHost = errors.New("上游的回调地址不是由 issuer、前缀与名字推出的那个")
+
+// redirectURLOf 给上游登记的回调地址: 由 issuer、前缀与名字推出。回调端点只挂在那一个地址上, 显式给的
+// 只能与它完全相同 (不同的地址登录永远走不完), 不同就返回错误。
+func redirectURLOf(s OIDCSettings) (string, error) {
+	derived, err := CallbackURLAt(s.Issuer, s.Mount, s.Name)
+	if err != nil {
+		return "", err
+	}
+	if s.RedirectURL != "" && s.RedirectURL != derived {
+		return "", fmt.Errorf("%w: 上游 %s 的回调地址 %s, 推出的是 %s", errRedirectHost, s.Name, s.RedirectURL, derived)
+	}
+	return derived, nil
 }
 
 // newOIDCProvider 校验配置并构造; 不访问网络。配置错误 (凭证、cookie 密钥为空) 在这里
@@ -131,13 +171,24 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 	if s.safeNext == nil {
 		return nil, errors.New("缺少回跳目标判据")
 	}
+	// 没给的取默认: 身份键 = 名字; cookie 名前缀 DefaultCookiePrefix; Path 只随挂在根下的联邦端点发送
+	if s.identityKey == "" {
+		s.identityKey = s.name
+	}
+	if s.cookiePrefix == "" {
+		s.cookiePrefix = DefaultCookiePrefix
+	}
+	if s.cookiePath == "" {
+		s.cookiePath = pathPrefix
+	}
 	base := s.logger
 	if base == nil {
 		base = slog.Default()
 	}
 	log := base.With("provider", s.name)
 	return &OIDCProvider{
-		name: s.name,
+		name:        s.name,
+		identityKey: s.identityKey,
 		cfg: rp.Config{
 			IssuerURL:    s.issuerURL,
 			ClientID:     s.clientID,
@@ -146,8 +197,8 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 			Scopes:       s.scopes,
 			// 状态 cookie 的密钥由 rp 经 HKDF 派生, 与原始密钥数学上独立
 			CookieSecret: s.cookieSecret,
-			CookiePrefix: cookiePrefix,
-			CookiePath:   pathPrefix,
+			CookiePrefix: s.cookiePrefix,
+			CookiePath:   s.cookiePath,
 			CookieSecure: s.cookieSecure,
 			FlowTTL:      s.flowTTL,
 			// 与 Handler 在发起前用的是同一个判据: 两处判据不同会让合法的 next 被清空
@@ -244,7 +295,7 @@ func (p *OIDCProvider) Complete(w http.ResponseWriter, r *http.Request) (account
 		return zero, "", &CallbackFailure{Reason: ReasonUpstream, Err: err}
 	}
 	return account.UpstreamIdentity{
-		Provider: p.name,
+		Provider: p.identityKey,
 		// 上游若是 public subject type (Google 是): 同一账号对任何 client 都是这个值, 且永不重分配。
 		// akasha 的 internal_id 由它派生, 因此删库重建后仍能算出同一个身份。
 		Subject:       res.Identity.Subject,

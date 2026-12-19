@@ -76,7 +76,7 @@ type Config struct {
 	// 太短会让慢吞吞的用户白跑一趟, 太长则拉大 CSRF 攻击窗口。
 	FederationTTL time.Duration `env:"AKASHA_FEDERATION_TTL" envDefault:"10m"`
 
-	// ※ 联邦状态 cookie 的 Secure 不单独配置, 由 IssuerIsHTTPS 推出 (见该方法)。
+	// ※ 联邦状态 cookie 的 Secure 不单独配置, 由 issuer 推出 (见 idp.IssuerIsHTTPS)。
 
 	// ---- TTL ----
 	IDTokenTTL     time.Duration `env:"AKASHA_ID_TOKEN_TTL"     envDefault:"10m"`
@@ -261,16 +261,6 @@ func validateNotBlank(environ map[string]string, spec any) error {
 	return errors.Join(errs...)
 }
 
-// IssuerIsHTTPS issuer 是否 https —— 全仓判断"是否走 https"的唯一出处。
-//
-// 联邦状态 cookie 的 Secure 与 HSTS 都由它决定, 而不是各自另配一个开关:
-// 两个开关就可能一个开一个关, 而 issuer 本身已经说明了对外是不是 https。
-// 判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求
-// 永远是明文 HTTP (r.TLS 恒为 nil)。
-func (c *Config) IssuerIsHTTPS() bool {
-	return strings.HasPrefix(c.Issuer, "https://")
-}
-
 // validateRefreshMaxLifetime 总寿命为 0 或负数会让每一次刷新都被拒, 等于不签 refresh ——
 // 那该是一个明说的配置, 不该由写错的数值悄悄造成。
 func validateRefreshMaxLifetime(d time.Duration) error {
@@ -347,6 +337,10 @@ func validateIssuer(raw string) error {
 		return fmt.Errorf("%w: 不得带 fragment", errInvalidIssuer)
 	case strings.HasSuffix(raw, "/"):
 		return fmt.Errorf("%w: 结尾不得带 /", errInvalidIssuer)
+	case u.Path != "" || u.RawPath != "":
+		// 与身份内核的装配同一条: 发现文档固定在根的 /.well-known/ 下, issuer 带路径时装配失败。
+		// 在这里先拦下, validate-config 当场就能报出来
+		return fmt.Errorf("%w: 不得带路径", errInvalidIssuer)
 	}
 	if !https && !isLocalDevHost(u.Hostname()) {
 		return fmt.Errorf("%w: 非本机地址必须用 https", errInvalidIssuer)

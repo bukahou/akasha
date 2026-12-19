@@ -30,7 +30,11 @@ import (
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
 	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
-	"idp": {"account", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "store"},
+	// 内置形的句柄与 rp 的默认回跳判据 (只认本站路径) 也在这里
+	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+
+	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
+	"audit": {"account"},
 
 	// 账号规则在最底层, 不知道任何人 (见 TestAccountIsLeaf); 存储经 account.Store 由调用方实现
 	"account": {},
@@ -52,20 +56,24 @@ var declaredDeps = map[string][]string{
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
 	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	"op": {"account", "client", "consent", "keys", "ratelimit", "resource", "rp"},
+	// 签发令牌的事件经 audit 通知
+	"op": {"account", "audit", "client", "consent", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
-	"consent": {"account", "i18n", "securityheaders"}, // account: 用户编号的类型 (account.UserID)
+	// 同意、拒绝、撤销的事件经 audit 通知
+	"consent": {"account", "audit", "i18n", "securityheaders"}, // account: 用户编号的类型 (account.UserID)
 
 	// 上游 broker。刻意【不】依赖 op ——
 	// 它需要的 SafeLocalNext 与 CompleteAuthorize 都由调用方注入。协议部分 (状态 cookie、换票、验 id_token) 用 rp
-	"federation": {"account", "rp"},
+	// 上游登录成功与失败的事件经 audit 通知
+	"federation": {"account", "audit", "rp"},
 
 	// 托管页是纯渲染器, 只依赖界面文案。
 	// 它需要的 SafeLocalNext 与 federation 一样由调用方注入, 不 import op。
 	"login": {"i18n"},
 
-	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent
+	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent。
+	// 现成的 database/sql 实现 (sqlstore) 也在这里: 同样只依赖这几个包, 不引入任何 SQL 驱动 (见 forbiddenModules)
 	"store": {"account", "consent", "op"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
@@ -81,11 +89,23 @@ const rootPackage = "idp"
 // hostModulePrefix akasha 主模块 (外壳) 的路径前缀。外壳依赖库, 库不能反过来引用外壳。
 const hostModulePrefix = "github.com/bukahou/akasha/"
 
+// examplesModule 不发布的子模块 (自带 go.mod): 示例与 SQLite 上的测试。它引用库, 库不能引用它;
+// 它的目录不算库的包 (遍历时跳过)。
+const examplesModule = modulePath + "/examples"
+
 // forbiddenModules 库的 go.mod 里 (含间接依赖) 不得出现的模块: 数据库、表结构迁移、
 // 读环境变量、追踪的 SDK 与导出器都属于外壳。它们一旦进来, 每个导入本库的程序都得跟着带上。
+//
+// SQL 驱动也在其中: sqlstore 只用 database/sql, 驱动由应用选。对 SQLite 的测试与示例在不发布的子模块
+// (examples) 里, 驱动只进那个模块的 go.mod。
 var forbiddenModules = []string{
 	"gorm.io/",
 	"github.com/go-sql-driver/mysql",
+	"modernc.org/sqlite",
+	"github.com/mattn/go-sqlite3",
+	"github.com/ncruces/go-sqlite3",
+	"github.com/lib/pq",
+	"github.com/jackc/pgx",
 	"github.com/pressly/goose",
 	"github.com/caarlos0/env",
 	"go.opentelemetry.io/otel/sdk",
@@ -166,7 +186,7 @@ func TestModuleRequirements_不含外壳的依赖(t *testing.T) {
 		requires++
 		for _, bad := range forbiddenModules {
 			if strings.HasPrefix(path, bad) {
-				t.Errorf("go.mod 里有 %s —— 它属于外壳, 不能成为库的依赖", path)
+				t.Errorf("go.mod 里有 %s —— 它属于外壳或应用, 不能成为库的依赖", path)
 			}
 		}
 		if strings.HasPrefix(path, hostModulePrefix) {
@@ -193,6 +213,10 @@ func moduleImports(t *testing.T) map[string][]string {
 			if name := d.Name(); path != "." && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 				return filepath.SkipDir
 			}
+			// 嵌套的模块 (自带 go.mod, 如 examples) 不是库的一部分
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); path != "." && err == nil {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -215,6 +239,10 @@ func moduleImports(t *testing.T) map[string][]string {
 				if !slices.Contains(out[top], rootPackage) {
 					out[top] = append(out[top], rootPackage)
 				}
+				continue
+			}
+			if ip == examplesModule || strings.HasPrefix(ip, examplesModule+"/") {
+				t.Errorf("%s 引用了 %s —— 库不能引用不发布的子模块", path, ip)
 				continue
 			}
 			if rest, ok := strings.CutPrefix(ip, modulePath+"/"); ok {

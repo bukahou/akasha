@@ -2,9 +2,9 @@
 //
 // # 为什么必须是 RS256 (非对称) 而不是 HS256 (对称)
 //
-// 对称签名要求"签的人和验的人共享同一把密钥"。中枢时代验签方是 geass/atlhyper/…
+// 对称签名要求"签的人和验的人共享同一把密钥"。验签方是各个下游应用,
 // 每多一个下游就多一份密钥副本, 任何一个应用泄漏 = 全体可被伪造身份。
-// 非对称下 akasha 独占私钥签发, 下游只拿公钥 (JWKS 公开可取) 验签 —— 下游被攻破
+// 非对称下签发方独占私钥, 下游只拿公钥 (JWKS 公开可取) 验签 —— 下游被攻破
 // 也伪造不出 token。这是"单应用自签 JWT"演进到"中枢签发"时最本质的改造点。
 //
 // # kid 的作用
@@ -17,13 +17,13 @@
 // 当前私钥签新 token; 旧 token 在自然过期前要靠上一把公钥验 —— 所以在用的是一个
 // 集合。它以哪里为准由部署选 (KeySetSource):
 //
-//   - 数据库: signing_keys 表里未停用的行
+//   - 数据库: 公钥登记簿 (KeyRegistry) 里未停用的登记
 //   - 比对: 仍以数据库为准, 另与挂载的公钥集比对, 不一致只记告警
 //   - 挂载: 当前私钥推出的公钥 + 随部署挂载的附加公钥文件; 数据库里的行一概不信
 //
 // 以数据库为准时, 能写这张表的人插一行自己的公钥就能签出所有下游都认的令牌;
 // 挂载的公钥集只随部署变化, 变更走配置仓的审阅与滚动重启。
-// 不论哪种, 当前公钥都会登记进 signing_keys 留作历史。
+// 不论哪种, 当前公钥都会登记进公钥登记簿留作历史。
 //
 // 集合载入后缓存在进程内 (ActiveKeySet): /jwks 与验签都从缓存取, 后台定期刷新,
 // 请求路径上不查库。
@@ -41,7 +41,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"os"
 
@@ -64,35 +63,14 @@ func NewSigner(private *rsa.PrivateKey) (*Signer, error) {
 	return &Signer{kid: kid, private: private}, nil
 }
 
-// LoadPrivateKey 读取签名私钥 PEM (PKCS8 或 PKCS1), 必须是 RSA。
+// LoadPrivateKey 读取签名私钥 PEM 文件 (PKCS8 或 PKCS1, 必须是 RSA; 见 ParsePrivateKey)。
 // 错误信息只带原因, 不带文件内容。
 func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取签名私钥失败: %w", err)
 	}
-	block, _ := pem.Decode(raw)
-	if block == nil {
-		return nil, errors.New("签名私钥 PEM 解码失败")
-	}
-
-	// PKCS8 是现代默认格式 (openssl genpkey, 即 scripts/genkey.sh 产出);
-	// PKCS1 是老式 openssl genrsa 的产物 —— 两种都收, 免得换台机器生成的密钥装不进来
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		if k1, err1 := x509.ParsePKCS1PrivateKey(block.Bytes); err1 == nil {
-			parsed = k1
-		} else {
-			return nil, fmt.Errorf("解析签名私钥失败: %w", err)
-		}
-	}
-	// PKCS8 能装 RSA/ECDSA/Ed25519 等多种密钥, 断言确保拿到的确实是 RSA
-	// (配了把 EC 密钥进来会在这里被拦下, 而不是等第一次签名时 panic)
-	private, ok := parsed.(*rsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("签名私钥不是 RSA 类型")
-	}
-	return private, nil
+	return ParsePrivateKey(raw)
 }
 
 // Kid 当前签名密钥指纹 (启动日志打它, 排查验签问题时对照 JWT header)。

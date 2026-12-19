@@ -1,7 +1,10 @@
 package storage_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/store/storetest"
 )
 
@@ -24,8 +28,24 @@ func TestRecordsContract_Database(t *testing.T) {
 	storetest.Run(t, func(t *testing.T) storetest.Env {
 		tag := fmt.Sprintf("records-%d", time.Now().UnixNano())
 		t.Cleanup(func() { deleteRowsTaggedPrefix(t, db, tag) })
-		return storetest.Env{Records: storage.NewRecords(db), Tag: tag, Users: decimalUsers}
+		return storetest.Env{Records: storage.NewRecords(db), Tag: tag, Users: decimalUsers, ConsentByID: consentByID(db)}
 	})
+}
+
+// consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。
+func consentByID(db *gorm.DB) func(ctx context.Context, id int64) (*consent.Record, error) {
+	return func(ctx context.Context, id int64) (*consent.Record, error) {
+		var row storage.ConsentRow
+		err := db.WithContext(ctx).Where("id = ?", id).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &consent.Record{ID: row.ID, UserID: account.UserID(strconv.FormatInt(row.UserID, 10)), ClientID: row.ClientID,
+			Resource: row.Resource, Scope: row.Scope, CreatedAt: row.CreatedAt, RevokedAt: row.RevokedAt}, nil
+	}
 }
 
 // decimalUsers 本服务的用户编号是 users.id 的十进制写法 (见 userid.go); 契约测试用这种形状的编号。

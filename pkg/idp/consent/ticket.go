@@ -34,7 +34,7 @@ var (
 	errTicketMissing = errors.New("凭证 cookie 缺失")
 	errTicketInvalid = errors.New("凭证 cookie 解密失败或已被改动")
 	errTicketExpired = errors.New("凭证已过期")
-	errEmptySalt     = errors.New("pairwise salt 不能为空")
+	errEmptySalt     = errors.New("凭证的密钥不能为空")
 )
 
 // ticketUserID 凭证里的用户编号: 写成 JSON 字符串 (编号是应用给的不透明字符串)。
