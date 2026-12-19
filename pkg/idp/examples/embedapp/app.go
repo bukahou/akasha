@@ -17,7 +17,6 @@ package embedapp
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -91,10 +90,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.TTL == (op.TTLConfig{}) {
 		cfg.TTL = DefaultTTL
 	}
-	issuer, err := url.Parse(cfg.Issuer)
-	if err != nil {
-		return nil, fmt.Errorf("embedapp: issuer: %w", err)
-	}
 	key, err := loadOrCreateSigningKey(ctx, cfg.DB)
 	if err != nil {
 		return nil, err
@@ -110,7 +105,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a := &App{
 		members: NewMembers(cfg.DB), sessions: newSessions(), upstream: cfg.Upstream.Name,
-		secure: issuer.Scheme == "https", logger: cfg.Logger, mux: http.NewServeMux(),
+		secure: idp.IssuerIsHTTPS(cfg.Issuer), logger: cfg.Logger, mux: http.NewServeMux(),
 	}
 	a.engine, err = idp.NewEngine(idp.Config{
 		Issuer:     cfg.Issuer,
