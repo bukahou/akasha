@@ -105,7 +105,11 @@ func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authe
 		return nil, err
 	}
 	if res.Consent == nil {
-		return &AuthorizeResult{RedirectURL: res.RedirectURL}, nil
+		target, err := httpTarget(res.RedirectURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &AuthorizeResult{RedirectURL: target}, nil
 	}
 	p := res.Consent
 	e.log().InfoContext(ctx, "交给应用问用户同意", "event", "consent.prompted", "client_id", p.ClientID, "resource", p.Resource,
@@ -136,10 +140,10 @@ func (e *Engine) ApproveConsent(ctx context.Context, ticket string, who Authenti
 	if err != nil {
 		return "", err
 	}
-	return e.op.ApproveParked(ctx, next, who.UserID, who.At, parkedAt, scope, func(p *consent.Prompt) error {
+	return httpTarget(e.op.ApproveParked(ctx, next, who.UserID, who.At, parkedAt, scope, func(p *consent.Prompt) error {
 		_, err := e.consent.Grant(ctx, e.log(), e.events, who.UserID, p)
 		return err
-	})
+	}))
 }
 
 // DenyConsent 用户在应用的同意界面上点了拒绝: 核对凭证是给 who 的, 把 access_denied 回投给客户端,
@@ -159,14 +163,14 @@ func (e *Engine) DenyConsent(ctx context.Context, ticket string, who Authenticat
 	if view.UserUnavailable {
 		// 账号这时已不可用: 回投的说明是账号停用, 事件写明原因 (不是用户自己的决定)
 		consent.LogDeniedUserUnavailable(ctx, e.log(), e.events, who.UserID, view.Prompt)
-		return view.RedirectURL, nil
+		return httpTarget(view.RedirectURL, nil)
 	}
 	if view.RedirectURL != "" {
-		return view.RedirectURL, nil
+		return httpTarget(view.RedirectURL, nil)
 	}
 	consent.LogDenied(ctx, e.log(), e.events, who.UserID, view.Prompt)
 	// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
-	return e.op.DenyParked(ctx, next, op.ErrCodeAccessDenied, "the user denied the request")
+	return httpTarget(e.op.DenyParked(ctx, next, op.ErrCodeAccessDenied, "the user denied the request"))
 }
 
 // DenyAuthorize 应用不让这次授权继续 (例如用户在应用里取消了登录、账号种类不许授权): 把错误回投给
@@ -181,7 +185,24 @@ func (e *Engine) DenyAuthorize(ctx context.Context, handle, errCode, desc string
 	if err != nil {
 		return "", err
 	}
-	return e.op.DenyParked(ctx, next, errCode, desc)
+	return httpTarget(e.op.DenyParked(ctx, next, errCode, desc))
+}
+
+// errUnsafeRedirect 要交给应用的跳转地址不是 http(s) 的绝对地址 (客户端登记里混进了别的协议): 不交出去。
+var errUnsafeRedirect = errors.New("跳转地址不是 http 或 https 的绝对地址, 不交给应用 (检查客户端登记的回调地址)")
+
+// httpTarget 交给应用的跳转地址只能是 http(s) 的绝对地址。应用可能在前端用 location.href 跳 (入口返回地址
+// 而不写 302, 就是为了这种应用): javascript: 一类的地址 302 不会执行, 前端赋值会, 在应用的源下执行。
+// 库自己的客户端名单只认 https 与本机 http, 这里是给自己实现 client.Directory 的应用多挡一层。
+func httpTarget(target string, err error) (string, error) {
+	if err != nil || target == "" {
+		return target, err
+	}
+	u, perr := url.Parse(target)
+	if perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", errUnsafeRedirect
+	}
+	return target, nil
 }
 
 // allowedDenials 应用可以回投的错误码 (RFC 6749 §4.1.2.1、OIDC Core §3.1.2.6)。

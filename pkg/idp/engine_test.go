@@ -46,14 +46,27 @@ func TestNewEngine_配置不完整(t *testing.T) {
 		mutate func(*Config)
 		want   error
 	}{
-		"没有 issuer": {func(c *Config) { c.Issuer = "" }, errNoIssuer},
-		"没有签名私钥":    {func(c *Config) { c.SigningKey = nil }, errNoSigningKey},
-		"密钥太短":      {func(c *Config) { c.Secret = strings.Repeat("s", MinSecretBytes-1) }, errShortSecret},
-		"没有账号存储":    {func(c *Config) { c.Accounts = nil }, errNoAccounts},
-		"没有协议状态存储":  {func(c *Config) { c.Records = nil }, errNoRecords},
-		"没有客户端名单":   {func(c *Config) { c.Clients = nil }, errNoClients},
-		"上游名不合法":    {func(c *Config) { c.Upstreams = []federation.OIDCUpstream{testUpstream("Bad/Name")} }, nil},
-		"默认语言不支持":   {func(c *Config) { c.DefaultLocale = "xx" }, nil},
+		"没有 issuer":         {func(c *Config) { c.Issuer = "" }, errNoIssuer},
+		"没有签名私钥":            {func(c *Config) { c.SigningKey = nil }, errNoSigningKey},
+		"密钥太短":              {func(c *Config) { c.Secret = strings.Repeat("s", MinSecretBytes-1) }, errShortSecret},
+		"没有账号存储":            {func(c *Config) { c.Accounts = nil }, errNoAccounts},
+		"没有协议状态存储":          {func(c *Config) { c.Records = nil }, errNoRecords},
+		"没有客户端名单":           {func(c *Config) { c.Clients = nil }, errNoClients},
+		"上游名不合法":            {func(c *Config) { c.Upstreams = []federation.OIDCUpstream{testUpstream("Bad/Name")} }, nil},
+		"默认语言不支持":           {func(c *Config) { c.DefaultLocale = "xx" }, nil},
+		"issuer 的协议是大写":     {func(c *Config) { c.Issuer = "HTTPS://idp.example.test" }, errIssuerScheme},
+		"issuer 的协议大小写混用":   {func(c *Config) { c.Issuer = "Https://idp.example.test" }, errIssuerScheme},
+		"issuer 不是 http(s)": {func(c *Config) { c.Issuer = "ftp://idp.example.test" }, errIssuerScheme},
+		"授权码时长为零":           {func(c *Config) { c.TTL.AuthCode = 0 }, errBadTTL},
+		"access_token 时长为负": {func(c *Config) { c.TTL.AccessToken = -time.Second }, errBadTTL},
+		"refresh 链总寿命为零":    {func(c *Config) { c.TTL.RefreshMaxLifetime = 0 }, errBadTTL},
+		"签名私钥模长不足": {func(c *Config) {
+			small, err := rsa.GenerateKey(rand.Reader, 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.SigningKey = small
+		}, errWeakSigningKey},
 		"上游重名": {func(c *Config) {
 			c.Upstreams = []federation.OIDCUpstream{testUpstream("same"), testUpstream("same")}
 		}, errDupUpstream},

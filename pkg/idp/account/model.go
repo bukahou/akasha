@@ -1,6 +1,9 @@
 package account
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 // UserID 应用自己的用户编号。库把它当不透明的字符串: 整数、UUID 都行 —— 不解释它的内容、
 // 不拿它算任何东西, 只原样交还给应用的存储。空串 = 没有。最长 MaxUserIDBytes 字节。
@@ -39,6 +42,13 @@ type User struct {
 	// 库每次用到都重新从存储读 (上游登录回来、同意页、用授权码或 refresh 换令牌、/userinfo),
 	// 停用之后已签出的 access_token 在它的有效期内仍可被下游离线验过。
 	Enabled bool
+}
+
+// LogValue 写进日志时只露出「能不能用」: 编号、稳定键 (InternalID)、用户名与资料一律不出现 ——
+// 应用在 AfterUpstream、AccountPolicy.OnSignIn 里顺手把 *User 交给 slog 时, 不会把稳定键写进日志
+// (稳定键泄漏了, 下游就能比对出同一个人)。要记哪些字段由调用方逐个写明。
+func (u User) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("enabled", u.Enabled), slog.String("redacted", "account.User"))
 }
 
 // Usable 这个用户现在能不能用: 存在且可用。登录、签发令牌、/userinfo、同意页

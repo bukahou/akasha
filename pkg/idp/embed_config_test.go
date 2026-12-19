@@ -164,3 +164,25 @@ func TestParkedCookies(t *testing.T) {
 		t.Errorf("不认识的上游也换了: %q", got)
 	}
 }
+
+// TestHTTPTarget 交给应用的跳转地址只能是 http(s) 的绝对地址。
+func TestHTTPTarget(t *testing.T) {
+	for target, ok := range map[string]bool{
+		"https://app.example.test/cb?code=x": true,
+		"http://127.0.0.1:53682/callback":    true,
+		"javascript:alert(1)//?code=x":       false,
+		"data:text/html,x":                   false,
+		"JavaScript:alert(1)":                false,
+		"/relative?code=x":                   false,
+		"//evil.example.test/cb":             false,
+		"com.example.app:/oauth?code=x":      false,
+	} {
+		got, err := httpTarget(target, nil)
+		if (err == nil) != ok || (ok && got != target) {
+			t.Errorf("%q: (%q, %v), 期望放行 = %v", target, got, err, ok)
+		}
+	}
+	if got, err := httpTarget("", nil); got != "" || err != nil {
+		t.Errorf("空地址: (%q, %v)", got, err)
+	}
+}

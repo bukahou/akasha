@@ -328,6 +328,7 @@ func (e *Engine) Run(ctx context.Context) {
 func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
 // IssuerIsHTTPS issuer 是否 https —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的 Secure 由它决定,
+// 只认小写的 https:// (NewEngine 拒绝别的写法, 所以两者一致),
 // 宿主的 HSTS 等也该用它, 而不是各自另配一个开关 (两个开关就可能一个开一个关, 而 issuer 本身已经说明了
 // 对外是不是 https)。判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求永远是
 // 明文 HTTP (r.TLS 恒为 nil)。

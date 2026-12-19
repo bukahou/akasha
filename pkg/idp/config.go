@@ -172,6 +172,9 @@ const stepConfig = "身份内核的配置不完整"
 var (
 	errNoIssuer           = errors.New("Issuer 为空")
 	errIssuerHasPath      = errors.New("Issuer 必须是不带路径、查询串与片段的绝对地址 (路径前缀用 Mount)")
+	errIssuerScheme       = errors.New("Issuer 必须以小写的 https:// 开头 (本机测试可用 http://): 令牌的 iss 下游逐字比对, 大小写不同就是另一个 issuer")
+	errBadTTL             = errors.New("TTL 的五项 (IDToken、AccessToken、Refresh、AuthCode、RefreshMaxLifetime) 都必须大于 0")
+	errWeakSigningKey     = errors.New("SigningKey 的模长不足 keys.SigningKeyBits (2048) 位")
 	errBadMount           = errors.New("Mount 必须为空, 或以 / 开头、不以 / 结尾的路径 (只含字母、数字与 -._~/), 且不在 /.well-known 下")
 	errMountNeedsSignIn   = errors.New("Mount 非空时只能用内置形 (SignIn.ResumeURL): 库的托管页只挂在根下")
 	errNoSigningKey       = errors.New("SigningKey 为空")
@@ -193,6 +196,8 @@ func (c *Config) validate() error {
 	var errs []error
 	if c.Issuer == "" {
 		errs = append(errs, errNoIssuer)
+	} else if !strings.HasPrefix(c.Issuer, "https://") && !strings.HasPrefix(c.Issuer, "http://") {
+		errs = append(errs, errIssuerScheme)
 	} else if u, err := url.Parse(c.Issuer); err != nil || u.Scheme == "" || u.Host == "" ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		errs = append(errs, errIssuerHasPath)
@@ -216,6 +221,11 @@ func (c *Config) validate() error {
 	}
 	if c.SigningKey == nil {
 		errs = append(errs, errNoSigningKey)
+	} else if c.SigningKey.N == nil || c.SigningKey.N.BitLen() < keys.SigningKeyBits {
+		errs = append(errs, errWeakSigningKey)
+	}
+	if t := c.TTL; t.IDToken <= 0 || t.AccessToken <= 0 || t.Refresh <= 0 || t.AuthCode <= 0 || t.RefreshMaxLifetime <= 0 {
+		errs = append(errs, errBadTTL)
 	}
 	if len(c.Secret) < MinSecretBytes {
 		errs = append(errs, errShortSecret)
