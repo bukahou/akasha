@@ -79,6 +79,9 @@ var declaredDeps = map[string][]string{
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
 	"conformance": {},
 
+	// 编号的建表步骤与版本表: 两个 database/sql 实现 (store/sqlstore、localaccount/sqlstore) 共用, 只用 database/sql
+	"sqlschema": {},
+
 	// 本地账号模块 (给不嵌 Engine 也能用的应用): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
 	// 用户编号是 account.UserID, 上游身份关联的小接口在 account, 事件经 audit 通知;
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
