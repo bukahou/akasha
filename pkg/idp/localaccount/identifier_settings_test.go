@@ -138,6 +138,15 @@ func TestEmailChange_新地址已属别人(t *testing.T) {
 	if _, ok, _ := h.epochs.LoadEpoch(ctx, string(id)); ok {
 		t.Fatal("被拒时推进了纪元")
 	}
+	// 邮箱列没有唯一约束的表: 库自己先查, 照样拒绝
+	h.dir.duplicateEmails = true
+	h.clk.advance(61 * time.Second) // 同一地址发码的间隔
+	if err := h.a.Identifiers.StartEmailChange(ctx, h.proof(id), "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.a.Identifiers.ConfirmEmailChange(ctx, localaccount.EmailChangeConfirm{UserID: id, Code: h.codeFor("bob@example.com")}); !errors.Is(err, localaccount.CodeEmailTaken) {
+		t.Fatalf("没有唯一约束的表: %v", err)
+	}
 }
 
 func TestEmailChange_没有邮箱的账号加一个(t *testing.T) {

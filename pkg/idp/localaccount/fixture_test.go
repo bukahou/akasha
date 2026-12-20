@@ -40,7 +40,9 @@ type directory struct {
 	// failMark、failDelete 注销的第 3、7 步失败一次
 	failMark   bool
 	failDelete bool
-	finds      int
+	// duplicateEmails 邮箱列没有唯一约束 (SaveIdentifier 不挡重复的邮箱)
+	duplicateEmails bool
+	finds           int
 }
 
 func newDirectory() *directory {
@@ -179,6 +181,9 @@ func (d *directory) SaveIdentifier(_ context.Context, id account.UserID, info lo
 	}
 	for uid, r := range d.rows {
 		for _, x := range r.ids {
+			if d.duplicateEmails && info.Kind == localaccount.IdentifierEmail {
+				break
+			}
 			if uid != id && x.Kind == info.Kind && x.Value == info.Value {
 				if info.Kind == localaccount.IdentifierUsername {
 					return localaccount.NewError(localaccount.CodeUsernameTaken, "撞唯一约束")
