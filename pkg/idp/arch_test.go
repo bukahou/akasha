@@ -114,6 +114,9 @@ var forbiddenModules = []string{
 	"github.com/caarlos0/env",
 	"go.opentelemetry.io/otel/sdk",
 	"go.opentelemetry.io/otel/exporters",
+	// 本地账号模块的 Redis 实现与 WebAuthn 是独立模块: 不用它们的应用不该带上它们的依赖
+	"github.com/redis/",
+	"github.com/go-webauthn/",
 }
 
 func TestDependencyDirection(t *testing.T) {
