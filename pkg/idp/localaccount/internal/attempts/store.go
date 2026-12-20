@@ -20,11 +20,13 @@ const (
 	DimSendSource Dimension = "send_source"
 	// DimSendGlobal 发码, 全站合计。
 	DimSendGlobal Dimension = "send_global"
+	// DimCodeFailures 码校验失败, 按 (用途, 主体) 跨重发累计。
+	DimCodeFailures Dimension = "code_failures"
 )
 
 // AllDimensions 全部维度 (存储实现按它穷举映射到表或前缀)。
 func AllDimensions() []Dimension {
-	return []Dimension{DimAccount, DimSource, DimSendAddress, DimSendSource, DimSendGlobal}
+	return []Dimension{DimAccount, DimSource, DimSendAddress, DimSendSource, DimSendGlobal, DimCodeFailures}
 }
 
 // Store 计数的存储。BumpCounter 必须原子自增并返回【本次】自增之后的状态: 读-改-写会在多副本下丢计数,

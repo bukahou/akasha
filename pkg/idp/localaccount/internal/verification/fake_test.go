@@ -74,3 +74,52 @@ func (s *fakeStore) ConsumeCode(_ context.Context, id string, _ time.Time) (bool
 	r.consumed = true
 	return true, nil
 }
+
+// fakeFailures 测试用的累计失败计数 (时间截到整秒)。
+type fakeFailures struct {
+	mu   sync.Mutex
+	m    map[string]fakeFailure
+	fail bool
+}
+
+type fakeFailure struct {
+	n       int
+	firstAt time.Time
+}
+
+func newFakeFailures() *fakeFailures { return &fakeFailures{m: map[string]fakeFailure{}} }
+
+func (f *fakeFailures) PeekFailures(_ context.Context, key string) (int, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return 0, time.Time{}, errors.New("计数存储不可用")
+	}
+	v := f.m[key]
+	return v.n, v.firstAt, nil
+}
+
+func (f *fakeFailures) BumpFailures(_ context.Context, key string, now time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return 0, errors.New("计数存储不可用")
+	}
+	v := f.m[key]
+	if v.n == 0 {
+		v.firstAt = now.Truncate(time.Second)
+	}
+	v.n++
+	f.m[key] = v
+	return v.n, nil
+}
+
+func (f *fakeFailures) ResetFailures(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("计数存储不可用")
+	}
+	delete(f.m, key)
+	return nil
+}
