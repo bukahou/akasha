@@ -1,0 +1,184 @@
+package memstore
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/localaccount"
+)
+
+// Sessions 内存里的会话: 只适合测试 (进程重启全员掉线; 多副本下轮换只在一个副本里生效, 重放检测形同虚设)。
+type Sessions struct {
+	mu   sync.Mutex
+	rows map[string]*sessionRow
+	seq  int
+	now  func() time.Time
+}
+
+type sessionRow struct {
+	rec localaccount.SessionRecord
+	// hash 当前的 refresh 哈希; prev 上一个 (重放靠它认出归属, 否则只能拒绝而不能反击)
+	hash, prev []byte
+	valid      bool
+}
+
+var _ localaccount.SessionStore = (*Sessions)(nil)
+
+// NewSessions 构造。
+func NewSessions(opts ...Option) *Sessions {
+	o := build(opts)
+	return &Sessions{rows: map[string]*sessionRow{}, now: o.now}
+}
+
+func cloneRecord(r localaccount.SessionRecord) localaccount.SessionRecord {
+	r.Methods = slices.Clone(r.Methods)
+	return r
+}
+
+func (s *Sessions) usable(r *sessionRow) bool { return r.valid && s.now().Before(r.rec.ExpiresAt) }
+
+func (s *Sessions) CreateSession(_ context.Context, rec localaccount.SessionRecord, hash []byte) (localaccount.SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	rec.ID = "s" + strconv.Itoa(s.seq)
+	rec.CreatedAt, rec.LastActiveAt, rec.ExpiresAt = sec(rec.CreatedAt), sec(rec.LastActiveAt), sec(rec.ExpiresAt)
+	rec.RotatedAt, rec.AuthenticatedAt = sec(rec.RotatedAt), sec(rec.AuthenticatedAt)
+	s.rows[rec.ID] = &sessionRow{rec: cloneRecord(rec), hash: slices.Clone(hash), valid: true}
+	return cloneRecord(rec), nil
+}
+
+func (s *Sessions) FindSessionByHash(_ context.Context, hash []byte) (localaccount.SessionRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if s.usable(r) && bytes.Equal(r.hash, hash) {
+			return cloneRecord(r.rec), true, nil
+		}
+	}
+	return localaccount.SessionRecord{}, false, nil
+}
+
+// RotateSession 整个操作在锁里完成, 相当于单条原子语句: 并发拿同一个旧哈希只有一方匹配得上。
+func (s *Sessions) RotateSession(_ context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if s.usable(r) && bytes.Equal(r.hash, oldHash) {
+			r.prev, r.hash = r.hash, slices.Clone(newHash)
+			r.rec.ExpiresAt, r.rec.LastActiveAt, r.rec.RotatedAt = sec(newExpiry), sec(at), sec(at)
+			r.rec.Device = device
+			return cloneRecord(r.rec), localaccount.RotateRotated, nil
+		}
+	}
+	// 先看上一个哈希: 命中说明这个令牌已被换走过 (有第二方), 才是重放
+	for _, r := range s.rows {
+		if len(r.prev) > 0 && bytes.Equal(r.prev, oldHash) {
+			return localaccount.SessionRecord{ID: r.rec.ID, UserID: r.rec.UserID, RotatedAt: r.rec.RotatedAt}, localaccount.RotateReplayed, nil
+		}
+	}
+	for _, r := range s.rows {
+		if bytes.Equal(r.hash, oldHash) {
+			return localaccount.SessionRecord{ID: r.rec.ID, UserID: r.rec.UserID}, localaccount.RotateRevoked, nil
+		}
+	}
+	return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
+}
+
+func (s *Sessions) ReissueSession(_ context.Context, sessionID string, prevHash, newHash []byte, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.rows[sessionID]
+	if !ok || !s.usable(r) || !bytes.Equal(r.prev, prevHash) {
+		return localaccount.SessionRecord{}, false, nil
+	}
+	r.hash = slices.Clone(newHash)
+	r.rec.ExpiresAt, r.rec.LastActiveAt, r.rec.RotatedAt = sec(newExpiry), sec(at), sec(at)
+	return cloneRecord(r.rec), true, nil
+}
+
+func (s *Sessions) ElevateSession(_ context.Context, userID account.UserID, oldHash, newHash []byte, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if s.usable(r) && r.rec.UserID == userID && bytes.Equal(r.hash, oldHash) {
+			r.prev, r.hash = r.hash, slices.Clone(newHash)
+			r.rec.Methods, r.rec.Level, r.rec.AuthenticatedAt = slices.Clone(methods), level, sec(at)
+			r.rec.LastActiveAt, r.rec.RotatedAt = sec(at), sec(at)
+			return cloneRecord(r.rec), true, nil
+		}
+	}
+	return localaccount.SessionRecord{}, false, nil
+}
+
+func (s *Sessions) RevokeSessionByHash(_ context.Context, hash []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if bytes.Equal(r.hash, hash) {
+			r.valid = false
+		}
+	}
+	return nil
+}
+
+func (s *Sessions) RevokeSession(_ context.Context, userID account.UserID, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.rows[sessionID]; ok && r.rec.UserID == userID {
+		r.valid = false
+	}
+	return nil
+}
+
+func (s *Sessions) RevokeUserSessions(_ context.Context, userID account.UserID) (int, error) {
+	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.UserID == userID }), nil
+}
+
+func (s *Sessions) RevokeOtherSessions(_ context.Context, userID account.UserID, keep string) (int, error) {
+	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.UserID == userID && r.rec.ID != keep }), nil
+}
+
+func (s *Sessions) revokeWhere(match func(*sessionRow) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.rows {
+		if r.valid && match(r) {
+			r.valid = false
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Sessions) ListUserSessions(_ context.Context, userID account.UserID) ([]localaccount.SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []localaccount.SessionRecord
+	for _, r := range s.rows {
+		if s.usable(r) && r.rec.UserID == userID {
+			out = append(out, cloneRecord(r.rec))
+		}
+	}
+	slices.SortFunc(out, func(a, b localaccount.SessionRecord) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out, nil
+}
+
+func (s *Sessions) PurgeSessions(_ context.Context, before time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int64
+	for id, r := range s.rows {
+		if r.rec.ExpiresAt.Before(before) {
+			delete(s.rows, id)
+			n++
+		}
+	}
+	return n, nil
+}

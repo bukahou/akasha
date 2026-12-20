@@ -158,7 +158,7 @@ type SessionStore interface {
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
 	// ListUserSessions 该用户的有效会话。
 	ListUserSessions(ctx context.Context, userID account.UserID) ([]SessionRecord, error)
-	// PurgeSessions 删掉在 before 之前过期或吊销的。
+	// PurgeSessions 删掉在 before 之前过期的 (含已吊销的: 吊销的行留到过期, 期间仍能认出重放)。
 	PurgeSessions(ctx context.Context, before time.Time) (int64, error)
 }
 
