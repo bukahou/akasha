@@ -41,6 +41,7 @@ type IdentifierInfo struct {
 //
 // 比较规则 (大小写、排序规则) 由应用的表定, 库不在 Go 侧另做一份 (两份规则会漂移)。
 // FindByIdentifier 只返回「能交互登录的人」: 服务账号这类由应用挡掉; 不唯一或没验证过的邮箱不要拿来找人。
+// 实现跑一遍 localaccounttest.RunIdentifierStore。
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
 	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)
@@ -49,6 +50,13 @@ type IdentifierStore interface {
 	// SaveIdentifier 写入或替换这个账号这一种的标识 (改邮箱、改用户名、标记已验证)。撞唯一约束时返回
 	// NewError(CodeUsernameTaken / CodeEmailTaken, …)。
 	SaveIdentifier(ctx context.Context, userID account.UserID, info IdentifierInfo) error
+}
+
+// UnverifiedEmailFinder IdentifierStore 可选实现: 按邮箱找人, 没验证过的地址也算。只用在一处: 凭「发到这个地址的邀请」
+// 设口令 (Registration.AcceptSetup; 设定码证明了拿到这封信的人, 设完把这个地址记成已验证)。返回用这个地址的账号
+// (库只认恰好一个: 不唯一时拒绝; 返回至多两个即可)。不实现它的应用, 邀请只发到已验证的邮箱或用户名能登录的账号。
+type UnverifiedEmailFinder interface {
+	FindUsersByUnverifiedEmail(ctx context.Context, email string) ([]account.UserID, error)
 }
 
 // NewLocalUser 本地建号 (注册、邀请、管理员建号) 的内容。

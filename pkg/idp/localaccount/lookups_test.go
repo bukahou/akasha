@@ -8,6 +8,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/localaccounttest"
 )
 
 // callCounter 数请求路径上的存储调用 (SQL 后端上每次是一次往返: 次数不同, 耗时就不同)。
@@ -146,4 +147,14 @@ func TestLookups_凭码设口令按来源限次(t *testing.T) {
 	if localaccount.CodeOf(err) != localaccount.CodeInvalidCode {
 		t.Fatalf("换一个来源不受影响: %v", err)
 	}
+}
+
+// 测试替身 (应用的用户表) 守 IdentifierStore 的约定: 跑一遍契约。
+func TestFixture_标识存储过契约(t *testing.T) {
+	localaccounttest.RunIdentifierStore(t, func(*testing.T) localaccounttest.IdentifierFixture {
+		d := newDirectory()
+		return localaccounttest.IdentifierFixture{Store: d, Seed: func(_ context.Context, username, email string, verified bool) (account.UserID, error) {
+			return d.add(username, email, verified, ""), nil
+		}}
+	})
 }

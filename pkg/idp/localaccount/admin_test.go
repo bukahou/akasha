@@ -124,9 +124,9 @@ func TestAdmin_IssueSetupCode_发信与立即作废(t *testing.T) {
 	step, err = h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: out.Identifier, Code: out.Code, Password: "a brand new passphrase"})
 	mustDone(t, step, err, id)
 
-	// 没有已验证的邮箱、没配发信、投递失败
+	// 没有已验证的邮箱 (重置只发到已验证的地址)、没配发信、投递失败
 	noMail := h.dir.add("bob", "bob@example.com", false, "")
-	if _, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: noMail, Reason: localaccount.SetupInvite, Delivery: localaccount.SetupSend}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
+	if _, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: noMail, Reason: localaccount.SetupReset, Delivery: localaccount.SetupSend}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没有已验证的邮箱: %v", err)
 	}
 	h.box.fail = true

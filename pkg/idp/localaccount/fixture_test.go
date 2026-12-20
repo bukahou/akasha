@@ -153,12 +153,31 @@ func (d *directory) FindByIdentifier(_ context.Context, id localaccount.Identifi
 	}
 	for uid, r := range d.rows {
 		for _, info := range r.ids {
-			if info.Kind == id.Kind && info.Value == id.Value {
+			// 守约定: 没验证过的邮箱不拿来找人
+			if info.Kind == id.Kind && info.Value == id.Value && (info.Kind != localaccount.IdentifierEmail || info.Verified) {
 				return uid, info, true, nil
 			}
 		}
 	}
 	return "", localaccount.IdentifierInfo{}, false, nil
+}
+
+// FindUsersByUnverifiedEmail 按邮箱找人, 没验证过的也算 (UnverifiedEmailFinder)。
+func (d *directory) FindUsersByUnverifiedEmail(_ context.Context, email string) ([]account.UserID, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failFind {
+		return nil, errStoreDown
+	}
+	var out []account.UserID
+	for uid, r := range d.rows {
+		for _, info := range r.ids {
+			if info.Kind == localaccount.IdentifierEmail && info.Value == email {
+				out = append(out, uid)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (d *directory) ListIdentifiers(_ context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {

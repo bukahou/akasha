@@ -116,7 +116,12 @@ type BootstrapAccount struct {
 }
 
 // Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 返回它的编号; 否则口令过完整的策略
-// (过不了 → password_rejected, 应用应据此拒绝启动), 建号、写口令。不受注册方式限制。只给部署者给自己建号用。
+// (过不了 → password_rejected, 应用应据此拒绝启动), 建号 (给了邮箱时记为已验证)、写口令。不受注册方式限制。
+// 只给部署者给自己建号用。
+//
+// 首次登录默认要改口令 (SkipMustChange 关掉): 启动参数里的口令不该一直用下去。「必须改口令」这项待办只给这里用 ——
+// 有证据表明某个账号的口令已泄露时, 用 IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效,
+// 只有收到码的本人能设新口令); 「下次登录必须改」挡不住已经拿到旧口令的人: 谁先登录谁就设成了自己的口令。
 func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (account.UserID, error) {
 	a := o.a
 	if a.cfg.Creator == nil || a.hasher == nil {
@@ -144,7 +149,9 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	if err != nil {
 		return "", err
 	}
-	id, err := a.createLocal(ctx, NewLocalUser{Username: username, Email: email, Name: req.Name, AppData: req.AppData})
+	// 邮箱由部署者在启动参数里给出 (给自己建号): 记为已验证, 否则只用邮箱登录的应用找不到这个管理员
+	// (没验证过的邮箱不拿来找人), 下次启动也认不出它已经存在
+	id, err := a.createLocal(ctx, NewLocalUser{Username: username, Email: email, EmailVerified: email != "", Name: req.Name, AppData: req.AppData})
 	if err != nil {
 		return "", err
 	}

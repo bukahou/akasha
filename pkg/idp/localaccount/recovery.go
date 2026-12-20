@@ -129,9 +129,23 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.NewPassword, req.Address, resetByRecovery, func() error {
+	return a.resetPassword(ctx, user, req.NewPassword, req.Address, resetByRecovery, "", func() error {
 		return a.claimCode(ctx, a.codes, proof, userID)
 	})
+}
+
+// markEmailVerified 凭发到 address 的码设口令: address 仍是账号的邮箱而还没验证时记成已验证 (码证明了拿得到这个地址)。
+// address 为空、或已不是账号的邮箱时什么都不做。
+func (a *Accounts) markEmailVerified(ctx context.Context, userID account.UserID, ids []IdentifierInfo, address string) error {
+	if address == "" {
+		return nil
+	}
+	for _, id := range ids {
+		if id.Kind == IdentifierEmail && id.Value == address && !id.Verified {
+			return a.saveVerifiedEmail(ctx, userID, address)
+		}
+	}
+	return nil
 }
 
 // resetKind 凭码重设口令的两条路。
@@ -143,12 +157,12 @@ const (
 )
 
 // resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 新口令过完整的策略 → claim (认领码; 认领不到 →
-// invalid_code, 什么都不写) → 写入 →
+// invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
 //
 // 只有上游身份的账号经找回设口令等于加一种登录方式, Policy.NoPasswordOnUpstreamAccounts 时拒绝; 设定码由管理员发起, 不受它限制。
-func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, claim func() error) (*Step, error) {
+func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, verifyAddress string, claim func() error) (*Step, error) {
 	ids, err := a.listIdentifiers(ctx, user.ID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -166,6 +180,9 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, err
 	}
 	if err := claim(); err != nil {
+		return nil, err
+	}
+	if err := a.markEmailVerified(ctx, user.ID, ids, verifyAddress); err != nil {
 		return nil, err
 	}
 	at := a.now()

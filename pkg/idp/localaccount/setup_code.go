@@ -3,6 +3,7 @@ package localaccount
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -24,7 +25,7 @@ const (
 type SetupDelivery string
 
 const (
-	// SetupSend 发到账号已验证的邮箱 (在请求里同步发, 失败原样返回)
+	// SetupSend 发到账号已验证的邮箱; 邀请另可发到还没验证的邮箱 (在请求里同步发, 失败原样返回)
 	SetupSend SetupDelivery = "send"
 	// SetupReturn 交回给调用方, 只这一次, 由管理员转交 (没配发信的部署只能这样)
 	SetupReturn SetupDelivery = "return"
@@ -55,7 +56,8 @@ type SetupCode struct {
 // IssueSetupCode 生成一次性的设定码 (高强度随机、默认 24 小时; 存法与验证码相同, 一人一码: 重发时旧码作废)。
 // 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设口令 (过完整的口令策略)。
 //
-// 顺序: 账号存在且可用 → 有能用来登录的标识 → (SetupSend) 发信可用、账号有已验证的邮箱 → 签发 → (SetupSend) 同步投递
+// 顺序: 账号存在且可用 → (SetupSend) 发信可用、账号有已验证的邮箱 (邀请另可发到还没验证的邮箱) → 有能用来登录的标识
+// → 签发 → (SetupSend) 同步投递
 // (没配发信 → delivery_unavailable; 投递失败 → delivery_failed) → (RevokeNow) 去掉旧口令、踢掉全部会话并推进纪元 →
 // 事件 → (重置且交回给管理员时) 通知本人。
 func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) (*SetupCode, error) {
@@ -75,22 +77,19 @@ func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) 
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
 	}
-	out := &SetupCode{Identifier: a.loginIdentifierOf(ids)}
-	if out.Identifier == "" {
-		return nil, newError(CodeInvalidRequest, "账号没有能用来登录的标识, 凭设定码设了口令也登录不了")
-	}
+	out := &SetupCode{}
 	if req.Delivery == SetupSend {
 		if err := a.deliveryReady(ctx); err != nil {
 			return nil, err
 		}
-		if out.To, err = a.verifiedEmail(ctx, user.ID); err != nil {
-			return nil, wrapError(CodeLookupUnavailable, "读取账号的邮箱失败", err)
-		}
-		if out.To == "" {
-			return nil, newError(CodeMethodNotAllowed, "账号没有已验证的邮箱: 改用交回 (SetupReturn) 由管理员转交")
+		if out.To = setupAddress(ids, req.Reason); out.To == "" {
+			return nil, newError(CodeMethodNotAllowed, "账号没有能收邀请或重置的邮箱: 改用交回 (SetupReturn) 由管理员转交")
 		}
 	}
-	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), "")
+	if out.Identifier = a.setupIdentifier(ids, out.To); out.Identifier == "" {
+		return nil, newError(CodeInvalidRequest, "账号没有能用来登录的标识, 凭设定码设了口令也登录不了")
+	}
+	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), setupPayload(req.Reason, out.To))
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "签发设定码失败", err)
 	}
@@ -115,19 +114,61 @@ func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) 
 	return out, nil
 }
 
-// loginIdentifierOf 本人凭设定码设口令时报的登录名: 策略允许用户名登录且有用户名时是用户名, 否则是 (允许邮箱登录时的) 邮箱。
-func (a *Accounts) loginIdentifierOf(ids []IdentifierInfo) string {
-	for _, kind := range []IdentifierKind{IdentifierUsername, IdentifierEmail} {
-		if !slices.Contains(a.policy.Identifiers, kind) {
+// setupAddress 设定码发到哪个地址: 账号已验证的邮箱; 邀请另可发到还没验证的邮箱 (本人凭码设口令时把它记成已验证:
+// 码证明了拿到这封信的人)。重置只发到已验证的地址。没有时为空串。
+func setupAddress(ids []IdentifierInfo, reason SetupReason) string {
+	var unverified string
+	for _, id := range ids {
+		if id.Kind != IdentifierEmail || id.Value == "" {
 			continue
 		}
-		for _, id := range ids {
-			if id.Kind == kind && id.Value != "" {
-				return id.Value
-			}
+		if id.Verified {
+			return id.Value
 		}
+		unverified = id.Value
+	}
+	if reason == SetupInvite {
+		return unverified
 	}
 	return ""
+}
+
+// setupIdentifier 本人凭设定码设口令时报的登录名 (AcceptSetup 按它找得到这个账号的那一个): 策略允许用户名登录且有用户名
+// 时是用户名; 否则是 (允许邮箱登录时的) 已验证邮箱; 再否则, 邀请发到了还没验证的邮箱、且 IdentifierStore 能按没验证的
+// 邮箱找人时, 是那个地址。都没有时为空串 (凭码设了口令也登录不了)。
+func (a *Accounts) setupIdentifier(ids []IdentifierInfo, sentTo string) string {
+	usernameOK := slices.Contains(a.policy.Identifiers, IdentifierUsername)
+	emailOK := slices.Contains(a.policy.Identifiers, IdentifierEmail)
+	_, finder := a.cfg.Identifiers.(UnverifiedEmailFinder)
+	var verified, unverified string
+	for _, id := range ids {
+		switch {
+		case id.Value == "":
+		case id.Kind == IdentifierUsername && usernameOK:
+			return id.Value
+		case id.Kind == IdentifierEmail && emailOK && id.Verified:
+			verified = id.Value
+		case id.Kind == IdentifierEmail && emailOK && id.Value == sentTo && finder:
+			unverified = id.Value
+		}
+	}
+	if verified != "" {
+		return verified
+	}
+	return unverified
+}
+
+// setupPayload 设定码里记着的: 原因, 与 (发信时) 发往的地址。地址规范化过, 不含空白。
+func setupPayload(reason SetupReason, to string) string {
+	if to == "" {
+		return string(reason)
+	}
+	return string(reason) + " " + to
+}
+
+func parseSetupPayload(p string) (SetupReason, string) {
+	reason, to, _ := strings.Cut(p, " ")
+	return SetupReason(reason), to
 }
 
 // revokeForSetup RevokeNow: 去掉旧口令 (有的话)、踢掉全部会话并推进纪元。去不掉口令时报错 (怀疑被盗却留着旧口令,

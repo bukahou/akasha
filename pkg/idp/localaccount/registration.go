@@ -206,11 +206,48 @@ type SetupAcceptance struct {
 	Password   string
 }
 
+// findSetupAccount 凭设定码设口令时按登录名找人: 先按约定找 (没验证过的邮箱不算); 登录名是邮箱、且 IdentifierStore 能按
+// 没验证的邮箱找人时, 另按没验证的邮箱找一次 (恰好一个才算; 两次查找总是都做, 调用次数不随账号在不在而变)。
+// 找不到时 userID 为空 (不是错误)。
+func (a *Accounts) findSetupAccount(ctx context.Context, identifier string) (userID account.UserID, viaUnverified bool, err error) {
+	kind := a.identifierFor(identifier)
+	id, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	if err != nil {
+		return "", false, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+	}
+	finder, ok := a.cfg.Identifiers.(UnverifiedEmailFinder)
+	if !ok || kind.Kind != IdentifierEmail {
+		if found {
+			return id, false, nil
+		}
+		return "", false, nil
+	}
+	candidates, err := finder.FindUsersByUnverifiedEmail(ctx, identifier)
+	switch {
+	case err != nil:
+		return "", false, wrapError(CodeLookupUnavailable, "按邮箱找人失败", err)
+	case found:
+		return id, false, nil
+	case len(candidates) == 1:
+		return candidates[0], true, nil
+	}
+	return "", false, nil
+}
+
+// sameAddress 两个邮箱地址规范化之后相同。
+func sameAddress(a, b string) bool {
+	na, err1 := normalizeEmail(a)
+	nb, err2 := normalizeEmail(b)
+	return err1 == nil && err2 == nil && na == nb
+}
+
 // AcceptSetup 凭设定码设口令, 设完可以直接登录。不论注册方式 (管理员发起的重置在「关闭注册」时也要能用)。
 //
 // 顺序: 来源维度已处于退避中 → throttled → 按登录名找人 (找不到时拿一个不存在的主体照样查一次码: 与码不对同一个回答,
-// 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
-// 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。
+// 存储调用也一样多; 邀请发到了还没验证的邮箱时也按那个地址找得到, 见 findSetupAccount) → 验码 (不消费; 码不对计进
+// 来源维度) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
+// 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。码是发信送到某个地址的,
+// 那个地址仍是账号的邮箱而还没验证时, 设口令之前把它记成已验证。
 func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance) (*Step, error) {
 	a := r.a
 	if a.setupCodes == nil || a.hasher == nil {
@@ -224,17 +261,22 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if err != nil {
 		return nil, err
 	}
-	userID, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, a.identifierFor(req.Identifier))
+	userID, viaUnverified, err := a.findSetupAccount(ctx, req.Identifier)
 	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+		return nil, err
 	}
 	subject := noAccountSubject
-	if found {
+	if userID != "" {
 		subject = string(userID)
 	}
 	proof, err := a.verifyCode(ctx, a.setupCodes, messages.PurposeSetupPassword, subject, req.Code)
 	if err != nil {
 		return nil, gate.failed(ctx, err)
+	}
+	reason, sentTo := parseSetupPayload(proof.Payload)
+	if viaUnverified && (reason != SetupInvite || !sameAddress(sentTo, req.Identifier)) {
+		// 按没验证过的邮箱找到的人, 只认发到这个地址的邀请
+		return nil, gate.failed(ctx, invalid)
 	}
 	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
@@ -246,7 +288,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.Password, req.Identifier, resetBySetupCode, func() error {
+	return a.resetPassword(ctx, user, req.Password, req.Identifier, resetBySetupCode, sentTo, func() error {
 		return a.claimCode(ctx, a.setupCodes, proof, userID)
 	})
 }
