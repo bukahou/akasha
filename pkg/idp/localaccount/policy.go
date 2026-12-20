@@ -23,6 +23,9 @@ type Policy struct {
 	RequireVerifiedEmail bool
 	// NoPasswordOnUpstreamAccounts 只有上游身份的账号不许加口令 (默认允许: 先近期认证, 再 Password.Set)。
 	NoPasswordOnUpstreamAccounts bool
+	// ConfirmOldEmail 改邮箱时还要旧地址的确认码 (账号原来有已验证的邮箱时: StartEmailChange 同时发一个确认码到旧地址,
+	// ConfirmEmailChange 要两个码都对)。默认不要: 近期认证 + 新地址验证 + 通知旧地址已经够。
+	ConfirmOldEmail bool
 
 	Password  PasswordPolicy
 	Login     LoginPolicy

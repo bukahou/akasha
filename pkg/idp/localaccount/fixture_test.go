@@ -57,7 +57,22 @@ func (d *directory) ListIdentities(_ context.Context, id account.UserID) ([]acco
 	return slices.Clone(d.links[id]), nil
 }
 
+// AddIdentity (provider, subject) 全表唯一 (与数据库的唯一约束相当)。
 func (d *directory) AddIdentity(_ context.Context, id account.UserID, fi account.FederatedIdentity) error {
+	d.mu.Lock()
+	if d.failSave {
+		d.mu.Unlock()
+		return errStoreDown
+	}
+	for _, list := range d.links {
+		for _, x := range list {
+			if x.Provider == fi.Provider && x.Subject == fi.Subject {
+				d.mu.Unlock()
+				return account.ErrIdentityTaken
+			}
+		}
+	}
+	d.mu.Unlock()
 	d.link(id, fi.Provider, fi.Subject)
 	return nil
 }
@@ -162,6 +177,9 @@ func (d *directory) SaveIdentifier(_ context.Context, id account.UserID, info lo
 	for uid, r := range d.rows {
 		for _, x := range r.ids {
 			if uid != id && x.Kind == info.Kind && x.Value == info.Value {
+				if info.Kind == localaccount.IdentifierUsername {
+					return localaccount.NewError(localaccount.CodeUsernameTaken, "撞唯一约束")
+				}
 				return localaccount.NewError(localaccount.CodeEmailTaken, "撞唯一约束")
 			}
 		}
@@ -169,10 +187,38 @@ func (d *directory) SaveIdentifier(_ context.Context, id account.UserID, info lo
 	r := d.rows[id]
 	r.ids = slices.DeleteFunc(r.ids, func(x localaccount.IdentifierInfo) bool { return x.Kind == info.Kind })
 	r.ids = append(r.ids, info)
-	if info.Kind == localaccount.IdentifierEmail {
+	switch info.Kind {
+	case localaccount.IdentifierEmail:
 		r.user.Email, r.user.EmailVerified = info.Value, info.Verified
+	case localaccount.IdentifierUsername:
+		r.user.Username = info.Value
 	}
 	return nil
+}
+
+func (d *directory) UpdateLocalProfile(_ context.Context, id account.UserID, p localaccount.ProfileUpdate) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failSave {
+		return errStoreDown
+	}
+	r, ok := d.rows[id]
+	if !ok {
+		return errors.New("用户不存在")
+	}
+	if p.Name != nil {
+		r.user.Name = *p.Name
+	}
+	if p.AvatarURL != nil {
+		r.user.AvatarURL = *p.AvatarURL
+	}
+	return nil
+}
+
+func (d *directory) user(id account.UserID) account.User {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.rows[id].user
 }
 
 func (d *directory) CreateLocalUser(_ context.Context, u localaccount.NewLocalUser) (account.UserID, error) {
@@ -369,7 +415,7 @@ func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 		codes: memstore.NewCodes(), epochs: memstore.NewEpochs(), source: "203.0.113.7"}
 	h.sessions = memstore.NewSessions(memstore.WithClock(h.clk.now))
 	cfg := localaccount.Config{
-		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir,
+		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir, Profiles: h.dir,
 		Flows: memstore.NewFlows(memstore.WithClock(h.clk.now)), LoginCounters: h.counters, Codes: h.codes,
 		Revoker: h.sessions, Epochs: h.epochs, Messages: h.box,
 		Policy: localaccount.Policy{
@@ -415,6 +461,12 @@ func (h *harness) codeFor(to string) string {
 		h.t.Fatalf("发给 %s 的最近一封信不是码: %+v", to, m)
 	}
 	return m.Code
+}
+
+// proof 刚刚用口令认证过的凭证 (敏感操作交回来的那份)。
+func (h *harness) proof(id account.UserID) localaccount.Authentication {
+	return localaccount.Authentication{UserID: id, At: h.clk.now(), Methods: []localaccount.MethodKind{localaccount.MethodPassword},
+		AMR: []string{"pwd"}, Level: localaccount.AssuranceAAL1}
 }
 
 func (h *harness) signIn(name, password string) (*localaccount.Step, error) {
