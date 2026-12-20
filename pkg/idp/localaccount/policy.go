@@ -93,12 +93,16 @@ type PasswordPolicy struct {
 	HashQueueTimeout time.Duration
 }
 
-// LoginPolicy 登录失败计数。阈值 10、封顶 20、每 5 分钟衰减 1 (最坏锁 55 分钟)。
+// LoginPolicy 登录失败计数。账号维度阈值 10、封顶 20、每 5 分钟衰减 1 (最坏锁 55 分钟); 来源维度门槛 50。
 type LoginPolicy struct {
-	// Threshold、Ceiling、DecayInterval 0 = 10、20、5 分钟。
+	// Threshold、Ceiling、DecayInterval 账号维度 (按提交的登录名): 0 = 10、20、5 分钟。
 	Threshold     int
 	Ceiling       int
 	DecayInterval time.Duration
+	// SourceThreshold 来源维度 (同一来源的失败合计) 的门槛: 0 = 50。它挡的是「一个来源撞很多账号」, 同一来源下本来就有
+	// 很多真实用户 (共享出口), 所以比账号维度高; 成功登录不清零它 (按衰减自然下降)。封顶比门槛高出的部分与账号维度相同
+	// (Ceiling − Threshold), 衰减间隔同 DecayInterval: 两维最长都锁同样久。登录的人机验证默认在它过半之后要求。
+	SourceThreshold int
 	// SourceDimension 按来源计数。来源认不准、所有人来源相同时 (所有请求经同一个转发), 它会把全站一起锁住:
 	// 这时关掉。默认开。
 	SourceDimension SourceDimensionMode

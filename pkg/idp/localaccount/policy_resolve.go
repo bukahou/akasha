@@ -100,6 +100,7 @@ func (p Policy) resolve() (Policy, error) {
 	l.Threshold = orInt(l.Threshold, 10)
 	l.Ceiling = orInt(l.Ceiling, 20)
 	l.DecayInterval = orDur(l.DecayInterval, 5*time.Minute)
+	l.SourceThreshold = orInt(l.SourceThreshold, 50)
 	if l.SourceDimension != SourceDimensionOn && l.SourceDimension != SourceDimensionOff {
 		return p, policyErr("不认识的来源维度设置 %q", l.SourceDimension)
 	}
@@ -159,7 +160,7 @@ func (p Policy) resolve() (Policy, error) {
 		return p, policyErr("会话的闲置上限与重用宽限期不得为负")
 	}
 	for name, n := range map[string]int{
-		"Login.Threshold": l.Threshold, "Codes.MaxAttempts": c.MaxAttempts, "Codes.FailureLimit": c.FailureLimit,
+		"Login.Threshold": l.Threshold, "Login.SourceThreshold": l.SourceThreshold, "Codes.MaxAttempts": c.MaxAttempts, "Codes.FailureLimit": c.FailureLimit,
 		"Codes.SetupMaxAttempts": c.SetupMaxAttempts, "Flows.MaxFailures": f.MaxFailures,
 		"Password.HashConcurrency": pw.HashConcurrency,
 	} {

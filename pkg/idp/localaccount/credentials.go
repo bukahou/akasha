@@ -55,30 +55,41 @@ func (a *Accounts) reverifyPassword(ctx context.Context, userID account.UserID, 
 	rules := a.login
 	rules.SourceOff = true
 	now := a.now()
-	var pre attempts.LoginPre
-	for _, k := range keys {
-		p := rules.Pre(ctx, a.cfg.LoginCounters, k, "", now)
-		if p.AccountBlocked {
-			pre.AccountBlocked, pre.AccountRetryAfter = true, max(pre.AccountRetryAfter, p.AccountRetryAfter)
+	// 任何一个键处于退避中, 这一次就被限 (各键都不再计数); 结算按各键自己读到的计数判
+	pres := make([]attempts.LoginPre, len(keys))
+	var blocked bool
+	var wait time.Duration
+	var storeErrs map[attempts.Dimension]error
+	for i, k := range keys {
+		pres[i] = rules.Pre(ctx, a.cfg.LoginCounters, k, "", now)
+		if pres[i].AccountBlocked {
+			blocked, wait = true, max(wait, pres[i].AccountRetryAfter)
 		}
-		pre.StoreErrs = mergeStoreErrs(pre.StoreErrs, p.StoreErrs)
+		storeErrs = mergeStoreErrs(storeErrs, pres[i].StoreErrs)
 	}
 	v, err := a.verifyPassword(ctx, userID, rec.Hash, plain)
 	if err != nil {
 		return rec, v, err
 	}
-	var verdict attempts.LoginResult
-	storeErrs := pre.StoreErrs
-	for _, k := range keys {
+	verdict := attempts.VerdictAllowed
+	if !v.OK {
+		verdict = attempts.VerdictDenied
+	}
+	for i, k := range keys {
+		pre := pres[i]
 		pre.StoreErrs = nil
-		verdict = rules.Settle(ctx, a.cfg.LoginCounters, pre, k, "", v.OK, now)
-		storeErrs = mergeStoreErrs(storeErrs, verdict.StoreErrs)
+		pre.AccountBlocked, pre.AccountRetryAfter = blocked, wait
+		res := rules.Settle(ctx, a.cfg.LoginCounters, pre, k, "", v.OK, now)
+		storeErrs = mergeStoreErrs(storeErrs, res.StoreErrs)
+		if res.Verdict == attempts.VerdictThrottled {
+			verdict, wait = attempts.VerdictThrottled, max(wait, res.RetryAfter)
+		}
 	}
 	a.emitLoginDegraded(ctx, userID, "", false, storeErrs)
-	switch verdict.Verdict {
+	switch verdict {
 	case attempts.VerdictThrottled:
 		a.emit(ctx, audit.Event{Kind: audit.LoginLocked, UserID: userID, Method: string(MethodPassword), Reason: reasonReverify})
-		return rec, v, throttledError("连续失败次数过多, 暂时锁定", DimensionAccount, verdict.RetryAfter)
+		return rec, v, throttledError("连续失败次数过多, 暂时锁定", DimensionAccount, wait)
 	case attempts.VerdictAllowed:
 		return rec, v, nil
 	default:

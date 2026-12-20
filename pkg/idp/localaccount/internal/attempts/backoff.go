@@ -56,6 +56,17 @@ func (b Backoff) effective(s State, now time.Time) int {
 	return c
 }
 
+// reachedBefore 一次已经计进 post 的尝试, 在它之前这一维是否已到阈值。pre 是这一次计数之前读到的状态:
+// 之前的有效计数 (按 pre 衰减过), 加上读与自增之间别的请求计上的次数 (都发生在此刻, 不衰减)。
+// 读与自增之间被清零过 (post 比 pre 还少) 时按清零之后的历史算。
+func (b Backoff) reachedBefore(pre, post State, now time.Time) bool {
+	others := post.Count - 1 - pre.Count
+	if others < 0 {
+		return post.Count-1 >= b.Threshold
+	}
+	return max(0, b.effective(pre, now))+others >= b.Threshold
+}
+
 var (
 	errThresholdNotPositive  = errors.New("退避阈值必须为正")
 	errCeilingBelowThreshold = errors.New("退避封顶不得小于阈值, 否则永不触发")

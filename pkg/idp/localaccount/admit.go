@@ -16,8 +16,10 @@ func (a *Accounts) Admit(ctx context.Context, req AdmitRequest) error {
 
 // ThrottleRules 登录失败计数的规则 (给页面说「连续错几次会被暂时锁定、最长锁多久」)。
 type ThrottleRules struct {
-	// Threshold 连续失败到这么多次即处于退避中
+	// Threshold 连续失败到这么多次即处于退避中 (账号维度)
 	Threshold int
+	// SourceThreshold 同一来源的失败合计到这么多次, 这个来源的登录一律被限 (来源维度开着时)
+	SourceThreshold int
 	// Ceiling 计数的封顶 (决定最长锁多久)
 	Ceiling int
 	// DecayInterval 每过这么久计数减一
@@ -34,7 +36,7 @@ type ThrottleRules struct {
 func (a *Accounts) ThrottleRules() ThrottleRules {
 	l := a.policy.Login
 	return ThrottleRules{
-		Threshold: l.Threshold, Ceiling: l.Ceiling, DecayInterval: l.DecayInterval,
+		Threshold: l.Threshold, SourceThreshold: l.SourceThreshold, Ceiling: l.Ceiling, DecayInterval: l.DecayInterval,
 		MaxLockout:                     time.Duration(l.Ceiling-l.Threshold+1) * l.DecayInterval,
 		CorrectPasswordBypassesLockout: l.CorrectPasswordBypassesLockout,
 		SourceDimension:                l.SourceDimension != SourceDimensionOff,

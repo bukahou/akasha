@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-var testRules = LoginRules{Backoff: Backoff{Threshold: 3, Ceiling: 10, DecayInterval: 5 * time.Minute}}
+var testRules = LoginRules{
+	Account: Backoff{Threshold: 3, Ceiling: 10, DecayInterval: 5 * time.Minute},
+	Source:  Backoff{Threshold: 3, Ceiling: 10, DecayInterval: 5 * time.Minute},
+}
 
 // attempt 走一次「Pre → (门面做唯一一次口令校验) → Settle」。
 func attempt(store Store, r LoginRules, account, source string, ok bool, now time.Time) LoginResult {
@@ -174,7 +177,7 @@ func TestBackoff_RetryAfter(t *testing.T) {
 }
 
 func TestLogin_来源计数过半(t *testing.T) {
-	r := LoginRules{Backoff: Backoff{Threshold: 10, Ceiling: 20, DecayInterval: time.Minute}}
+	r := LoginRules{Account: Backoff{Threshold: 3, Ceiling: 20, DecayInterval: time.Minute}, Source: Backoff{Threshold: 10, Ceiling: 20, DecayInterval: time.Minute}}
 	s := newFakeStore()
 	for i := range 4 {
 		attempt(s, r, "u"+string(rune('a'+i)), "203.0.113.8", false, base)

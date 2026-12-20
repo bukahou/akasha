@@ -34,7 +34,7 @@ func TestAdmit_与注册共用一份准入(t *testing.T) {
 
 func TestThrottleRules(t *testing.T) {
 	r := newHarness(t).a.ThrottleRules()
-	want := localaccount.ThrottleRules{Threshold: 10, Ceiling: 20, DecayInterval: 5 * time.Minute, MaxLockout: 55 * time.Minute, SourceDimension: true}
+	want := localaccount.ThrottleRules{Threshold: 10, SourceThreshold: 50, Ceiling: 20, DecayInterval: 5 * time.Minute, MaxLockout: 55 * time.Minute, SourceDimension: true}
 	if r != want {
 		t.Fatalf("默认规则: %+v", r)
 	}

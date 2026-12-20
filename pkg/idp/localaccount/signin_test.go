@@ -118,8 +118,8 @@ func TestSignIn_口令对放行的开关(t *testing.T) {
 func TestSignIn_来源维度被限时连对的也拒绝(t *testing.T) {
 	h := newHarness(t)
 	id := h.user("alice", "", strongPassword)
-	for i := range 10 {
-		_, _ = h.signIn("name"+string(rune('a'+i)), "x")
+	for i := range h.a.ThrottleRules().SourceThreshold {
+		_, _ = h.signIn("name"+strconv.Itoa(i), "x")
 	}
 	_, err := h.signIn("alice", strongPassword)
 	if e := wantCode(t, err, localaccount.CodeThrottled); e.Dimension != localaccount.DimensionSource {
@@ -399,8 +399,9 @@ func TestSignIn_人机验证(t *testing.T) {
 	ch := &fakeChallenge{}
 	h := newHarness(t, func(c *localaccount.Config) { c.Challenge = ch })
 	id := h.user("alice", "", strongPassword)
-	for i := range 5 {
-		if _, err := h.signIn("name"+string(rune('a'+i)), "x"); !errors.Is(err, localaccount.CodeInvalidCredentials) {
+	half := h.a.ThrottleRules().SourceThreshold / 2
+	for i := range half {
+		if _, err := h.signIn("name"+strconv.Itoa(i), "x"); !errors.Is(err, localaccount.CodeInvalidCredentials) {
 			t.Fatal(err)
 		}
 	}
@@ -419,8 +420,8 @@ func TestSignIn_人机验证(t *testing.T) {
 
 	ch.err = localaccount.ErrChallengeUnavailable
 	h.source = "203.0.113.50"
-	for i := range 5 {
-		_, _ = h.signIn("other"+string(rune('a'+i)), "x")
+	for i := range half {
+		_, _ = h.signIn("other"+strconv.Itoa(i), "x")
 	}
 	step, err = h.signIn("alice", strongPassword)
 	mustDone(t, step, err, id)

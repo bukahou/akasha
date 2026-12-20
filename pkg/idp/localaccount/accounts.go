@@ -91,12 +91,8 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		if a.hasher, err = newHasher(p.Password); err != nil {
 			return nil, err
 		}
-		a.login = attempts.LoginRules{
-			Backoff:                      attempts.Backoff{Threshold: p.Login.Threshold, Ceiling: p.Login.Ceiling, DecayInterval: p.Login.DecayInterval},
-			SourceOff:                    p.Login.SourceDimension == SourceDimensionOff,
-			LockoutBlocksCorrectPassword: !p.Login.CorrectPasswordBypassesLockout,
-		}
-		if err := a.login.Backoff.Validate(); err != nil {
+		a.login = loginRulesOf(p.Login)
+		if err := a.login.Validate(); err != nil {
 			return nil, wrapError(CodeMisconfigured, "登录失败计数的参数不合法", err)
 		}
 	}
@@ -156,6 +152,19 @@ func newHasher(p PasswordPolicy) (*passwordhash.Hasher, error) {
 		return nil, wrapError(CodeMisconfigured, "口令哈希的参数不合法", err)
 	}
 	return h, nil
+}
+
+// loginRulesOf 策略 → 规则层的登录计数。来源维度的封顶比它的门槛高出的部分与账号维度相同, 两维最长都锁
+// (Ceiling − Threshold + 1) × DecayInterval。
+func loginRulesOf(l LoginPolicy) attempts.LoginRules {
+	return attempts.LoginRules{
+		Account: attempts.Backoff{Threshold: l.Threshold, Ceiling: l.Ceiling, DecayInterval: l.DecayInterval},
+		Source: attempts.Backoff{
+			Threshold: l.SourceThreshold, Ceiling: l.SourceThreshold + (l.Ceiling - l.Threshold), DecayInterval: l.DecayInterval,
+		},
+		SourceOff:                    l.SourceDimension == SourceDimensionOff,
+		LockoutBlocksCorrectPassword: !l.CorrectPasswordBypassesLockout,
+	}
 }
 
 // sendLimitsOf 策略里的窗口 → 规则层的限量 (Limit 为负 = 不生效)。
