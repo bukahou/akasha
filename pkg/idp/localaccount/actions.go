@@ -34,7 +34,8 @@ func ActionCompleted(action RequiredAction) ActionResult { return ActionResult{a
 // libraryActions 库自己完成的待办: 应用不能用 ActionCompleted 跳过它们。
 var libraryActions = []RequiredAction{ActionChangePassword, ActionVerifyEmail, ActionEnableSecondFactor}
 
-// ResolveAction 完成登录流程里的一项待办; 全部完成之后 StepDone。
+// ResolveAction 完成登录流程里的一项待办; 全部完成之后 StepDone。账号在流程中途被停用 → account_disabled (流程作废,
+// 什么都不写)。
 //
 // 失败 (新口令不过规则、码不对、交的待办不在流程里) 计一次流程的失败, 句柄照旧可用; 失败到了上限流程作废
 // (flow_expired, 从登录重新开始)。
@@ -43,6 +44,13 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 	st, err := a.takeFlow(ctx, handle, flow.KindSignIn)
 	if err != nil {
 		return nil, err
+	}
+	// 中途被停用 (或正在注销) 的账号: 不写口令、不记邮箱, 流程作废
+	if err := a.stillUsable(ctx, st); err != nil {
+		if CodeOf(err) == CodeAccountDisabled {
+			return nil, err
+		}
+		return nil, a.restoreStep(ctx, handle, st, err)
 	}
 	if r.action == "" || (r.password == "" && r.code == "" && containsAction(libraryActions, r.action)) {
 		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidRequest, "库自己的待办要交对应的内容 (NewPassword、EmailCode)"))

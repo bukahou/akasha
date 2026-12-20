@@ -70,6 +70,10 @@ func (a *Accounts) completeSignIn(ctx context.Context, user *account.User, facto
 func (a *Accounts) advance(ctx context.Context, st flow.State, start bool, offered func() []MethodKind) (*Step, error) {
 	next := flow.Decide(st)
 	if next == flow.NextDone {
+		// 流程的有效期里账号可能被停用了 (封禁): 交出认证结果之前再核对一次, 应用据它建会话
+		if err := a.stillUsable(ctx, st); err != nil {
+			return nil, err
+		}
 		res, err := flow.Complete(st)
 		if err != nil {
 			return nil, wrapError(CodeMisconfigured, "流程状态不一致", err)
@@ -106,6 +110,21 @@ func (a *Accounts) advance(ctx context.Context, st flow.State, start bool, offer
 		step.Offered = offered()
 	}
 	return step, nil
+}
+
+// stillUsable 流程走到这一步, 账号还能不能用: 查不了 → lookup_unavailable; 不可用 (或已不存在) → account_disabled。
+func (a *Accounts) stillUsable(ctx context.Context, st flow.State) error {
+	user, err := a.cfg.Users.GetUserByID(ctx, st.UserID)
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "读取用户失败", err)
+	}
+	if !user.Usable() {
+		if st.Kind == flow.KindSignIn {
+			a.emit(ctx, audit.Event{Kind: audit.LoginDenied, UserID: st.UserID, Reason: string(CodeAccountDisabled)})
+		}
+		return newError(CodeAccountDisabled, "账号不可用")
+	}
+	return nil
 }
 
 // flowError 流程状态机的错误 → 对外的错误。
