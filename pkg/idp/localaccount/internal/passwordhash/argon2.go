@@ -17,8 +17,7 @@ const (
 	argon2Version = argon2.Version // 19
 	saltBytes     = 16
 	keyBytes      = 32
-	// 解析存量哈希时参数的上限: 一行损坏或被篡改的参数 (比如 m 是几个 GiB) 不能把进程拖垮,
-	// 超出的按认不出的哈希处理。
+	// 解析时参数的绝对上限 (超出的不是认得出的哈希); 校验时另按当前参数的倍数限制 (Hasher.storedParamsAllowed)。
 	maxMemoryKiB = 1 << 20 // 1 GiB
 	maxTime      = 64
 	maxThreads   = 64
@@ -30,6 +29,9 @@ type argon2Params struct {
 	time    uint32
 	threads uint8
 }
+
+// work 一次计算的工作量, 按「内存 KiB × 遍数」估 (argon2 每一遍把整块内存填一次)。
+func (p argon2Params) work() uint64 { return uint64(p.memory) * uint64(p.time) }
 
 func (p argon2Params) valid() bool {
 	return p.time >= 1 && p.time <= maxTime && p.threads >= 1 && p.threads <= maxThreads &&

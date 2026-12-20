@@ -21,3 +21,6 @@ func HashPasswordForTest(ctx context.Context, a *Accounts, plain string) (string
 func IssueSetupCodeForTest(ctx context.Context, a *Accounts, userID account.UserID) (string, error) {
 	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), "")
 }
+
+// HashWorkForTest 口令哈希到目前为止做过的工作量 (argon2id 的 KiB × 遍数, bcrypt 的轮数)。
+func HashWorkForTest(a *Accounts) (argon, bcrypt uint64) { return a.hasher.Work() }

@@ -11,12 +11,14 @@ package passwordhash
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"runtime"
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -67,7 +69,18 @@ type Hasher struct {
 	dummyBcrypt string
 	// sink 承接只为工作量而做的比对的结果, 防止它们被编译器当成无副作用的代码消掉。
 	sink atomic.Bool
+	// work 做过的工作量 (测试据此断言各条路径的工作量相同; 计数本身与凭据无关)
+	work workMeter
 }
+
+// workMeter 累计做过的哈希工作量: argon2id 按「内存 KiB × 遍数」, bcrypt 按轮数 (2^cost)。
+type workMeter struct {
+	argon  atomic.Uint64
+	bcrypt atomic.Uint64
+}
+
+// Work 到目前为止做过的工作量 (argon2id 的 KiB × 遍数, bcrypt 的轮数)。
+func (h *Hasher) Work() (argon, bcrypt uint64) { return h.work.argon.Load(), h.work.bcrypt.Load() }
 
 // NewHasher 构造: 假哈希与当前参数同源于这一次构造, 「假哈希的参数与当前不一致」构造不出来。
 func NewHasher(p Params) (*Hasher, error) {
@@ -106,13 +119,23 @@ type Verdict struct {
 	OK bool
 	// Rehash 口令对, 但存的哈希不是当前的算法或参数: 调用方用这次的明文重哈希写回 (失败只留痕, 不挡登录)。
 	Rehash bool
+	// AboveTarget 存的这一行比补齐的目标还重 (bcrypt 的 cost 高于 LegacyBcryptCost、argon2id 的工作量高于当前参数):
+	// 补不齐, 校验得比「登录名不存在」慢。调用方留痕, 提醒调高目标。与 OK 无关。
+	AboveTarget bool
+	// Rejected 存的 argon2id 参数超过当前参数的 maxStoredFactor 倍, 按认不出的哈希处理 (结论一定是不对)。调用方留痕。
+	Rejected bool
 }
+
+// maxStoredFactor 存量 argon2id 行的内存与遍数最多是当前参数的几倍: 一行损坏或被篡改的参数 (比如 m 是 1 GiB) 不能让
+// 任何人用那个登录名反复把进程拖垮 (每次都按它做满)。调低参数时一次不要低于原来的 1/4, 否则还没升级的行全部认不出。
+const maxStoredFactor = 4
 
 // Verify 校验口令。stored 认不出 (用户不存在时传空串、账号没有口令、占位串、损坏的值) 时做满等量工作,
 // 结论一定是不对: 判据是「这是不是一个认得出的哈希」, 不是调用方的某个参数 —— 参数会被忘记传。
 //
 // 每一次调用的工作量都是一次当前参数的 argon2id, 加上 (LegacyBcryptCost > 0 时) 一次该 cost 的 bcrypt。
-// 例外: 存量 argon2id 行的参数与当前不同时按它自己的参数算 (登录成功即升级)。
+// 存量行补齐到这个量: 参数旧了的 argon2id 行按它自己的参数比对之后补做差额, cost 低的 bcrypt 行补跑到目标 cost ——
+// 否则「校验得快」就标出了还没升级的账号 (登录名存在)。比目标还重的存量行补不了 (AboveTarget)。
 //
 // 错误只有 ErrBusy 与 ctx 的错误, 都与凭据无关。
 func (h *Hasher) Verify(ctx context.Context, stored, plain string) (Verdict, error) {
@@ -124,26 +147,63 @@ func (h *Hasher) Verify(ctx context.Context, stored, plain string) (Verdict, err
 
 	raw := []byte(plain)
 	if a, ok := parseArgon2(stored); ok {
+		if !h.storedParamsAllowed(a.params) {
+			h.dummyArgon2(raw)
+			h.padBcrypt(raw)
+			return Verdict{Rejected: true}, nil
+		}
 		// 新哈希按规范化之后的字节算; 规范化失败的输入不可能是设口令时的那个, 照样算一遍再判不对
 		norm, nerr := Normalize(plain)
 		input := raw
 		if nerr == nil {
 			input = []byte(norm)
 		}
-		match := a.matches(input) && nerr == nil
+		match := h.argon2Matches(a, input) && nerr == nil
+		h.padArgon2(raw, a.params)
 		h.padBcrypt(raw)
-		return Verdict{OK: match, Rehash: match && (a.params != h.argon || len(a.salt) != saltBytes || len(a.key) != keyBytes)}, nil
+		return Verdict{
+			OK:          match,
+			Rehash:      match && (a.params != h.argon || len(a.salt) != saltBytes || len(a.key) != keyBytes),
+			AboveTarget: a.params.work() > h.argon.work(),
+		}, nil
 	}
-	if _, ok := bcryptCost(stored); ok {
+	if cost, ok := bcryptCost(stored); ok {
 		// 存量 bcrypt 哈希按原始字节校验 (当年就是这样算的)。超过 72 字节的输入 bcrypt 只看前 72 字节,
 		// 判对就等于只核对了一部分口令, 所以一律判不对 (工作量照做)
 		match := h.compareBcryptPadded(stored, raw) && len(raw) <= maxBcryptBytes
-		h.sink.Store(h.dummyArgon.matches(raw))
-		return Verdict{OK: match, Rehash: match}, nil
+		h.dummyArgon2(raw)
+		return Verdict{OK: match, Rehash: match, AboveTarget: h.legacyCost > 0 && cost > h.legacyCost}, nil
 	}
-	h.sink.Store(h.dummyArgon.matches(raw))
+	h.dummyArgon2(raw)
 	h.padBcrypt(raw)
 	return Verdict{}, nil
+}
+
+// storedParamsAllowed 存量 argon2id 行的参数在上限之内 (内存与遍数不超过当前的 maxStoredFactor 倍)。
+func (h *Hasher) storedParamsAllowed(p argon2Params) bool {
+	return uint64(p.memory) <= maxStoredFactor*uint64(h.argon.memory) && uint64(p.time) <= maxStoredFactor*uint64(h.argon.time)
+}
+
+// argon2Matches 比对一行 argon2id (计工作量)。
+func (h *Hasher) argon2Matches(a argon2Hash, input []byte) bool {
+	h.work.argon.Add(a.params.work())
+	return a.matches(input)
+}
+
+// dummyArgon2 一次当前参数的 argon2id (假哈希)。
+func (h *Hasher) dummyArgon2(raw []byte) { h.sink.Store(h.argon2Matches(h.dummyArgon, raw)) }
+
+// padArgon2 存量行的工作量低于当前参数时补做差额: 当前的遍数与并行度, 内存取差额摊到每一遍 (向上取整),
+// 内存不超过当前参数。
+func (h *Hasher) padArgon2(raw []byte, stored argon2Params) {
+	cur := h.argon
+	if stored.work() >= cur.work() {
+		return
+	}
+	mem := (cur.work() - stored.work() + uint64(cur.time) - 1) / uint64(cur.time)
+	pad := argon2Params{memory: uint32(max(mem, 8*uint64(cur.threads))), time: cur.time, threads: cur.threads}
+	h.work.argon.Add(pad.work())
+	h.sink.Store(subtle.ConstantTimeCompare(argon2.IDKey(raw, h.dummyArgon.salt, pad.time, pad.memory, pad.threads, keyBytes), h.dummyArgon.key) == 1)
 }
 
 // Hash 对一个新口令 (已过新口令的规则) 算 argon2id 哈希: 先按 PRECIS OpaqueString 规范化,
@@ -171,11 +231,11 @@ const maxBcryptBytes = 72
 // compareBcryptPadded 比对一行 bcrypt, 并补跑到目标 cost 的工作量 (补跑用这一行自己的哈希,
 // 即直接重复被防护路径的计算, 不另造一份摹本)。
 func (h *Hasher) compareBcryptPadded(stored string, raw []byte) bool {
-	ok := compareBcrypt(stored, raw)
+	ok := h.compareBcrypt(stored, raw)
 	if extra := bcryptPadRounds(stored, h.legacyCost); extra > 0 {
 		acc := ok
 		for range extra {
-			acc = acc != compareBcrypt(stored, raw)
+			acc = acc != h.compareBcrypt(stored, raw)
 		}
 		h.sink.Store(acc)
 	}
@@ -185,8 +245,16 @@ func (h *Hasher) compareBcryptPadded(stored string, raw []byte) bool {
 // padBcrypt 不是 bcrypt 行时也做一次目标 cost 的 bcrypt (LegacyBcryptCost 为 0 时什么都不做)。
 func (h *Hasher) padBcrypt(raw []byte) {
 	if h.dummyBcrypt != "" {
-		h.sink.Store(compareBcrypt(h.dummyBcrypt, raw))
+		h.sink.Store(h.compareBcrypt(h.dummyBcrypt, raw))
 	}
+}
+
+// compareBcrypt 比对一次 bcrypt (计工作量)。
+func (h *Hasher) compareBcrypt(stored string, raw []byte) bool {
+	if c, ok := bcryptCost(stored); ok {
+		h.work.bcrypt.Add(1 << uint(c))
+	}
+	return compareBcrypt(stored, raw)
 }
 
 // acquire 占一个哈希的名额; 排队超过 QueueTimeout 返回 ErrBusy, ctx 先结束则返回它的错误。
@@ -216,6 +284,17 @@ func Recognized(stored string) bool {
 	}
 	_, ok := bcryptCost(stored)
 	return ok && len(stored) == bcryptHashLen
+}
+
+// Algorithm 存的哈希是哪种算法 ("argon2id"、"bcrypt"; 认不出时为空串)。给事件用, 不含哈希本身。
+func Algorithm(stored string) string {
+	if _, ok := parseArgon2(stored); ok {
+		return "argon2id"
+	}
+	if _, ok := bcryptCost(stored); ok {
+		return "bcrypt"
+	}
+	return ""
 }
 
 // bcryptHashLen 一个完整的 bcrypt 哈希串的长度 ($2b$10$ + 22 位盐 + 31 位哈希)。

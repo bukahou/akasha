@@ -86,6 +86,11 @@ const (
 	PasswordRehashFailed Kind = "password.rehash_failed"
 	// PasswordHashBusy 同时进行的口令哈希到了上限、排队超时, 这次被限
 	PasswordHashBusy Kind = "password.hash_busy"
+	// PasswordLegacyCostAboveTarget 存的口令哈希比补齐的目标还重 (bcrypt 的 cost 高于 LegacyBcryptCost、argon2id 的参数
+	// 高于当前): 这一行校验得比「登录名不存在」慢, 耗时标出了账号存在 (降级; Detail = 算法)。调高补齐的目标
+	PasswordLegacyCostAboveTarget Kind = "password.legacy_cost_above_target"
+	// PasswordStoredParamsRejected 存的 argon2id 参数超过当前的 4 倍, 按认不出的哈希处理 (这个账号用口令登录不了, 走找回)
+	PasswordStoredParamsRejected Kind = "password.stored_params_rejected"
 	// UsernameChanged 改了用户名
 	UsernameChanged Kind = "username.changed"
 	// ProfileUpdated 改了资料
@@ -154,6 +159,7 @@ func AllKinds() []Kind {
 		AccountRegistered, RecoveryAddressChanged, EmailChanged, EmailNotifyFailed,
 
 		AccountCreatedByAdmin, AccountBootstrapped, AccountUnlocked, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
+		PasswordLegacyCostAboveTarget, PasswordStoredParamsRejected,
 		UsernameChanged, ProfileUpdated, SessionRevoked, SessionsRevokedEveryone, SessionReuseGrace,
 		IdentityLinked, IdentityUnlinked, IdentityLinkFailed,
 		AccountDeletionStarted, AccountDeleted, AccountDeletionFailed,
@@ -171,7 +177,7 @@ func (k Kind) Degraded() bool {
 	switch k {
 	case LoginIPSourceUnavailable, LoginIPStoreUnavailable, LoginAccountStoreUnavailable,
 		SessionRevocationCheckUnavailable, SessionRevocationWriteFailed,
-		PasswordBreachCheckUnavailable,
+		PasswordBreachCheckUnavailable, PasswordLegacyCostAboveTarget,
 		VerificationThrottleUnavailable, VerificationIPUnavailable,
 		ChallengeUnavailable:
 		return true

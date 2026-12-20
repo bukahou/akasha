@@ -80,12 +80,15 @@ type PasswordPolicy struct {
 	Breach BreachChecker
 	// RejectBreached 命中泄露库时拒绝 (默认警告放行, 提示进 Step.Advice)。
 	RejectBreached bool
-	// Argon2Memory (KiB)、Argon2Time、Argon2Threads 新哈希的参数。0 = 19 MiB、2、1。
+	// Argon2Memory (KiB)、Argon2Time、Argon2Threads 新哈希的参数。0 = 19 MiB、2、1。调高之后, 还没再登录过的存量行
+	// 按它自己的参数比对再补做差额 (工作量与「登录名不存在」相同)。调低时一次不要低于原来的 1/4: 参数高于当前 4 倍的
+	// 存量行按认不出的哈希处理 (一行坏数据不能让人反复用那个登录名把进程拖垮), 那些账号只能走找回。
 	Argon2Memory  uint32
 	Argon2Time    uint32
 	Argon2Threads uint8
 	// LegacyBcryptCost 存量 bcrypt 哈希补齐到的 cost (每次校验的工作量相同, 不让耗时标出没升级的老账号)。
-	// 0 = 10; 确定没有 bcrypt 存量时设 -1 (不补齐, 省一次 bcrypt)。
+	// 0 = 10; 确定没有 bcrypt 存量时设 -1 (不补齐, 省一次 bcrypt)。要不低于存量里最高的 cost: 更高的行补不齐,
+	// 校验时发 password.legacy_cost_above_target。
 	LegacyBcryptCost int
 	// HashConcurrency 同时进行的口令哈希数。0 = GOMAXPROCS。
 	HashConcurrency int

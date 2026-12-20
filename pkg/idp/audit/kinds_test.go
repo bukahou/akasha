@@ -71,7 +71,7 @@ func TestKinds_Degraded(t *testing.T) {
 	degraded := map[Kind]bool{
 		LoginIPSourceUnavailable: true, LoginIPStoreUnavailable: true, LoginAccountStoreUnavailable: true,
 		SessionRevocationCheckUnavailable: true, SessionRevocationWriteFailed: true,
-		PasswordBreachCheckUnavailable:  true,
+		PasswordBreachCheckUnavailable: true, PasswordLegacyCostAboveTarget: true,
 		VerificationThrottleUnavailable: true, VerificationIPUnavailable: true,
 		ChallengeUnavailable: true,
 	}

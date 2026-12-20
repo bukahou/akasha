@@ -18,6 +18,12 @@ func (a *Accounts) verifyPassword(ctx context.Context, userID account.UserID, st
 	if err != nil {
 		return v, a.hashError(ctx, userID, err)
 	}
+	switch {
+	case v.Rejected:
+		a.emit(ctx, audit.Event{Kind: audit.PasswordStoredParamsRejected, UserID: userID})
+	case v.AboveTarget:
+		a.emit(ctx, audit.Event{Kind: audit.PasswordLegacyCostAboveTarget, UserID: userID, Detail: passwordhash.Algorithm(stored)})
+	}
 	return v, nil
 }
 
