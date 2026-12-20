@@ -99,3 +99,24 @@ func TestUsers_标识存储过契约(t *testing.T) {
 		}}
 	})
 }
+
+// 可信代理是「追加」型、攻击方自己带了一个头 (拼成「x, 真实地址」, 解析不了): 来源维度照样生效 (按代理的地址计),
+// 不会因为来源认不出而被跳过。
+func TestSource_可信代理的头格式不对时来源维度照样生效(t *testing.T) {
+	ta := newTestApp(t, func(c *localapp.Config) {
+		c.Source = localapp.SourcePolicy{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}, Header: "X-Real-IP"}
+	})
+	limit := localaccount.DefaultThrottleRules().SourceThreshold
+	var got string
+	for i := range limit + 1 {
+		c := ta.newClient()
+		c.header.Set("X-Real-IP", fmt.Sprintf("203.0.113.%d, 198.51.100.7", i%250+1))
+		got = c.post("/signin", map[string]string{"identifier": fmt.Sprintf("nobody%d", i), "password": "wrong passphrase"}).Error
+		if got != string(localaccount.CodeInvalidCredentials) {
+			break
+		}
+	}
+	if got != string(localaccount.CodeThrottled) {
+		t.Fatalf("头格式不对的请求换着写也该是同一个来源、到门槛被限: %s", got)
+	}
+}

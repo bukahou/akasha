@@ -44,7 +44,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /admin/accounts/suspend", a.admin(a.adminSuspend))
 	mux.Handle("POST /admin/accounts/delete", a.admin(a.adminDelete))
 
-	return a.cfg.Source.withSource(http.NewCrossOriginProtection().Handler(mux))
+	return a.cfg.Source.withSource(a.logger, http.NewCrossOriginProtection().Handler(mux))
 }
 
 // refresh cookie。

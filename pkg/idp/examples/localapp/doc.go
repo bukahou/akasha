@@ -10,7 +10,8 @@
 //   - 会话用库管的那一块: refresh 在 HttpOnly、SameSite=Strict、Path 只到 /session/ 的 cookie 里, 每次续期轮换、
 //     重放即吊销全部; access 令牌由应用签 (tokens.go), 每次请求按 iat 查吊销纪元
 //   - 管理面: 建号 (不带口令) → 发设定码 (没配发信时交回给管理员转交) → 本人凭码设口令; 封禁; 删人走注销编排
-//   - 请求来源只信配置的可信代理 (source.go); 跨站的非安全请求一律拒绝 (http.CrossOriginProtection)
+//   - 请求来源只信配置的可信代理, 代理的头格式不对时按代理的地址计, IPv6 按 /64 计 (source.go); 跨站的非安全请求一律拒绝
+//     (http.CrossOriginProtection)
 //   - 事件写进日志并按种类计数 (指标由事件派生)
 //
 // 发信用内存里的替身 (Outbox)。黑盒测试 (localapp_test.go 等) 经 HTTP 走一遍上面这些。
