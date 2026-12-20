@@ -1,0 +1,107 @@
+package localaccount
+
+import (
+	"context"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
+)
+
+// signInLookup 按登录名找人、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的原文 (与 gokit 的键相同),
+// 登录名不为空时另有一个:
+//   - 找到了账号、且它这一种标识的存值与原文不同 (应用的表不分大小写, Alice 找到了 alice) → 存值: 换着大小写试的都计进
+//     同一个账号的桶, 账号维度照样在门槛处限住;
+//   - 否则 (找不到、或存值就是原文) → 原文按大小写折叠后的键: 不存在的名字换着大小写试, 同样计进一个桶、同样被限 ——
+//     被限与否不泄露「这个名字的某种写法对应着账号」。
+//
+// 找不到时 ListIdentifiers 与 LoadPassword 都用空编号照样调一次: 请求路径上的调用次数不随账号在不在而变。
+func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID, PasswordRecord, []string, error) {
+	if raw == "" {
+		return "", PasswordRecord{}, []string{raw}, nil
+	}
+	kind := a.identifierFor(raw)
+	id, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	if err != nil {
+		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+	}
+	var userID account.UserID
+	if found {
+		userID = id
+	}
+	ids, err := a.cfg.Identifiers.ListIdentifiers(ctx, userID)
+	if err != nil {
+		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
+	}
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	second := foldedCounterKey(raw)
+	if !found {
+		return "", PasswordRecord{}, []string{raw, second}, nil
+	}
+	for _, info := range ids {
+		if info.Kind == kind.Kind && info.Value != "" && info.Value != raw {
+			second = info.Value
+			break
+		}
+	}
+	return userID, rec, []string{raw, second}, nil
+}
+
+// signInPre preSignIn 读到的各键计数。
+type signInPre struct {
+	pres []attempts.LoginPre
+}
+
+// preSignIn 校验口令之前读各键的计数: keys[0] 连同来源维度, 其余只有账号维度。任何一个键处于退避中, 各键都按被限处理
+// (这一次不再给任何一个键计数)。
+func (a *Accounts) preSignIn(ctx context.Context, keys []string, source string, now time.Time) signInPre {
+	accountOnly := a.login
+	accountOnly.SourceOff = true
+	p := signInPre{pres: make([]attempts.LoginPre, len(keys))}
+	var blocked bool
+	var wait time.Duration
+	for i, k := range keys {
+		if i == 0 {
+			p.pres[i] = a.login.Pre(ctx, a.cfg.LoginCounters, k, source, now)
+		} else {
+			p.pres[i] = accountOnly.Pre(ctx, a.cfg.LoginCounters, k, "", now)
+		}
+		if p.pres[i].AccountBlocked {
+			blocked, wait = true, max(wait, p.pres[i].AccountRetryAfter)
+		}
+	}
+	if blocked {
+		for i := range p.pres {
+			p.pres[i].AccountBlocked, p.pres[i].AccountRetryAfter = true, wait
+		}
+	}
+	return p
+}
+
+// settleSignIn 结算各键 (先计数、后判定), 结论取最严的: 被限 > 凭据无效 > 放行。keys[0] 因来源维度被限时, 其余的键
+// 不再结算 (被拒的请求不计数, 也不清零)。
+func (a *Accounts) settleSignIn(ctx context.Context, p signInPre, keys []string, source string, ok bool, now time.Time) attempts.LoginResult {
+	res := a.login.Settle(ctx, a.cfg.LoginCounters, p.pres[0], keys[0], source, ok, now)
+	if res.Verdict == attempts.VerdictThrottled && res.Dimension == attempts.DimSource {
+		return res
+	}
+	accountOnly := a.login
+	accountOnly.SourceOff = true
+	for i := 1; i < len(keys); i++ {
+		pre := p.pres[i]
+		r := accountOnly.Settle(ctx, a.cfg.LoginCounters, pre, keys[i], "", ok, now)
+		res.StoreErrs = mergeStoreErrs(res.StoreErrs, r.StoreErrs)
+		switch {
+		case r.Verdict == attempts.VerdictThrottled && res.Verdict != attempts.VerdictThrottled:
+			res.Verdict, res.Dimension, res.RetryAfter = r.Verdict, r.Dimension, r.RetryAfter
+		case r.Verdict == attempts.VerdictThrottled && res.Dimension == r.Dimension:
+			res.RetryAfter = max(res.RetryAfter, r.RetryAfter)
+		case r.Verdict == attempts.VerdictDenied && res.Verdict == attempts.VerdictAllowed:
+			res.Verdict = attempts.VerdictDenied
+		}
+	}
+	return res
+}

@@ -45,7 +45,8 @@ type IdentifierInfo struct {
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
 	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)
-	// ListIdentifiers 一个账号的全部标识 (表里只有一个邮箱列、一个用户名列的应用返回至多两条)。
+	// ListIdentifiers 一个账号的全部标识 (表里只有一个邮箱列、一个用户名列的应用返回至多两条)。没有这个账号、或编号为空时
+	// 返回空列表、不报错, 且要像查一个不存在的编号那样真的查一次: 登录名找不到人时库也调它一次 (调用次数不随账号在不在而变)。
 	ListIdentifiers(ctx context.Context, userID account.UserID) ([]IdentifierInfo, error)
 	// SaveIdentifier 写入或替换这个账号这一种的标识 (改邮箱、改用户名、标记已验证)。撞唯一约束时返回
 	// NewError(CodeUsernameTaken / CodeEmailTaken, …)。

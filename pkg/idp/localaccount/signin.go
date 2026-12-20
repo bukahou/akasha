@@ -13,8 +13,8 @@ import (
 
 // PasswordSignIn 一次口令登录。
 type PasswordSignIn struct {
-	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers)。原文, 不做规范化: 计数的键与查找都用它
-	// (比较规则由应用的表定)
+	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers)。原文, 不做规范化: 查找用它 (比较规则由应用的表定);
+	// 账号维度按它计, 另计找到的账号的存值 (或大小写折叠之后的键)
 	Identifier string
 	Password   string
 	// Challenge 页面交上来的人机验证结果 (只在要求时核对, 见 Policy.Challenge.SignIn)
@@ -23,8 +23,9 @@ type PasswordSignIn struct {
 
 // WithPassword 口令登录。
 //
-// 顺序: 人机验证 (要求时) → 读两维的计数 → 按登录名找人、读口令 (找不到也用空编号读一次) → 唯一一次口令校验 (用户不存在、没有口令、
-// 存的值认不出时照样做满等量的工作) → 结算计数 → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办。
+// 顺序: 人机验证 (要求时) → 按登录名找人、列出它的标识、读口令 (找不到也用空编号各调一次) → 读计数 (来源维度; 账号维度按
+// 提交的原文与另一个键, 见 signInLookup) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
+// 结算计数 (按各键里最严的) → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办。
 //
 // 对外: 「登录名不存在」「口令不对」「账号没有口令」都是 invalid_credentials, 耗时相同; 被限 (任一维度处于退避中)
 // 是 throttled + RetryAfter (取整到分钟) + Dimension —— 账号维度被限时口令对也拒绝 (Policy.Login), 且回答之前同样
@@ -39,33 +40,18 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 	if err := a.checkChallenge(ctx, ChallengeSignIn, req.Challenge, source, a.signInChallengeRequired(ctx, source)); err != nil {
 		return nil, err
 	}
-	now := a.now()
-	pre := a.login.Pre(ctx, a.cfg.LoginCounters, req.Identifier, source, now)
-
-	var userID account.UserID
-	var rec PasswordRecord
-	if req.Identifier != "" {
-		id, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, a.identifierFor(req.Identifier))
-		if err != nil {
-			return nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
-		}
-		if found {
-			userID = id
-		}
-		// 找不到时用空编号照样读一次 (得到空记录): 请求路径上的调用次数不随账号在不在而变
-		if rec, err = a.cfg.Passwords.LoadPassword(ctx, userID); err != nil {
-			return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
-		}
-		if !found {
-			rec = PasswordRecord{}
-		}
+	userID, rec, keys, err := a.signInLookup(ctx, req.Identifier)
+	if err != nil {
+		return nil, err
 	}
+	now := a.now()
+	pre := a.preSignIn(ctx, keys, source, now)
 	verdict, err := a.verifyPassword(ctx, userID, rec.Hash, req.Password)
 	if err != nil {
 		return nil, err
 	}
 	ok := userID != "" && verdict.OK
-	res := a.login.Settle(ctx, a.cfg.LoginCounters, pre, req.Identifier, source, ok, now)
+	res := a.settleSignIn(ctx, pre, keys, source, ok, now)
 	a.emitLoginDegraded(ctx, userID, source, res.SourceSkipped, res.StoreErrs)
 
 	ev := audit.Event{UserID: userID, Method: string(MethodPassword), Attempted: attemptedName(req.Identifier), Source: source}

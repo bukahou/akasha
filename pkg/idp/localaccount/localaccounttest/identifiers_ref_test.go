@@ -2,6 +2,7 @@ package localaccounttest
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -17,6 +18,8 @@ type refIdentifiers struct {
 	seq  int
 	// leaky 把没验证过的邮箱也拿来找人 (故意做错)
 	leaky bool
+	// strictList 没有这个账号时 ListIdentifiers 报错 (故意做错)
+	strictList bool
 }
 
 func newRefIdentifiers() *refIdentifiers {
@@ -55,7 +58,11 @@ func (r *refIdentifiers) FindByIdentifier(_ context.Context, id localaccount.Ide
 func (r *refIdentifiers) ListIdentifiers(_ context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]localaccount.IdentifierInfo(nil), r.rows[id]...), nil
+	rows, ok := r.rows[id]
+	if !ok && r.strictList {
+		return nil, errors.New("没有这个账号")
+	}
+	return append([]localaccount.IdentifierInfo(nil), rows...), nil
 }
 
 func (r *refIdentifiers) SaveIdentifier(_ context.Context, id account.UserID, info localaccount.IdentifierInfo) error {
@@ -105,6 +112,16 @@ func TestIdentifiers_阳性对照(t *testing.T) {
 		func(*Clock) IdentifierFixture {
 			r := newRefIdentifiers()
 			r.leaky = true
+			return identifierFixtureOf(r)
+		},
+		func(*Clock) IdentifierFixture { return identifierFixtureOf(newRefIdentifiers()) })
+}
+
+func TestIdentifiers_阳性对照_没有的账号报错(t *testing.T) {
+	expectRed(t, identifierCases, "ListIdentifiers 对空编号与不存在的账号返回空、无错",
+		func(*Clock) IdentifierFixture {
+			r := newRefIdentifiers()
+			r.strictList = true
 			return identifierFixtureOf(r)
 		},
 		func(*Clock) IdentifierFixture { return identifierFixtureOf(newRefIdentifiers()) })

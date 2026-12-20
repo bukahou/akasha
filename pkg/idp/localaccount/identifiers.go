@@ -8,6 +8,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"golang.org/x/net/idna"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/secure/precis"
 )
 
@@ -56,7 +57,7 @@ func identifierValues(ids []IdentifierInfo) []string {
 }
 
 // accountCounterKeys 一个账号在账号维度上的计数键: 它能用来登录的每个标识 (按策略允许的种类), 另加 extra 里的原文
-// (这次提交上来的登录名)。已登录的人再交口令 (近期认证、改口令) 时与登录共用这些计数; 找回完成时清零它们。
+// (这次提交上来的登录名); 每一个都连同它大小写折叠之后的键 (foldedCounterKey)。已登录的人再交口令 (近期认证、改口令) 时与登录共用这些计数; 找回完成时清零它们。
 //
 // 账号一个能登录的标识都没有时, 用一个由用户编号派生、以 NUL 开头的键 (提交上来的登录名不会以 NUL 开头),
 // 再交口令照样受计数约束。
@@ -68,18 +69,27 @@ func accountCounterKeys(policy Policy, userID account.UserID, ids []IdentifierIn
 		}
 	}
 	for _, id := range ids {
-		if slices.Contains(policy.Identifiers, id.Kind) {
+		if slices.Contains(policy.Identifiers, id.Kind) && id.Value != "" {
 			add(id.Value)
+			add(foldedCounterKey(id.Value))
 		}
 	}
 	for _, k := range extra {
-		add(k)
+		if k != "" {
+			add(k)
+			add(foldedCounterKey(k))
+		}
 	}
 	if len(keys) == 0 {
 		add("\x00user:" + string(userID))
 	}
 	return keys
 }
+
+// foldedCounterKey 登录名按 Unicode 大小写折叠之后的计数键 (账号维度; NUL 开头, 与提交的原文不会撞)。登录名找不到人时,
+// 登录在原文之外另计它一次: 一个名字换着大小写试, 与「找得到人、计进那个账号的存值」走的是同样多的计数、同样地被限,
+// 被限与否不泄露这个名字的某种大小写对应着账号 (见 signInLookup)。
+func foldedCounterKey(name string) string { return "\x00fold:" + cases.Fold().String(name) }
 
 // normalizeUsername 注册、建号时的用户名: 去掉首尾空白, 按 PRECIS UsernameCaseMapped (RFC 8265) 规范化
 // (全半角统一、大小写折叠), 再按长度与字符集检查。@ 一律不许 (否则与邮箱登录分不开)。

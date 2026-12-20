@@ -82,6 +82,17 @@ var identifierCases = []identifierCase{
 		}
 		return nil
 	}},
+	{"ListIdentifiers 对空编号与不存在的账号返回空、无错", func(ctx context.Context, f IdentifierFixture, _ *Clock) error {
+		if _, err := f.Seed(ctx, "frank", "frank@example.com", true); err != nil {
+			return err
+		}
+		for _, id := range []account.UserID{"", "no-such-account"} {
+			if ids, err := f.Store.ListIdentifiers(ctx, id); err != nil || len(ids) != 0 {
+				return failf("ListIdentifiers(%q) 应为 (空, nil), 得到 (%+v, %v): 登录名找不到人时库也调它一次", id, ids, err)
+			}
+		}
+		return nil
+	}},
 	{"SaveIdentifier 记成已验证之后按邮箱找得到; 换了地址旧的找不到", func(ctx context.Context, f IdentifierFixture, _ *Clock) error {
 		id, err := f.Seed(ctx, "erin", "erin@example.com", false)
 		if err != nil {
