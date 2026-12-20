@@ -431,3 +431,15 @@ func (slowEpochs) LoadEpoch(ctx context.Context, _ string) (time.Time, bool, err
 	<-ctx.Done()
 	return time.Time{}, false, ctx.Err()
 }
+
+// Config.SessionsCheckedPerRequest 经 Accounts.RevocationChecker 生效: 没接纪元时不算降级。
+func TestAccounts_RevocationChecker_用模块的配置(t *testing.T) {
+	ctx := context.Background()
+	for _, checked := range []bool{false, true} {
+		h := newHarness(t, func(c *localaccount.Config) { c.Epochs, c.SessionsCheckedPerRequest = nil, checked })
+		h.a.RevocationChecker().IsRevoked(ctx, "u1", h.clk.now())
+		if got := h.ev.has(audit.SessionRevocationCheckUnavailable); got == checked {
+			t.Errorf("SessionsCheckedPerRequest=%v: 降级事件 %v", checked, got)
+		}
+	}
+}
