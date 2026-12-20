@@ -1,0 +1,47 @@
+// Package localaccount 身份内核的本地账号模块: 应用自己的账号 (用户名、邮箱、口令) 与它们的认证、找回、
+// 会话与管理, 只给 Go 门面与接口, 不给页面与 HTTP 处理器。
+//
+// # 怎么用
+//
+// 用法 ① 只用本模块、不嵌 Engine (第三方登录由应用自己当 OIDC 客户端, 经 pkg/idp/rp 接外部的身份服务);
+// 用法 ③ 与 Engine 一起内置 (装配时互接钩子)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
+//
+// 构造: NewAccounts(Config)。Config 里按开的功能给应用实现的小接口 (UserReader、IdentifierStore、PasswordStore……)
+// 与短期状态的后端 (每一样单独选: memstore、sqlstore、redisstore 或应用自己的)。构造不访问网络、不读写存储。
+//
+// 门面一个入口、按职责分组: SignIn (登录)、StepUp (近期认证)、Registration、Recovery、Password、Identifiers、
+// Methods (登录方式)、Sessions (可选)、Deletion、Admin。登录与近期认证是流程: 每一步返回 Step, 说下一步可以做什么;
+// 只开口令、没有待办时一次调用就是 StepDone。走完得到 Authentication (谁、何时、用了哪些方式、到了哪一级),
+// 应用放进自己的会话, 敏感操作时原样交回来当凭证。
+//
+// 错误: *Error 带稳定的 Code (AllCodes) 与结构化字段; errors.Is(err, CodeThrottled) 之类判断。
+// 事件: 经 audit.Observer 在请求的 ctx 里同步通知 (种类见 audit.AllKinds; 降级类的见 audit.Kind.Degraded)。
+//
+// # 不可换的规则 (没有开关)
+//
+// 口令校验只有一个调用点, 用户不存在、认不出的哈希也做等量的工作; 凡与凭据相关的失败对外同一个码;
+// 计数键是提交的原文、各维互相独立; 拒绝不变慢; 各种码只存 HMAC、一次性; refresh 只存哈希, 轮换区分重放与已登出;
+// 不按邮箱认亲; 一个上游身份只属于一个账号; 最后一种登录方式不能去掉; 邮箱验证码不算第二因素;
+// 找回不绕过第二因素; 加登录方式与找回一定发通知 (账号有可通知的地址时)。
+//
+// # 从 gokit localauth 换过来
+//
+// 持久格式不变 (换过来不让任何人重新登录): bcrypt 口令哈希照样校验并在登录成功时升级成 argon2id;
+// refresh 令牌与哈希的格式、会话的「当前 / 上一个哈希」; 验证码的 HMAC 输入 (用途 \0 主体 \0 码) 与三个用途的字符串
+// (原来的 pepper 放进 Config.Keys.Codes.Current); 登录计数的键 (账号维度 = 登录名原文、来源维度 = 来源原文);
+// 发码限量的键 (send:<用途>:<地址>、send:ip:<来源>; 新加 send:day:<地址> 与 send:global); 吊销纪元的语义。
+// 计数存储现在按维度 (CounterDimension) 调用: 原来分开的两张计数表各对应一维。
+//
+// 事件沿用原名 (告警规则按名字匹配)。localauth 的 AuditEvent 字段在 audit.Event 里的位置:
+//
+//	localauth AuditEvent      audit.Event
+//	Kind                      Kind (原来的全部 31 个名字不变, 见 audit 包)
+//	Username (提交的登录名)     Attempted (截到 64 个字符)
+//	UserID                    UserID
+//	ClientIP                  Source
+//	At                        Time
+//	Detail                    Detail (另有结构化的 Count、Dimension、Reason)
+//
+// 新流程的事件新起名, 不与旧名冲突 (account.created_by_admin、password.rehashed、identity.linked……)。
+// 没有口令的账号设了口令沿用 password.initialized。
+package localaccount

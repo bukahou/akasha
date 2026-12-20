@@ -1,0 +1,20 @@
+package account
+
+import (
+	"context"
+	"errors"
+)
+
+// ErrIdentityTaken 要加的上游身份已经属于另一个账号 (存储的 (provider, subject) 唯一约束撞了)。
+var ErrIdentityTaken = errors.New("这个上游身份已属于另一个账号")
+
+// IdentityLinker 一个账号的上游身份关联: 列出、加、删 (开绑定 / 解绑、或要在「登录方式」里列出上游时)。
+// 它是 Store 之外的小接口: 只用账号模块、不嵌 Engine 的应用只实现它, 不必实现整个 Store。
+type IdentityLinker interface {
+	// ListIdentities 这个账号的全部上游身份关联。
+	ListIdentities(ctx context.Context, userID UserID) ([]FederatedIdentity, error)
+	// AddIdentity 给这个账号加一个上游身份关联; 已属于别的账号时返回 ErrIdentityTaken (由唯一约束兜底)。
+	AddIdentity(ctx context.Context, userID UserID, fi FederatedIdentity) error
+	// RemoveIdentity 删掉这个账号的一个上游身份关联; 本来就没有时返回 nil。
+	RemoveIdentity(ctx context.Context, userID UserID, provider, subject string) error
+}

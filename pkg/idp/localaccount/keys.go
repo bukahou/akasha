@@ -1,0 +1,57 @@
+package localaccount
+
+import (
+	"crypto/hkdf"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+)
+
+// KeySet 一类用途的密钥: 签发只用 Current; 校验先试 Current, 再依次试 Previous (表里不存密钥编号, 轮换不改表)。
+//
+// 轮换: 新密钥放 Current、旧的移进 Previous → 等最长的码有效期过去 (默认 24 小时) → 从 Previous 拿掉。
+// 在途的码在这段时间里照常可用。
+type KeySet struct {
+	Current  []byte
+	Previous [][]byte
+}
+
+// KeyRing 各用途的密钥; 只在开了对应功能时必填。
+type KeyRing struct {
+	// Codes 验证码与设定码的 HMAC 密钥 (配了 Codes 存储时必填, 每把至少 32 字节)。
+	// 从 gokit localauth 换过来的应用: 原来的 pepper 原样放进 Current, 在途的码照常可用。
+	Codes KeySet
+}
+
+// minKeyBytes 一把密钥的最短长度。
+const minKeyBytes = 32
+
+// minRootBytes DeriveKey 的根秘密的最短长度。
+const minRootBytes = 32
+
+var errKey = errors.New("密钥不合法")
+
+func (k KeySet) validate(name string) error {
+	if len(k.Current) < minKeyBytes {
+		return fmt.Errorf("%w: %s.Current 至少 %d 字节", errKey, name, minKeyBytes)
+	}
+	for i, prev := range k.Previous {
+		if len(prev) < minKeyBytes {
+			return fmt.Errorf("%w: %s.Previous[%d] 至少 %d 字节", errKey, name, i, minKeyBytes)
+		}
+	}
+	return nil
+}
+
+// DeriveKey 从应用已有的任意根秘密 (至少 32 字节的高熵值) 派生一把用途专用的 32 字节密钥:
+// HKDF-SHA256, 用途标签进 info。同一个根秘密、不同标签得到互不相关的密钥, 应用不必为每个用途多配一个秘密。
+// 内置 Engine 的应用可以用 idp.Config.Secret 当根。
+func DeriveKey(root []byte, label string) ([]byte, error) {
+	if len(root) < minRootBytes {
+		return nil, fmt.Errorf("%w: 根秘密至少 %d 字节", errKey, minRootBytes)
+	}
+	if label == "" {
+		return nil, fmt.Errorf("%w: 用途标签不能为空", errKey)
+	}
+	return hkdf.Key(sha256.New, root, nil, "akasha-idp/localaccount/"+label, 32)
+}

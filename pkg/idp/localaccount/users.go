@@ -1,0 +1,103 @@
+package localaccount
+
+import (
+	"context"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+)
+
+// 应用的用户模型要实现的小接口: 按开的功能给, 不要求整个 account.Store。
+
+// UserReader 读用户 (总要)。与 account.Store 的同名方法签名相同 (account.Store 的实现直接满足):
+// 没有这个用户时返回 nil 与 nil。库只看 account.User 的字段, 其中能不能登录只看 Enabled。
+type UserReader interface {
+	GetUserByID(ctx context.Context, id account.UserID) (*account.User, error)
+}
+
+// IdentifierKind 标识的种类 (字符串值稳定; 以后加手机号不加接口)。
+type IdentifierKind string
+
+const (
+	IdentifierUsername IdentifierKind = "username"
+	IdentifierEmail    IdentifierKind = "email"
+)
+
+// Identifier 登录时报上来的名字, 或联系得到他的地址。
+type Identifier struct {
+	Kind  IdentifierKind
+	Value string
+}
+
+// IdentifierInfo 一个账号的一条标识。
+type IdentifierInfo struct {
+	Kind  IdentifierKind
+	Value string
+	// Verified 这个地址是本应用验证过的 (上游给的邮箱只是上游的说法, 不算)
+	Verified bool
+}
+
+// IdentifierStore 按标识找人、列出与改写一个账号的标识 (开登录时必填; 开改邮箱、改用户名时还要能写)。
+//
+// 比较规则 (大小写、排序规则) 由应用的表定, 库不在 Go 侧另做一份 (两份规则会漂移)。
+// FindByIdentifier 只返回「能交互登录的人」: 服务账号这类由应用挡掉; 不唯一或没验证过的邮箱不要拿来找人。
+type IdentifierStore interface {
+	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
+	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)
+	// ListIdentifiers 一个账号的全部标识 (表里只有一个邮箱列、一个用户名列的应用返回至多两条)。
+	ListIdentifiers(ctx context.Context, userID account.UserID) ([]IdentifierInfo, error)
+	// SaveIdentifier 写入或替换这个账号这一种的标识 (改邮箱、改用户名、标记已验证)。撞唯一约束时返回
+	// NewError(CodeUsernameTaken / CodeEmailTaken, …)。
+	SaveIdentifier(ctx context.Context, userID account.UserID, info IdentifierInfo) error
+}
+
+// NewLocalUser 本地建号 (注册、邀请、管理员建号) 的内容。
+type NewLocalUser struct {
+	// InternalID 库生成的 32 字节随机值 (十六进制): 内置 Engine 的应用必须存并加唯一约束 (算 sub 用);
+	// 只用账号模块的应用可以不存。
+	InternalID    string
+	Username      string
+	Email         string
+	EmailVerified bool
+	Name          string
+	// AppData 应用自己的数据, 原样交给 CreateLocalUser (应用在同一个事务里写自己的列); 库不读它
+	AppData any
+}
+
+// LocalUserCreator 建本地账号 (开注册、邀请、管理员建号时)。撞唯一约束时返回 NewError(CodeUsernameTaken /
+// CodeEmailTaken, …)。
+type LocalUserCreator interface {
+	CreateLocalUser(ctx context.Context, u NewLocalUser) (account.UserID, error)
+}
+
+// ProfileUpdate 改资料: nil 的字段不动。
+type ProfileUpdate struct {
+	Name      *string
+	AvatarURL *string
+	// AppData 应用自己的数据, 原样交给 UpdateLocalProfile
+	AppData any
+}
+
+// ProfileWriter 改资料 (开改资料时)。
+type ProfileWriter interface {
+	UpdateLocalProfile(ctx context.Context, userID account.UserID, p ProfileUpdate) error
+}
+
+// PasswordRecord 一个账号的口令。
+type PasswordRecord struct {
+	// Hash 口令哈希 (argon2id 的 PHC 串, 或存量的 bcrypt 串)。空 = 这个账号没有口令;
+	// 认不出的值 (占位串等) 按口令不对处理
+	Hash string
+	// MustChange 下次登录必须改口令 (得到 ActionChangePassword 这项待办)
+	MustChange bool
+	// ChangedAt 最近一次设口令的时刻
+	ChangedAt time.Time
+}
+
+// PasswordStore 口令的存取 (开口令时)。应用可以读写自己的列, 也可以用库的 sqlstore。
+type PasswordStore interface {
+	// LoadPassword 没有口令时返回空的记录, 不是错误。
+	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
+	SavePassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error
+	RemovePassword(ctx context.Context, userID account.UserID) error
+}

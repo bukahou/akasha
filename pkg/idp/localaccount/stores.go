@@ -1,0 +1,221 @@
+package localaccount
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/verification"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
+)
+
+// 短期状态的存储接口。每一样单独选后端 (memstore、sqlstore、redisstore 或应用自己的), 同一个应用里不同状态
+// 可以放在不同的地方。多副本部署要的是共享 (SQL 的原子语句同样多副本安全), 不一定是 Redis。
+// 每个接口都有 Purge: 删掉过期超过保留期的数据, 幂等, 多副本同时跑无害。
+//
+// 方法名都带着对象 (PeekCounter、IssueCode……), 一个类型可以同时实现几个接口而不撞名。
+
+// FlowStore 流程状态 (登录、近期认证跨多次请求的中间状态; 有效期默认 10 分钟)。值是不透明的字节。
+type FlowStore interface {
+	// PutFlow 写入 (同键覆盖); ttl 是这一条还能活多久。
+	PutFlow(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	// TakeFlow 取出并删除, 原子: 并发拿同一个键只有一方拿到。没有 (或已过期) 时 found 为 false, 不是错误。
+	TakeFlow(ctx context.Context, key string) (value []byte, found bool, err error)
+	// PurgeFlows 删掉在 before 之前过期的。
+	PurgeFlows(ctx context.Context, before time.Time) (int64, error)
+}
+
+// CounterState 一个计数键的原始事实 (判定结果不在存储里)。
+type CounterState = attempts.State
+
+// CounterDimension 一个计数属于哪一维。各维互相独立: 同一个键字符串在两维里是两个计数
+// (登录名完全可以填成一个地址)。实现按维度分表、分前缀, 或把维度并进主键。
+type CounterDimension = attempts.Dimension
+
+// 计数的维度 (字符串值稳定; 实现按 AllCounterDimensions 穷举)。
+const (
+	// CounterLoginAccount 登录失败, 键是提交的登录名原文 (与用户名列共用同一条排序规则, 在表结构里写死)
+	CounterLoginAccount = attempts.DimAccount
+	// CounterLoginSource 登录失败, 键是来源
+	CounterLoginSource = attempts.DimSource
+	// CounterSendAddress 发码, 键是 send:<用途>:<地址> 与 send:day:<地址>
+	CounterSendAddress = attempts.DimSendAddress
+	// CounterSendSource 发码, 键是 send:ip:<来源>
+	CounterSendSource = attempts.DimSendSource
+	// CounterSendGlobal 发码, 键是 send:global
+	CounterSendGlobal = attempts.DimSendGlobal
+	// CounterCodeFailures 码校验失败跨重发累计, 键是 code:<用途>:<主体>
+	CounterCodeFailures = attempts.DimCodeFailures
+)
+
+// AllCounterDimensions 全部维度。
+func AllCounterDimensions() []CounterDimension { return attempts.AllDimensions() }
+
+// CounterStore 失败计数与限量计数。
+//
+// BumpCounter 必须原子自增并返回【本次】自增之后的状态 (自增与回读在同一个原子区间里): 读-改-写会在
+// 多副本下丢计数, 「自增之后再查一次」会读到别人的自增。键是提交上来的原文, 对不存在的登录名同样计数;
+// 键空间可被任意扩张, 必须有清理 (PurgeCounters), 且保留期要长于最长的退避窗口。键里含登录名
+// (常常是邮箱), 按个人信息对待。
+type CounterStore interface {
+	// PeekCounter 只读; 没有这个键时返回零值。
+	PeekCounter(ctx context.Context, dim CounterDimension, key string) (CounterState, error)
+	BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time) (CounterState, error)
+	// ResetCounter 清掉; 不存在时返回 nil。
+	ResetCounter(ctx context.Context, dim CounterDimension, key string) error
+	// PurgeCounters 删掉最近一次计数早于 before 的。
+	PurgeCounters(ctx context.Context, before time.Time) (int64, error)
+}
+
+// CodeRecord 一条码的非机密视图 (不含码, 不含哈希)。
+type CodeRecord = verification.Record
+
+// CodeStore 验证码与设定码。参数里只有哈希, 「存明文」在类型上写不出来; 哈希是 32 字节的 HMAC-SHA256。
+type CodeStore interface {
+	// IssueCode 写入一条新记录, 返回存储生成的编号。必须先作废同 (主体, 用途) 的未消费行: 一人一码, 重发即覆盖。
+	IssueCode(ctx context.Context, rec CodeRecord, hash []byte) (id string, err error)
+	// FindPendingCode 该 (用途, 主体) 下未消费的行及其哈希; 没有时 found 为 false, 不是错误。
+	FindPendingCode(ctx context.Context, purpose, subject string) (rec CodeRecord, hash []byte, found bool, err error)
+	// BumpCodeAttempts 原子加一, 返回加之后的值。
+	BumpCodeAttempts(ctx context.Context, id string) (int, error)
+	// ConsumeCode 一次性消费: 单条原子语句、按受影响行数判定, 并发拿同一个码只能有一个成功。
+	ConsumeCode(ctx context.Context, id string, at time.Time) (bool, error)
+	// DeleteCodesBySubject 删掉一个主体的全部码 (注销时清找回码等)。
+	DeleteCodesBySubject(ctx context.Context, subject string) (int64, error)
+	// PurgeCodes 删掉在 before 之前过期的。
+	PurgeCodes(ctx context.Context, before time.Time) (int64, error)
+}
+
+// RotateOutcome 一次轮换的结果 (「重放」与「已登出」的分水岭)。零值是 RotateUnknown: 实现漏了赋值时,
+// 后果是拒绝这一次, 而不是吊销该用户全部会话。
+type RotateOutcome = session.RotateOutcome
+
+const (
+	// RotateUnknown 这个哈希查无来历
+	RotateUnknown = session.RotateUnknown
+	// RotateRotated 轮换成功
+	RotateRotated = session.RotateRotated
+	// RotateReplayed 命中上一个哈希 (已被换走过又拿来换); 返回的记录必须带 UserID 与 RotatedAt
+	RotateReplayed = session.RotateReplayed
+	// RotateRevoked 命中当前哈希但会话已失效 (正常事件, 不是重放); 返回的记录带 UserID
+	RotateRevoked = session.RotateRevoked
+)
+
+// Device 设备信息: 给用户在会话列表里认出「这是不是我」。
+type Device struct {
+	// Description 设备描述 (应用给的, 如浏览器与系统)
+	Description string
+	// Source 解析过的可信来源地址; 不得是整条转发链 (那是客户端可以随便写的)
+	Source string
+}
+
+// SessionRecord 一条会话的非机密视图 (不含 refresh 的明文与哈希)。
+type SessionRecord struct {
+	// ID 会话编号, 由存储生成 (进 access 令牌的 sid, 判定「当前会话是哪条」不需要 refresh 明文)
+	ID     string
+	UserID account.UserID
+	// CreatedAt 会话建立的时刻 (轮换不改它: 改口令之前建立的会话按它失效)
+	CreatedAt    time.Time
+	LastActiveAt time.Time
+	ExpiresAt    time.Time
+	// RotatedAt 最近一次轮换的时刻 (重用宽限期用)
+	RotatedAt time.Time
+	Device    Device
+	// Methods、Level、AuthenticatedAt 会话带着的认证信息 (近期认证之后由 ElevateSession 更新)
+	Methods         []MethodKind
+	Level           AssuranceLevel
+	AuthenticatedAt time.Time
+}
+
+// SessionStore 库管的会话 (可选整块; 自己管会话的应用不给)。
+//
+// 轮换与吊销必须是单条原子语句并以受影响行数判定: 「先查再改」会让两个并发的续期各自通过,
+// 一条会话分裂成两条, 重放检测从此失效。表里必须有「上一个哈希」一列, 否则重放无从认出。
+type SessionStore interface {
+	// CreateSession 建一条会话, 返回落库后的记录 (带存储生成的 ID)。
+	CreateSession(ctx context.Context, rec SessionRecord, refreshHash []byte) (SessionRecord, error)
+	// FindSessionByHash 按当前哈希查一条有效会话。
+	FindSessionByHash(ctx context.Context, hash []byte) (SessionRecord, bool, error)
+	// RotateSession 用旧哈希换新哈希 (旧的挪进「上一个」), 同时更新过期时刻、最近活动、轮换时刻与设备信息;
+	// 并说明失败时是哪一种 (见 RotateOutcome)。失配时尽力按上一个 / 当前哈希反查出 UserID 填进返回的记录。
+	RotateSession(ctx context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
+	// ReissueSession 重用宽限期内的再发: 只在这条会话有效、且上一个哈希仍是 prevHash 时, 把当前哈希换成 newHash
+	// (上一个哈希不动, 宽限期内再来一次仍认得)。原子; 条件不满足时 ok 为 false。
+	ReissueSession(ctx context.Context, sessionID string, prevHash, newHash []byte, newExpiry, at time.Time) (SessionRecord, bool, error)
+	// ElevateSession 近期认证之后更新会话带着的认证信息, 同时换新的 refresh (再认证后换新令牌)。
+	// 只在这条会话属于 userID、有效、当前哈希是 oldHash 时生效; 否则 ok 为 false。
+	ElevateSession(ctx context.Context, userID account.UserID, oldHash, newHash []byte, methods []MethodKind, level AssuranceLevel, at time.Time) (SessionRecord, bool, error)
+	// RevokeSessionByHash 吊销一条 (登出); 找不到不是错误。
+	RevokeSessionByHash(ctx context.Context, hash []byte) error
+	// RevokeSession 吊销一条: 必须同时匹配 userID, 只按会话编号删是越权 (任何人都能吊销别人的会话)。
+	RevokeSession(ctx context.Context, userID account.UserID, sessionID string) error
+	// RevokeUserSessions 吊销该用户全部会话, 返回条数。
+	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
+	// RevokeOtherSessions 吊销该用户除 keepSessionID 之外的全部会话。
+	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
+	// ListUserSessions 该用户的有效会话。
+	ListUserSessions(ctx context.Context, userID account.UserID) ([]SessionRecord, error)
+	// PurgeSessions 删掉在 before 之前过期或吊销的。
+	PurgeSessions(ctx context.Context, before time.Time) (int64, error)
+}
+
+// SessionRevoker 自己管会话的应用给: 改口令、找回之后踢掉会话 (库的 SessionStore 也满足它)。
+type SessionRevoker interface {
+	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
+	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
+}
+
+// EpochStore 吊销纪元: 每个用户一个时刻 T —— 这个用户在 T 之前签发的 access 令牌一律失效; 键是用户编号,
+// 空串是「登出所有人」的全站纪元。只验令牌的进程 (网关) 只凭它判定。
+type EpochStore interface {
+	// LoadEpoch (T, true, nil) = 纪元是 T; (零值, false, nil) = 没有纪元 (正常, 绝大多数请求); err = 查不了。
+	LoadEpoch(ctx context.Context, key string) (time.Time, bool, error)
+	// AdvanceEpoch 推进纪元, 只前进不后退 (已有更晚的时写入不起作用)。秒精度即可。
+	AdvanceEpoch(ctx context.Context, key string, epoch time.Time) error
+	// PurgeEpochs 删掉早于 before 的纪元 (比最长的 access 有效期还早的纪元已经挡不住任何令牌)。
+	PurgeEpochs(ctx context.Context, before time.Time) (int64, error)
+}
+
+// MessageSender 投递一封信 (开发信时)。模板、通道都在应用; 库只给结构化内容与渲染好的文本。
+// 对外不可区分的流程 (注册发码、找回、通知) 在请求之外的 goroutine 里调它 (ctx 与请求脱钩、带超时),
+// 失败只发事件, 库不重试; 管理员发起的发信在请求里同步调, 失败原样返回。
+type MessageSender interface {
+	SendMessage(ctx context.Context, m messages.Message) error
+}
+
+// MessageAvailability MessageSender 可选实现: 发信此刻能不能用 (运行中可改、可清空的配置)。
+// 对外的流程在任何账号查找之前先问它, 不可用就直接回 CodeDeliveryUnavailable (全站状态, 与账号无关)。
+type MessageAvailability interface {
+	MessageAvailable(ctx context.Context) bool
+}
+
+// ChallengeAction 人机验证用在哪个动作上 (字符串值稳定)。
+type ChallengeAction string
+
+const (
+	ChallengeRegister ChallengeAction = "register"
+	ChallengeSendCode ChallengeAction = "send_code"
+	ChallengeRecover  ChallengeAction = "recover"
+	ChallengeSignIn   ChallengeAction = "sign_in"
+)
+
+// ChallengeRequest 一次人机验证。
+type ChallengeRequest struct {
+	Action ChallengeAction
+	// Token 页面交上来的人机验证结果
+	Token string
+	// Source 请求来源
+	Source string
+}
+
+// ErrChallengeUnavailable 人机验证服务不可用。ChallengeVerifier 返回包着它的错误时按策略放行或拒绝
+// (默认放行并发降级事件); 返回别的错误一律算没通过。
+var ErrChallengeUnavailable = errors.New("人机验证服务不可用")
+
+// ChallengeVerifier 人机验证 (可选)。返回 nil = 通过。
+type ChallengeVerifier interface {
+	VerifyChallenge(ctx context.Context, req ChallengeRequest) error
+}
