@@ -42,6 +42,9 @@ func (b Backoff) Blocked(s State, now time.Time) bool {
 	return b.effective(s, now) >= b.Threshold
 }
 
+// Spent 这个状态已衰减完 (有效计数到了 0): 删掉它与留着它的判定结果相同。纯函数。
+func (b Backoff) Spent(s State, now time.Time) bool { return b.effective(s, now) <= 0 }
+
 func (b Backoff) effective(s State, now time.Time) int {
 	if s.Count <= 0 {
 		return 0

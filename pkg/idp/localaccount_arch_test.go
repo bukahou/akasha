@@ -15,11 +15,11 @@ import (
 // 上面的 declaredDeps 把子目录算进顶层包, 看不出规则层的叶子之间有没有互相引用; 这张表补上这一层。
 //
 // 规则层 (internal/*) 都是叶子: 互不引用, 只有用到用户编号的引用 account。门面 (localaccount) 调它们;
-// 存储实现与契约测试只依赖门面的公开类型。
+// 存储实现与契约测试只依赖门面的公开类型 (内存实现另经 audit 发淘汰事件)。
 var localAccountDeps = map[string][]string{
 	"localaccount":                       {"account", "audit", "localaccount/internal/admission", "localaccount/internal/attempts", "localaccount/internal/breach", "localaccount/internal/flow", "localaccount/internal/passwordhash", "localaccount/internal/session", "localaccount/internal/verification", "localaccount/messages"},
 	"localaccount/messages":              {"i18n"},
-	"localaccount/memstore":              {"account", "localaccount"},
+	"localaccount/memstore":              {"account", "audit", "localaccount"},
 	"localaccount/localaccounttest":      {"account", "localaccount"},
 	"localaccount/internal/admission":    {},
 	"localaccount/internal/attempts":     {},

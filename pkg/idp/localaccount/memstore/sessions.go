@@ -17,7 +17,7 @@ type Sessions struct {
 	mu   sync.Mutex
 	rows map[string]*sessionRow
 	seq  int
-	now  func() time.Time
+	opts options
 }
 
 type sessionRow struct {
@@ -31,8 +31,7 @@ var _ localaccount.SessionStore = (*Sessions)(nil)
 
 // NewSessions 构造。
 func NewSessions(opts ...Option) *Sessions {
-	o := build(opts)
-	return &Sessions{rows: map[string]*sessionRow{}, now: o.now}
+	return &Sessions{rows: map[string]*sessionRow{}, opts: build(opts)}
 }
 
 func cloneRecord(r localaccount.SessionRecord) localaccount.SessionRecord {
@@ -40,11 +39,12 @@ func cloneRecord(r localaccount.SessionRecord) localaccount.SessionRecord {
 	return r
 }
 
-func (s *Sessions) usable(r *sessionRow) bool { return r.valid && s.now().Before(r.rec.ExpiresAt) }
+func (s *Sessions) usable(r *sessionRow) bool { return r.valid && s.opts.now().Before(r.rec.ExpiresAt) }
 
-func (s *Sessions) CreateSession(_ context.Context, rec localaccount.SessionRecord, hash []byte) (localaccount.SessionRecord, error) {
+func (s *Sessions) CreateSession(ctx context.Context, rec localaccount.SessionRecord, hash []byte) (localaccount.SessionRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.makeRoom(ctx)
 	s.seq++
 	rec.ID = "s" + strconv.Itoa(s.seq)
 	rec.CreatedAt, rec.LastActiveAt, rec.ExpiresAt = sec(rec.CreatedAt), sec(rec.LastActiveAt), sec(rec.ExpiresAt)
@@ -62,6 +62,36 @@ func (s *Sessions) FindSessionByHash(_ context.Context, hash []byte) (localaccou
 		}
 	}
 	return localaccount.SessionRecord{}, false, nil
+}
+
+// makeRoom 满了时腾出一个位置: 先清已过期的; 还满就挤已吊销的里最早过期的, 没有吊销的再挤最早过期的。
+func (s *Sessions) makeRoom(ctx context.Context) {
+	if len(s.rows) < s.opts.maxEntries {
+		return
+	}
+	now := s.opts.now()
+	evicted := 0
+	for id, r := range s.rows {
+		if !now.Before(r.rec.ExpiresAt) {
+			delete(s.rows, id)
+			evicted++
+		}
+	}
+	if len(s.rows) >= s.opts.maxEntries {
+		var victim *sessionRow
+		for _, r := range s.rows {
+			switch {
+			case victim == nil, victim.valid && !r.valid:
+				victim = r
+			case victim.valid == r.valid && (r.rec.ExpiresAt.Before(victim.rec.ExpiresAt) ||
+				r.rec.ExpiresAt.Equal(victim.rec.ExpiresAt) && r.rec.ID < victim.rec.ID):
+				victim = r
+			}
+		}
+		delete(s.rows, victim.rec.ID)
+		evicted++
+	}
+	s.opts.reportEvicted(ctx, evicted, "sessions", "")
 }
 
 // RotateSession 整个操作在锁里完成, 相当于单条原子语句: 并发拿同一个旧哈希只有一方匹配得上。

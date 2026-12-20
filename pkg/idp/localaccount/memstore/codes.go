@@ -15,6 +15,7 @@ type Codes struct {
 	mu   sync.Mutex
 	rows map[string]*codeRow
 	seq  int
+	opts options
 }
 
 type codeRow struct {
@@ -26,9 +27,9 @@ type codeRow struct {
 var _ localaccount.CodeStore = (*Codes)(nil)
 
 // NewCodes 构造。
-func NewCodes() *Codes { return &Codes{rows: map[string]*codeRow{}} }
+func NewCodes(opts ...Option) *Codes { return &Codes{rows: map[string]*codeRow{}, opts: build(opts)} }
 
-func (s *Codes) IssueCode(_ context.Context, rec localaccount.CodeRecord, hash []byte) (string, error) {
+func (s *Codes) IssueCode(ctx context.Context, rec localaccount.CodeRecord, hash []byte) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.rows {
@@ -36,12 +37,40 @@ func (s *Codes) IssueCode(_ context.Context, rec localaccount.CodeRecord, hash [
 			r.consumed = true
 		}
 	}
+	s.makeRoom(ctx)
 	s.seq++
 	rec.ID = "c" + strconv.Itoa(s.seq)
 	rec.Attempts = 0
 	rec.ExpiresAt = sec(rec.ExpiresAt)
 	s.rows[rec.ID] = &codeRow{rec: rec, hash: slices.Clone(hash)}
 	return rec.ID, nil
+}
+
+// makeRoom 满了时腾出一个位置: 先清已过期、已用过的, 还满就挤最早过期的。
+func (s *Codes) makeRoom(ctx context.Context) {
+	if len(s.rows) < s.opts.maxEntries {
+		return
+	}
+	now := s.opts.now()
+	evicted := 0
+	for id, r := range s.rows {
+		if r.consumed || !now.Before(r.rec.ExpiresAt) {
+			delete(s.rows, id)
+			evicted++
+		}
+	}
+	if len(s.rows) >= s.opts.maxEntries {
+		var victim *codeRow
+		for _, r := range s.rows {
+			if victim == nil || r.rec.ExpiresAt.Before(victim.rec.ExpiresAt) ||
+				r.rec.ExpiresAt.Equal(victim.rec.ExpiresAt) && r.rec.ID < victim.rec.ID {
+				victim = r
+			}
+		}
+		delete(s.rows, victim.rec.ID)
+		evicted++
+	}
+	s.opts.reportEvicted(ctx, evicted, "codes", "")
 }
 
 func (s *Codes) FindPendingCode(_ context.Context, purpose, subject string) (localaccount.CodeRecord, []byte, bool, error) {

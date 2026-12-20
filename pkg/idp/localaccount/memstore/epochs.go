@@ -10,14 +10,15 @@ import (
 
 // Epochs 内存里的吊销纪元 (单进程)。
 type Epochs struct {
-	mu sync.Mutex
-	m  map[string]time.Time
+	mu   sync.Mutex
+	m    map[string]time.Time
+	opts options
 }
 
 var _ localaccount.EpochStore = (*Epochs)(nil)
 
 // NewEpochs 构造。
-func NewEpochs() *Epochs { return &Epochs{m: map[string]time.Time{}} }
+func NewEpochs(opts ...Option) *Epochs { return &Epochs{m: map[string]time.Time{}, opts: build(opts)} }
 
 func (s *Epochs) LoadEpoch(_ context.Context, key string) (time.Time, bool, error) {
 	s.mu.Lock()
@@ -26,15 +27,44 @@ func (s *Epochs) LoadEpoch(_ context.Context, key string) (time.Time, bool, erro
 	return e, ok, nil
 }
 
-func (s *Epochs) AdvanceEpoch(_ context.Context, key string, epoch time.Time) error {
+func (s *Epochs) AdvanceEpoch(ctx context.Context, key string, epoch time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	epoch = sec(epoch)
-	if cur, ok := s.m[key]; ok && !epoch.After(cur) {
+	cur, ok := s.m[key]
+	if ok && !epoch.After(cur) {
 		return nil
+	}
+	if !ok {
+		s.makeRoom(ctx)
 	}
 	s.m[key] = epoch
 	return nil
+}
+
+// makeRoom 满了时挤掉最早的纪元 (全站纪元不挤)。纪元没有「过期」的事实可看: 最早的那一个最可能已经挡不住
+// 任何还没过期的令牌。
+func (s *Epochs) makeRoom(ctx context.Context) {
+	if len(s.m) < s.opts.maxEntries {
+		return
+	}
+	var (
+		victim string
+		at     time.Time
+		found  bool
+	)
+	for k, e := range s.m {
+		if k == "" {
+			continue
+		}
+		if !found || e.Before(at) || e.Equal(at) && k < victim {
+			victim, at, found = k, e, true
+		}
+	}
+	if found {
+		delete(s.m, victim)
+		s.opts.reportEvicted(ctx, 1, "epochs", "")
+	}
 }
 
 func (s *Epochs) PurgeEpochs(_ context.Context, before time.Time) (int64, error) {
