@@ -99,5 +99,6 @@ type PasswordStore interface {
 	// LoadPassword 没有口令时返回空的记录, 不是错误。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
 	SavePassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error
+	// RemovePassword 没有口令、或用户已不存在时返回 nil (注销失败之后重跑会走到)。
 	RemovePassword(ctx context.Context, userID account.UserID) error
 }

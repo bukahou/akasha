@@ -37,7 +37,10 @@ type directory struct {
 	failFind bool
 	failLoad bool
 	failSave bool
-	finds    int
+	// failMark、failDelete 注销的第 3、7 步失败一次
+	failMark   bool
+	failDelete bool
+	finds      int
 }
 
 func newDirectory() *directory {
@@ -215,6 +218,40 @@ func (d *directory) UpdateLocalProfile(_ context.Context, id account.UserID, p l
 	return nil
 }
 
+// MarkDeleting 停用 (Eraser); failMark 时失败一次。
+func (d *directory) MarkDeleting(_ context.Context, id account.UserID) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failMark {
+		d.failMark = false
+		return errStoreDown
+	}
+	if r, ok := d.rows[id]; ok {
+		r.user.Enabled = false
+	}
+	return nil
+}
+
+// DeleteUser 删用户行与上游身份 (Eraser); failDelete 时失败一次。
+func (d *directory) DeleteUser(_ context.Context, id account.UserID) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failDelete {
+		d.failDelete = false
+		return errStoreDown
+	}
+	delete(d.rows, id)
+	delete(d.links, id)
+	return nil
+}
+
+func (d *directory) exists(id account.UserID) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.rows[id]
+	return ok
+}
+
 func (d *directory) user(id account.UserID) account.User {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -277,10 +314,13 @@ func (d *directory) SavePassword(_ context.Context, id account.UserID, rec local
 	return nil
 }
 
+// RemovePassword 用户已不存在时什么都不做 (注销重跑时会走到)。
 func (d *directory) RemovePassword(_ context.Context, id account.UserID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.rows[id].password = localaccount.PasswordRecord{}
+	if r, ok := d.rows[id]; ok {
+		r.password = localaccount.PasswordRecord{}
+	}
 	return nil
 }
 
@@ -415,7 +455,7 @@ func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 		codes: memstore.NewCodes(), epochs: memstore.NewEpochs(), source: "203.0.113.7"}
 	h.sessions = memstore.NewSessions(memstore.WithClock(h.clk.now))
 	cfg := localaccount.Config{
-		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir, Profiles: h.dir,
+		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir, Profiles: h.dir, Eraser: h.dir,
 		Flows: memstore.NewFlows(memstore.WithClock(h.clk.now)), LoginCounters: h.counters, Codes: h.codes,
 		Revoker: h.sessions, Epochs: h.epochs, Messages: h.box,
 		Policy: localaccount.Policy{

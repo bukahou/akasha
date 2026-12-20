@@ -27,6 +27,9 @@ type Config struct {
 	Profiles ProfileWriter
 	// Identities 开绑定 / 解绑上游身份、或要在「登录方式」里列出上游时。
 	Identities account.IdentityLinker
+	// Eraser 开注销 (Deletion.Delete、Admin.DeleteAccount) 时: 停用与删除用户。只清库自己那部分的应用
+	// (Deletion.EraseLocalData) 不用给。
+	Eraser account.Eraser
 
 	// —— 登录方式的存储 ——
 
