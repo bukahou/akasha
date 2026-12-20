@@ -505,6 +505,16 @@ func fastPasswords() localaccount.PasswordPolicy {
 
 func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 	t.Helper()
+	h, err := tryHarness(t, mutate...)
+	if err != nil {
+		t.Fatalf("构造失败: %v", err)
+	}
+	return h
+}
+
+// tryHarness 同 newHarness, 构造失败时交回错误 (测构造时的核对用)。
+func tryHarness(t *testing.T, mutate ...func(c *localaccount.Config)) (*harness, error) {
+	t.Helper()
 	h := &harness{t: t, dir: newDirectory(), box: &inbox{}, ev: &events{},
 		clk: &clock{t: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)}, counters: memstore.NewCounters(),
 		codes: memstore.NewCodes(), epochs: memstore.NewEpochs(), source: "203.0.113.7"}
@@ -528,10 +538,10 @@ func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 	}
 	a, err := localaccount.NewAccounts(cfg)
 	if err != nil {
-		t.Fatalf("构造失败: %v", err)
+		return nil, err
 	}
 	h.a = a
-	return h
+	return h, nil
 }
 
 // user 加一个有口令的账号 (邮箱已验证)。

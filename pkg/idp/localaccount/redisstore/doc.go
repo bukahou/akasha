@@ -20,6 +20,7 @@
 //
 // 键都在前缀之下 (WithPrefix, 默认 DefaultPrefix; 纪元另有 WithEpochPrefix)。每个键都带 Redis 的过期: 流程按它的
 // 有效期; 计数按计数的 TTL (每次计数刷新); 码与会话是过期之后再留 1 天、7 天; 纪元按纪元的 TTL —— 不跑清理也不会无限增长。
+// 计数与纪元的 TTL 短于门面的策略要的保留期时, localaccount.NewAccounts 报 misconfigured (CounterRetention、EpochRetention)。
 // 各 Purge 用 SCAN 扫本类的键 (会话用自己的过期索引), 量大时慢但不阻塞 Redis; 跑不跑都行。
 //
 // 会话的键都带 {s}, 在 Redis 集群里落在同一个槽 (一个脚本要改几把键); 前缀里因此不能有 { 与 }。

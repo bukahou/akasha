@@ -86,6 +86,9 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		now = time.Now
 	}
 	a := &Accounts{cfg: cfg, policy: p, now: now}
+	if err := a.checkRetention(); err != nil {
+		return nil, err
+	}
 
 	if cfg.Passwords != nil {
 		if a.hasher, err = newHasher(p.Password); err != nil {

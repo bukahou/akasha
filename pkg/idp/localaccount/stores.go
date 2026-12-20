@@ -185,6 +185,19 @@ type EpochStore interface {
 	PurgeEpochs(ctx context.Context, before time.Time) (int64, error)
 }
 
+// CounterRetentionLimit CounterStore 可选实现: 靠存储自己的过期删数据的后端 (Redis) 报出一个计数在最近一次计数之后
+// 最多留多久。NewAccounts 核对它不短于策略要的保留期 (最长的退避或限量窗口 + 1 天), 短了报 misconfigured ——
+// 否则锁会提前解开、限量提前清零。
+type CounterRetentionLimit interface {
+	CounterRetention() time.Duration
+}
+
+// EpochRetentionLimit EpochStore 可选实现: 同上, 一个纪元最多留多久。NewAccounts 核对它不短于会话总时长 + 1 天 ——
+// 否则被吊销的令牌、建立得比「登出所有人」早的会话会复活。
+type EpochRetentionLimit interface {
+	EpochRetention() time.Duration
+}
+
 // MessageSender 投递一封信 (开发信时)。模板、通道都在应用; 库只给结构化内容与渲染好的文本。
 // 对外不可区分的流程 (注册发码、找回、通知) 在请求之外的 goroutine 里调它 (ctx 与请求脱钩、带超时),
 // 失败只发事件, 库不重试; 管理员发起的发信在请求里同步调, 失败原样返回。

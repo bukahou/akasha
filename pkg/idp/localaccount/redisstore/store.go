@@ -30,6 +30,9 @@ var (
 	_ localaccount.CodeStore    = (*Store)(nil)
 	_ localaccount.SessionStore = (*Store)(nil)
 	_ localaccount.EpochStore   = (*Store)(nil)
+
+	_ localaccount.CounterRetentionLimit = (*Store)(nil)
+	_ localaccount.EpochRetentionLimit   = (*Store)(nil)
 )
 
 // 默认值。
@@ -55,13 +58,19 @@ func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 // 与先前的吊销纪元存储同一个格式, 沿用原来的前缀即可接着用已有的纪元。只验令牌的进程与签发的进程要用同一个前缀。
 func WithEpochPrefix(p string) Option { return func(s *Store) { s.epochPrefix = p } }
 
-// WithCounterTTL 计数键的过期 (默认 DefaultCounterTTL)。⚠️ 要不短于门面的计数保留期 (最长的退避、发码与码累计失败窗口
-// 再加 1 天): 键先过期, 正在退避的计数就清零了。调长了策略里的窗口, 这里一起调。
+// WithCounterTTL 计数键的过期 (默认 DefaultCounterTTL)。要不短于门面的计数保留期 (最长的退避、发码与码累计失败窗口
+// 再加 1 天): 键先过期, 正在退避的计数就清零了。短了 localaccount.NewAccounts 报 misconfigured (启动即失败)。
 func WithCounterTTL(d time.Duration) Option { return func(s *Store) { s.counterTTL = d } }
 
-// WithEpochTTL 纪元键的过期 (默认 DefaultEpochTTL)。⚠️ 要不短于会话的总时长与 access 令牌的有效期: 纪元先过期,
-// 本该失效的令牌就复活了。
+// WithEpochTTL 纪元键的过期 (默认 DefaultEpochTTL)。要不短于会话的总时长 + 1 天: 纪元先过期, 本该失效的令牌就复活了。
+// 短了 localaccount.NewAccounts 报 misconfigured。
 func WithEpochTTL(d time.Duration) Option { return func(s *Store) { s.epochTTL = d } }
+
+// CounterRetention 计数在最近一次计数之后留多久 (WithCounterTTL): localaccount.NewAccounts 核对它不短于策略要的保留期。
+func (s *Store) CounterRetention() time.Duration { return s.counterTTL }
+
+// EpochRetention 纪元留多久 (WithEpochTTL): localaccount.NewAccounts 核对它不短于会话总时长 + 1 天。
+func (s *Store) EpochRetention() time.Duration { return s.epochTTL }
 
 // WithClock 换时钟 (测试用): 流程的过期、会话的有效按它算。键在 Redis 里的过期仍按 Redis 自己的时间。
 func WithClock(now func() time.Time) Option { return func(s *Store) { s.now = now } }

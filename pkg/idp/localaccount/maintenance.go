@@ -31,7 +31,8 @@ type PurgeReport struct {
 // 发码的各个窗口) 再长 1 天 —— 清早了, 正在退避的计数会被清零。
 func (a *Accounts) counterRetention() time.Duration {
 	p := a.policy
-	longest := time.Duration(p.Login.Ceiling) * p.Login.DecayInterval
+	rules := loginRulesOf(p.Login)
+	longest := time.Duration(max(rules.Account.Ceiling, rules.Source.Ceiling)) * p.Login.DecayInterval
 	for _, d := range []time.Duration{p.Codes.FailureWindow, p.Send.PerAddress.Window, p.Send.PerAddressDaily.Window, p.Send.PerSource.Window, p.Send.Global.Window} {
 		longest = max(longest, d)
 	}
@@ -41,6 +42,21 @@ func (a *Accounts) counterRetention() time.Duration {
 // epochRetention 纪元要留多久: 一条会话最长活这么久 (建立得比全站纪元早的会话要靠它续不了期), access 令牌更短。
 func (a *Accounts) epochRetention() time.Duration {
 	return a.policy.Sessions.MaxLifetime + extraRetention
+}
+
+// checkRetention 靠过期删数据的存储 (实现了 CounterRetentionLimit、EpochRetentionLimit 的) 留得够不够久。
+func (a *Accounts) checkRetention() error {
+	for _, c := range []CounterStore{a.cfg.LoginCounters, a.cfg.sendCounters()} {
+		if l, ok := c.(CounterRetentionLimit); ok && l.CounterRetention() < a.counterRetention() {
+			return configErr("计数存储的过期 (%s) 短于策略要的保留期 (%s): 锁会提前解开 (调长存储的过期, 如 redisstore.WithCounterTTL)",
+				l.CounterRetention(), a.counterRetention())
+		}
+	}
+	if l, ok := a.cfg.Epochs.(EpochRetentionLimit); ok && l.EpochRetention() < a.epochRetention() {
+		return configErr("吊销纪元存储的过期 (%s) 短于会话总时长 + 1 天 (%s): 被吊销的令牌会复活 (调长存储的过期, 如 redisstore.WithEpochTTL)",
+			l.EpochRetention(), a.epochRetention())
+	}
+	return nil
 }
 
 // PurgeExpired 清一轮: 配了的每个存储各调一次 Purge。某一个失败不影响别的, 错误合并返回。
