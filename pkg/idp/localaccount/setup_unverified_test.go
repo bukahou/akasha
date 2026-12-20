@@ -55,8 +55,21 @@ func TestSetup_没验证的邮箱只认发到它的邀请(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "dave@example.com", Code: code, Password: strongPassword}); !errors.Is(err, localaccount.CodeInvalidCode) {
-		t.Fatalf("不是发到这个地址的邀请 (比如交回给管理员的重置) 不认: %v", err)
+		t.Fatalf("不是发到这个地址的码 (交回给管理员的) 不认: %v", err)
 	}
+	reset, err := localaccount.IssueSetupCodeWithPayloadForTest(ctx, h.a, id, "reset dave@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "dave@example.com", Code: reset, Password: strongPassword}); !errors.Is(err, localaccount.CodeInvalidCode) {
+		t.Fatalf("发到这个地址的重置 (不是邀请) 也不认: %v", err)
+	}
+	invite, err := localaccount.IssueSetupCodeWithPayloadForTest(ctx, h.a, id, "invite dave@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "dave@example.com", Code: invite, Password: strongPassword})
+	mustDone(t, step, err, id)
 
 	// 两个账号用同一个没验证的地址 (邮箱列没有唯一约束)
 	dup := newHarness(t, emailOnly)
