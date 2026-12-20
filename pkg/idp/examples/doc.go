@@ -8,6 +8,7 @@
 //   - dbtest: 测试里开库的唯一一处 (SQLite 临时文件; MySQL 8 与 TiDB 上的临时库, 连接串取自 IDP_TEST_MYSQL_DSN、
 //     IDP_TEST_TIDB_DSN, 没配就失败, 只有 -short 跳过) 与执行编号建表步骤的小工具
 //   - localaccountsql: localaccount/sqlstore 在 SQLite、MySQL 8 (含会话时区 +09:00、按匹配行计数两遍)、TiDB 上的契约测试
+//   - recordssql: store/sqlstore 按编号的建表步骤建表后, 在 SQLite、MySQL 8、TiDB 上的契约测试; 版本核对与补登版本
 //   - embedapp: 示例内置应用 —— 一个把库嵌进自己服务的应用, 用户模型与 akasha 故意不同;
 //     黑盒套件 (conformance) 对它跑一遍
 //   - cmd/embedapp: 把 embedapp 跑起来的程序
