@@ -84,28 +84,14 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 	}
 }
 
-// resolveNewPassword 「必须改口令」: 新口令过完整的策略, 写入, 吊销这个账号的全部会话并推进纪元
-// (有证据表明口令已泄露时就是用这项待办强制改: 拿旧口令登进来的会话要踢掉), 通知本人。
+// resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知) ——
+// 有证据表明口令已泄露时就是用这项待办强制改, 拿旧口令登进来的会话要踢掉。
 func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain string) error {
 	if a.hasher == nil {
 		return configErr("没有配置口令 (Passwords)")
 	}
-	ids, err := a.listIdentifiers(ctx, st.UserID)
-	if err != nil {
-		return wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
-	}
-	hash, _, err := a.hashNewPassword(ctx, st.UserID, plain, identifierValues(ids))
-	if err != nil {
-		return err
-	}
-	at := a.now()
-	if err := a.savePassword(ctx, st.UserID, hash, at); err != nil {
-		return err
-	}
-	n, _ := a.kickSessions(ctx, st.UserID, "", at)
-	a.emit(ctx, audit.Event{Kind: audit.PasswordChanged, UserID: st.UserID, Count: n, Reason: string(ActionChangePassword)})
-	a.notifyUser(ctx, st.UserID, messages.NoticePasswordChanged)
-	return nil
+	_, err := a.replacePassword(ctx, st.UserID, plain, "", true)
+	return err
 }
 
 // SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: address 为空时是账号现在的邮箱,
