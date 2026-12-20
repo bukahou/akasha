@@ -17,7 +17,7 @@ func HashPasswordForTest(ctx context.Context, a *Accounts, plain string) (string
 	return a.hasher.Hash(ctx, plain)
 }
 
-// IssueSetupCodeForTest 给一个账号签一个设定码 (管理面的 IssueSetupCode 在后面的版本加入)。
+// IssueSetupCodeForTest 给一个账号签一个设定码 (不经管理面: 不要求账号可用、不发事件)。
 func IssueSetupCodeForTest(ctx context.Context, a *Accounts, userID account.UserID) (string, error) {
 	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), "")
 }
