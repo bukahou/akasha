@@ -30,8 +30,13 @@ func TestSignIn_口令对一次走完(t *testing.T) {
 		}
 	}
 	ev, ok := h.ev.find(audit.LoginAllowed)
-	if !ok || ev.UserID != id || ev.Attempted != "alice" || ev.Source != h.source || ev.Method != "password" {
+	// 提交的登录名原文只进失败与被限的事件 (audit.Event.Attempted 的约定)
+	if !ok || ev.UserID != id || ev.Attempted != "" || ev.Source != h.source || ev.Method != "password" {
 		t.Fatalf("login.allowed 事件不对: %+v", ev)
+	}
+	_, _ = h.signIn("alice", "wrong password!")
+	if ev, ok := h.ev.find(audit.LoginDenied); !ok || ev.Attempted != "alice" {
+		t.Fatalf("login.denied 事件应带提交的登录名: %+v", ev)
 	}
 }
 
@@ -259,6 +264,9 @@ func TestSignIn_必须验邮箱(t *testing.T) {
 	if err != nil || step.State != localaccount.StepNeedAction || !slices.Equal(step.Actions, []localaccount.RequiredAction{localaccount.ActionVerifyEmail}) {
 		t.Fatalf("应得到「必须验邮箱」: %+v (%v)", step, err)
 	}
+	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, "elsewhere@example.com"); !errors.Is(err, localaccount.CodeInvalidRequest) {
+		t.Fatalf("账号已有邮箱时不能借这项待办换成别的地址: %v", err)
+	}
 	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +298,21 @@ func TestSignIn_必须验邮箱(t *testing.T) {
 	mustDone(t, done, err, bob)
 	if ids := h.dir.identifiers(bob); !slices.Contains(ids, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "Bob@example.com", Verified: true}) {
 		t.Fatalf("加上的地址应记成已验证 (域名转小写): %+v", ids)
+	}
+
+	// 要加上的地址已属别的账号 (表里没有唯一约束): 库自己先查, 回 email_taken
+	h.dir.duplicateEmails = true
+	h.clk.advance(2 * time.Minute) // 同一地址发码的冷却
+	carol := h.dir.add("carol", "", false, hash)
+	step, _ = h.signIn("carol", strongPassword)
+	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, "Bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.EmailCode(h.codeFor("Bob@example.com"))); !errors.Is(err, localaccount.CodeEmailTaken) {
+		t.Fatalf("已属别人的地址: %v", err)
+	}
+	if ids := h.dir.identifiers(carol); len(ids) != 1 {
+		t.Fatalf("别人的地址被记到了这个账号上: %+v", ids)
 	}
 }
 

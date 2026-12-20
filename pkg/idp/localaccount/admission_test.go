@@ -8,7 +8,7 @@ import (
 )
 
 func TestAdmitEmailDomains_名单要合法(t *testing.T) {
-	for _, bad := range [][]string{nil, {""}, {"a@b.com"}, {"*.example.com"}, {"localhost"}, {"exa mple.com"}} {
+	for _, bad := range [][]string{nil, {""}, {"a@b.example"}, {"*.example.com"}, {"localhost"}, {"exa mple.com"}} {
 		if _, err := AdmitEmailDomains(bad...); err == nil {
 			t.Errorf("%q 应当报错", bad)
 		}

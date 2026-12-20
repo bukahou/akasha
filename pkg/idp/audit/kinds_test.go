@@ -16,7 +16,6 @@ func TestKinds_迁来的旧名不变(t *testing.T) {
 		SessionReplayDetected:             "session.replay_detected",
 		SessionRefreshRejected:            "session.refresh_rejected",
 		SessionAccountInactive:            "session.account_inactive",
-		SessionPasswordChanged:            "session.password_changed",
 		SessionRevocationCheckUnavailable: "session.revocation_check_unavailable",
 		SessionRevocationWriteFailed:      "session.revocation_write_failed",
 		PasswordBreached:                  "password.breached",
@@ -24,7 +23,6 @@ func TestKinds_迁来的旧名不变(t *testing.T) {
 		PasswordChanged:                   "password.changed",
 		PasswordInitialized:               "password.initialized",
 		PasswordRevokeFailed:              "password.revoke_failed",
-		PasswordReissueFailed:             "password.reissue_failed",
 		PasswordReset:                     "password.reset",
 		VerificationThrottled:             "verification.throttled",
 		VerificationThrottleUnavailable:   "verification.throttle_unavailable",
@@ -38,8 +36,8 @@ func TestKinds_迁来的旧名不变(t *testing.T) {
 		EmailChanged:                      "email.changed",
 		EmailNotifyFailed:                 "email.notify_failed",
 	}
-	if len(frozen) != 31 {
-		t.Fatalf("迁来的旧名应有 31 个, 这里列了 %d 个", len(frozen))
+	if len(frozen) != 29 {
+		t.Fatalf("迁来的旧名应有 29 个 (原来 31 个, 两个不再发出的已去掉), 这里列了 %d 个", len(frozen))
 	}
 	for k, want := range frozen {
 		if string(k) != want {

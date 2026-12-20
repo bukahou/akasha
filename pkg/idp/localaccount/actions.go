@@ -98,8 +98,8 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 	}
 }
 
-// resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知) ——
-// 有证据表明口令已泄露时就是用这项待办强制改, 拿旧口令登进来的会话要踢掉。
+// resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知)。
+// 吊销全部: 拿旧口令登进来的其它会话一并踢掉。口令泄露时不靠这项待办 (见 PasswordRecord.MustChange)。
 func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain string) (*PasswordAdvice, error) {
 	if a.hasher == nil {
 		return nil, configErr("没有配置口令 (Passwords)")
@@ -111,8 +111,8 @@ func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain 
 	return out.Advice, nil
 }
 
-// SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: address 为空时是账号现在的邮箱,
-// 不为空时是要加上的地址 (账号还没有邮箱)。码在请求之外签发与投递 (失败只发事件); 句柄照旧可用。
+// SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: 账号有邮箱时就是它 (address 要空着,
+// 给了别的地址 → invalid_request), 账号还没有邮箱时是 address (要加上的地址)。码在请求之外签发与投递 (失败只发事件); 句柄照旧可用。
 // 用户收到后用 ResolveAction(flow, EmailCode(码)) 完成。
 func (s *SignInFlows) SendVerificationCode(ctx context.Context, handle, address string) error {
 	a := s.a
@@ -148,21 +148,25 @@ func actionsOf(st flow.State) []RequiredAction {
 	return out
 }
 
-// addressToVerify 要验证哪个地址: 给了就用给的 (规范化), 没给就用账号现在的邮箱。
+// addressToVerify 要验证哪个地址: 账号有邮箱时就是它 (不能借这项待办换成别的地址: 换邮箱走 StartEmailChange);
+// 账号还没有邮箱时用给的地址 (规范化)。
 func (a *Accounts) addressToVerify(ctx context.Context, st flow.State, address string) (string, error) {
-	if address != "" {
-		return normalizeEmail(address)
-	}
 	ids, err := a.listIdentifiers(ctx, st.UserID)
 	if err != nil {
 		return "", wrapError(CodeLookupUnavailable, "读取账号的邮箱失败", err)
 	}
 	for _, id := range ids {
 		if id.Kind == IdentifierEmail && id.Value != "" {
+			if address != "" {
+				return "", newError(CodeInvalidRequest, "账号已有邮箱: 验证它, 换邮箱走 StartEmailChange")
+			}
 			return id.Value, nil
 		}
 	}
-	return "", newError(CodeInvalidRequest, "账号还没有邮箱: 要给出要验证的地址")
+	if address == "" {
+		return "", newError(CodeInvalidRequest, "账号还没有邮箱: 要给出要验证的地址")
+	}
+	return normalizeEmail(address)
 }
 
 // resolveEmailCode 「必须验邮箱」: 核对码 (用途 change_email, 主体是用户编号, 码里记着发往的地址) → 地址已属别的账号

@@ -97,7 +97,8 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 	if verdict.Rehash {
 		a.rehash(ctx, userID, rec, req.Password)
 	}
-	ev.Kind = audit.LoginAllowed
+	// 提交的登录名原文只进失败与被限的事件
+	ev.Kind, ev.Attempted = audit.LoginAllowed, ""
 	a.emit(ctx, ev)
 	return a.completeSignIn(ctx, user, []flow.Factor{factorOf(MethodPassword, now)}, rec.MustChange, nil)
 }

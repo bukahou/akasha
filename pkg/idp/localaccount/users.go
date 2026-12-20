@@ -96,7 +96,8 @@ type PasswordRecord struct {
 	// Hash 口令哈希 (argon2id 的 PHC 串, 或存量的 bcrypt 串)。空 = 这个账号没有口令;
 	// 认不出的值 (占位串等) 按口令不对处理
 	Hash string
-	// MustChange 下次登录必须改口令 (得到 ActionChangePassword 这项待办)
+	// MustChange 下次登录必须改口令 (得到 ActionChangePassword 这项待办)。给 Admin.Bootstrap 的初始口令用; 口令泄露时
+	// 不用它 (谁先拿旧口令登录谁就设成了自己的), 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true}
 	MustChange bool
 	// ChangedAt 最近一次设口令的时刻
 	ChangedAt time.Time

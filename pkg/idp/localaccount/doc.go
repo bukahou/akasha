@@ -24,7 +24,13 @@
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
 // 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
-// 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。过期数据: RunMaintenance (或自己定时调 PurgeExpired)。
+// 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了
+// (拿不到新的近期认证), 账号停在「停用但没删」: 由应用在服务端重试 Admin.DeleteAccount (每一步幂等, 从头走)。
+// 过期数据: RunMaintenance (或自己定时调 PurgeExpired)。
+//
+// 口令泄露时: 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效、踢掉全部会话, 只有收到码的
+// 本人能设新口令)。「下次登录必须改口令」(PasswordRecord.MustChange) 只给 Admin.Bootstrap 的初始口令用: 它挡不住已经
+// 拿到旧口令的人 —— 谁先登录, 谁就设成了自己的口令。
 //
 // 发信: 要发信的对外流程 (注册、找回) 在任何账号查找之前先问发信能不能用 (没配、或 MessageAvailability 说不能用 →
 // CodeDeliveryUnavailable); 码的签发与投递、各种通知都在请求之外做, 失败只发事件, 库不重试。信按 messages.Catalog
@@ -48,7 +54,9 @@
 // 事件沿用原名 (告警规则按名字匹配)。localauth 的 AuditEvent 字段在 audit.Event 里的位置:
 //
 //	localauth AuditEvent      audit.Event
-//	Kind                      Kind (原来的全部 31 个名字不变, 见 audit 包)
+//	Kind                      Kind (原来的 31 个名字里 29 个不变, 见 audit 包; 另 2 个不再发出:
+//	                          session.password_changed 由「改口令直接吊销其它会话」取代 (session.revoked、
+//	                          password.changed), password.reissue_failed 由 PasswordChanged.ReissueAt 取代 (应用自己重签))
 //	Username (提交的登录名)     Attempted (截到 64 个字符)
 //	UserID                    UserID
 //	ClientIP                  Source

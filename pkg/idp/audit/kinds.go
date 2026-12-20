@@ -3,6 +3,8 @@ package audit
 // 本地账号模块 (localaccount) 的事件种类。
 //
 // 从 gokit localauth 迁来的事件保留原名 (告警规则按名字匹配, 改名等于静默关掉那条规则); 要换语义就加新名。
+// 两个旧名不再发出, 已去掉: session.password_changed (改口令改为直接吊销其它会话: 见 session.revoked、password.changed)、
+// password.reissue_failed (库不替应用重签: 留下的设备由应用按 PasswordChanged.ReissueAt 重签)。
 const (
 	// LoginAllowed 口令登录成功
 	LoginAllowed Kind = "login.allowed"
@@ -26,8 +28,6 @@ const (
 	SessionRefreshRejected Kind = "session.refresh_rejected"
 	// SessionAccountInactive 续期时账号已不可用
 	SessionAccountInactive Kind = "session.account_inactive"
-	// SessionPasswordChanged 会话建立于改口令之前, 已失效
-	SessionPasswordChanged Kind = "session.password_changed"
 	// SessionRevocationCheckUnavailable 吊销纪元查不了, 已放行 (降级)
 	SessionRevocationCheckUnavailable Kind = "session.revocation_check_unavailable"
 	// SessionRevocationWriteFailed 吊销纪元没写进去 (已签出的令牌要等到期才失效)
@@ -43,8 +43,6 @@ const (
 	PasswordInitialized Kind = "password.initialized"
 	// PasswordRevokeFailed 口令已改, 但吊销旧会话失败
 	PasswordRevokeFailed Kind = "password.revoke_failed"
-	// PasswordReissueFailed 口令已改, 但没能给当前设备重签
-	PasswordReissueFailed Kind = "password.reissue_failed"
 	// PasswordReset 凭码或设定码重设了口令 (非登录态)
 	PasswordReset Kind = "password.reset"
 
@@ -60,7 +58,8 @@ const (
 	VerificationCodeMismatch Kind = "verification.code_mismatch"
 	// VerificationExhausted 码试到了上限 (在线猜码的信号)
 	VerificationExhausted Kind = "verification.exhausted"
-	// VerificationConsumeFailed 业务写入已成功但码没消费掉
+	// VerificationConsumeFailed 码核对通过了但认领 (消费) 不到: 并发的另一个请求先用掉了 (拿着同一个码的有两方), 或存储出错。
+	// 这次按码无效拒绝, 什么都没写 (码先认领、后写入)
 	VerificationConsumeFailed Kind = "verification.consume_failed"
 
 	// AccountRegistered 自助注册建了账号
@@ -150,10 +149,10 @@ func AllKinds() []Kind {
 
 		LoginAllowed, LoginDenied, LoginLocked, LoginIPBlocked,
 		LoginIPSourceUnavailable, LoginIPStoreUnavailable, LoginAccountStoreUnavailable,
-		SessionReplayDetected, SessionRefreshRejected, SessionAccountInactive, SessionPasswordChanged,
+		SessionReplayDetected, SessionRefreshRejected, SessionAccountInactive,
 		SessionRevocationCheckUnavailable, SessionRevocationWriteFailed,
 		PasswordBreached, PasswordBreachCheckUnavailable, PasswordChanged, PasswordInitialized,
-		PasswordRevokeFailed, PasswordReissueFailed, PasswordReset,
+		PasswordRevokeFailed, PasswordReset,
 		VerificationThrottled, VerificationThrottleUnavailable, VerificationIPUnavailable, VerificationSendFailed,
 		VerificationCodeMismatch, VerificationExhausted, VerificationConsumeFailed,
 		AccountRegistered, RecoveryAddressChanged, EmailChanged, EmailNotifyFailed,
