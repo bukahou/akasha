@@ -22,7 +22,7 @@ type PasswordSignIn struct {
 
 // WithPassword 口令登录。
 //
-// 顺序: 人机验证 (要求时) → 读两维的计数 → 按登录名找人、读口令 → 唯一一次口令校验 (用户不存在、没有口令、
+// 顺序: 人机验证 (要求时) → 读两维的计数 → 按登录名找人、读口令 (找不到也用空编号读一次) → 唯一一次口令校验 (用户不存在、没有口令、
 // 存的值认不出时照样做满等量的工作) → 结算计数 → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办。
 //
 // 对外: 「登录名不存在」「口令不对」「账号没有口令」都是 invalid_credentials, 耗时相同; 被限 (任一维度处于退避中)
@@ -50,9 +50,13 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 		}
 		if found {
 			userID = id
-			if rec, err = a.cfg.Passwords.LoadPassword(ctx, userID); err != nil {
-				return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
-			}
+		}
+		// 找不到时用空编号照样读一次 (得到空记录): 请求路径上的调用次数不随账号在不在而变
+		if rec, err = a.cfg.Passwords.LoadPassword(ctx, userID); err != nil {
+			return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+		}
+		if !found {
+			rec = PasswordRecord{}
 		}
 	}
 	verdict, err := a.verifyPassword(ctx, userID, rec.Hash, req.Password)

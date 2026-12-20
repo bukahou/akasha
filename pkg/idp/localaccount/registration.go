@@ -208,7 +208,8 @@ type SetupAcceptance struct {
 
 // AcceptSetup 凭设定码设口令, 设完可以直接登录。不论注册方式 (管理员发起的重置在「关闭注册」时也要能用)。
 //
-// 顺序: 按登录名找人 (找不到与码不对同一个回答) → 验码 (不消费) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
+// 顺序: 来源维度已处于退避中 → throttled → 按登录名找人 (找不到时拿一个不存在的主体照样查一次码: 与码不对同一个回答,
+// 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
 // 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。
 func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance) (*Step, error) {
 	a := r.a
@@ -219,15 +220,23 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if req.Identifier == "" {
 		return nil, invalid
 	}
+	gate, err := a.openSourceGate(ctx, string(messages.PurposeSetupPassword))
+	if err != nil {
+		return nil, err
+	}
 	userID, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, a.identifierFor(req.Identifier))
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
 	}
-	if !found {
-		return nil, invalid
+	subject := noAccountSubject
+	if found {
+		subject = string(userID)
 	}
-	proof, err := a.verifyCode(ctx, a.setupCodes, messages.PurposeSetupPassword, string(userID), req.Code)
+	proof, err := a.verifyCode(ctx, a.setupCodes, messages.PurposeSetupPassword, subject, req.Code)
 	if err != nil {
+		return nil, gate.failed(ctx, err)
+	}
+	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
 	user, err := a.cfg.Users.GetUserByID(ctx, userID)

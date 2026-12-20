@@ -96,7 +96,8 @@ type PasswordRecord struct {
 
 // PasswordStore 口令的存取 (开口令时)。应用可以读写自己的列, 也可以用库的 sqlstore。
 type PasswordStore interface {
-	// LoadPassword 没有口令时返回空的记录, 不是错误。
+	// LoadPassword 没有口令时返回空的记录, 不是错误。userID 为空时同样返回空记录、不报错, 且要像查一个不存在的编号
+	// 那样真的查一次: 登录名找不到人时库也调它一次, 让请求路径上的调用与耗时不随账号在不在而变。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
 	SavePassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error
 	// RemovePassword 没有口令、或用户已不存在时返回 nil (注销失败之后重跑会走到)。
