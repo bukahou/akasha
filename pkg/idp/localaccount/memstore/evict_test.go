@@ -85,12 +85,12 @@ func TestCounters_淘汰顺序(t *testing.T) {
 	now := base
 	t.Run("先清已衰减完的", func(t *testing.T) {
 		s := memstore.NewCounters(memstore.WithMaxEntries(3), fixedClock(now))
-		bump(t, s, acct, "spent", 1, now.Add(-time.Hour)) // 衰减间隔 5 分钟: 早就衰减完了
-		bump(t, s, acct, "old", 1, now.Add(-2*time.Minute))
+		bump(t, s, acct, "spent", 1, now.Add(-6*time.Minute)) // 衰减间隔 5 分钟: 1 次已衰减完
+		bump(t, s, acct, "older", 5, now.Add(-9*time.Minute)) // 失败得更早, 但 5 次还没衰减完
 		bump(t, s, acct, "locked", 10, now.Add(-3*time.Minute))
 		bump(t, s, acct, "new", 1, now)
-		if count(s, acct, "spent") != 0 || count(s, acct, "old") != 1 || count(s, acct, "locked") != 10 {
-			t.Errorf("应只清掉衰减完的: spent=%d old=%d locked=%d", count(s, acct, "spent"), count(s, acct, "old"), count(s, acct, "locked"))
+		if count(s, acct, "spent") != 0 || count(s, acct, "older") != 5 || count(s, acct, "locked") != 10 {
+			t.Errorf("应先清掉衰减完的 (哪怕别的失败得更早): spent=%d older=%d locked=%d", count(s, acct, "spent"), count(s, acct, "older"), count(s, acct, "locked"))
 		}
 	})
 	t.Run("再挤最早失败且没被锁的", func(t *testing.T) {
