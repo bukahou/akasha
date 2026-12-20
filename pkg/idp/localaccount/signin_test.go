@@ -222,6 +222,9 @@ func TestSignIn_必须改口令(t *testing.T) {
 	h.clk.advance(time.Second)
 	done, err := h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.NewPassword("a brand new passphrase"))
 	mustDone(t, done, err, id)
+	if done.Advice == nil || done.Advice.Checked {
+		t.Fatalf("设了新口令的那一步带泄露检查的结论: %+v", done.Advice)
+	}
 	if rec := h.dir.password(id); rec.MustChange || !rec.ChangedAt.Equal(h.clk.now()) {
 		t.Fatalf("改完 MustChange 应清掉、修改时刻是现在: %+v", rec)
 	}

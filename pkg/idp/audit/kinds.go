@@ -6,9 +6,10 @@ package audit
 const (
 	// LoginAllowed 口令登录成功
 	LoginAllowed Kind = "login.allowed"
-	// LoginDenied 口令登录的凭据不对 (口令错、登录名不存在)
+	// LoginDenied 口令登录的凭据不对 (口令错、登录名不存在; 口令对而账号停用时 Reason = account_disabled)。
+	// 已登录的人再交口令 (近期认证、改口令) 不对时也是它, Reason = reverify
 	LoginDenied Kind = "login.denied"
-	// LoginLocked 账号维度处于退避中, 这次被限 (名字里没有 account 是历史原因, 不改)
+	// LoginLocked 账号维度处于退避中, 这次被限 (名字里没有 account 是历史原因, 不改; 再交口令时 Reason = reverify)
 	LoginLocked Kind = "login.locked"
 	// LoginIPBlocked 来源维度处于退避中, 这次被限
 	LoginIPBlocked Kind = "login.ip_blocked"
@@ -53,7 +54,7 @@ const (
 	VerificationThrottleUnavailable Kind = "verification.throttle_unavailable"
 	// VerificationIPUnavailable 认不出请求来源, 发码只做了地址维度 (降级)
 	VerificationIPUnavailable Kind = "verification.ip_unavailable"
-	// VerificationSendFailed 异步投递失败 (找回、注册的唯一失败信号: 用户那边看不到)
+	// VerificationSendFailed 异步投递失败 (找回、注册的唯一失败信号: 用户那边看不到; Reason = 码的用途)
 	VerificationSendFailed Kind = "verification.send_failed"
 	// VerificationCodeMismatch 码不对 (已计次)
 	VerificationCodeMismatch Kind = "verification.code_mismatch"
@@ -68,7 +69,7 @@ const (
 	RecoveryAddressChanged Kind = "recovery.address_changed"
 	// EmailChanged 邮箱已改
 	EmailChanged Kind = "email.changed"
-	// EmailNotifyFailed 没能通知旧地址
+	// EmailNotifyFailed 一封通知没投递出去 (Reason = 通知种类; 改邮箱时是没能通知旧地址)
 	EmailNotifyFailed Kind = "email.notify_failed"
 
 	// AccountCreatedByAdmin 管理员建了账号 (Actor)

@@ -92,7 +92,8 @@ type Step struct {
 	Actions []RequiredAction
 	// Done StepDone 时的认证结果
 	Done *Authentication
-	// Advice 新口令命中泄露库但被放行时的提示
+	// Advice 这一步设了新口令时 (注册、找回、凭设定码) 泄露检查的结论: Breached 时提示用户换一个 (策略是警告放行);
+	// Checked 为 false 时 (没启用或查不了) 不能把「没有警告」显示成「口令安全」。没设新口令的步骤为 nil
 	Advice *PasswordAdvice
 }
 

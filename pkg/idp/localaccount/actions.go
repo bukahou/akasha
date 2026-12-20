@@ -51,9 +51,10 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 	if errors.Is(err, flow.ErrNotPending) {
 		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidRequest, "这项待办不在流程里"))
 	}
+	var advice *PasswordAdvice
 	switch r.action {
 	case ActionChangePassword:
-		if err := a.resolveNewPassword(ctx, st, r.password); err != nil {
+		if advice, err = a.resolveNewPassword(ctx, st, r.password); err != nil {
 			return nil, a.failIfRejected(ctx, handle, st, err)
 		}
 	case ActionVerifyEmail:
@@ -61,7 +62,12 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 			return nil, a.failIfRejected(ctx, handle, st, err)
 		}
 	}
-	return a.advance(ctx, next, false, nil)
+	step, err := a.advance(ctx, next, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	step.Advice = advice
+	return step, nil
 }
 
 func containsAction(list []RequiredAction, a RequiredAction) bool {
@@ -86,12 +92,15 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 
 // resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知) ——
 // 有证据表明口令已泄露时就是用这项待办强制改, 拿旧口令登进来的会话要踢掉。
-func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain string) error {
+func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain string) (*PasswordAdvice, error) {
 	if a.hasher == nil {
-		return configErr("没有配置口令 (Passwords)")
+		return nil, configErr("没有配置口令 (Passwords)")
 	}
-	_, err := a.replacePassword(ctx, st.UserID, plain, "", true)
-	return err
+	out, err := a.replacePassword(ctx, st.UserID, plain, "", true)
+	if err != nil {
+		return nil, err
+	}
+	return out.Advice, nil
 }
 
 // SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: address 为空时是账号现在的邮箱,

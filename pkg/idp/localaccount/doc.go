@@ -17,6 +17,10 @@
 // 错误: *Error 带稳定的 Code (AllCodes) 与结构化字段; errors.Is(err, CodeThrottled) 之类判断。
 // 事件: 经 audit.Observer 在请求的 ctx 里同步通知 (种类见 audit.AllKinds; 降级类的见 audit.Kind.Degraded)。
 //
+// 发信: 要发信的对外流程 (注册、找回) 在任何账号查找之前先问发信能不能用 (没配、或 MessageAvailability 说不能用 →
+// CodeDeliveryUnavailable); 码的签发与投递、各种通知都在请求之外做, 失败只发事件, 库不重试。信按 messages.Catalog
+// 渲染 (三语, 可整份替换), 结构化字段 (用途、通知种类、码、有效期) 一并交给 MessageSender, 应用也可以完全用自己的模板。
+//
 // # 不可换的规则 (没有开关)
 //
 // 口令校验只有一个调用点, 用户不存在、认不出的哈希也做等量的工作; 凡与凭据相关的失败对外同一个码;
