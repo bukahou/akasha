@@ -42,7 +42,8 @@ func (o *AdminOperations) DeleteAccount(ctx context.Context, userID account.User
 	return o.a.deleteAccount(ctx, userID, hooks)
 }
 
-// EraseLocalData 只清库自己管的那部分 (编排的第 4 步本身): 吊销全部会话并推进纪元、去掉口令、删掉待用的码。
+// EraseLocalData 只清库自己管的那部分 (编排的第 4 步本身): 删掉库管的会话 (自己管会话的应用: 经 Revoker 吊销) 并推进
+// 纪元、去掉口令、删掉待用的码。
 // 流程状态按有效期自然过期; 登录失败计数不清 (键是提交的登录名, 不是用户编号)。幂等。
 func (d *AccountDeletion) EraseLocalData(ctx context.Context, userID account.UserID) error {
 	if userID == "" {
@@ -97,10 +98,16 @@ func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hoo
 	return report, nil
 }
 
-// eraseLocal 第 4 步。先吊销与推进纪元 (最要紧: 已签出的凭据马上不能用), 再去掉口令、删码。任何一处失败就停。
+// eraseLocal 第 4 步。先删 / 吊销会话与推进纪元 (最要紧: 已签出的凭据马上不能用), 再去掉口令、删码。任何一处失败就停。
+// 库管的会话物理删除 (行里有设备描述与来源地址); 自己管会话的应用经 Revoker 吊销 (它自己的行由它删)。
 func (a *Accounts) eraseLocal(ctx context.Context, userID account.UserID) error {
-	if r := a.revoker(); r != nil {
-		if _, err := r.RevokeUserSessions(ctx, userID); err != nil {
+	switch {
+	case a.cfg.Sessions != nil:
+		if _, err := a.cfg.Sessions.DeleteUserSessions(ctx, userID); err != nil {
+			return wrapError(CodeLookupUnavailable, "删除会话失败", err)
+		}
+	case a.cfg.Revoker != nil:
+		if _, err := a.cfg.Revoker.RevokeUserSessions(ctx, userID); err != nil {
 			return wrapError(CodeLookupUnavailable, "吊销会话失败", err)
 		}
 	}

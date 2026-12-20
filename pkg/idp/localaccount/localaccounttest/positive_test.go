@@ -178,9 +178,21 @@ func (s rotateIgnoresExpiry) FindSessionByHash(ctx context.Context, hash []byte)
 	return rec, ok, err
 }
 
+// revokeNotDelete 注销时只吊销不删 (行留着)。
+type revokeNotDelete struct{ *memstore.Sessions }
+
+func (s revokeNotDelete) DeleteUserSessions(ctx context.Context, userID account.UserID) (int, error) {
+	n, err := s.Sessions.RevokeUserSessions(ctx, userID)
+	return n + 1, err
+}
+
 func TestSessions_阳性对照(t *testing.T) {
 	cases := sessionCases(func(n string) account.UserID { return account.UserID(n) })
 	good := func(c *Clock) localaccount.SessionStore { return memstore.NewSessions(memstore.WithClock(c.Now)) }
+	expectRed(t, cases, "DeleteUserSessions 删掉这个用户的全部行 (含已吊销的, 之后连重放也认不出), 不碰别人, 幂等",
+		func(c *Clock) localaccount.SessionStore {
+			return revokeNotDelete{memstore.NewSessions(memstore.WithClock(c.Now))}
+		}, good)
 	expectRed(t, cases, "过期 (没吊销) 的会话不轮换、不再发、不提升: Rotate 为 Revoked",
 		func(c *Clock) localaccount.SessionStore {
 			return rotateIgnoresExpiry{Sessions: memstore.NewSessions(memstore.WithClock(func() time.Time { return Base })), now: c.Now}

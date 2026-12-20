@@ -294,6 +294,39 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
+		{"DeleteUserSessions 删掉这个用户的全部行 (含已吊销的, 之后连重放也认不出), 不碰别人, 幂等", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
+			if _, err := create(ctx, s, u1, "a"); err != nil {
+				return err
+			}
+			if _, err := create(ctx, s, u1, "b"); err != nil {
+				return err
+			}
+			if _, _, err := s.RotateSession(ctx, refreshHash("b"), refreshHash("b2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil {
+				return err
+			}
+			if err := s.RevokeSessionByHash(ctx, refreshHash("a")); err != nil {
+				return err
+			}
+			if _, err := create(ctx, s, u2, "keep"); err != nil {
+				return err
+			}
+			if n, err := s.DeleteUserSessions(ctx, u1); err != nil || n != 2 {
+				return failf("应删 2 行 (含已吊销的), 得到 (%d, %v)", n, err)
+			}
+			if _, out, err := s.RotateSession(ctx, refreshHash("b"), refreshHash("x"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil || out != localaccount.RotateUnknown {
+				return failf("删了之后上一个哈希也该查无来历 (行不在了), 得到 %v (%v)", out, err)
+			}
+			if _, out, _ := s.RotateSession(ctx, refreshHash("a"), refreshHash("y"), Base.Add(time.Hour), Base, localaccount.Device{}); out != localaccount.RotateUnknown {
+				return failf("已吊销的那一行也该删掉, 得到 %v", out)
+			}
+			if !found(ctx, s, "keep") {
+				return failf("删 u1 波及了 u2")
+			}
+			if n, err := s.DeleteUserSessions(ctx, u1); err != nil || n != 0 {
+				return failf("再删应为 (0, nil), 得到 (%d, %v)", n, err)
+			}
+			return nil
+		}},
 		{"Purge 删掉过期的, 幂等", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			old := sessionRec(u1)
 			old.ExpiresAt = Base.Add(-time.Hour)

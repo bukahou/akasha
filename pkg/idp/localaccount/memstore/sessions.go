@@ -140,6 +140,19 @@ func (s *Sessions) RevokeUserSessions(_ context.Context, userID account.UserID) 
 	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.UserID == userID }), nil
 }
 
+func (s *Sessions) DeleteUserSessions(_ context.Context, userID account.UserID) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, r := range s.rows {
+		if r.rec.UserID == userID {
+			delete(s.rows, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *Sessions) RevokeOtherSessions(_ context.Context, userID account.UserID, keep string) (int, error) {
 	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.UserID == userID && r.rec.ID != keep }), nil
 }

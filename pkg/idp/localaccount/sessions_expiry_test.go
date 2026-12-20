@@ -85,3 +85,22 @@ func TestSessions_门面自己核对过期时刻(t *testing.T) {
 		t.Fatalf("应发 session.refresh_rejected (expired): %+v", ev)
 	}
 }
+
+// 注销时库管的会话物理删除 (行里有设备描述与来源地址), 不只是吊销。
+func TestDeletion_库管的会话物理删除(t *testing.T) {
+	store := memstore.NewSessions()
+	h := sessionHarness(t, store)
+	id := h.user("alice", "alice@example.com", strongPassword)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := h.a.Sessions.Start(ctx, localaccount.SessionStart{Auth: h.proof(id), Device: localaccount.Device{Description: "browser", Source: "203.0.113.9"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.a.Deletion.Delete(ctx, h.proof(id), localaccount.DeleteHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.DeleteUserSessions(ctx, id); err != nil || n != 0 {
+		t.Fatalf("注销之后还留着 %d 行会话 (%v)", n, err)
+	}
+}

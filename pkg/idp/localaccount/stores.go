@@ -156,6 +156,9 @@ type SessionStore interface {
 	RevokeSession(ctx context.Context, userID account.UserID, sessionID string) error
 	// RevokeUserSessions 吊销该用户全部会话, 返回条数。
 	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
+	// DeleteUserSessions 删掉该用户的全部会话行 (含已吊销、已过期的; 注销时用: 行里有设备描述与来源地址), 返回删了几行。
+	// 没有时返回 0 与 nil (注销重跑会走到)。
+	DeleteUserSessions(ctx context.Context, userID account.UserID) (int, error)
 	// RevokeOtherSessions 吊销该用户除 keepSessionID 之外的全部会话。
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
 	// ListUserSessions 该用户的有效会话。
