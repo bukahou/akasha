@@ -11,8 +11,10 @@
 
 ## 边界
 
-akasha **不做本地密码认证**——没有注册页，没有找回密码，认证入口只有上游联邦。
-接入的应用保留各自完整的本地账号体系，akasha 是它们登录页上的一个额外按钮。
+akasha 服务**不开本地账号**——没有注册页，没有找回密码，认证入口只有上游联邦。
+接入的应用保留各自的本地账号体系，akasha 是它们登录页上的一个额外按钮。
+本地账号（注册、口令登录、找回、会话、管理面、注销……）是身份内核库里的一个模块（`pkg/idp/localaccount`，见下），
+给把库内置进自己服务的应用用；akasha 服务自己不引用它（依赖方向测试守着）。
 
 akasha **不保留登录态**：没有会话 cookie，也就没有单点登录。每一次 `/authorize` 都重新走一遍上游认证
 （上游自己的会话通常让这一步只是一次选账号）。
@@ -49,8 +51,10 @@ federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → accoun
 audit       事件通知 (上游登录、同意、签发令牌)               → account
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
-store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
-            (store/sqlstore: database/sql 上的现成实现, 先只有 SQLite; 不带驱动、不建表)
+store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op / sqlschema
+            (store/sqlstore: database/sql 上的现成实现, SQLite 与 MySQL / TiDB; 不带驱动、不建表)
+localaccount 本地账号模块 (只给门面与接口, 不给页面)            → account / audit / i18n / sqlschema
+            (localaccount/sqlstore、memstore: 现成的存储; localaccount/redisstore 是单独的 Go 模块)
 ```
 
 以下几个不依赖库里别的包：
@@ -65,6 +69,7 @@ ratelimit        按键限流 (进程内)
 resource         资源登记 (能给哪些应用接口签访问令牌)
 rp               RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
 securityheaders  页面的安全响应头 (CSP)
+sqlschema        编号的建表步骤、版本表与版本核对 (两个 sqlstore 共用)
 ```
 
 `op` 的授权记录与 pairwise 映射（`op.GrantRecords`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
@@ -72,8 +77,10 @@ securityheaders  页面的安全响应头 (CSP)
 这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
 任何实现都要跑的契约测试：`account/accounttest`（账号存储）、`store/storetest`（逐个方法，用户编号由实现方给出）
 与 `op/optest`（判定与存储合起来）。
-现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言先只有 SQLite）：
-库不带 SQL 驱动、不建表，建表语句由 `sqlstore.SQLite.RecordsSchema()` / `AccountsSchema()` 给出，由应用放进自己的迁移。
+现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言 SQLite 与 MySQL / TiDB）：
+库不带 SQL 驱动、不建表；编号的建表步骤由 `Dialect.Migrations` 给出（已发布的步骤逐字节不变，库升级只追加），
+由应用放进自己的迁移，启动时用 `CheckSchema` 核对版本。早先按 `RecordsSchema()` 整段语句建好表的库，
+执行 `AdoptExistingSchema` 给的语句补登版本。
 
 入口 `idp.NewEngine(idp.Config{…})` 校验配置并装配各包（不访问网络、不读写存储）；得到的 `Engine` 有
 `Register(mux)`（挂上全部端点）、`Endpoints()`（协议端点的种类，宿主据此配全局限流与跨源）、
@@ -112,6 +119,23 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 
 `pkg/idp`（`github.com/bukahou/akasha/pkg/idp`）不从环境变量读配置、不连数据库，也不带数据库驱动与迁移工具；
 要持久化的东西经小接口交给调用方。akasha 服务在它上面加配置、数据库（`internal/storage` 里的实现）与 HTTP 服务。
+
+### 本地账号模块
+
+`pkg/idp/localaccount`：应用自己的账号（用户名、邮箱、口令）的认证、找回、会话与管理，只给 Go 门面
+（`localaccount.NewAccounts` → `SignIn`、`StepUp`、`Registration`、`Recovery`、`Password`、`Identifiers`、`Methods`、
+`Sessions`、`Deletion`、`Admin`）与应用要实现的小接口，不给页面与 HTTP 处理器。用户模型（表、编号、角色、状态）归应用，
+库只看 `account.User` 的几个字段。两种用法：
+
+- 只用这个模块、不嵌 `Engine`：第三方登录由应用自己当 OIDC 客户端（`pkg/idp/rp`）。
+- 与 `Engine` 一起内置：本地账号与上游登录进同一个账号。
+
+登录与近期认证是流程：每一步说下一步能做什么（只开口令、没有待办时一次调用就走完）。口令新哈希用 argon2id、
+存量 bcrypt 登录时就地升级；内置常用口令表；失败按账号与来源两维计数；各种码只存 HMAC、一次性；
+管理员不替别人定口令（发一次性的设定码，本人凭码自己设）；注销是一个编排（停用 → 清库里的数据 → 删用户 → 应用的业务数据）。
+短期状态（流程、计数、码、会话、吊销纪元）每一样单独选后端：内存、SQL（SQLite、MySQL / TiDB）、Redis（单独的模块，Redis 7 起）。
+
+示例：`pkg/idp/examples/localapp`（不嵌 `Engine` 的 JSON 接口应用，经 HTTP 的黑盒测试）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
 akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
@@ -228,7 +252,9 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 (cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
-(cd pkg/idp/examples && go test -race -count=1 ./...)  # 不发布的嵌套模块: 示例内置应用、sqlstore 在 SQLite 上的契约测试
+(cd pkg/idp/examples && IDP_TEST_MYSQL_DSN="..." IDP_TEST_TIDB_DSN="..." go test -race -count=1 ./...)
+                                                       # 不发布的嵌套模块: 两个示例应用、两个 sqlstore 在 SQLite、MySQL 8、TiDB 上的契约测试
+(cd pkg/idp/localaccount/redisstore && IDP_TEST_REDIS_ADDR="..." go test -race -count=1 ./...)  # 单独的模块: Redis 上的契约测试
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
@@ -236,8 +262,10 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 - HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
   （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它，
   `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着示例内置应用（SQLite 上的 `sqlstore`、
-  应用自己的用户模型）跑它。
-- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQLite 驱动只在它的依赖里。
+  应用自己的用户模型）跑它。`pkg/idp/examples/localapp` 的黑盒测试经 HTTP 走一遍本地账号的各个流程。
+- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQL 驱动只在它的依赖里。
+  它的带库测试与 Redis 的测试同一个规矩：没配连接就失败，只有 `-short` 才跳过；MySQL / TiDB 上每次测试另建
+  `akasha_scratch_` 开头的临时库，结束时删掉。
 - `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
   表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
