@@ -128,7 +128,7 @@ func TestStepUp_只有给出的方式能用(t *testing.T) {
 	if err := h.a.StepUp.SendEmailCode(ctx, step.Flow); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没给出的方式: %v", err)
 	}
-	signIn, _ := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: upstreamOnly, Provider: "example"})
+	signIn, _ := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: upstreamOnly, Provider: "example", Subject: "sub-1"})
 	if signIn.State != localaccount.StepDone {
 		t.Fatal("准备: 上游登录应直接走完")
 	}
@@ -154,22 +154,27 @@ func TestStepUp_上游(t *testing.T) {
 		return step
 	}
 	step := begin(0)
+	h.dir.link(other, "example", "sub-2")
 	for name, req := range map[string]localaccount.UpstreamSignIn{
-		"别的账号":    {UserID: other, Provider: "example"},
-		"没绑的上游":   {UserID: id, Provider: "elsewhere"},
-		"开始之前的认证": {UserID: id, Provider: "example", At: h.clk.now().Add(-time.Minute)},
+		"别的账号":  {UserID: other, Provider: "example", Subject: "sub-2"},
+		"没绑的上游": {UserID: id, Provider: "elsewhere", Subject: "sub-1"},
+		"同一个上游的另一个人 (别人的编号)": {UserID: id, Provider: "example", Subject: "sub-2"},
+		"开始之前的认证":            {UserID: id, Provider: "example", Subject: "sub-1", At: h.clk.now().Add(-time.Minute)},
 	} {
 		if _, err := h.a.StepUp.WithUpstream(ctx, step.Flow, req); !errors.Is(err, localaccount.CodeInvalidCredentials) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	done, err := h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example"})
+	if _, err := h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example"}); !errors.Is(err, localaccount.CodeInvalidRequest) {
+		t.Fatalf("没带上游编号: %v", err)
+	}
+	done, err := h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-1"})
 	if auth := mustDone(t, done, err, id); !slices.Equal(auth.Methods, []localaccount.MethodKind{localaccount.MethodUpstream}) {
 		t.Fatalf("上游再认证: %+v", auth)
 	}
 	// 要二级: 上游声明了多因素才够
 	step = begin(localaccount.AssuranceAAL2)
-	done, err = h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example", AMR: []string{"pwd", "mfa"}})
+	done, err = h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-1", AMR: []string{"pwd", "mfa"}})
 	if auth := mustDone(t, done, err, id); auth.Level != localaccount.AssuranceAAL2 {
 		t.Fatalf("要二级: %+v", auth)
 	}

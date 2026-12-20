@@ -2,6 +2,7 @@ package localaccount
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -121,18 +122,31 @@ func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec Passwo
 type UpstreamSignIn struct {
 	UserID   account.UserID
 	Provider string
+	// Subject 上游给的用户编号 (验完的令牌里的 sub): 库核对 (Provider, Subject) 绑在 UserID 这个账号上
+	// (配了 Config.Identities 时; 近期认证一律核对), 不只看 provider —— 偷到会话的人用自己的上游账号再认证过不了
+	Subject string
 	// At 这次上游认证完成的时刻 (应用验完上游令牌的时刻, 不是上游会话最初登录的时刻); 零值 = 现在
 	At time.Time
 	// AMR 上游给的 amr (RFC 8176), 原样转述; 含 "mfa" 时到二级
 	AMR []string
 }
 
-// WithUpstream 上游登录汇入: 查账号可用、算待办 (必须验邮箱、应用的待办; 口令的「必须改」只管口令登录),
-// 与口令登录同一个出口。不发登录事件 (上游一侧已经有了自己的事件)。
+// WithUpstream 上游登录汇入: (配了 Identities 时) 核对这个上游身份绑在这个账号上 → 查账号可用 → 算待办 (必须验邮箱、
+// 应用的待办; 口令的「必须改」只管口令登录), 与口令登录同一个出口。上游身份不属于这个账号 → invalid_credentials。
+// 不发登录事件 (上游一侧已经有了自己的事件)。
 func (s *SignInFlows) WithUpstream(ctx context.Context, req UpstreamSignIn) (*Step, error) {
 	a := s.a
-	if req.UserID == "" || req.Provider == "" {
-		return nil, newError(CodeInvalidRequest, "上游登录要带用户编号与上游名")
+	if req.UserID == "" || req.Provider == "" || req.Subject == "" {
+		return nil, newError(CodeInvalidRequest, "上游登录要带用户编号、上游名与上游编号")
+	}
+	if a.cfg.Identities != nil {
+		bound, err := a.upstreamBound(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if !bound {
+			return nil, newError(CodeInvalidCredentials, "这个上游身份不属于这个账号")
+		}
 	}
 	user, err := a.cfg.Users.GetUserByID(ctx, req.UserID)
 	if err != nil {
@@ -146,4 +160,15 @@ func (s *SignInFlows) WithUpstream(ctx context.Context, req UpstreamSignIn) (*St
 		at = a.now()
 	}
 	return a.completeSignIn(ctx, user, []flow.Factor{upstreamFactor(req.AMR, at)}, false, nil)
+}
+
+// upstreamBound (Provider, Subject) 是不是绑在 UserID 这个账号上。
+func (a *Accounts) upstreamBound(ctx context.Context, req UpstreamSignIn) (bool, error) {
+	ids, err := a.cfg.Identities.ListIdentities(ctx, req.UserID)
+	if err != nil {
+		return false, wrapError(CodeLookupUnavailable, "读取上游身份失败", err)
+	}
+	return slices.ContainsFunc(ids, func(fi account.FederatedIdentity) bool {
+		return fi.Provider == req.Provider && fi.Subject == req.Subject
+	}), nil
 }

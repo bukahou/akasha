@@ -216,8 +216,9 @@ func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*
 	return a.stepUpPassed(ctx, st, factorOf(MethodEmailCode, a.now()))
 }
 
-// WithUpstream 上游再走一次之后 (往返由 Engine 或应用的 rp 走)。核对: 是同一个账号、这个账号绑着这个上游、
-// 上游认证完成的时刻在这次近期认证开始之后 (不早于开始那一秒)。不对 → invalid_credentials (句柄照旧可用)。
+// WithUpstream 上游再走一次之后 (往返由 Engine 或应用的 rp 走)。核对: 是同一个账号、回来的上游身份 (Provider, Subject)
+// 绑在这个账号上 (只对上 provider 不够: 偷到会话的人可以用自己的上游账号再认证)、上游认证完成的时刻在这次近期认证
+// 开始之后 (不早于开始那一秒)。不对 → invalid_credentials (句柄照旧可用); 没带 Subject → invalid_request。
 //
 // 多数上游不会真的让用户重输凭据, 上游再认证只证明「上游的会话还在」: 注销这类操作, 页面要再加一步明确的确认。
 func (s *StepUpFlows) WithUpstream(ctx context.Context, handle string, req UpstreamSignIn) (*Step, error) {
@@ -226,6 +227,9 @@ func (s *StepUpFlows) WithUpstream(ctx context.Context, handle string, req Upstr
 	if err != nil {
 		return nil, err
 	}
+	if req.Provider == "" || req.Subject == "" {
+		return nil, a.restoreStep(ctx, handle, st, newError(CodeInvalidRequest, "上游再认证要带上游名与上游编号"))
+	}
 	at := req.At
 	if at.IsZero() {
 		at = a.now()
@@ -233,12 +237,12 @@ func (s *StepUpFlows) WithUpstream(ctx context.Context, handle string, req Upstr
 	if req.UserID != st.UserID || at.Before(st.CreatedAt.Truncate(time.Second)) || at.Sub(a.now()) > clockSkew {
 		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidCredentials, "上游认证的不是这个账号, 或不是这次发起的"))
 	}
-	ids, err := a.cfg.Identities.ListIdentities(ctx, st.UserID)
+	bound, err := a.upstreamBound(ctx, req)
 	if err != nil {
-		return nil, a.restoreStep(ctx, handle, st, wrapError(CodeLookupUnavailable, "读取上游身份失败", err))
+		return nil, a.restoreStep(ctx, handle, st, err)
 	}
-	if !slices.ContainsFunc(ids, func(fi account.FederatedIdentity) bool { return fi.Provider == req.Provider }) {
-		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidCredentials, "这个账号没有绑这个上游"))
+	if !bound {
+		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidCredentials, "回来的上游身份没有绑在这个账号上"))
 	}
 	return a.stepUpPassed(ctx, st, upstreamFactor(req.AMR, at))
 }
