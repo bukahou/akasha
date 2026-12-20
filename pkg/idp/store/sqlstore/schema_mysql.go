@@ -3,7 +3,9 @@ package sqlstore
 // MySQL 8.0 / TiDB 的表, 与 schema/sqlite_*.sql 一一对应。每项一条语句 (驱动默认不收一次多条)。
 //
 // 编号、client_id、scope 等按字节限长 (VARBINARY, 逐字节比较, 与 SQLite 的 TEXT 相同); 账号的资料按字符限长
-// (VARCHAR utf8mb4, 排序规则 utf8mb4_bin: 用户名的唯一约束逐字节比较, 与 SQLite 相同)。时刻存 UTC 的 Unix 秒 (BIGINT)。
+// (VARCHAR utf8mb4, 排序规则 utf8mb4_bin: 用户名的唯一约束按二进制比较, 但尾部空格不计 —— PAD SPACE, 'bob' 与 'bob '
+// 算重复; SQLite 的 TEXT 计尾部空格。库生成的用户名只含字母、数字、下划线与连字符, 碰不到这个差别)。
+// 时刻存 UTC 的 Unix 秒 (BIGINT)。
 // 「编号不得为空」等 CHECK 约束 MySQL 8.0.16 起执行; TiDB 默认不执行 (tidb_enable_check_constraint), 列宽靠严格模式。
 
 const mysqlTableOptions = ` DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin`
