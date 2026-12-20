@@ -36,6 +36,14 @@ func (a *Accounts) localMethods(ctx context.Context, userID account.UserID) (int
 	return 0, rec, nil
 }
 
+// localMethodCount 给 account 的规则重数本地凭据用。
+func (a *Accounts) localMethodCount(userID account.UserID) account.LocalMethods {
+	return func(ctx context.Context) (int, error) {
+		n, _, err := a.localMethods(ctx, userID)
+		return n, err
+	}
+}
+
 // methodsOf 一个账号的全部登录方式 (不要求账号可用: 管理面也看停用的账号)。
 func (a *Accounts) methodsOf(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {
 	if userID == "" {
@@ -125,11 +133,7 @@ func (m *SignInMethods) UnlinkUpstream(ctx context.Context, proof Authentication
 	if err != nil {
 		return err
 	}
-	local, _, err := a.localMethods(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	removed, err := account.UnlinkIdentity(ctx, a.cfg.Identities, user.ID, provider, subject, local)
+	removed, err := account.UnlinkIdentity(ctx, a.cfg.Identities, user.ID, provider, subject, a.localMethodCount(user.ID))
 	switch {
 	case errors.Is(err, account.ErrLastSignInMethod):
 		return newError(CodeLastSignInMethod, "这是账号仅剩的一种登录方式")
@@ -141,6 +145,25 @@ func (m *SignInMethods) UnlinkUpstream(ctx context.Context, proof Authentication
 	a.emit(ctx, audit.Event{Kind: audit.IdentityUnlinked, UserID: user.ID, Provider: provider})
 	a.notifyUser(ctx, user.ID, messages.NoticeIdentityUnlinked)
 	return nil
+}
+
+// keepLastMethod 去掉口令之后再数一遍 (「数一遍再删」不是原子的, 口令与上游身份常在两个存储): 一种都不剩 (同时有别的
+// 请求解绑了仅剩的上游身份) 或数不了时, 口令还空着就把它放回去, 回 last_sign_in_method —— 至少留下一种。
+func (a *Accounts) keepLastMethod(ctx context.Context, userID account.UserID, rec PasswordRecord) error {
+	local, cur, err := a.localMethods(ctx, userID)
+	if err == nil {
+		var count account.SignInMethodCount
+		if count, _, err = account.CountSignInMethods(ctx, a.cfg.Identities, userID, local); err == nil && count.Total() > 0 {
+			return nil
+		}
+	}
+	if err == nil && cur.Hash == "" {
+		err = a.cfg.Passwords.SavePassword(ctx, userID, rec)
+	}
+	if err != nil {
+		return wrapError(CodeLastSignInMethod, "去掉口令之后核对不了还剩几种登录方式, 也没能放回去", err)
+	}
+	return newError(CodeLastSignInMethod, "口令是账号仅剩的一种登录方式")
 }
 
 // Remove 去掉账号的口令。要近期认证。账号本来没有 (认得出的) 口令 → 成功 (什么都不做); 去掉之后一种登录方式都不剩
@@ -157,7 +180,7 @@ func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) err
 	if err != nil {
 		return err
 	}
-	local, _, err := a.localMethods(ctx, user.ID)
+	local, rec, err := a.localMethods(ctx, user.ID)
 	if err != nil || local == 0 {
 		return err
 	}
@@ -170,6 +193,9 @@ func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) err
 	}
 	if err := a.cfg.Passwords.RemovePassword(ctx, user.ID); err != nil {
 		return wrapError(CodeLookupUnavailable, "去掉口令失败", err)
+	}
+	if err := a.keepLastMethod(ctx, user.ID, rec); err != nil {
+		return err
 	}
 	a.emit(ctx, audit.Event{Kind: audit.PasswordRemoved, UserID: user.ID})
 	a.notifyUser(ctx, user.ID, messages.NoticePasswordRemoved)

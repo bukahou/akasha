@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // 登录方式的规则: 一个上游身份只属于一个账号 (不合并); 最后一种登录方式不能去掉。
@@ -56,27 +57,34 @@ func CountSignInMethods(ctx context.Context, linker IdentityLinker, userID UserI
 }
 
 // LinkIdentity 给账号绑一个上游身份。已属于这个账号 → 成功, added 为 false (幂等, 什么都不写);
-// 已属于别的账号 → ErrIdentityTaken (不合并, 由存储的 (provider, subject) 唯一约束兜底)。
-//
-// 两个请求同时给同一个账号绑同一个身份时, 后到的一方撞唯一约束: 重查一次, 已属于本账号就算成功。
+// 已属于别的账号 → ErrIdentityTaken (不合并)。先按 (provider, subject) 查归属 (库自己守门), 存储的唯一约束兜底:
+// 两个请求同时给同一个账号绑同一个身份时, 后到的一方撞约束, 重查一次, 已属于本账号就算成功。
 func LinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, fi FederatedIdentity) (added bool, err error) {
 	if userID == "" || fi.Provider == "" || fi.Subject == "" {
 		return false, errors.New("绑定上游身份要带用户编号、上游名与上游编号")
 	}
-	owned := func() (bool, error) {
-		ids, err := linker.ListIdentities(ctx, userID)
+	owner := func() (UserID, error) {
+		got, err := linker.GetIdentity(ctx, fi.Provider, fi.Subject)
 		if err != nil {
-			return false, fmt.Errorf("列出上游身份: %w", err)
+			return "", fmt.Errorf("查上游身份的归属: %w", err)
 		}
-		return hasIdentity(ids, fi.Provider, fi.Subject), nil
+		if got == nil {
+			return "", nil
+		}
+		return got.UserID, nil
 	}
-	if mine, err := owned(); err != nil || mine {
+	switch who, err := owner(); {
+	case err != nil:
 		return false, err
+	case who == userID:
+		return false, nil
+	case who != "":
+		return false, ErrIdentityTaken
 	}
 	fi.UserID = userID
 	if err := linker.AddIdentity(ctx, userID, fi); err != nil {
 		if errors.Is(err, ErrIdentityTaken) {
-			if mine, qerr := owned(); qerr == nil && mine {
+			if who, qerr := owner(); qerr == nil && who == userID {
 				return false, nil
 			}
 			return false, ErrIdentityTaken
@@ -86,16 +94,25 @@ func LinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, fi 
 	return true, nil
 }
 
-// UnlinkIdentity 解绑账号的一个上游身份。local 是账号的本地第一因素凭据条数 (口令算 1)。
-// 本来就没绑 → 成功, removed 为 false; 解绑之后一种登录方式都不剩 → ErrLastSignInMethod, 什么都不动。
+// LocalMethods 数账号的本地第一因素凭据有几条 (有口令算 1)。去掉一种登录方式之后要重数一遍, 所以交函数不交数。
+type LocalMethods func(ctx context.Context) (int, error)
+
+// UnlinkIdentity 解绑账号的一个上游身份。本来就没绑 → 成功, removed 为 false; 解绑之后一种登录方式都不剩 →
+// ErrLastSignInMethod, 什么都不动。
 //
-// 「数一遍再删」不是原子的: 同一个账号同时解绑最后两种时可能都通过。要严格的保证, 存储的删除得带条件。
-func UnlinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, provider, subject string, local int) (removed bool, err error) {
-	count, ids, err := CountSignInMethods(ctx, linker, userID, local)
+// 「数一遍再删」不是原子的 (口令与上游身份常在两张表、两个存储): 删完再数一遍, 一种都不剩 (同时有别的请求去掉了另一种)
+// 或数不了时把它加回去, 回 ErrLastSignInMethod —— 并发地去掉最后两种, 至少一种留下。
+func UnlinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, provider, subject string, local LocalMethods) (removed bool, err error) {
+	n, err := local(ctx)
+	if err != nil {
+		return false, fmt.Errorf("数本地凭据: %w", err)
+	}
+	count, ids, err := CountSignInMethods(ctx, linker, userID, n)
 	if err != nil {
 		return false, err
 	}
-	if !hasIdentity(ids, provider, subject) {
+	i := slices.IndexFunc(ids, func(fi FederatedIdentity) bool { return fi.Provider == provider && fi.Subject == subject })
+	if i < 0 {
 		return false, nil
 	}
 	if err := count.CheckRemoval(1); err != nil {
@@ -104,14 +121,21 @@ func UnlinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, p
 	if err := linker.RemoveIdentity(ctx, userID, provider, subject); err != nil {
 		return false, fmt.Errorf("删除上游身份: %w", err)
 	}
-	return true, nil
+	if left, err := remainingMethods(ctx, linker, userID, local); err == nil && left > 0 {
+		return true, nil
+	}
+	if err := linker.AddIdentity(ctx, userID, ids[i]); err != nil {
+		return false, fmt.Errorf("%w (加回刚删的上游身份也失败了: %w)", ErrLastSignInMethod, err)
+	}
+	return false, ErrLastSignInMethod
 }
 
-func hasIdentity(ids []FederatedIdentity, provider, subject string) bool {
-	for _, fi := range ids {
-		if fi.Provider == provider && fi.Subject == subject {
-			return true
-		}
+// remainingMethods 重数一遍账号的登录方式。
+func remainingMethods(ctx context.Context, linker IdentityLinker, userID UserID, local LocalMethods) (int, error) {
+	n, err := local(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return false
+	c, _, err := CountSignInMethods(ctx, linker, userID, n)
+	return c.Total(), err
 }

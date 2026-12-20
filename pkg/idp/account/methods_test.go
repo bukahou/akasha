@@ -15,9 +15,29 @@ type linkerTable struct {
 	mu   sync.Mutex
 	rows []account.FederatedIdentity
 	fail bool
+	// beforeRemove 下一次 RemoveIdentity 动手之前跑一次 (插进一个并发的请求)
+	beforeRemove func()
+}
+
+func localCount(n int) account.LocalMethods {
+	return func(context.Context) (int, error) { return n, nil }
 }
 
 var errLinkerDown = errors.New("存储不可用 (测试注入)")
+
+func (l *linkerTable) GetIdentity(_ context.Context, provider, subject string) (*account.FederatedIdentity, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fail {
+		return nil, errLinkerDown
+	}
+	for _, fi := range l.rows {
+		if fi.Provider == provider && fi.Subject == subject {
+			return &fi, nil
+		}
+	}
+	return nil, nil
+}
 
 func (l *linkerTable) ListIdentities(_ context.Context, id account.UserID) ([]account.FederatedIdentity, error) {
 	l.mu.Lock()
@@ -48,6 +68,10 @@ func (l *linkerTable) AddIdentity(_ context.Context, id account.UserID, fi accou
 }
 
 func (l *linkerTable) RemoveIdentity(_ context.Context, id account.UserID, provider, subject string) error {
+	if hook := l.beforeRemove; hook != nil {
+		l.beforeRemove = nil
+		hook()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.rows = slices.DeleteFunc(l.rows, func(x account.FederatedIdentity) bool {
@@ -106,7 +130,7 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 			for i := range c.upstreams {
 				l.rows = append(l.rows, account.FederatedIdentity{UserID: "u1", Provider: "up", Subject: string(rune('a' + i))})
 			}
-			removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "a", c.local)
+			removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(c.local))
 			if !errors.Is(err, c.want) || (c.want == nil) != removed {
 				t.Fatalf("removed %v, err %v, 期望 %v", removed, err, c.want)
 			}
@@ -117,13 +141,54 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 	}
 	// 本来就没绑: 成功, 什么都不动
 	l := &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "a"}}}
-	if removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "zzz", 0); err != nil || removed {
+	if removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "zzz", localCount(0)); err != nil || removed {
 		t.Fatalf("没绑的身份: %v, %v", removed, err)
 	}
 	// 别人的身份不能经我解绑
-	if removed, err := account.UnlinkIdentity(ctx, l, "u2", "up", "a", 1); err != nil || removed || len(l.rows) != 1 {
+	if removed, err := account.UnlinkIdentity(ctx, l, "u2", "up", "a", localCount(1)); err != nil || removed || len(l.rows) != 1 {
 		t.Fatalf("别人的身份: %v, %v", removed, err)
 	}
+}
+
+// 并发地解绑仅剩的两个上游身份: 两边都在「还有两种」时数过, 删完再数一遍, 一种都不剩的那一方加回去 ⇒ 至少留下一种。
+func TestUnlinkIdentity_并发去掉最后两种时至少留下一种(t *testing.T) {
+	ctx := context.Background()
+	l := &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "a"}, {UserID: "u1", Provider: "up", Subject: "b"}}}
+	var second error
+	l.beforeRemove = func() {
+		// 第一个请求数完、动手之前, 另一个请求解绑了 b
+		_, second = account.UnlinkIdentity(ctx, l, "u1", "up", "b", localCount(0))
+	}
+	_, first := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(0))
+	if ids, _ := l.ListIdentities(ctx, "u1"); len(ids) == 0 {
+		t.Fatalf("两个都解绑成功了, 账号一种登录方式都不剩 (%v, %v)", first, second)
+	}
+	if !errors.Is(first, account.ErrLastSignInMethod) && !errors.Is(second, account.ErrLastSignInMethod) {
+		t.Fatalf("应有一方得到 ErrLastSignInMethod: %v, %v", first, second)
+	}
+}
+
+// 已属别的账号: 库按 (provider, subject) 先查归属, 不只靠存储的唯一约束。
+func TestLinkIdentity_先查归属(t *testing.T) {
+	ctx := context.Background()
+	l := &noUnique{linkerTable: &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "s1"}}}}
+	if _, err := account.LinkIdentity(ctx, l, "u2", account.FederatedIdentity{Provider: "up", Subject: "s1"}); !errors.Is(err, account.ErrIdentityTaken) {
+		t.Fatalf("表里没有唯一约束时也应挡住: %v", err)
+	}
+	if ids, _ := l.ListIdentities(ctx, "u2"); len(ids) != 0 {
+		t.Fatal("别人的身份被绑了过来")
+	}
+}
+
+// noUnique 表里没有 (provider, subject) 的唯一约束。
+type noUnique struct{ *linkerTable }
+
+func (n *noUnique) AddIdentity(_ context.Context, id account.UserID, fi account.FederatedIdentity) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	fi.UserID = id
+	n.rows = append(n.rows, fi)
+	return nil
 }
 
 func TestSignInMethodCount(t *testing.T) {

@@ -56,6 +56,22 @@ func (d *directory) link(id account.UserID, provider, subject string) {
 	d.links[id] = append(d.links[id], account.FederatedIdentity{UserID: id, Provider: provider, Subject: subject})
 }
 
+func (d *directory) GetIdentity(_ context.Context, provider, subject string) (*account.FederatedIdentity, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failFind {
+		return nil, errStoreDown
+	}
+	for _, list := range d.links {
+		for _, fi := range list {
+			if fi.Provider == provider && fi.Subject == subject {
+				return &fi, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 func (d *directory) ListIdentities(_ context.Context, id account.UserID) ([]account.FederatedIdentity, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -199,3 +199,44 @@ func TestPasswordRemove(t *testing.T) {
 		t.Fatalf("凭证不够新: %v", err)
 	}
 }
+
+// hookedPasswords RemovePassword 动手之前跑一次 before (插进一个并发的请求)。
+type hookedPasswords struct {
+	localaccount.PasswordStore
+	before func()
+}
+
+func (p *hookedPasswords) RemovePassword(ctx context.Context, id account.UserID) error {
+	if f := p.before; f != nil {
+		p.before = nil
+		f()
+	}
+	return p.PasswordStore.RemovePassword(ctx, id)
+}
+
+// 并发地去掉口令与解绑仅剩的上游身份: 两边都在「还有两种」时数过; 删完再数一遍, 一种都不剩的一方放回去 ⇒ 至少留下一种。
+func TestLastSignInMethod_并发去掉最后两种(t *testing.T) {
+	var hp *hookedPasswords
+	h := newHarness(t, func(c *localaccount.Config) {
+		hp = &hookedPasswords{PasswordStore: c.Passwords}
+		c.Passwords = hp
+	})
+	id := h.user("alice", "alice@example.com", strongPassword)
+	h.dir.link(id, "example", "sub-1")
+	ctx := context.Background()
+	var unlinkErr error
+	hp.before = func() { unlinkErr = h.a.Methods.UnlinkUpstream(ctx, h.proof(id), "example", "sub-1") }
+	removeErr := h.a.Password.Remove(ctx, h.proof(id))
+	methods, err := h.a.Methods.List(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) == 0 {
+		t.Fatalf("两边都成功了, 账号一种登录方式都不剩 (去掉口令 %v, 解绑 %v)", removeErr, unlinkErr)
+	}
+	if localaccount.CodeOf(removeErr) != localaccount.CodeLastSignInMethod && localaccount.CodeOf(unlinkErr) != localaccount.CodeLastSignInMethod {
+		t.Fatalf("应有一方得到 last_sign_in_method: %v, %v", removeErr, unlinkErr)
+	}
+	step, err := h.signIn("alice", strongPassword)
+	mustDone(t, step, err, id)
+}
