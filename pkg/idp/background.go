@@ -3,6 +3,7 @@ package idp
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -58,13 +59,17 @@ func (e *Engine) supervise(ctx context.Context, t backgroundTask) {
 	}
 }
 
-// runGuarded 跑一次; panic 了返回 true。日志与事件里只有任务名与 panic 值的类型 (值本身可能带着宿主的数据)。
+// runGuarded 跑一次; panic 了返回 true。日志与事件里只有任务名与 panic 值的类型 (值本身可能带着宿主的数据);
+// 日志另带调用栈 (函数名、文件行号与参数的原始字, 不含字符串的内容), 事件不带。
+//
+// 拦下之后宿主实现里的状态不可知: panic 时它若持有锁又没在 defer 里释放, 重启的任务与走同一把锁的请求会一起卡住。
+// 事件算降级 (audit.Kind.Degraded), 按降级告警的宿主看得见。
 func (e *Engine) runGuarded(ctx context.Context, t backgroundTask) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			panicked = true
 			e.log().ErrorContext(ctx, "后台任务 panic, 退避之后重启", "event", string(audit.BackgroundTaskPanicked),
-				"task", t.name, "provider", t.provider, "panic_type", fmt.Sprintf("%T", r))
+				"task", t.name, "provider", t.provider, "panic_type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 			audit.Notify(ctx, e.log(), e.events, audit.Event{Kind: audit.BackgroundTaskPanicked, Reason: t.name, Provider: t.provider})
 		}
 	}()

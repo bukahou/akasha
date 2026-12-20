@@ -38,7 +38,8 @@ const (
 	// TokenIssued 签出了令牌 (UserID、ClientID、Resource、Scope; Grant = authorization_code 或 refresh_token)
 	TokenIssued Kind = "token.issued"
 	// BackgroundTaskPanicked Engine.Run 的一个后台任务 panic 了, 已拦下、退避之后重启 (Reason = 任务: janitor、
-	// public_keys、upstream_discovery; 上游发现的任务带 Provider)。多半是宿主给的实现 (Records 等) 里的缺陷
+	// public_keys、upstream_discovery; 上游发现的任务带 Provider)。多半是宿主给的实现 (Records 等) 里的缺陷。
+	// 算降级 (Degraded); 调用栈只在日志里
 	BackgroundTaskPanicked Kind = "engine.task_panicked"
 )
 

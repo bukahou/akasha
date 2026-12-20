@@ -71,7 +71,7 @@ func TestKinds_Degraded(t *testing.T) {
 		SessionRevocationCheckUnavailable: true, SessionRevocationWriteFailed: true,
 		PasswordBreachCheckUnavailable: true, PasswordLegacyCostAboveTarget: true,
 		VerificationThrottleUnavailable: true, VerificationIPUnavailable: true,
-		ChallengeUnavailable: true,
+		ChallengeUnavailable: true, BackgroundTaskPanicked: true,
 	}
 	for _, k := range AllKinds() {
 		if got := k.Degraded(); got != degraded[k] {

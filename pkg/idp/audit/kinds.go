@@ -170,12 +170,14 @@ func AllKinds() []Kind {
 	}
 }
 
-// Degraded 这个事件是否表示「某道防护此刻没有生效」(fail-open 放行、少算了一维)。
+// Degraded 这个事件是否表示「某道防护此刻没有生效」(fail-open 放行、少算了一维; 后台任务被拦下的 panic:
+// 清理过期凭证、刷新公钥集这些任务在重启之前没在跑, 宿主实现的状态也不可知)。
 // 站点在这些状态下看起来完全正常, 唯一的症状就是这些事件, 所以应用要对它们告警。
 // 防护正在生效的事件 (被限、重放已吊销) 不算。
 func (k Kind) Degraded() bool {
 	switch k {
-	case LoginIPSourceUnavailable, LoginIPStoreUnavailable, LoginAccountStoreUnavailable,
+	case BackgroundTaskPanicked,
+		LoginIPSourceUnavailable, LoginIPStoreUnavailable, LoginAccountStoreUnavailable,
 		SessionRevocationCheckUnavailable, SessionRevocationWriteFailed,
 		PasswordBreachCheckUnavailable, PasswordLegacyCostAboveTarget,
 		VerificationThrottleUnavailable, VerificationIPUnavailable,
