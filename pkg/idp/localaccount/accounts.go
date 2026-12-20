@@ -91,6 +91,8 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 	if err := a.checkRetention(); err != nil {
 		return nil, err
 	}
+	// 保留期按存储自己报的核对过了 (要看原来的类型), 之后经限长的一层用
+	a.cfg.LoginCounters, a.cfg.SendCounters = boundCounters(cfg.LoginCounters), boundCounters(cfg.SendCounters)
 
 	if cfg.Passwords != nil {
 		if a.hasher, err = newHasher(p.Password); err != nil {
@@ -105,7 +107,7 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		if a.send, err = sendLimitsOf(p.Send); err != nil {
 			return nil, err
 		}
-		counter := codeFailureCounter{store: cfg.sendCounters(), window: p.Codes.FailureWindow}
+		counter := codeFailureCounter{store: a.cfg.sendCounters(), window: p.Codes.FailureWindow}
 		a.codes, err = verification.NewCodes(verification.Options{
 			Store: cfg.Codes, Current: cfg.Keys.Codes.Current, Previous: cfg.Keys.Codes.Previous,
 			Format: verification.FormatDigits, TTL: p.Codes.TTL, MaxAttempts: p.Codes.MaxAttempts,

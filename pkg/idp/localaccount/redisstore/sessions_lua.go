@@ -37,6 +37,11 @@ local id = ARGV[1]
 redis.call('HSET', T..'r:'..id, 'u', ARGV[2], 'h', ARGV[3], 'p', '', 'c', ARGV[4], 'la', ARGV[5], 'e', ARGV[6], 'ra', ARGV[7],
   'dd', ARGV[8], 'ds', ARGV[9], 'm', ARGV[10], 'lv', ARGV[11], 'aa', ARGV[12], 'rv', '0')
 redis.call('SET', T..'h:'..ARGV[3], id)
+-- 这个用户的集合里, 记录已被 Redis 过期掉的编号顺手去掉 (只看这一个用户的, 代价有界): 常登录的用户每次建会话都刷新
+-- 集合的过期, 不清就只增不减
+for _, old in ipairs(redis.call('SMEMBERS', T..'u:'..ARGV[2])) do
+  if redis.call('EXISTS', T..'r:'..old) == 0 then redis.call('SREM', T..'u:'..ARGV[2], old) end
+end
 redis.call('SADD', T..'u:'..ARGV[2], id)
 redis.call('ZADD', T..'x', ARGV[6], id)
 -- 清理索引里过期超过保留期的编号 (它们的键早已被 Redis 自己过期掉了): 不跑清理时索引也不会无限长

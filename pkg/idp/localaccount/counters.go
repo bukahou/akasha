@@ -2,6 +2,8 @@ package localaccount
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
@@ -21,4 +23,41 @@ func (c codeFailureCounter) BumpFailures(ctx context.Context, key string, now ti
 
 func (c codeFailureCounter) ResetFailures(ctx context.Context, key string) error {
 	return c.store.ResetCounter(ctx, CounterCodeFailures, key)
+}
+
+// MaxCounterKeyBytes 交给计数存储的键最长多少字节。键里有提交上来的原文 (登录名、地址可以很长): 更长的由门面换成摘要
+// 再交给存储 (BoundCounterKey), 存储的键列宽度与内存都有上限, 各后端对同一个原文用的是同一个键。
+const MaxCounterKeyBytes = 255
+
+// BoundCounterKey 计数键交给存储时的样子: 不超过 MaxCounterKeyBytes 的原样; 更长的换成 "\x00sha256:" + 原文 SHA-256 的
+// 十六进制 (同一个原文总是同一个摘要, 照样按原文分桶; 以 NUL 开头, 与正常的登录名、地址分开)。门面已经这样做了;
+// 存储实现给自己的直接调用方兜底时用同一个函数。
+func BoundCounterKey(key string) string {
+	if len(key) <= MaxCounterKeyBytes {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "\x00sha256:" + hex.EncodeToString(sum[:])
+}
+
+// boundedCounters 门面套在配置的计数存储外面的一层: 键先过 BoundCounterKey。
+type boundedCounters struct{ CounterStore }
+
+func boundCounters(s CounterStore) CounterStore {
+	if s == nil {
+		return nil
+	}
+	return boundedCounters{s}
+}
+
+func (b boundedCounters) PeekCounter(ctx context.Context, dim CounterDimension, key string) (CounterState, error) {
+	return b.CounterStore.PeekCounter(ctx, dim, BoundCounterKey(key))
+}
+
+func (b boundedCounters) BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time) (CounterState, error) {
+	return b.CounterStore.BumpCounter(ctx, dim, BoundCounterKey(key), now)
+}
+
+func (b boundedCounters) ResetCounter(ctx context.Context, dim CounterDimension, key string) error {
+	return b.CounterStore.ResetCounter(ctx, dim, BoundCounterKey(key))
 }

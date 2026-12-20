@@ -57,7 +57,8 @@ func AllCounterDimensions() []CounterDimension { return attempts.AllDimensions()
 // CounterStore 失败计数与限量计数。
 //
 // BumpCounter 必须原子自增并返回【本次】自增之后的状态 (自增与回读在同一个原子区间里): 读-改-写会在
-// 多副本下丢计数, 「自增之后再查一次」会读到别人的自增。键是提交上来的原文, 对不存在的登录名同样计数;
+// 多副本下丢计数, 「自增之后再查一次」会读到别人的自增。键是提交上来的原文 (超过 MaxCounterKeyBytes 的由门面换成
+// 摘要, 交到存储的键不会更长), 对不存在的登录名同样计数;
 // 键空间可被任意扩张, 必须有清理 (PurgeCounters), 且保留期要长于最长的退避窗口。键里含登录名
 // (常常是邮箱), 按个人信息对待。
 //
