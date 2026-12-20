@@ -14,9 +14,8 @@ import (
 
 // 设新口令的几条路 (注册、凭设定码、找回、改口令、设口令、登录后的「必须改口令」) 共用这里: 规则只有一份。
 
-// hashNewPassword 新口令: 规则 (长度、常用口令表、与标识相同) → 泄露检查 → 哈希。不写入。
-// 规则不过 → password_rejected (Problems 列出每一个问题); 泄露库命中时按策略拒绝或放行 (放行时提示进 advice)。
-func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, plain string, identifiers []string) (string, *PasswordAdvice, error) {
+// passwordProblems 新口令的规则 (长度、常用口令表、非法字符; 给了 identifiers 时还有「与标识相同」)。只看输入, 不读存储。
+func (a *Accounts) passwordProblems(plain string, identifiers []string) []PasswordProblem {
 	rules := passwordhash.Rules{
 		MinLength: a.policy.Password.MinLength, MaxLength: a.policy.Password.MaxLength,
 		RejectCommon: !a.policy.Password.AllowCommonPasswords,
@@ -25,7 +24,23 @@ func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, p
 	for _, p := range passwordhash.CheckNew(plain, rules, identifiers...) {
 		problems = append(problems, PasswordProblem{Field: "password", Problem: p.Kind, Params: p.Params})
 	}
-	if len(problems) > 0 {
+	return problems
+}
+
+// precheckNewPassword 凭码设口令的入口 (注册、找回、凭设定码) 在核对码之前先查只看输入的规则: 核对码会先占这个码的
+// 一次尝试名额, 被规则拒掉的新口令不该把码用废。不读存储, 账号在不在走的是同一条路。identifiers 只给请求里本来就有的
+// 标识 (注册时的用户名与邮箱); 要先找到账号才知道的标识与泄露检查仍在核对码之后 (hashNewPassword)。
+func (a *Accounts) precheckNewPassword(plain string, identifiers ...string) error {
+	if problems := a.passwordProblems(plain, identifiers); len(problems) > 0 {
+		return rejected(problems)
+	}
+	return nil
+}
+
+// hashNewPassword 新口令: 规则 (长度、常用口令表、与标识相同) → 泄露检查 → 哈希。不写入。
+// 规则不过 → password_rejected (Problems 列出每一个问题); 泄露库命中时按策略拒绝或放行 (放行时提示进 advice)。
+func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, plain string, identifiers []string) (string, *PasswordAdvice, error) {
+	if problems := a.passwordProblems(plain, identifiers); len(problems) > 0 {
 		return "", nil, rejected(problems)
 	}
 	advice := &PasswordAdvice{}

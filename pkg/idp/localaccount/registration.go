@@ -96,7 +96,8 @@ type Registered struct {
 
 // Complete 完成自助注册。
 //
-// 顺序: 准入 (在一切之前: 被拒的请求不碰存储, 也读不出「用户名已存在」) → 验码 (不消费) → 用户名已占 → username_taken
+// 顺序: 准入 (在一切之前: 被拒的请求不碰存储, 也读不出「用户名已存在」) → 只看输入的口令规则 (长度、常用口令表、非法字符、
+// 与这次提交的用户名或邮箱相同; 被拒时不碰码) → 验码 (不消费) → 用户名已占 → username_taken
 // (码没认领, 改个名再试) → 口令策略与泄露检查 → 哈希 → 认领码 (并发拿同一个码只有一方走得下去: 邮箱列没有唯一约束的
 // 表里也只建一个号) → 建号 (撞唯一约束 → username_taken / email_taken; 码已作废, 从头注册) → 写口令 → 事件。
 //
@@ -115,6 +116,9 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	}
 	email, username, err := a.registrationIdentifiers(email, req.Username)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.precheckNewPassword(req.Password, username, email); err != nil {
 		return nil, err
 	}
 	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeRegister, email, req.Code)
@@ -243,7 +247,8 @@ func sameAddress(a, b string) bool {
 
 // AcceptSetup 凭设定码设口令, 设完可以直接登录。不论注册方式 (管理员发起的重置在「关闭注册」时也要能用)。
 //
-// 顺序: 来源维度已处于退避中 → throttled → 按登录名找人 (找不到时拿一个不存在的主体照样查一次码: 与码不对同一个回答,
+// 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于退避中 →
+// throttled → 按登录名找人 (找不到时拿一个不存在的主体照样查一次码: 与码不对同一个回答,
 // 存储调用也一样多; 邀请发到了还没验证的邮箱时也按那个地址找得到, 见 findSetupAccount) → 验码 (不消费; 码不对计进
 // 来源维度) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
 // 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。码是发信送到某个地址的,
@@ -256,6 +261,9 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	invalid := newError(CodeInvalidCode, "码无效或已过期")
 	if req.Identifier == "" {
 		return nil, invalid
+	}
+	if err := a.precheckNewPassword(req.Password); err != nil {
+		return nil, err
 	}
 	gate, err := a.openSourceGate(ctx, string(messages.PurposeSetupPassword))
 	if err != nil {

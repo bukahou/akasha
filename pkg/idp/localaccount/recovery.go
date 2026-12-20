@@ -85,7 +85,8 @@ type RecoveryCompletion struct {
 
 // Complete 验码并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
 //
-// 顺序: 来源维度已处于退避中 → throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
+// 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于退避中 →
+// throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
 // 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻的
 // 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 口令策略 → 认领码 → 写口令 → 吊销全部会话并推进纪元 →
 // 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
@@ -98,6 +99,9 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	address, err := normalizeEmail(req.Address)
 	if err != nil {
 		return nil, invalid
+	}
+	if err := a.precheckNewPassword(req.NewPassword); err != nil {
+		return nil, err
 	}
 	gate, err := a.openSourceGate(ctx, string(messages.PurposeRecoverPassword))
 	if err != nil {
