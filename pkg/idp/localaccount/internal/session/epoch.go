@@ -1,0 +1,50 @@
+package session
+
+import (
+	"context"
+	"time"
+)
+
+// EpochStore 吊销纪元: 每个用户一个时刻 T, 含义是「这个用户在 T 之前签发的 access 令牌一律失效」。
+//
+// 「没有纪元」与「查不了」必须分开: 前者是绝大多数请求的正常状态; 后者要计数, 否则存储挂掉之后
+// 「立即生效」静默退化成「最长一个 access 有效期之后才生效」而表现与一切正常完全一样。
+type EpochStore interface {
+	// LoadEpoch 返回 (T, true, nil) = 纪元是 T; (零值, false, nil) = 没有纪元; err != nil = 查不了。
+	LoadEpoch(ctx context.Context, key string) (time.Time, bool, error)
+	// AdvanceEpoch 推进纪元, 只前进不后退: 已有 T1 时写更早的 T2 不起作用, 否则一次乱序的写
+	// (封禁与改口令并发) 会把纪元往回拨, 让一批本该失效的令牌复活。
+	AdvanceEpoch(ctx context.Context, key string, epoch time.Time) error
+}
+
+// IsRevoked iat 严格早于纪元才算失效; 相等不算 —— 为当前设备重签的那张令牌靠这一点存活。
+func IsRevoked(issuedAt, epoch time.Time) bool { return issuedAt.Before(epoch) }
+
+// NextSecond t 所在秒的下一秒起点。
+func NextSecond(t time.Time) time.Time { return t.Truncate(time.Second).Add(time.Second) }
+
+// EpochThrough 吊销「包括 at 这一秒在内」签发的全部令牌时要写的纪元 (= at 的下一秒起点)。
+//
+// iat 与纪元都是秒精度, 判定是 iat < 纪元: 若写 at 本身, 与 at 同一秒签发的令牌满足 iat == 纪元而幸存,
+// 而且活满整个 access 有效期。所有吊销都推到下一秒起点; 需要保住的那张 (为当前设备重签的)
+// 把它的 iat 也定到同一个时刻 (见 ReissueAt), 于是「保住自己」与「杀死别人」同时成立。
+func EpochThrough(at time.Time) time.Time { return NextSecond(at) }
+
+// ReissueAt 吊销之后为当前设备重签时, 新令牌的 iat 要用的时刻 —— 与 EpochThrough(at) 同一个算式,
+// 两处若各写各的, 一旦有人改了其中一个 (比如改成毫秒精度), 重签的令牌就会当场作废。
+func ReissueAt(at time.Time) time.Time { return EpochThrough(at) }
+
+// Check 判定一张 iat 为 issuedAt 的令牌此刻是否已被吊销。
+//
+// store 为 nil (没接纪元) 时永远不算吊销, 返回 nil 错误; 查不了时返回 (false, err):
+// 调用方放行 (fail-open: 存储抖动不能变成全站掉线) 并留下可计数的降级信号。没有纪元不是错误。
+func Check(ctx context.Context, store EpochStore, key string, issuedAt time.Time) (bool, error) {
+	if store == nil {
+		return false, nil
+	}
+	epoch, found, err := store.LoadEpoch(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	return found && IsRevoked(issuedAt, epoch), nil
+}

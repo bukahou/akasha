@@ -78,6 +78,9 @@ var declaredDeps = map[string][]string{
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
 	"conformance": {},
+
+	// 本地账号模块 (给不嵌 Engine 也能用的应用): 规则层在 internal/ 下, 都是叶子
+	"localaccount": {},
 }
 
 // modulePath 本模块的路径。
