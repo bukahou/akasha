@@ -18,7 +18,7 @@ import (
 // 存储实现与契约测试只依赖门面的公开类型。
 var localAccountDeps = map[string][]string{
 	"localaccount":                       {"account", "audit", "localaccount/internal/admission", "localaccount/internal/attempts", "localaccount/internal/breach", "localaccount/internal/flow", "localaccount/internal/passwordhash", "localaccount/internal/session", "localaccount/internal/verification", "localaccount/messages"},
-	"localaccount/messages":              {},
+	"localaccount/messages":              {"i18n"},
 	"localaccount/memstore":              {"account", "localaccount"},
 	"localaccount/localaccounttest":      {"account", "localaccount"},
 	"localaccount/internal/admission":    {},

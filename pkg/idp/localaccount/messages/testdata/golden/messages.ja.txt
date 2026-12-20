@@ -1,0 +1,240 @@
+===== code.register =====
+Subject: [Example] 登録の確認コード
+
+このメールアドレスでアカウントを登録しようとしています。確認コードは次のとおりです。
+
+    123456
+
+有効期限は 10 分で、一度だけ使えます。
+
+お心当たりがない場合は、このメールを無視してください。
+
+—— Example
+
+===== code.recover_password =====
+Subject: [Example] パスワード再設定の確認コード
+
+このメールアドレスのアカウントについて、パスワードの再設定が申請されました。確認コードは次のとおりです。
+
+    123456
+
+有効期限は 10 分で、一度だけ使えます。
+
+申請した覚えがない場合は、このメールを無視してください。パスワードは変わりません。
+
+—— Example
+
+===== code.change_email =====
+Subject: [Example] メールアドレスの確認
+
+このメールアドレスがご本人のものであることを、次の確認コードで確かめてください。
+
+    123456
+
+有効期限は 10 分で、一度だけ使えます。
+
+お心当たりがない場合は、このメールを無視してください。
+
+—— Example
+
+===== code.setup_password =====
+Subject: [Example] パスワードの設定
+
+次の設定コードで、アカウントのパスワードを設定してください。
+
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+有効期限は 24 時間で、一度だけ使えます。
+
+このメールに心当たりがない場合は、このサービスの管理者にご連絡ください。
+
+—— Example
+
+===== code.confirm_identity =====
+Subject: [Example] ご本人の確認
+
+本人確認が必要な操作を行おうとしています。確認コードは次のとおりです。
+
+    123456
+
+有効期限は 10 分で、一度だけ使えます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== code.sign_in =====
+Subject: [Example] ログインの確認コード
+
+次の確認コードでログインしてください。
+
+    123456
+
+有効期限は 10 分で、一度だけ使えます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.existing_account =====
+Subject: [Example] あなたのメールアドレスで登録が試みられました
+
+このメールアドレスで新しいアカウントの登録が試みられました。このアドレスはすでにアカウントに使われているため、新しいアカウントは作成されていません。
+
+ご本人の場合は、そのままログインしてください。パスワードを忘れた場合は「パスワードを忘れた」から再設定できます。お心当たりがない場合は、このメールを無視してください。
+
+—— Example
+
+===== notice.email_changed =====
+Subject: [Example] メールアドレスが変更されました
+
+アカウントのメールアドレスが new@example.com に変更されました。今後のお知らせは新しいアドレスに届きます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.password_changed =====
+Subject: [Example] パスワードが変更されました
+
+アカウントのパスワードが変更されました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.password_set =====
+Subject: [Example] パスワードが設定されました
+
+アカウントにパスワードが設定されました。今後はパスワードでもログインできます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.password_removed =====
+Subject: [Example] パスワードが削除されました
+
+アカウントのパスワードが削除されました。今後はパスワードでログインできません。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.recovery_completed =====
+Subject: [Example] パスワードが再設定されました
+
+「パスワードを忘れた」からアカウントのパスワードが再設定されました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.setup_issued =====
+Subject: [Example] 管理者がパスワードの再設定を開始しました
+
+管理者があなたのアカウントのパスワード再設定を開始しました。設定コードが別途届きます (または管理者から渡されます)。それを使って新しいパスワードを設定してください。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.identity_linked =====
+Subject: [Example] 新しいログイン方法が追加されました
+
+アカウントに外部アカウントが連携されました。今後はそれでもログインできます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.identity_unlinked =====
+Subject: [Example] ログイン方法が削除されました
+
+アカウントから外部アカウントの連携が解除されました。今後はそれではログインできません。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.account_deleted =====
+Subject: [Example] アカウントが削除されました
+
+アカウントは削除されました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.second_factor_enabled =====
+Subject: [Example] 2 段階認証がオンになりました
+
+アカウントの 2 段階認証がオンになりました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.second_factor_disabled =====
+Subject: [Example] 2 段階認証がオフになりました
+
+アカウントの 2 段階認証がオフになりました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.second_factor_reset =====
+Subject: [Example] 管理者が 2 段階認証をリセットしました
+
+管理者がアカウントの 2 段階認証をリセットしました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.recovery_codes_regenerated =====
+Subject: [Example] リカバリーコードが再発行されました
+
+アカウントのリカバリーコードが再発行されました。以前のリカバリーコードはすべて使えなくなります。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.passkey_added =====
+Subject: [Example] 新しいパスキーが登録されました
+
+アカウントに新しいパスキーが登録されました。今後はそれでもログインできます。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.passkey_removed =====
+Subject: [Example] パスキーが削除されました
+
+アカウントからパスキーが削除されました。
+
+お心当たりがない場合は、すぐに help@example.com までご連絡ください。
+
+—— Example
+
+===== notice.password_changed (support) =====
+Subject: [Example] パスワードが変更されました
+
+アカウントのパスワードが変更されました。
+
+お心当たりがない場合は、すぐに https://example.com/help からお問い合わせください。
+
+—— Example
+
+===== notice.password_changed (unnamed) =====
+Subject: パスワードが変更されました
+
+アカウントのパスワードが変更されました。
+
+お心当たりがない場合は、すぐにこのサービスの管理者にご連絡ください。
+
+—— アカウントサービス
+

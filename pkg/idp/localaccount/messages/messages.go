@@ -2,6 +2,8 @@
 // 投递 (SMTP、队列、短信) 是应用的 MessageSender 的事; 应用也可以只用结构化字段、完全用自己的模板。
 package messages
 
+import "time"
+
 // Purpose 发码的用途 (封闭枚举; 字符串值稳定, 也是验证码 HMAC 输入的一部分, 改了在途的码就认不出)。
 type Purpose string
 
@@ -87,6 +89,8 @@ type Message struct {
 	Code string
 	// NewAddress 改邮箱时的新地址
 	NewAddress string
+	// ValidFor 码的有效期 (发码时; 给模板写「多久之内有效」)
+	ValidFor time.Duration
 	// Locale 语言 (zh-CN / ja / en)
 	Locale string
 	// Subject、Text、HTML 库按模板渲染好的内容; HTML 可以为空 (纯文本够用)

@@ -1,0 +1,240 @@
+===== code.register =====
+Subject: [Example] 注册验证码
+
+你正在用这个邮箱地址注册账号。验证码是：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人的操作，忽略这封信即可。
+
+—— Example
+
+===== code.recover_password =====
+Subject: [Example] 找回口令的验证码
+
+有人申请重设这个邮箱所属账号的口令。验证码是：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人申请的，忽略这封信即可，口令不会改变。
+
+—— Example
+
+===== code.change_email =====
+Subject: [Example] 验证邮箱地址
+
+请用下面的验证码确认这个邮箱地址属于你：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人的操作，忽略这封信即可。
+
+—— Example
+
+===== code.setup_password =====
+Subject: [Example] 设定口令
+
+请用下面的设定码为你的账号设定口令：
+
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+24 小时内有效，只能用一次。
+
+如果你没有预期会收到这封信，请联系这个服务的管理员。
+
+—— Example
+
+===== code.confirm_identity =====
+Subject: [Example] 确认是你本人
+
+你正在做一项需要确认身份的操作。验证码是：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== code.sign_in =====
+Subject: [Example] 登录验证码
+
+用下面的验证码登录：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.existing_account =====
+Subject: [Example] 有人用你的邮箱尝试注册
+
+有人试图用这个邮箱地址注册新账号。这个地址已经属于一个账号，所以没有新建。
+
+如果是你本人，直接登录即可；忘了口令可以用「找回口令」。如果不是你，忽略这封信即可。
+
+—— Example
+
+===== notice.email_changed =====
+Subject: [Example] 账号的邮箱已更改
+
+你的账号的邮箱已改为 new@example.com，以后的通知会发到新地址。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.password_changed =====
+Subject: [Example] 口令已更改
+
+你的账号的口令刚刚更改。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.password_set =====
+Subject: [Example] 账号设定了口令
+
+你的账号刚刚设定了口令，以后也可以用口令登录。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.password_removed =====
+Subject: [Example] 账号去掉了口令
+
+你的账号刚刚去掉了口令，以后不能再用口令登录。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.recovery_completed =====
+Subject: [Example] 口令已经找回重设
+
+你的账号的口令刚刚经「找回口令」重设。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.setup_issued =====
+Subject: [Example] 管理员发起了口令重设
+
+管理员为你的账号发起了口令重设。你会另外收到一个设定码（或由管理员转交给你），凭它设定新口令。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.identity_linked =====
+Subject: [Example] 账号绑定了新的登录方式
+
+你的账号刚刚绑定了一个第三方账号，以后也可以用它登录。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.identity_unlinked =====
+Subject: [Example] 账号解绑了一种登录方式
+
+你的账号刚刚解绑了一个第三方账号，以后不能再用它登录。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.account_deleted =====
+Subject: [Example] 账号已注销
+
+你的账号已经注销。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.second_factor_enabled =====
+Subject: [Example] 开启了两步验证
+
+你的账号刚刚开启了两步验证。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.second_factor_disabled =====
+Subject: [Example] 关闭了两步验证
+
+你的账号刚刚关闭了两步验证。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.second_factor_reset =====
+Subject: [Example] 管理员重置了两步验证
+
+管理员重置了你的账号的两步验证。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.recovery_codes_regenerated =====
+Subject: [Example] 恢复码已重新生成
+
+你的账号刚刚重新生成了恢复码，原来的恢复码全部作废。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.passkey_added =====
+Subject: [Example] 登记了新的通行密钥
+
+你的账号刚刚登记了一个新的通行密钥（passkey），以后也可以用它登录。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.passkey_removed =====
+Subject: [Example] 删除了一个通行密钥
+
+你的账号刚刚删除了一个通行密钥（passkey）。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== notice.password_changed (support) =====
+Subject: [Example] 口令已更改
+
+你的账号的口令刚刚更改。
+
+如果这不是你本人的操作，请立即经 https://example.com/help 联系我们。
+
+—— Example
+
+===== notice.password_changed (unnamed) =====
+Subject: 口令已更改
+
+你的账号的口令刚刚更改。
+
+如果这不是你本人的操作，请立即联系这个服务的管理员。
+
+—— 账号服务
+

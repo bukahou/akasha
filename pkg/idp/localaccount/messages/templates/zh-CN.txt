@@ -1,0 +1,225 @@
+{{/* 本地账号模块的信件模板: 简体中文。段名与另外两份 (ja.txt / en.txt) 相同; 写法见 Catalog 的说明。 */}}
+
+{{- define "service"}}{{with .Operator.Name}}[{{.}}] {{end}}{{end}}
+
+{{- define "validity"}}{{if ge (hours .ValidFor) 1}}{{hours .ValidFor}} 小时{{else}}{{minutes .ValidFor}} 分钟{{end}}{{end}}
+
+{{- define "signature"}}—— {{with .Operator.Name}}{{.}}{{else}}账号服务{{end}}{{end}}
+
+{{- define "ignore"}}如果这不是你本人的操作，忽略这封信即可。{{end}}
+
+{{- define "not_you"}}如果这不是你本人的操作，请立即{{- if .Support}}经 {{.Support}} 联系我们{{else if .Operator.ContactEmail}}联系 {{.Operator.ContactEmail}}{{else}}联系这个服务的管理员{{end}}。{{end}}
+
+{{- define "code"}}    {{.Code}}
+
+{{template "validity" .}}内有效，只能用一次。{{end}}
+
+{{- define "code.register.subject"}}{{template "service" .}}注册验证码{{end}}
+{{- define "code.register.text"}}
+你正在用这个邮箱地址注册账号。验证码是：
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.recover_password.subject"}}{{template "service" .}}找回口令的验证码{{end}}
+{{- define "code.recover_password.text"}}
+有人申请重设这个邮箱所属账号的口令。验证码是：
+
+{{template "code" .}}
+
+如果这不是你本人申请的，忽略这封信即可，口令不会改变。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.change_email.subject"}}{{template "service" .}}验证邮箱地址{{end}}
+{{- define "code.change_email.text"}}
+请用下面的验证码确认这个邮箱地址属于你：
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.setup_password.subject"}}{{template "service" .}}设定口令{{end}}
+{{- define "code.setup_password.text"}}
+请用下面的设定码为你的账号设定口令：
+
+{{template "code" .}}
+
+如果你没有预期会收到这封信，请联系这个服务的管理员。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_identity.subject"}}{{template "service" .}}确认是你本人{{end}}
+{{- define "code.confirm_identity.text"}}
+你正在做一项需要确认身份的操作。验证码是：
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.sign_in.subject"}}{{template "service" .}}登录验证码{{end}}
+{{- define "code.sign_in.text"}}
+用下面的验证码登录：
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.existing_account.subject"}}{{template "service" .}}有人用你的邮箱尝试注册{{end}}
+{{- define "notice.existing_account.text"}}
+有人试图用这个邮箱地址注册新账号。这个地址已经属于一个账号，所以没有新建。
+
+如果是你本人，直接登录即可；忘了口令可以用「找回口令」。如果不是你，忽略这封信即可。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.email_changed.subject"}}{{template "service" .}}账号的邮箱已更改{{end}}
+{{- define "notice.email_changed.text"}}
+你的账号的邮箱已改为 {{.NewAddress}}，以后的通知会发到新地址。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_changed.subject"}}{{template "service" .}}口令已更改{{end}}
+{{- define "notice.password_changed.text"}}
+你的账号的口令刚刚更改。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_set.subject"}}{{template "service" .}}账号设定了口令{{end}}
+{{- define "notice.password_set.text"}}
+你的账号刚刚设定了口令，以后也可以用口令登录。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_removed.subject"}}{{template "service" .}}账号去掉了口令{{end}}
+{{- define "notice.password_removed.text"}}
+你的账号刚刚去掉了口令，以后不能再用口令登录。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_completed.subject"}}{{template "service" .}}口令已经找回重设{{end}}
+{{- define "notice.recovery_completed.text"}}
+你的账号的口令刚刚经「找回口令」重设。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.setup_issued.subject"}}{{template "service" .}}管理员发起了口令重设{{end}}
+{{- define "notice.setup_issued.text"}}
+管理员为你的账号发起了口令重设。你会另外收到一个设定码（或由管理员转交给你），凭它设定新口令。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.identity_linked.subject"}}{{template "service" .}}账号绑定了新的登录方式{{end}}
+{{- define "notice.identity_linked.text"}}
+你的账号刚刚绑定了一个第三方账号，以后也可以用它登录。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.identity_unlinked.subject"}}{{template "service" .}}账号解绑了一种登录方式{{end}}
+{{- define "notice.identity_unlinked.text"}}
+你的账号刚刚解绑了一个第三方账号，以后不能再用它登录。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.account_deleted.subject"}}{{template "service" .}}账号已注销{{end}}
+{{- define "notice.account_deleted.text"}}
+你的账号已经注销。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_enabled.subject"}}{{template "service" .}}开启了两步验证{{end}}
+{{- define "notice.second_factor_enabled.text"}}
+你的账号刚刚开启了两步验证。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_disabled.subject"}}{{template "service" .}}关闭了两步验证{{end}}
+{{- define "notice.second_factor_disabled.text"}}
+你的账号刚刚关闭了两步验证。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_reset.subject"}}{{template "service" .}}管理员重置了两步验证{{end}}
+{{- define "notice.second_factor_reset.text"}}
+管理员重置了你的账号的两步验证。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_codes_regenerated.subject"}}{{template "service" .}}恢复码已重新生成{{end}}
+{{- define "notice.recovery_codes_regenerated.text"}}
+你的账号刚刚重新生成了恢复码，原来的恢复码全部作废。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_added.subject"}}{{template "service" .}}登记了新的通行密钥{{end}}
+{{- define "notice.passkey_added.text"}}
+你的账号刚刚登记了一个新的通行密钥（passkey），以后也可以用它登录。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_removed.subject"}}{{template "service" .}}删除了一个通行密钥{{end}}
+{{- define "notice.passkey_removed.text"}}
+你的账号刚刚删除了一个通行密钥（passkey）。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}

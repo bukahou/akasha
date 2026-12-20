@@ -1,0 +1,225 @@
+{{/* Mail templates of the local-account module: English. Same sections as zh-CN.txt / ja.txt; see the Catalog doc. */}}
+
+{{- define "service"}}{{with .Operator.Name}}[{{.}}] {{end}}{{end}}
+
+{{- define "validity"}}{{if ge (hours .ValidFor) 1}}{{hours .ValidFor}} {{if eq (hours .ValidFor) 1}}hour{{else}}hours{{end}}{{else}}{{minutes .ValidFor}} {{if eq (minutes .ValidFor) 1}}minute{{else}}minutes{{end}}{{end}}{{end}}
+
+{{- define "signature"}}— {{with .Operator.Name}}{{.}}{{else}}Account service{{end}}{{end}}
+
+{{- define "ignore"}}If this wasn't you, you can ignore this email.{{end}}
+
+{{- define "not_you"}}If this wasn't you,{{- if .Support}} get help at {{.Support}}{{else if .Operator.ContactEmail}} contact {{.Operator.ContactEmail}}{{else}} contact the administrator of this service{{end}} right away.{{end}}
+
+{{- define "code"}}    {{.Code}}
+
+It is valid for {{template "validity" .}} and can be used only once.{{end}}
+
+{{- define "code.register.subject"}}{{template "service" .}}Your sign-up code{{end}}
+{{- define "code.register.text"}}
+You are signing up for an account with this email address. Your code is:
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.recover_password.subject"}}{{template "service" .}}Your password reset code{{end}}
+{{- define "code.recover_password.text"}}
+Someone asked to reset the password of the account that uses this email address. Your code is:
+
+{{template "code" .}}
+
+If you didn't ask for this, you can ignore this email; your password won't change.
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.change_email.subject"}}{{template "service" .}}Confirm your email address{{end}}
+{{- define "code.change_email.text"}}
+Use the code below to confirm that this email address belongs to you:
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.setup_password.subject"}}{{template "service" .}}Set your password{{end}}
+{{- define "code.setup_password.text"}}
+Use the setup code below to set the password of your account:
+
+{{template "code" .}}
+
+If you weren't expecting this email, contact the administrator of this service.
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_identity.subject"}}{{template "service" .}}Confirm it's you{{end}}
+{{- define "code.confirm_identity.text"}}
+You are doing something that requires confirming your identity. Your code is:
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.sign_in.subject"}}{{template "service" .}}Your sign-in code{{end}}
+{{- define "code.sign_in.text"}}
+Use the code below to sign in:
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.existing_account.subject"}}{{template "service" .}}Someone tried to sign up with your email{{end}}
+{{- define "notice.existing_account.text"}}
+Someone tried to sign up for a new account with this email address. The address already belongs to an account, so no new account was created.
+
+If it was you, just sign in; if you forgot your password, use "Forgot password". If it wasn't you, you can ignore this email.
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.email_changed.subject"}}{{template "service" .}}Your email address was changed{{end}}
+{{- define "notice.email_changed.text"}}
+The email address of your account was changed to {{.NewAddress}}. Future notices will go to the new address.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_changed.subject"}}{{template "service" .}}Your password was changed{{end}}
+{{- define "notice.password_changed.text"}}
+The password of your account was just changed.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_set.subject"}}{{template "service" .}}A password was set for your account{{end}}
+{{- define "notice.password_set.text"}}
+A password was just set for your account. You can now also sign in with it.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_removed.subject"}}{{template "service" .}}The password of your account was removed{{end}}
+{{- define "notice.password_removed.text"}}
+The password of your account was just removed. You can no longer sign in with a password.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_completed.subject"}}{{template "service" .}}Your password was reset{{end}}
+{{- define "notice.recovery_completed.text"}}
+The password of your account was just reset with "Forgot password".
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.setup_issued.subject"}}{{template "service" .}}An administrator started a password reset{{end}}
+{{- define "notice.setup_issued.text"}}
+An administrator started a password reset for your account. You will receive a setup code separately (or the administrator will hand it to you); use it to set a new password.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.identity_linked.subject"}}{{template "service" .}}A new sign-in method was added{{end}}
+{{- define "notice.identity_linked.text"}}
+An external account was just linked to your account. You can now also sign in with it.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.identity_unlinked.subject"}}{{template "service" .}}A sign-in method was removed{{end}}
+{{- define "notice.identity_unlinked.text"}}
+An external account was just unlinked from your account. You can no longer sign in with it.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.account_deleted.subject"}}{{template "service" .}}Your account was deleted{{end}}
+{{- define "notice.account_deleted.text"}}
+Your account has been deleted.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_enabled.subject"}}{{template "service" .}}Two-step verification was turned on{{end}}
+{{- define "notice.second_factor_enabled.text"}}
+Two-step verification was just turned on for your account.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_disabled.subject"}}{{template "service" .}}Two-step verification was turned off{{end}}
+{{- define "notice.second_factor_disabled.text"}}
+Two-step verification was just turned off for your account.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_reset.subject"}}{{template "service" .}}An administrator reset your two-step verification{{end}}
+{{- define "notice.second_factor_reset.text"}}
+An administrator reset the two-step verification of your account.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_codes_regenerated.subject"}}{{template "service" .}}New recovery codes were generated{{end}}
+{{- define "notice.recovery_codes_regenerated.text"}}
+New recovery codes were just generated for your account. All of your old recovery codes no longer work.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_added.subject"}}{{template "service" .}}A new passkey was added{{end}}
+{{- define "notice.passkey_added.text"}}
+A new passkey was just added to your account. You can now also sign in with it.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_removed.subject"}}{{template "service" .}}A passkey was removed{{end}}
+{{- define "notice.passkey_removed.text"}}
+A passkey was just removed from your account.
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
