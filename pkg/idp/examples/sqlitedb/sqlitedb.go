@@ -1,5 +1,5 @@
 // Package sqlitedb 示例里打开 SQLite 的唯一一处: 注册驱动 (modernc.org/sqlite), 按 sqlstore 的要求
-// 设置连接; 另有按顺序执行迁移的小工具。
+// 设置连接; 另有按顺序执行迁移的小工具, 与按结果码认出「撞唯一约束」(驱动相关的知识只在这里)。
 package sqlitedb
 
 import (
@@ -9,8 +9,15 @@ import (
 	"fmt"
 	"net/url"
 
-	_ "modernc.org/sqlite" // 注册驱动 "sqlite"
+	"modernc.org/sqlite" // 同时注册驱动 "sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// IsUniqueViolation err 是 SQLite 的「撞唯一约束」(按扩展结果码判断, 不看错误文字)。
+func IsUniqueViolation(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
 
 // BusyTimeoutMillis 写锁被占时排队等多久 (毫秒)。sqlstore 要求设: 不设时并发的写立即得到
 // "database is locked"。

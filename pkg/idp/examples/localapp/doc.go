@@ -1,0 +1,17 @@
+// Package localapp 示例应用: 只用本地账号模块 (pkg/idp/localaccount), 不嵌 idp.Engine (用法 ①)。
+// 第三方登录不在这个示例里 (要的话应用自己当 OIDC 客户端, 用 pkg/idp/rp); 要给别的应用签令牌, 见 embedapp。
+//
+// 它演示应用要做的全部事情:
+//   - 用户模型是应用自己的表 (users.go: 编号、用户名、只对验证过的邮箱唯一、角色、状态), 实现库要的几个小接口;
+//     口令、流程状态、计数、码、会话、吊销纪元放进本地账号模块的表 (localaccount/sqlstore, SQLite)
+//   - 迁移: 应用的表 + 库给的编号建表步骤 (Migrations); 启动时核对版本, 不够就拒绝启动
+//   - 启动时建第一个管理员 (Admin.Bootstrap; 首次登录必须改口令 —— 这是登录后的待办)
+//   - 注册、登录、找回、改邮箱 (近期认证不够新时先走一遍近期认证)、凭设定码设口令
+//   - 会话用库管的那一块: refresh 在 HttpOnly、SameSite=Strict、Path 只到 /session/ 的 cookie 里, 每次续期轮换、
+//     重放即吊销全部; access 令牌由应用签 (tokens.go), 每次请求按 iat 查吊销纪元
+//   - 管理面: 建号 (不带口令) → 发设定码 (没配发信时交回给管理员转交) → 本人凭码设口令; 封禁; 删人走注销编排
+//   - 请求来源只信配置的可信代理 (source.go); 跨站的非安全请求一律拒绝 (http.CrossOriginProtection)
+//   - 事件写进日志并按种类计数 (指标由事件派生)
+//
+// 发信用内存里的替身 (Outbox)。黑盒测试 (localapp_test.go 等) 经 HTTP 走一遍上面这些。
+package localapp

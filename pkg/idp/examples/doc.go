@@ -3,7 +3,7 @@
 // 它自带 go.mod, 不打 tag, 库不引用它; 用 replace 指向同一个仓里的库。SQL 驱动 (modernc.org/sqlite、
 // github.com/go-sql-driver/mysql) 只出现在这个模块的依赖里 —— 库自己 (store/sqlstore、localaccount/sqlstore) 只用 database/sql。
 //
-//   - sqlitedb: 打开 SQLite 的唯一一处 (注册驱动、按 sqlstore 的要求设置连接) 与按顺序执行迁移
+//   - sqlitedb: 打开 SQLite 的唯一一处 (注册驱动、按 sqlstore 的要求设置连接)、按顺序执行迁移、按结果码认出撞唯一约束
 //   - sqlitestore: sqlstore 在 SQLite 上的契约测试 (storetest、optest、accounttest, 含并发) 与列宽等实现自己的边界
 //   - dbtest: 测试里开库的唯一一处 (SQLite 临时文件; MySQL 8 与 TiDB 上的临时库, 连接串取自 IDP_TEST_MYSQL_DSN、
 //     IDP_TEST_TIDB_DSN, 没配就失败, 只有 -short 跳过) 与执行编号建表步骤的小工具
@@ -11,5 +11,7 @@
 //   - recordssql: store/sqlstore 按编号的建表步骤建表后, 在 SQLite、MySQL 8、TiDB 上的契约测试; 版本核对与补登版本
 //   - embedapp: 示例内置应用 —— 一个把库嵌进自己服务的应用, 用户模型与 akasha 故意不同;
 //     黑盒套件 (conformance) 对它跑一遍
+//   - localapp: 只用本地账号模块、不嵌 Engine 的示例应用 (JSON 接口): 注册、登录与登录后的待办、找回、改邮箱与近期认证、
+//     库管的会话、管理员建号与发设定码、封禁、注销; 黑盒测试经 HTTP 走一遍 (SQLite + 内存里的发信替身)
 //   - cmd/embedapp: 把 embedapp 跑起来的程序
 package examples
