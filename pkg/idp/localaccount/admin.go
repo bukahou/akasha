@@ -10,7 +10,9 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
 )
 
-// 管理面: 不要求近期认证; 「谁能调」是应用的权限检查。操作者经 WithActor 放进 ctx, 管理面的事件带上它 (Actor)。
+// 管理面: 库这一侧不要求近期认证; 「谁能调」是应用的权限检查。交回型的设定码等于接管那个账号, 应用宜对管理员的
+// 写操作先要近期认证 (StepUp.Begin 交回 StepDone 才放行; 示例 localapp 的管理面就是这样)。
+// 操作者经 WithActor 放进 ctx, 管理面的事件带上它 (Actor)。
 // 管理员不直接写别人的口令: 重置是「发起」—— 发一个设定码, 本人凭码自己设 (Registration.AcceptSetup)。
 
 type actorKey struct{}

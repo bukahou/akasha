@@ -1,10 +1,13 @@
 package localapp_test
 
 import (
+	"errors"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
@@ -94,4 +97,97 @@ func TestLocalApp_没配发信(t *testing.T) {
 	withMail.box.SetAvailable(false)
 	withMail.newClient().post("/recovery/start", map[string]string{"address": "root@example.com"}).
 		want(t, http.StatusServiceUnavailable, string(localaccount.CodeDeliveryUnavailable))
+}
+
+// promote 把一个用户直接改成管理员 (示例没有「设角色」的接口)。
+func (ta *testApp) promote(userID string) {
+	ta.t.Helper()
+	if _, err := ta.db.Exec(`UPDATE app_users SET role = ? WHERE id = ?`, localapp.RoleAdmin, userID); err != nil {
+		ta.t.Fatal(err)
+	}
+}
+
+// 管理面的写操作要近期认证: 管理员的认证超过近期认证的窗口 (默认 10 分钟) 之后回 reauth_required 并带流程句柄,
+// 再交一次口令 (/session/elevate) 之后才放行。
+func TestLocalApp_管理面要近期认证(t *testing.T) {
+	ta := newTestApp(t)
+	admin := ta.admin()
+	ta.clk.advance(11 * time.Minute)
+	r := admin.post("/admin/accounts", map[string]string{"username": "carol"}).want(t, http.StatusUnauthorized, string(localaccount.CodeReauthRequired))
+	if r.Flow == "" {
+		t.Fatalf("要近期认证时应带流程句柄: %s", r.Raw)
+	}
+	admin.post("/session/elevate", map[string]string{"flow": r.Flow, "password": adminPassword}).done(t)
+	admin.post("/admin/accounts", map[string]string{"username": "carol"}).want(t, http.StatusCreated, "")
+}
+
+// 别的管理员的设定码不交回给调用者 (交回 = 接管那个管理员): 只能发到本人的邮箱。普通成员的照样能交回 (没配发信时的建号)。
+func TestLocalApp_别的管理员的设定码不交回(t *testing.T) {
+	ta := newTestApp(t)
+	admin := ta.admin()
+	bob := ta.register("bob", "bob@example.com", "bob's long passphrase")
+	bobID := bob.get("/me").UserID
+	ta.promote(bobID)
+	admin.post("/admin/setup-codes", map[string]string{"user_id": bobID, "reason": "reset"}).want(t, http.StatusForbidden, "forbidden")
+	sent := admin.post("/admin/setup-codes", map[string]string{"user_id": bobID, "reason": "reset", "delivery": "send"}).want(t, http.StatusOK, "")
+	if sent.Code != "" {
+		t.Fatalf("发到邮箱的设定码不该出现在响应里: %s", sent.Raw)
+	}
+	carol := ta.register("carol", "carol@example.com", "carol's long passphrase")
+	if r := admin.post("/admin/setup-codes", map[string]string{"user_id": carol.get("/me").UserID, "reason": "reset"}).want(t, http.StatusOK, ""); r.Code == "" {
+		t.Fatalf("普通成员的设定码应交回: %s", r.Raw)
+	}
+}
+
+// 至少留一个管理员: 封禁与删除都受它约束 (最后一个管理员封不掉、删不掉, 自己也不行); 另有管理员时可以。
+func TestLocalApp_至少留一个管理员(t *testing.T) {
+	ta := newTestApp(t)
+	admin := ta.admin()
+	rootID := admin.get("/me").UserID
+	admin.post("/admin/accounts/suspend", map[string]string{"user_id": rootID}).want(t, http.StatusConflict, "last_admin")
+	admin.post("/admin/accounts/delete", map[string]string{"user_id": rootID}).want(t, http.StatusConflict, "last_admin")
+	admin.get("/me").want(t, http.StatusOK, "")
+
+	bob := ta.register("bob", "bob@example.com", "bob's long passphrase")
+	bobID := bob.get("/me").UserID
+	ta.promote(bobID)
+	admin.post("/admin/accounts/suspend", map[string]string{"user_id": bobID}).want(t, http.StatusOK, "")
+	admin.post("/admin/accounts/suspend", map[string]string{"user_id": rootID}).want(t, http.StatusConflict, "last_admin")
+	admin.post("/admin/accounts/delete", map[string]string{"user_id": rootID}).want(t, http.StatusConflict, "last_admin")
+}
+
+// 「至少留一个管理员」是一条带条件的语句: 两个管理员同时封对方 (或同时删对方), 至少留下一个。
+func TestUsers_至少留一个管理员是原子的(t *testing.T) {
+	for _, op := range []string{"suspend", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			ta := newTestApp(t)
+			admin := ta.admin()
+			rootID := admin.get("/me").UserID
+			bob := ta.register("bob", "bob@example.com", "bob's long passphrase")
+			bobID := bob.get("/me").UserID
+			ta.promote(bobID)
+			users := localapp.NewUsers(ta.db, time.Now)
+			var wg sync.WaitGroup
+			for _, id := range []string{rootID, bobID} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					var err error
+					if op == "suspend" {
+						err = users.SuspendKeepingAnAdmin(t.Context(), account.UserID(id))
+					} else {
+						err = users.MarkDeletingKeepingAnAdmin(t.Context(), account.UserID(id))
+					}
+					if err != nil && !errors.Is(err, localapp.ErrLastAdmin) {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			n, err := users.CountAdmins(t.Context())
+			if err != nil || n != 1 {
+				t.Fatalf("同时对两个管理员动手之后还剩 %d 个能用的管理员 (%v), 期望 1", n, err)
+			}
+		})
+	}
 }

@@ -219,10 +219,46 @@ func (u *Users) CountAdmins(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// Suspend 管理员停用一个用户 (应用自己的状态; 之后调 Admin.RevokeSessions 踢掉会话)。
-func (u *Users) Suspend(ctx context.Context, id account.UserID) error {
-	if _, err := u.db.ExecContext(ctx, `UPDATE app_users SET state = ? WHERE id = ? AND state = ?`, stateSuspended, string(id), stateActive); err != nil {
-		return fmt.Errorf("localapp: 停用: %w", err)
+// ErrLastAdmin 这一步会让应用没有能用的管理员。
+var ErrLastAdmin = errors.New("localapp: 至少要留一个管理员")
+
+// keepAnAdmin 带条件的 UPDATE 里的那一段: 要改的不是管理员, 或还有别的能用的管理员。判断与改写在同一条语句里
+// (SQLite 执行一条语句时拿着写锁): 两个管理员同时封、删对方时, 后执行的那一条看到的已是只剩一个。
+// 先数、再改的写法 (两步) 在这里会让两个都过。
+const keepAnAdmin = `(role <> ? OR (SELECT COUNT(*) FROM app_users WHERE role = ? AND state = ?) > 1)`
+
+// SuspendKeepingAnAdmin 管理员停用一个用户 (应用自己的状态; 之后调 Admin.RevokeSessions 踢掉会话)。
+// 会让应用没有能用的管理员时不改、返回 ErrLastAdmin; 用户已不是能用的状态或不存在时什么都不做。
+func (u *Users) SuspendKeepingAnAdmin(ctx context.Context, id account.UserID) error {
+	return u.leaveActive(ctx, id, stateSuspended)
+}
+
+// MarkDeletingKeepingAnAdmin 注销编排的 DeleteHooks.Before 用: 同上, 标成「正在注销」(编排随后的 MarkDeleting 幂等)。
+// 返回 ErrLastAdmin 即否决, 什么都没动。
+func (u *Users) MarkDeletingKeepingAnAdmin(ctx context.Context, id account.UserID) error {
+	return u.leaveActive(ctx, id, stateDeleting)
+}
+
+func (u *Users) leaveActive(ctx context.Context, id account.UserID, to string) error {
+	res, err := u.db.ExecContext(ctx, `UPDATE app_users SET state = ? WHERE id = ? AND state = ? AND `+keepAnAdmin,
+		to, string(id), stateActive, RoleAdmin, RoleAdmin, stateActive)
+	if err != nil {
+		return fmt.Errorf("localapp: 改用户状态: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("localapp: 改用户状态: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	// 没改: 不是能用的状态 (或不存在), 或是最后一个能用的管理员
+	role, err := u.Role(ctx, id)
+	if err != nil {
+		return err
+	}
+	if role == RoleAdmin {
+		return ErrLastAdmin
 	}
 	return nil
 }

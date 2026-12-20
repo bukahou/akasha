@@ -20,7 +20,8 @@
 // 会话: 库管的会话是可选的一整块 (给了 Config.Sessions 与 IssueAccess 才有); 自己管会话的应用给 Config.Revoker,
 // 把认证结果的方式、等级、时刻存进自己的会话。只验令牌的进程用 NewRevocationChecker (只要 EpochStore)。
 //
-// 管理面 (Admin) 不要求近期认证, 「谁能调」是应用的权限检查; 操作者经 WithActor 放进 ctx。管理员不直接写别人的口令:
+// 管理面 (Admin) 不要求近期认证, 「谁能调」是应用的权限检查 (宜对管理员的写操作先要近期认证); 操作者经 WithActor
+// 放进 ctx。管理员不直接写别人的口令:
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
 // 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,

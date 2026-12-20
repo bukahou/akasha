@@ -1,11 +1,9 @@
 package localapp
 
 import (
-	"context"
 	"net/http"
 	"time"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
@@ -129,22 +127,8 @@ func (a *App) deleteSelf(w http.ResponseWriter, r *http.Request, p principal) {
 	a.writeNoContent(w)
 }
 
-// deleteHooks 注销前后应用要做的事: 至少留一个管理员 (否决时什么都没动); 删业务数据 (这个应用没有别的表)。
+// deleteHooks 注销前后应用要做的事: 至少留一个管理员 (判断与标成「正在注销」是一条语句; 否决时什么都没动);
+// 删业务数据 (这个应用没有别的表)。
 func (a *App) deleteHooks() localaccount.DeleteHooks {
-	return localaccount.DeleteHooks{
-		Before: func(ctx context.Context, userID account.UserID) error {
-			role, err := a.users.Role(ctx, userID)
-			if err != nil || role != RoleAdmin {
-				return err
-			}
-			n, err := a.users.CountAdmins(ctx)
-			if err != nil {
-				return err
-			}
-			if n <= 1 {
-				return errLastAdmin
-			}
-			return nil
-		},
-	}
+	return localaccount.DeleteHooks{Before: a.users.MarkDeletingKeepingAnAdmin}
 }

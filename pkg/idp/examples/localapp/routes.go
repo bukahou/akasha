@@ -95,6 +95,10 @@ func (a *App) authed(h authedHandler) http.Handler {
 }
 
 // admin 管理面: 管理员角色是应用自己的权限检查 (库的管理面不做); 操作者放进 ctx, 管理面的事件带上它。
+//
+// 管理面全是写操作, 还要近期认证: 拿到一个管理员的 access 令牌就能给别人发交回型的设定码、踢人、删人。够不够新由库判
+// (StepUp.Begin); 不够新时库已开好一条近期认证的流程, 句柄随 reauth_required 交回, 前端交一次口令 (/session/elevate)
+// 换了令牌再来。
 func (a *App) admin(h authedHandler) http.Handler {
 	return a.authed(func(w http.ResponseWriter, r *http.Request, p principal) {
 		role, err := a.users.Role(r.Context(), p.Auth.UserID)
@@ -104,6 +108,16 @@ func (a *App) admin(h authedHandler) http.Handler {
 		}
 		if role != RoleAdmin {
 			a.writeJSON(w, r, http.StatusForbidden, errorBody{Error: errCodeForbidden})
+			return
+		}
+		step, err := a.accounts.StepUp.Begin(r.Context(), localaccount.StepUpRequest{Current: p.Auth})
+		if err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+		if step.State != localaccount.StepDone {
+			code := localaccount.CodeReauthRequired
+			a.writeJSON(w, r, localaccount.HTTPStatus(code), errorBody{Error: string(code), Flow: step.Flow, Offered: step.Offered})
 			return
 		}
 		h(w, r.WithContext(localaccount.WithActor(r.Context(), p.Auth.UserID)), p)

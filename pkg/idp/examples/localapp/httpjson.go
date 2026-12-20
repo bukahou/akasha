@@ -45,6 +45,9 @@ type errorBody struct {
 	// RetryAfterSeconds、Dimension 被限时还要等多久、哪一维 (throttled)
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
 	Dimension         string `json:"dimension,omitempty"`
+	// Flow、Offered 要近期认证时 (reauth_required) 已经开好的那条近期认证的句柄与能用的方式: 前端直接 /session/elevate
+	Flow    string                    `json:"flow,omitempty"`
+	Offered []localaccount.MethodKind `json:"offered,omitempty"`
 }
 
 // problemBody 新口令的一个问题 (localaccount.PasswordProblem 的 JSON 形状)。
@@ -57,17 +60,15 @@ type problemBody struct {
 // 应用自己的错误码 (库的码之外)。
 const (
 	errCodeUnauthorized = "unauthorized" // 没带、或带了无效的 access 令牌 / refresh cookie
-	errCodeForbidden    = "forbidden"    // 不是管理员
+	errCodeForbidden    = "forbidden"    // 不是管理员, 或管理员也不许做这件事
 	errCodeLastAdmin    = "last_admin"   // 至少留一个管理员
 	errCodeInternal     = "internal"
 )
 
-var errLastAdmin = errors.New("至少要留一个管理员")
-
 // writeError 库的错误按码映射成状态与响应体 (localaccount.HTTPStatus 是便利的默认映射); 码以外的错误一律 500,
 // 原因只进日志。
 func (a *App) writeError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, errLastAdmin) {
+	if errors.Is(err, ErrLastAdmin) {
 		a.writeJSON(w, r, http.StatusConflict, errorBody{Error: errCodeLastAdmin})
 		return
 	}
