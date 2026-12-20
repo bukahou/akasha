@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"golang.org/x/net/idna"
 	"golang.org/x/text/secure/precis"
 )
 
@@ -103,8 +104,9 @@ func normalizeUsername(p UsernamePolicy, raw string) (string, error) {
 // maxEmailBytes 邮箱地址的长度上限 (RFC 5321 的路径上限)。
 const maxEmailBytes = 254
 
-// normalizeEmail 邮箱地址: 去掉首尾空白, 域名部分转小写, 本地部分原样 (大小写是否敏感由应用的表定)。
-// 只做最低限度的形状检查 (一个 @、两边非空、域名里有点、没有空白与控制字符): 地址对不对, 由发码验证。
+// normalizeEmail 邮箱地址: 去掉首尾空白, 域名部分按 IDNA (UTS #46 的查找规则) 转成 ASCII (小写、全角统一、
+// 国际化域名转 xn-- 的形式: 同一个域名的几种写法得到同一个值), 本地部分原样 (大小写是否敏感由应用的表定)。
+// 只做最低限度的形状检查 (一个 @、两边非空、域名里有点、没有空白与控制字符、域名合 IDNA 的规则): 地址对不对, 由发码验证。
 func normalizeEmail(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	at := strings.LastIndexByte(s, '@')
@@ -119,5 +121,13 @@ func normalizeEmail(raw string) (string, error) {
 			return "", newError(CodeInvalidEmail, "邮箱地址不合法")
 		}
 	}
-	return s[:at+1] + strings.ToLower(s[at+1:]), nil
+	domain, err := idna.Lookup.ToASCII(s[at+1:])
+	if err != nil || !strings.Contains(domain, ".") || strings.HasSuffix(domain, ".") {
+		return "", newError(CodeInvalidEmail, "邮箱地址的域名不合法")
+	}
+	out := s[:at+1] + domain
+	if len(out) > maxEmailBytes {
+		return "", newError(CodeInvalidEmail, "邮箱地址不合法")
+	}
+	return out, nil
 }
