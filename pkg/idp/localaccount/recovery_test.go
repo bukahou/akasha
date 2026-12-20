@@ -193,3 +193,20 @@ func TestRecovery_只有上游身份的账号(t *testing.T) {
 		t.Fatalf("策略不许时不发码, 发了 %d 封", n)
 	}
 }
+
+// 码发出之后地址变成了「没验证过」(应用撤销了验证): 不能拿它完成找回。
+func TestRecovery_完成时地址必须仍是已验证的(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	id := h.user("alice", "alice@example.com", strongPassword)
+	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	code := h.codeFor("alice@example.com")
+	if err := h.dir.SaveIdentifier(ctx, id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "alice@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "alice@example.com", Code: code, NewPassword: "a brand new passphrase"}); !errors.Is(err, localaccount.CodeInvalidCode) {
+		t.Fatalf("地址已不是已验证的: %v", err)
+	}
+}

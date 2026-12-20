@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -319,6 +320,18 @@ func TestSignIn_应用的待办钩子(t *testing.T) {
 	done, err := h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.ActionCompleted("accept_terms"))
 	mustDone(t, done, err, id)
 
+	// 钩子要求了库自己的待办 (这里是必须开第二因素): 应用不能自己宣布它做完了
+	reserved := newHarness(t, func(c *localaccount.Config) {
+		c.Hooks.RequiredActions = func(context.Context, *account.User, localaccount.Authentication) ([]localaccount.RequiredAction, error) {
+			return []localaccount.RequiredAction{localaccount.ActionEnableSecondFactor}, nil
+		}
+	})
+	reserved.user("alice", "", strongPassword)
+	step, _ = reserved.signIn("alice", strongPassword)
+	if _, err := reserved.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.ActionCompleted(localaccount.ActionEnableSecondFactor)); !errors.Is(err, localaccount.CodeInvalidRequest) {
+		t.Fatalf("库自己的待办不能用 ActionCompleted 跳过: %v", err)
+	}
+
 	h2 := newHarness(t, func(c *localaccount.Config) {
 		c.Hooks.RequiredActions = func(context.Context, *account.User, localaccount.Authentication) ([]localaccount.RequiredAction, error) {
 			return nil, errors.New("钩子出错")
@@ -454,5 +467,34 @@ func TestSignIn_没配口令(t *testing.T) {
 	}
 	if _, err := a.SignIn.WithPassword(context.Background(), localaccount.PasswordSignIn{Identifier: "a", Password: "b"}); !errors.Is(err, localaccount.CodeMisconfigured) {
 		t.Fatalf("没配口令: %v", err)
+	}
+}
+
+// 随迁 (gokit TestContentSentinel): 只在凭据内容上不同的输入, 回答必须完全相同 (码与结构化字段)。
+// 每组用不同的来源, 不让来源维度在组间生效 —— 否则哨兵会在「防护正常工作」时误报。
+func TestSignIn_内容哨兵(t *testing.T) {
+	h := newHarness(t)
+	h.user("alice", "", strongPassword)
+	h.dir.add("federated", "", false, "")
+	seen := map[string]bool{}
+	for i, in := range []struct{ name, password string }{
+		{"nobody", "x"}, {"alice", "wrong"}, {"federated", "anything"}, {"", ""}, {"alice", ""},
+		{"ALICE", "wrong"}, {"alice", strings.Repeat("\x00", 200)}, {"alice", strings.Repeat("a", 5000)},
+	} {
+		h.source = "192.0.2." + strconv.Itoa(i+1)
+		step, err := h.signIn(in.name, in.password)
+		var e *localaccount.Error
+		errors.As(err, &e)
+		key := "nil"
+		if e != nil {
+			key = string(e.Code) + "|" + string(e.Dimension) + "|" + e.RetryAfter.String() + "|" + strconv.Itoa(len(e.Problems))
+		}
+		if step != nil {
+			key += "|step"
+		}
+		seen[key] = true
+	}
+	if len(seen) != 1 || !seen["invalid_credentials||0s|0"] {
+		t.Fatalf("凭据相关的失败必须无法区分, 得到 %v", seen)
 	}
 }

@@ -236,3 +236,23 @@ func TestAcceptSetup(t *testing.T) {
 		t.Fatalf("有口令的账号被重设: %+v", m)
 	}
 }
+
+// 只用邮箱登录的应用: 用户名可空, 注册时登录名就是邮箱 (已占时走「邮箱已占」那条路)。
+func TestRegistration_只用邮箱登录(t *testing.T) {
+	h := newHarness(t, func(c *localaccount.Config) {
+		c.Policy.Identifiers, c.Policy.UsernameRequired = []localaccount.IdentifierKind{localaccount.IdentifierEmail}, false
+	})
+	ctx := context.Background()
+	if err := h.a.Registration.Start(ctx, localaccount.RegistrationStart{Email: "dana@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := h.a.Registration.Complete(ctx, localaccount.Registration{Email: "dana@example.com", Code: h.codeFor("dana@example.com"), Password: strongPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := h.signIn("dana@example.com", strongPassword)
+	mustDone(t, step, err, reg.UserID)
+	if _, err := h.signIn("dana", strongPassword); !errors.Is(err, localaccount.CodeInvalidCredentials) {
+		t.Fatalf("只用邮箱时, 不带 @ 的名字也按邮箱找 (找不到): %v", err)
+	}
+}
