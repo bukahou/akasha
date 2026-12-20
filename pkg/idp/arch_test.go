@@ -74,7 +74,8 @@ var declaredDeps = map[string][]string{
 
 	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent。
 	// 现成的 database/sql 实现 (sqlstore) 也在这里: 同样只依赖这几个包, 不引入任何 SQL 驱动 (见 forbiddenModules)
-	"store": {"account", "consent", "op"},
+	// 编号的建表步骤与版本核对用 sqlschema
+	"store": {"account", "consent", "op", "sqlschema"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
 	"conformance": {},

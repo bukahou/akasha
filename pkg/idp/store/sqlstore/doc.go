@@ -1,16 +1,27 @@
 // Package sqlstore 协议状态存储 (store.Records) 与账号存储 (account.Store) 的现成实现,
 // 只用标准库的 database/sql。
 //
-// 本包不引入任何 SQL 驱动: 驱动由应用选、由应用注册, 连接 (*sql.DB) 由应用打开后交进来。
-// 库也不建表、不迁移: 建表语句由 Dialect 给出 (SQLite.RecordsSchema、SQLite.AccountsSchema),
-// 应用把它放进自己的迁移执行一次。
+// 本包不引入任何 SQL 驱动: 驱动由应用选、由应用注册, 连接 (*sql.DB) 由应用打开后交进来。方言有 SQLite 与
+// MySQL (MySQL 8.0、TiDB)。库也不建表、不迁移: 编号的建表步骤由 Dialect.Migrations 给出 (每组表一份:
+// ComponentRecords、ComponentAccounts), 应用把它们放进自己的迁移工具按顺序执行; 启动时用 CheckSchema 核对版本,
+// 不够就拒绝启动。库升级要改表时追加新的一步, 已发布的步骤不变 (见 sqlschema)。
 //
 //	db, _ := sql.Open(驱动名, dsn)                 // 应用自己的连接
-//	records, _ := sqlstore.NewRecords(db, sqlstore.SQLite)   // → idp.Config.Records
-//	accounts, _ := sqlstore.NewAccounts(db, sqlstore.SQLite) // → idp.Config.Accounts (可选)
+//	steps := sqlstore.MySQL.Migrations(sqlstore.ComponentRecords)
+//	if err := sqlstore.CheckSchema(ctx, db, sqlstore.MySQL, sqlstore.ComponentRecords); err != nil { … 拒绝启动 }
+//	records, _ := sqlstore.NewRecords(db, sqlstore.MySQL)   // → idp.Config.Records
+//	accounts, _ := sqlstore.NewAccounts(db, sqlstore.MySQL) // → idp.Config.Accounts (可选)
 //
-// Records 跑通 store/storetest 与 op/optest, Accounts 跑通 account/accounttest
-// (对 SQLite 的这几组测试在不发布的子模块 pkg/idp/examples 里跑, SQLite 驱动只出现在那里)。
+// 早先按 SQLite.RecordsSchema / AccountsSchema (一段完整的建表语句) 建好表的库: 那一段就是第 1 步的建表部分,
+// 执行 Dialect.AdoptExistingSchema 给的语句补登版本, 之后照常迁移。
+//
+// Records 跑通 store/storetest 与 op/optest, Accounts 跑通 account/accounttest (对 SQLite、MySQL 8、TiDB
+// 的这几组测试在不发布的子模块 pkg/idp/examples 里跑, 驱动只出现在那里)。
+//
+// # MySQL / TiDB 的连接
+//
+// sql_mode 含 STRICT_TRANS_TABLES (两者的默认): 否则超长的值被截断而不是报错。TiDB 用悲观事务 (默认)。
+// 不要求 multiStatements (建表步骤每项一条语句) 与 parseTime (时刻是整数)。表上的 CHECK 约束 TiDB 默认不执行。
 //
 // # SQLite 的连接设置
 //

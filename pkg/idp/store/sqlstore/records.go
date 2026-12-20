@@ -46,15 +46,16 @@ func (r *Records) exec(ctx context.Context, query string, args ...any) (int64, e
 const codeColumns = `id, code_hash, client_id, user_id, redirect_uri, scope, nonce, pkce_challenge, expires_at, consumed, auth_time, resource`
 
 func (r *Records) InsertCode(ctx context.Context, ac *op.AuthCode) error {
-	err := r.db.QueryRowContext(ctx, r.d.bind(`INSERT INTO idp_auth_codes
+	id, err := r.d.insertID(ctx, r.db, `INSERT INTO idp_auth_codes
 		(code_hash, client_id, user_id, redirect_uri, scope, nonce, pkce_challenge, expires_at, consumed, auth_time, resource)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ac.CodeHash, ac.ClientID, string(ac.UserID), ac.RedirectURI, ac.Scope, ac.Nonce, ac.PKCEChallenge,
 		unixFloor(ac.ExpiresAt), boolInt(ac.Consumed), nullableUnix(ac.AuthTime), ac.Resource,
-	).Scan(&ac.ID)
+	)
 	if err != nil {
 		return fmt.Errorf("sqlstore: 登记授权码: %w", err)
 	}
+	ac.ID = id
 	return nil
 }
 
@@ -94,15 +95,16 @@ func (r *Records) ConsumeCodeIfFresh(ctx context.Context, codeHash string, now t
 const refreshColumns = `id, token_hash, family_id, user_id, client_id, scope, expires_at, revoked, auth_time, family_started_at, resource`
 
 func (r *Records) InsertRefresh(ctx context.Context, rt *op.RefreshToken) error {
-	err := r.db.QueryRowContext(ctx, r.d.bind(`INSERT INTO idp_refresh_tokens
+	id, err := r.d.insertID(ctx, r.db, `INSERT INTO idp_refresh_tokens
 		(token_hash, family_id, user_id, client_id, scope, expires_at, revoked, auth_time, family_started_at, resource)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rt.TokenHash, rt.FamilyID, string(rt.UserID), rt.ClientID, rt.Scope, unixFloor(rt.ExpiresAt), boolInt(rt.Revoked),
 		nullableUnix(rt.AuthTime), nullableUnix(rt.FamilyStartedAt), rt.Resource,
-	).Scan(&rt.ID)
+	)
 	if err != nil {
 		return fmt.Errorf("sqlstore: 登记 refresh: %w", err)
 	}
+	rt.ID = id
 	return nil
 }
 
@@ -216,10 +218,10 @@ func (r *Records) PurgeExpired(ctx context.Context, codesBefore, refreshesBefore
 
 // ---- pairwise 映射 ----
 
-// RecordPairwiseSub 已有的映射不覆盖、不报错: 交给数据库的 ON CONFLICT DO NOTHING (先查后插在并发下会撞主键)。
+// RecordPairwiseSub 已有的映射不覆盖、不报错: 交给数据库 (SQLite 的 ON CONFLICT DO NOTHING、MySQL 的空更新;
+// 先查后插在并发下会撞主键)。
 func (r *Records) RecordPairwiseSub(ctx context.Context, clientID, sub string, userID account.UserID) error {
-	if _, err := r.exec(ctx, `INSERT INTO idp_pairwise_subs (client_id, sub, user_id, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT DO NOTHING`, clientID, sub, string(userID), unixFloor(time.Now())); err != nil {
+	if _, err := r.exec(ctx, r.d.recordPairwise, clientID, sub, string(userID), unixFloor(time.Now())); err != nil {
 		return fmt.Errorf("sqlstore: 登记 pairwise 映射: %w", err)
 	}
 	return nil
@@ -247,13 +249,14 @@ func (r *Records) Insert(ctx context.Context, rec *consent.Record) error {
 		created = time.Now()
 	}
 	created = timeOf(unixFloor(created))
-	err := r.db.QueryRowContext(ctx, r.d.bind(`INSERT INTO idp_consents (user_id, client_id, resource, scope, created_at, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?) RETURNING id`),
+	id, err := r.d.insertID(ctx, r.db, `INSERT INTO idp_consents (user_id, client_id, resource, scope, created_at, revoked_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
 		string(rec.UserID), rec.ClientID, rec.Resource, rec.Scope, unixFloor(created), nullableUnix(rec.RevokedAt),
-	).Scan(&rec.ID)
+	)
 	if err != nil {
 		return fmt.Errorf("sqlstore: 记下同意: %w", err)
 	}
+	rec.ID = id
 	rec.CreatedAt = created
 	return nil
 }
@@ -272,8 +275,11 @@ func (r *Records) ListActive(ctx context.Context, userID account.UserID) ([]cons
 }
 
 // RevokeActive 一条 UPDATE … RETURNING: 写撤销时刻并交回被撤销的行号, 两步之间不会有别人插进来。
-// 不删行。
+// 不认 RETURNING 的方言 (MySQL) 见 revokeActiveLocked。不删行。
 func (r *Records) RevokeActive(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
+	if !r.d.returning {
+		return r.revokeActiveLocked(ctx, userID, clientID, resource, at)
+	}
 	rows, err := r.db.QueryContext(ctx, r.d.bind(`UPDATE idp_consents SET revoked_at = ?
 		WHERE user_id = ? AND client_id = ? AND resource = ? AND revoked_at IS NULL RETURNING id`),
 		unixFloor(at), string(userID), clientID, resource)

@@ -106,9 +106,9 @@ func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, 
 		boolInt(u.Enabled), sec, sec); err != nil {
 		return fmt.Errorf("sqlstore: 建用户: %w", err)
 	}
-	var identityID int64
-	if err := tx.QueryRowContext(ctx, a.d.bind(`INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
-		VALUES (?, ?, ?, ?, ?) RETURNING id`), id, fi.Provider, fi.Subject, nullableString(fi.Email), sec).Scan(&identityID); err != nil {
+	identityID, err := a.d.insertID(ctx, tx, `INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
+		VALUES (?, ?, ?, ?, ?)`, id, fi.Provider, fi.Subject, nullableString(fi.Email), sec)
+	if err != nil {
 		return fmt.Errorf("sqlstore: 建上游身份关联: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

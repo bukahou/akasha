@@ -1,0 +1,95 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/bukahou/akasha/pkg/idp/sqlschema"
+)
+
+// Component 一组表在版本表里的组名。
+type Component string
+
+const (
+	// ComponentRecords 协议状态的表 (Records)
+	ComponentRecords Component = "records"
+	// ComponentAccounts 账号的表 (Accounts; 自己实现 account.Store 的应用不需要)
+	ComponentAccounts Component = "accounts"
+)
+
+// 建表步骤。⛔ 已发布的步骤逐字节不变 (steps_test.go 冻结了每一步的 Checksum): 改表结构只追加新的一步。
+// SQLite 的第 1 步就是原来的完整建表语句 (RecordsSchema / AccountsSchema, 字节不变) 外加版本表与登记;
+// 已经按原来的语句建好表的库执行 AdoptExistingSchema 给的语句补登第 1 步, 之后照常从第 2 步迁移。
+
+var (
+	sqliteRecordsSteps = []sqlschema.Step{{
+		Component: string(ComponentRecords), Version: 1, Name: "授权码、refresh、pairwise 映射、同意记录",
+		Statements: []string{sqlschema.CreateVersionTable(sqlschema.FlavorSQLite), sqliteRecordsSchema,
+			sqlschema.RecordVersion(string(ComponentRecords), 1)},
+	}}
+	sqliteAccountsSteps = []sqlschema.Step{{
+		Component: string(ComponentAccounts), Version: 1, Name: "用户与上游身份关联",
+		Statements: []string{sqlschema.CreateVersionTable(sqlschema.FlavorSQLite), sqliteAccountsSchema,
+			sqlschema.RecordVersion(string(ComponentAccounts), 1)},
+	}}
+	mysqlRecordsSteps = []sqlschema.Step{{
+		Component: string(ComponentRecords), Version: 1, Name: "授权码、refresh、pairwise 映射、同意记录",
+		Statements: slices.Concat([]string{sqlschema.CreateVersionTable(sqlschema.FlavorMySQL)}, mysqlRecordsTables,
+			[]string{sqlschema.RecordVersion(string(ComponentRecords), 1)}),
+	}}
+	mysqlAccountsSteps = []sqlschema.Step{{
+		Component: string(ComponentAccounts), Version: 1, Name: "用户与上游身份关联",
+		Statements: slices.Concat([]string{sqlschema.CreateVersionTable(sqlschema.FlavorMySQL)}, mysqlAccountsTables,
+			[]string{sqlschema.RecordVersion(string(ComponentAccounts), 1)}),
+	}}
+)
+
+// Migrations 一组表的编号建表步骤, 按顺序交给应用的迁移工具执行 (库不建表)。不认识的组返回 nil。
+func (d Dialect) Migrations(c Component) []sqlschema.Step {
+	var steps []sqlschema.Step
+	switch c {
+	case ComponentRecords:
+		steps = d.recordsSteps
+	case ComponentAccounts:
+		steps = d.accountsSteps
+	}
+	out := slices.Clone(steps)
+	for i := range out {
+		out[i].Statements = slices.Clone(out[i].Statements)
+	}
+	return out
+}
+
+// AdoptExistingSchema 补登版本的语句: 已经按 RecordsSchema / AccountsSchema 建好表 (还没有版本表) 的库执行它们,
+// 把这一组记为第 1 步, 之后从第 2 步起照常迁移。只执行一次 (再执行一次撞版本表的主键)。
+func (d Dialect) AdoptExistingSchema(c Component) ([]string, error) {
+	if err := d.check(); err != nil {
+		return nil, err
+	}
+	if c != ComponentRecords && c != ComponentAccounts {
+		return nil, fmt.Errorf("sqlstore: 不认识的组 %q", c)
+	}
+	return []string{sqlschema.CreateVersionTable(d.flavor), sqlschema.RecordVersion(string(c), 1)}, nil
+}
+
+// CheckSchema 核对库里这几组表的结构版本够不够 (应用启动时调, 给出它用到的组; 不够或读不了版本表就拒绝启动)。
+func CheckSchema(ctx context.Context, db *sql.DB, d Dialect, components ...Component) error {
+	if err := d.check(); err != nil {
+		return err
+	}
+	if len(components) == 0 {
+		return errors.New("sqlstore: CheckSchema 至少要给一组表")
+	}
+	want := map[string]int{}
+	for _, c := range components {
+		steps := d.Migrations(c)
+		if len(steps) == 0 {
+			return fmt.Errorf("sqlstore: 不认识的组 %q", c)
+		}
+		want[string(c)] = len(steps)
+	}
+	return sqlschema.Check(ctx, db, want)
+}
