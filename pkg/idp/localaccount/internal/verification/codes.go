@@ -57,33 +57,46 @@ func (c *Codes) Issue(ctx context.Context, purpose, subject, payload string) (st
 // FailureKey 跨重发累计失败的键 (用途 + 主体)。
 func FailureKey(purpose, subject string) string { return "code:" + purpose + ":" + subject }
 
-// Verify 校验一个码; 通过时交出凭据, 此时不消费 (业务写入成功之后再 Consume)。
+// Verify 校验一个码; 通过时交出凭据, 此时不消费: 调用方在业务写入之前用 Consume 认领, 认领成功才写
+// (并发拿同一个码的请求只有一方认领得到)。
+//
+// 先占名额、后比对: 找到这一行之后先给它原子地计一次, 按返回的值判是否已到上限 (到了就不比对); 跨重发的累计同样
+// 先计一次再判。「先读出试了几次、比对、不对才计」会让同一时刻到达的一批猜测都读到同一个旧值、全部被比对。
+// 「根本没有」(这个用途与主体下没有待用的码) 与已过期的不计次。按行的计次存不进去时不比对 (存储错误):
+// 6 位的码不计次就等于不限次。
 func (c *Codes) Verify(ctx context.Context, purpose, subject, code string) (Proof, error) {
 	code = c.canonical(code)
 	if code == "" {
 		return Proof{}, &InvalidError{Reason: ReasonNotFound}
 	}
 	now := c.o.Now()
-	exhausted, countErr := c.cumulativeExhausted(ctx, purpose, subject, now)
 	rec, hash, found, err := c.o.Store.FindPendingCode(ctx, purpose, subject)
 	if err != nil {
 		return Proof{}, fmt.Errorf("%w: 查询: %w", ErrStore, err)
 	}
 	switch {
 	case !found:
-		return Proof{}, &InvalidError{Reason: ReasonNotFound, CountErr: countErr}
+		return Proof{}, &InvalidError{Reason: ReasonNotFound}
 	case !now.Before(rec.ExpiresAt):
-		return Proof{}, &InvalidError{Reason: ReasonExpired, CountErr: countErr}
-	case exhausted || rec.Attempts >= c.o.MaxAttempts:
-		return Proof{}, &InvalidError{Reason: ReasonExhausted, CountErr: countErr}
+		return Proof{}, &InvalidError{Reason: ReasonExpired}
+	}
+	n, err := c.o.Store.BumpCodeAttempts(ctx, rec.ID)
+	if err != nil {
+		return Proof{}, fmt.Errorf("%w: 计次: %w", ErrStore, err)
+	}
+	if n > c.o.MaxAttempts {
+		return Proof{}, &InvalidError{Reason: ReasonExhausted}
+	}
+	total, countErr := c.bumpCumulative(ctx, purpose, subject, now)
+	if countErr == nil && c.o.Failures != nil && total > c.o.FailureLimit {
+		return Proof{}, &InvalidError{Reason: ReasonExhausted}
 	}
 	if !c.matches(hash, purpose, subject, code) {
-		return Proof{}, c.recordMismatch(ctx, rec.ID, purpose, subject, now)
-	}
-	if c.o.Failures != nil {
-		if err := c.o.Failures.ResetFailures(ctx, FailureKey(purpose, subject)); err != nil {
-			countErr = errors.Join(countErr, err)
+		ie := &InvalidError{Reason: ReasonMismatch, CountErr: countErr}
+		if n >= c.o.MaxAttempts || (countErr == nil && c.o.Failures != nil && total >= c.o.FailureLimit) {
+			ie.Reason = ReasonExhausted
 		}
+		return Proof{}, ie
 	}
 	return Proof{id: rec.ID, Purpose: purpose, Subject: subject, Payload: rec.Payload, CountErr: countErr}, nil
 }
@@ -101,58 +114,41 @@ func (c *Codes) matches(stored []byte, purpose, subject, code string) bool {
 	return false
 }
 
-// cumulativeExhausted 这个 (用途, 主体) 在窗口内累计的失败是否已到上限。计数存储出错时不算到上限
-// (fail-open, 仍有按行的上限兜着), 错误带出去给门面留痕。
-func (c *Codes) cumulativeExhausted(ctx context.Context, purpose, subject string, now time.Time) (bool, error) {
+// bumpCumulative 给这个 (用途, 主体) 的跨重发累计先计一次 (窗口从第一次失败起; 过了窗口先清零), 返回计之后的值。
+// 计数存储出错时 fail-open (仍有按行的上限兜着), 错误带出去给门面留痕。
+func (c *Codes) bumpCumulative(ctx context.Context, purpose, subject string, now time.Time) (int, error) {
 	if c.o.Failures == nil {
-		return false, nil
-	}
-	n, firstAt, err := c.o.Failures.PeekFailures(ctx, FailureKey(purpose, subject))
-	if err != nil {
-		return false, err
-	}
-	return n >= c.o.FailureLimit && now.Sub(firstAt) < c.o.FailureWindow, nil
-}
-
-// recordMismatch 码不对: 给这一行计一次, 并给 (用途, 主体) 累计一次 (窗口过了先清零)。
-func (c *Codes) recordMismatch(ctx context.Context, id, purpose, subject string, now time.Time) error {
-	ie := &InvalidError{Reason: ReasonMismatch}
-	n, err := c.o.Store.BumpCodeAttempts(ctx, id)
-	if err != nil {
-		ie.CountErr = err
-	} else if n >= c.o.MaxAttempts {
-		ie.Reason = ReasonExhausted
-	}
-	if c.o.Failures == nil {
-		return ie
+		return 0, nil
 	}
 	key := FailureKey(purpose, subject)
-	if _, firstAt, err := c.o.Failures.PeekFailures(ctx, key); err == nil && !firstAt.IsZero() && now.Sub(firstAt) >= c.o.FailureWindow {
-		if err := c.o.Failures.ResetFailures(ctx, key); err != nil {
-			ie.CountErr = errors.Join(ie.CountErr, err)
-		}
+	var errs error
+	if n, firstAt, err := c.o.Failures.PeekFailures(ctx, key); err != nil {
+		errs = err
+	} else if n > 0 && now.Sub(firstAt) >= c.o.FailureWindow {
+		errs = c.o.Failures.ResetFailures(ctx, key)
 	}
 	total, err := c.o.Failures.BumpFailures(ctx, key, now)
-	switch {
-	case err != nil:
-		ie.CountErr = errors.Join(ie.CountErr, err)
-	case total >= c.o.FailureLimit:
-		ie.Reason = ReasonExhausted
+	if err != nil {
+		return 0, errors.Join(errs, err)
 	}
-	return ie
+	return total, errs
 }
 
-// Consume 一次性消费; 并发下只有一方成功, 其余得到 ErrAlreadyConsumed。
-func (c *Codes) Consume(ctx context.Context, p Proof) error {
+// Consume 认领 (一次性消费): 业务写入之前调, 成功才写。并发下只有一方成功, 其余得到 ErrAlreadyConsumed。
+// 成功之后清零这个 (用途, 主体) 的跨重发累计; 清零失败只经返回的 resetErr 带出 (认领已经成立)。
+func (c *Codes) Consume(ctx context.Context, p Proof) (resetErr error, err error) {
 	if !p.valid() {
-		return ErrInvalidProof
+		return nil, ErrInvalidProof
 	}
 	ok, err := c.o.Store.ConsumeCode(ctx, p.id, c.o.Now())
 	if err != nil {
-		return fmt.Errorf("%w: 消费: %w", ErrStore, err)
+		return nil, fmt.Errorf("%w: 消费: %w", ErrStore, err)
 	}
 	if !ok {
-		return ErrAlreadyConsumed
+		return nil, ErrAlreadyConsumed
 	}
-	return nil
+	if c.o.Failures != nil {
+		resetErr = c.o.Failures.ResetFailures(ctx, FailureKey(p.Purpose, p.Subject))
+	}
+	return resetErr, nil
 }

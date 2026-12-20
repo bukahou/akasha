@@ -54,10 +54,10 @@ func TestVerify_全流程与一次性消费(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Consume(ctx, proof); err != nil {
+	if _, err := c.Consume(ctx, proof); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Consume(ctx, proof); !errors.Is(err, ErrAlreadyConsumed) {
+	if _, err := c.Consume(ctx, proof); !errors.Is(err, ErrAlreadyConsumed) {
 		t.Fatalf("同一个凭据被消费了两次 (%v)", err)
 	}
 	if _, err := c.Verify(ctx, "register", "a@example.com", code); reasonOf(err) != ReasonNotFound {
@@ -132,18 +132,21 @@ func TestVerify_过期(t *testing.T) {
 	}
 }
 
-func TestVerify_计次失败时仍是码无效并带出存储错误(t *testing.T) {
+// 按行的计次存不进去时不比对: 先占名额、后比对, 占不到名额就是存储错误 (不计次地比对等于不限次)。
+func TestVerify_计次存不进去时不比对(t *testing.T) {
 	store := newFakeStore()
 	c := newCodes(t, store, 5, nil)
 	ctx := context.Background()
-	if _, err := c.Issue(ctx, "register", "a@example.com", ""); err != nil {
+	code, err := c.Issue(ctx, "register", "a@example.com", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	store.failBump = true
-	_, err := c.Verify(ctx, "register", "a@example.com", "x")
-	var ie *InvalidError
-	if !errors.As(err, &ie) || ie.CountErr == nil {
-		t.Fatalf("计次失败必须带出存储错误 (门面要留痕), 得到 %v", err)
+	if _, err := c.Verify(ctx, "register", "a@example.com", "x"); !errors.Is(err, ErrStore) {
+		t.Fatalf("计次失败应是存储错误, 得到 %v", err)
+	}
+	if _, err := c.Verify(ctx, "register", "a@example.com", code); !errors.Is(err, ErrStore) {
+		t.Fatalf("计次失败时正确的码也不比对, 得到 %v", err)
 	}
 }
 
@@ -250,12 +253,19 @@ func TestVerify_失败次数跨重发累计(t *testing.T) {
 	if _, err := c.Verify(ctx, "recover_password", "u1", "x"); reasonOf(err) != ReasonMismatch {
 		t.Fatalf("窗口过去后应重新计数, 得到 %v", err)
 	}
-	// 校验成功清零
-	if _, err := c.Verify(ctx, "recover_password", "u1", code); err != nil {
+	// 认领成功清零 (校验通过、还没认领时不清: 认领输给了并发的另一方就不算成功)
+	proof, err := c.Verify(ctx, "recover_password", "u1", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := failures.PeekFailures(ctx, FailureKey("recover_password", "u1")); n == 0 {
+		t.Fatal("还没认领就清零了累计")
+	}
+	if _, err := c.Consume(ctx, proof); err != nil {
 		t.Fatal(err)
 	}
 	if n, _, _ := failures.PeekFailures(ctx, FailureKey("recover_password", "u1")); n != 0 {
-		t.Fatalf("校验成功之后累计应清零, 还有 %d", n)
+		t.Fatalf("认领成功之后累计应清零, 还有 %d", n)
 	}
 }
 
@@ -314,7 +324,7 @@ func TestSetupCode(t *testing.T) {
 
 func TestConsume_伪造的凭据无效(t *testing.T) {
 	c := newCodes(t, newFakeStore(), 5, nil)
-	if err := c.Consume(context.Background(), Proof{Purpose: "register", Subject: "a"}); !errors.Is(err, ErrInvalidProof) {
+	if _, err := c.Consume(context.Background(), Proof{Purpose: "register", Subject: "a"}); !errors.Is(err, ErrInvalidProof) {
 		t.Fatalf("包外拼出来的凭据应当无效, 得到 %v", err)
 	}
 }

@@ -44,14 +44,8 @@ func (r *RegistrationFlows) Start(ctx context.Context, req RegistrationStart) er
 	if err := a.allowSend(ctx, messages.PurposeRegister, email); err != nil {
 		return err
 	}
-	if username != "" {
-		_, _, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: username})
-		if err != nil {
-			return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
-		}
-		if taken {
-			return newError(CodeUsernameTaken, "用户名已被占用")
-		}
+	if err := a.usernameFree(ctx, username); err != nil {
+		return err
 	}
 	owner, _, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: email})
 	if err != nil {
@@ -102,8 +96,9 @@ type Registered struct {
 
 // Complete 完成自助注册。
 //
-// 顺序: 准入 (在一切之前: 被拒的请求不碰存储, 也读不出「用户名已存在」) → 验码 (不消费) → 口令策略与泄露检查 →
-// 哈希 → 建号 (撞唯一约束 → username_taken / email_taken, 码没消费, 改个名再试) → 写口令 → 消费码 → 事件。
+// 顺序: 准入 (在一切之前: 被拒的请求不碰存储, 也读不出「用户名已存在」) → 验码 (不消费) → 用户名已占 → username_taken
+// (码没认领, 改个名再试) → 口令策略与泄露检查 → 哈希 → 认领码 (并发拿同一个码只有一方走得下去: 邮箱列没有唯一约束的
+// 表里也只建一个号) → 建号 (撞唯一约束 → username_taken / email_taken; 码已作废, 从头注册) → 写口令 → 事件。
 //
 // 建号成功而写口令失败时返回 lookup_unavailable: 账号已在、没有口令、邮箱已验证, 本人可以走找回设口令。
 func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Registered, error) {
@@ -126,6 +121,9 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err != nil {
 		return nil, err
 	}
+	if err := a.usernameFree(ctx, username); err != nil {
+		return nil, err
+	}
 	hash, advice, err := a.hashNewPassword(ctx, "", req.Password, []string{username, email})
 	if err != nil {
 		return nil, err
@@ -133,6 +131,9 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	internalID, err := newInternalID()
 	if err != nil {
 		return nil, wrapError(CodeMisconfigured, "生成内部编号失败", err)
+	}
+	if err := a.claimCode(ctx, a.codes, proof, ""); err != nil {
+		return nil, err
 	}
 	userID, err := a.cfg.Creator.CreateLocalUser(ctx, NewLocalUser{
 		InternalID: internalID, Username: username, Email: email, EmailVerified: true, Name: req.Name, AppData: req.AppData,
@@ -144,7 +145,6 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err := a.savePassword(ctx, userID, hash, now); err != nil {
 		return nil, err
 	}
-	a.consumeCode(ctx, a.codes, proof, userID)
 	a.emit(ctx, audit.Event{Kind: audit.AccountRegistered, UserID: userID, Method: string(MethodPassword)})
 	user, err := a.cfg.Users.GetUserByID(ctx, userID)
 	if err != nil {
@@ -158,6 +158,21 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 		return nil, err
 	}
 	return &Registered{UserID: userID, Step: step}, nil
+}
+
+// usernameFree 用户名还没被占 (空 = 不要用户名)。已占 → username_taken (用户名本来就公开)。
+func (a *Accounts) usernameFree(ctx context.Context, username string) error {
+	if username == "" {
+		return nil
+	}
+	_, _, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: username})
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
+	}
+	if taken {
+		return newError(CodeUsernameTaken, "用户名已被占用")
+	}
+	return nil
 }
 
 // creatorError 建号的错误: 撞唯一约束 (应用报成 username_taken / email_taken) 原样交回, 其余是存储故障。
@@ -193,7 +208,7 @@ type SetupAcceptance struct {
 
 // AcceptSetup 凭设定码设口令, 设完可以直接登录。不论注册方式 (管理员发起的重置在「关闭注册」时也要能用)。
 //
-// 顺序: 按登录名找人 (找不到与码不对同一个回答) → 验码 (不消费) → 账号可用吗 → 口令策略 → 写口令 → 消费码 →
+// 顺序: 按登录名找人 (找不到与码不对同一个回答) → 验码 (不消费) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
 // 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。
 func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance) (*Step, error) {
 	a := r.a
@@ -222,7 +237,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.Password, req.Identifier, resetBySetupCode, func() {
-		a.consumeCode(ctx, a.setupCodes, proof, userID)
+	return a.resetPassword(ctx, user, req.Password, req.Identifier, resetBySetupCode, func() error {
+		return a.claimCode(ctx, a.setupCodes, proof, userID)
 	})
 }

@@ -97,7 +97,8 @@ type EmailChanged struct {
 // ConfirmEmailChange 验码并写入新地址 (记为已验证)。
 //
 // 顺序: 验新地址的码 (不消费; 码里记着新地址, 不让调用方再报一次) → 账号可用吗 → (开了旧地址确认时) 验旧地址的码,
-// 码发往的地址仍是此刻的已验证邮箱 → 新地址已属别的账号 → email_taken → 写入 → 消费码 → 吊销其它会话
+// 码发往的地址仍是此刻的已验证邮箱 → 新地址已属别的账号 → email_taken → 认领码 (认领不到 → invalid_code, 什么都不写) →
+// 写入 → 吊销其它会话
 // (留下 KeepSession) 并把纪元推到下一秒起点 → 事件 → 通知旧地址 (不可关; 这是本人知道「找回地址被换了」的唯一途径)。
 func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailChangeConfirm) (*EmailChanged, error) {
 	a := s.a
@@ -134,12 +135,19 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 		}
 		oldProof = &p
 	}
-	if err := a.claimEmail(ctx, user.ID, newAddr); err != nil {
+	if err := a.emailFree(ctx, user.ID, newAddr); err != nil {
 		return nil, err
 	}
-	a.consumeCode(ctx, a.codes, proof, user.ID)
+	if err := a.claimCode(ctx, a.codes, proof, user.ID); err != nil {
+		return nil, err
+	}
 	if oldProof != nil {
-		a.consumeCode(ctx, a.codes, *oldProof, user.ID)
+		if err := a.claimCode(ctx, a.codes, *oldProof, user.ID); err != nil {
+			return nil, err
+		}
+	}
+	if err := a.saveVerifiedEmail(ctx, user.ID, newAddr); err != nil {
+		return nil, err
 	}
 	out := &EmailChanged{OldAddress: old, NewAddress: newAddr}
 	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, user.ID, req.KeepSession, a.now())
@@ -150,9 +158,9 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 	return out, nil
 }
 
-// claimEmail 把 address 记成这个账号已验证的邮箱。地址已属别的账号 → email_taken (调用方已证明是这个地址的主人,
-// 明说无妨); 表里的唯一约束兜底 (SaveIdentifier 撞了同样报 email_taken)。
-func (a *Accounts) claimEmail(ctx context.Context, userID account.UserID, address string) error {
+// emailFree 地址没有被别的账号占着 (库自己先查: 表里没有唯一约束的应用也挡得住)。已属别的账号 → email_taken
+// (调用方已证明是这个地址的主人, 明说无妨)。
+func (a *Accounts) emailFree(ctx context.Context, userID account.UserID, address string) error {
 	owner, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查询邮箱失败", err)
@@ -160,6 +168,11 @@ func (a *Accounts) claimEmail(ctx context.Context, userID account.UserID, addres
 	if found && owner != userID {
 		return newError(CodeEmailTaken, "邮箱已被占用")
 	}
+	return nil
+}
+
+// saveVerifiedEmail 把 address 记成这个账号已验证的邮箱; 表里的唯一约束兜底 (撞了同样报 email_taken)。
+func (a *Accounts) saveVerifiedEmail(ctx context.Context, userID account.UserID, address string) error {
 	if err := a.cfg.Identifiers.SaveIdentifier(ctx, userID, IdentifierInfo{Kind: IdentifierEmail, Value: address, Verified: true}); err != nil {
 		if CodeOf(err) == CodeEmailTaken {
 			return err

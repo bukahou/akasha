@@ -86,7 +86,7 @@ type RecoveryCompletion struct {
 // Complete 验码并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
 //
 // 顺序: 按地址找人 (找不到、地址没验证过与码不对同一个回答) → 验码 (不消费) → 码发往的地址仍是这个账号此刻的
-// 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 口令策略 → 写口令 → 消费码 → 吊销全部会话并推进纪元 →
+// 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 口令策略 → 认领码 → 写口令 → 吊销全部会话并推进纪元 →
 // 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
 func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*Step, error) {
 	a := r.a
@@ -120,8 +120,8 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.NewPassword, req.Address, resetByRecovery, func() {
-		a.consumeCode(ctx, a.codes, proof, userID)
+	return a.resetPassword(ctx, user, req.NewPassword, req.Address, resetByRecovery, func() error {
+		return a.claimCode(ctx, a.codes, proof, userID)
 	})
 }
 
@@ -133,12 +133,13 @@ const (
 	resetBySetupCode
 )
 
-// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 新口令过完整的策略 → 写入 → consume (消费码) →
+// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 新口令过完整的策略 → claim (认领码; 认领不到 →
+// invalid_code, 什么都不写) → 写入 →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
 //
 // 只有上游身份的账号经找回设口令等于加一种登录方式, Policy.NoPasswordOnUpstreamAccounts 时拒绝; 设定码由管理员发起, 不受它限制。
-func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, consume func()) (*Step, error) {
+func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, claim func() error) (*Step, error) {
 	ids, err := a.listIdentifiers(ctx, user.ID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -155,11 +156,13 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	if err != nil {
 		return nil, err
 	}
+	if err := claim(); err != nil {
+		return nil, err
+	}
 	at := a.now()
 	if err := a.savePassword(ctx, user.ID, hash, at); err != nil {
 		return nil, err
 	}
-	consume()
 	revoked, _ := a.kickSessions(ctx, user.ID, "", at)
 	a.resetAccountCounters(ctx, user.ID, ids, submitted)
 

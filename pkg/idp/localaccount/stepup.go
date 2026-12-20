@@ -210,7 +210,9 @@ func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*
 	if err != nil {
 		return nil, a.failIfRejected(ctx, handle, st, err)
 	}
-	a.consumeCode(ctx, a.codes, proof, st.UserID)
+	if err := a.claimCode(ctx, a.codes, proof, st.UserID); err != nil {
+		return nil, a.failIfRejected(ctx, handle, st, err)
+	}
 	return a.stepUpPassed(ctx, st, factorOf(MethodEmailCode, a.now()))
 }
 

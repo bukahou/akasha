@@ -157,8 +157,8 @@ func (a *Accounts) addressToVerify(ctx context.Context, st flow.State, address s
 	return "", newError(CodeInvalidRequest, "账号还没有邮箱: 要给出要验证的地址")
 }
 
-// resolveEmailCode 「必须验邮箱」: 核对码 (用途 change_email, 主体是用户编号, 码里记着发往的地址), 把那个地址
-// 记成已验证, 消费码。地址已被别的账号占用 → email_taken。
+// resolveEmailCode 「必须验邮箱」: 核对码 (用途 change_email, 主体是用户编号, 码里记着发往的地址) → 地址已属别的账号
+// → email_taken → 认领码 → 把那个地址记成已验证。
 func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code string) error {
 	if a.codes == nil {
 		return configErr("没有配置验证码 (Codes)")
@@ -167,14 +167,13 @@ func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code str
 	if err != nil {
 		return err
 	}
-	if err := a.cfg.Identifiers.SaveIdentifier(ctx, st.UserID, IdentifierInfo{Kind: IdentifierEmail, Value: proof.Payload, Verified: true}); err != nil {
-		if CodeOf(err) == CodeEmailTaken {
-			return err
-		}
-		return wrapError(CodeLookupUnavailable, "写入已验证的邮箱失败", err)
+	if err := a.emailFree(ctx, st.UserID, proof.Payload); err != nil {
+		return err
 	}
-	a.consumeCode(ctx, a.codes, proof, st.UserID)
-	return nil
+	if err := a.claimCode(ctx, a.codes, proof, st.UserID); err != nil {
+		return err
+	}
+	return a.saveVerifiedEmail(ctx, st.UserID, proof.Payload)
 }
 
 // allowSend 发码限量 (地址 → 地址每天 → 来源 → 全站); 被拒 → throttled; 留痕降级。
@@ -214,9 +213,19 @@ func (a *Accounts) verifyCode(ctx context.Context, codes *verification.Codes, pu
 	return proof, nil
 }
 
-// consumeCode 业务写入成功之后消费码; 失败只发事件 (写入已经成功, 码在有效期内再用一次也只是再做一遍同样的事)。
-func (a *Accounts) consumeCode(ctx context.Context, codes *verification.Codes, proof verification.Proof, userID account.UserID) {
-	if err := codes.Consume(ctx, proof); err != nil {
+// claimCode 认领一个核对过的码 (一次性消费), 在业务写入之前调: 认领成功才写。认领不到 (并发的另一方先用掉了) →
+// invalid_code, 什么都不写; 存储出错 → lookup_unavailable。写入在认领之后失败时码已作废, 本人重新申请。
+func (a *Accounts) claimCode(ctx context.Context, codes *verification.Codes, proof verification.Proof, userID account.UserID) error {
+	resetErr, err := codes.Consume(ctx, proof)
+	if err != nil {
 		a.emit(ctx, audit.Event{Kind: audit.VerificationConsumeFailed, UserID: userID, Reason: proof.Purpose, Detail: err.Error()})
+		if errors.Is(err, verification.ErrAlreadyConsumed) {
+			return newError(CodeInvalidCode, "码无效或已过期")
+		}
+		return wrapError(CodeLookupUnavailable, "认领码失败", err)
 	}
+	if resetErr != nil {
+		a.emit(ctx, audit.Event{Kind: audit.VerificationThrottleUnavailable, UserID: userID, Reason: proof.Purpose, Detail: resetErr.Error()})
+	}
+	return nil
 }
