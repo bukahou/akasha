@@ -18,13 +18,13 @@ type KeySet struct {
 
 // KeyRing 各用途的密钥; 只在开了对应功能时必填。
 type KeyRing struct {
-	// Codes 验证码与设定码的 HMAC 密钥 (配了 Codes 存储时必填, 每把至少 32 字节)。
+	// Codes 验证码与设定码的 HMAC 密钥 (配了 Codes 存储时必填, 每把至少 16 字节; 新配的用 DeriveKey 得到 32 字节)。
 	// 从 gokit localauth 换过来的应用: 原来的 pepper 原样放进 Current, 在途的码照常可用。
 	Codes KeySet
 }
 
-// minKeyBytes 一把密钥的最短长度。
-const minKeyBytes = 32
+// minKeyBytes 一把密钥的最短长度: 与 gokit localauth 对 pepper 的要求相同, 原来的 pepper 能原样放进来。
+const minKeyBytes = 16
 
 // minRootBytes DeriveKey 的根秘密的最短长度。
 const minRootBytes = 32

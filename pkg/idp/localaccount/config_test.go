@@ -65,6 +65,11 @@ func TestNewAccounts_开了的功能要的东西都要给(t *testing.T) {
 			t.Errorf("%s: 期望 misconfigured, 得到 %v", name, err)
 		}
 	}
+	legacy := full
+	legacy.Keys = KeyRing{Codes: KeySet{Current: []byte("pepper-of-16byte")}}
+	if _, err := NewAccounts(legacy); err != nil {
+		t.Fatalf("16 字节的旧 pepper 应能原样放进来: %v", err)
+	}
 	reg := full
 	reg.Creator, reg.Policy.Registration = stubCreator{}, RegistrationOpen
 	if _, err := NewAccounts(reg); err != nil {
