@@ -83,7 +83,9 @@ type Config struct {
 	// 来源不为空但对所有人相同 (所有请求经同一个转发、又没信任转发头) 时, 来源维度会把全站一起锁住:
 	// 库看不出这种情况, 要么修正 SourceKey, 要么关掉来源维度 (Policy.Login.SourceDimension)。
 	SourceKey func(ctx context.Context) string
-	// Events 事件 (在请求的 ctx 里同步调, 动作做完之后); nil = 不通知。
+	// Events 事件 (在请求的 ctx 里同步调, 动作做完之后); nil = 不通知。例外: 请求之外的投递失败
+	// (verification.send_failed、email.notify_failed) 在投递的 goroutine 里发, ctx 与请求脱钩 ——
+	// 所以观察者要能被并发调用。
 	Events audit.Observer
 	// Logger nil = 写日志那一刻的 slog.Default()。
 	Logger *slog.Logger
