@@ -265,3 +265,35 @@ func TestHasher_每条路径都做了工作_阳性对照(t *testing.T) {
 		t.Fatalf("没有补齐的小参数变体本应很快返回, 实测 %v: 这条对照失效了", d)
 	}
 }
+
+// 假哈希与当前参数同源于一次构造: 参数不一致的假哈希做的工作量与真校验不同。
+func TestNewHasher_假哈希按当前参数现生成(t *testing.T) {
+	p := fastParams()
+	p.Memory, p.Time, p.LegacyBcryptCost = 128, 2, 5
+	h := newHasher(t, p)
+	if h.dummyArgon.params != (argon2Params{memory: 128, time: 2, threads: 1}) || len(h.dummyArgon.key) != keyBytes || len(h.dummyArgon.salt) != saltBytes {
+		t.Fatalf("argon2id 假哈希的参数与当前不同: %+v", h.dummyArgon.params)
+	}
+	if c, ok := bcryptCost(h.dummyBcrypt); !ok || c != 5 {
+		t.Fatalf("bcrypt 假哈希的 cost 是 %d (%v), 期望 5", c, ok)
+	}
+	p.LegacyBcryptCost = 0
+	if newHasher(t, p).dummyBcrypt != "" {
+		t.Fatal("不补齐 bcrypt 时不该生成 bcrypt 假哈希")
+	}
+}
+
+// 演示错误不坍缩会怎样泄露: 「口令不对」与「账号没有口令 (空哈希)」得到的底层错误不同,
+// 调用方的兜底分支会把后者映射成另一个回答。Verify 只给结论, 这两种在它之外不可区分。
+func TestHasher_错误不坍缩的对照(t *testing.T) {
+	stored := mustBcrypt(t, "pw", bcrypt.MinCost)
+	errMismatch := bcrypt.CompareHashAndPassword([]byte(stored), []byte("wrong"))
+	errEmpty := bcrypt.CompareHashAndPassword(nil, []byte("wrong"))
+	if errMismatch == nil || errEmpty == nil || errMismatch.Error() == errEmpty.Error() {
+		t.Fatalf("两种底层错误本应不同 (%v / %v): 这条对照失效了", errMismatch, errEmpty)
+	}
+	h := newHasher(t, fastParams())
+	if verify(t, h, stored, "wrong") != verify(t, h, "", "wrong") {
+		t.Fatal("Verify 对两种情况给出了不同的结论")
+	}
+}
