@@ -100,8 +100,10 @@ type Step struct {
 // SignInMethod 一个账号的一种登录方式 (给「登录方式」页与管理面)。
 type SignInMethod struct {
 	Kind MethodKind
-	// ID passkey 的凭据编号、上游的 provider + subject; 口令与 TOTP 为空
+	// ID passkey 的凭据编号、上游的 "provider:subject" (给页面当键); 口令与 TOTP 为空
 	ID string
+	// Provider、Subject 上游身份 (Kind 为 upstream 时; 解绑时原样交回 UnlinkUpstream)
+	Provider, Subject string
 	// Label passkey 的名字、上游的展示名
 	Label                 string
 	CreatedAt, LastUsedAt time.Time

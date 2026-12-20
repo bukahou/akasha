@@ -1,0 +1,177 @@
+package localaccount
+
+import (
+	"context"
+	"errors"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
+)
+
+// 登录方式: 口令 (本地凭据) 与上游身份 (关联) 并列, 一个账号可以有多条。规则在 account
+// (一个上游身份只属于一个账号、最后一种不能去掉), 这里只把两边合起来、加上近期认证、事件与通知。
+
+// UpstreamIdentity 绑定时交上来的上游身份 (应用已经走完一次上游往返、验完了令牌)。
+type UpstreamIdentity struct {
+	Provider string
+	Subject  string
+	// Email 上游给的邮箱: 只记在关联上供审计, 不当已验证的邮箱用 (那只是上游的说法)
+	Email string
+}
+
+// localMethods 账号的本地第一因素凭据有几条 (有认得出的口令算 1), 与口令记录。
+func (a *Accounts) localMethods(ctx context.Context, userID account.UserID) (int, PasswordRecord, error) {
+	if a.cfg.Passwords == nil {
+		return 0, PasswordRecord{}, nil
+	}
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return 0, rec, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	if passwordhash.Recognized(rec.Hash) {
+		return 1, rec, nil
+	}
+	return 0, rec, nil
+}
+
+// methodsOf 一个账号的全部登录方式 (不要求账号可用: 管理面也看停用的账号)。
+func (a *Accounts) methodsOf(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {
+	if userID == "" {
+		return nil, newError(CodeInvalidRequest, "要带用户编号")
+	}
+	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
+	}
+	if user == nil {
+		return nil, newError(CodeUserNotFound, "用户不存在")
+	}
+	local, rec, err := a.localMethods(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	count, ids, err := account.CountSignInMethods(ctx, a.cfg.Identities, userID, local)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取上游身份失败", err)
+	}
+	removable := count.Removable()
+	out := make([]SignInMethod, 0, count.Total())
+	if local > 0 {
+		out = append(out, SignInMethod{Kind: MethodPassword, CreatedAt: rec.ChangedAt, Removable: removable})
+	}
+	for _, fi := range ids {
+		out = append(out, SignInMethod{
+			Kind: MethodUpstream, ID: fi.Provider + ":" + fi.Subject, Provider: fi.Provider, Subject: fi.Subject,
+			Label: fi.Provider, CreatedAt: fi.CreatedAt, Removable: removable,
+		})
+	}
+	return out, nil
+}
+
+// List 一个账号的登录方式 (给「登录方式」页): 口令 (有的话) 与绑着的上游身份, 各自能不能单独去掉。
+func (m *SignInMethods) List(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {
+	return m.a.methodsOf(ctx, userID)
+}
+
+// LinkUpstream 给账号绑一个上游身份 (应用已经走完一次上游往返; 往返要由带会话与 CSRF 防护的后端请求发起,
+// 不能是可以直接打开的链接)。要近期认证。已属本账号 → 成功 (什么都不写); 已属别的账号 → identity_taken (不合并)。
+// 绑上之后一定通知 (加了一种登录方式; 通知不可关)。
+func (m *SignInMethods) LinkUpstream(ctx context.Context, proof Authentication, id UpstreamIdentity) error {
+	a := m.a
+	if a.cfg.Identities == nil {
+		return configErr("绑定上游身份要 Identities")
+	}
+	if id.Provider == "" || id.Subject == "" {
+		return newError(CodeInvalidRequest, "绑定要带上游名与上游编号")
+	}
+	if err := a.checkProof(proof, "", AssuranceAAL1); err != nil {
+		return err
+	}
+	user, err := a.usableUser(ctx, proof.UserID)
+	if err != nil {
+		return err
+	}
+	added, err := account.LinkIdentity(ctx, a.cfg.Identities, user.ID, account.FederatedIdentity{
+		Provider: id.Provider, Subject: id.Subject, Email: id.Email, CreatedAt: a.now(),
+	})
+	switch {
+	case errors.Is(err, account.ErrIdentityTaken):
+		a.emit(ctx, audit.Event{Kind: audit.IdentityLinkFailed, UserID: user.ID, Provider: id.Provider, Reason: string(CodeIdentityTaken)})
+		return newError(CodeIdentityTaken, "这个上游身份已属于另一个账号")
+	case err != nil:
+		a.emit(ctx, audit.Event{Kind: audit.IdentityLinkFailed, UserID: user.ID, Provider: id.Provider, Reason: string(CodeLookupUnavailable), Detail: err.Error()})
+		return wrapError(CodeLookupUnavailable, "绑定上游身份失败", err)
+	case !added:
+		return nil
+	}
+	a.emit(ctx, audit.Event{Kind: audit.IdentityLinked, UserID: user.ID, Provider: id.Provider})
+	a.notifyUser(ctx, user.ID, messages.NoticeIdentityLinked)
+	return nil
+}
+
+// UnlinkUpstream 解绑账号的一个上游身份。要近期认证。本来就没绑 → 成功 (什么都不做); 解绑之后一种登录方式都不剩
+// → last_sign_in_method。解绑了发通知 (可关)。
+func (m *SignInMethods) UnlinkUpstream(ctx context.Context, proof Authentication, provider, subject string) error {
+	a := m.a
+	if a.cfg.Identities == nil {
+		return configErr("解绑上游身份要 Identities")
+	}
+	if err := a.checkProof(proof, "", AssuranceAAL1); err != nil {
+		return err
+	}
+	user, err := a.usableUser(ctx, proof.UserID)
+	if err != nil {
+		return err
+	}
+	local, _, err := a.localMethods(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	removed, err := account.UnlinkIdentity(ctx, a.cfg.Identities, user.ID, provider, subject, local)
+	switch {
+	case errors.Is(err, account.ErrLastSignInMethod):
+		return newError(CodeLastSignInMethod, "这是账号仅剩的一种登录方式")
+	case err != nil:
+		return wrapError(CodeLookupUnavailable, "解绑上游身份失败", err)
+	case !removed:
+		return nil
+	}
+	a.emit(ctx, audit.Event{Kind: audit.IdentityUnlinked, UserID: user.ID, Provider: provider})
+	a.notifyUser(ctx, user.ID, messages.NoticeIdentityUnlinked)
+	return nil
+}
+
+// Remove 去掉账号的口令。要近期认证。账号本来没有 (认得出的) 口令 → 成功 (什么都不做); 去掉之后一种登录方式都不剩
+// → last_sign_in_method。不吊销会话 (只是少了一种登录方式); 发通知 (可关)。
+func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) error {
+	a := p.a
+	if a.hasher == nil {
+		return configErr("没有配置口令 (Passwords)")
+	}
+	if err := a.checkProof(proof, "", AssuranceAAL1); err != nil {
+		return err
+	}
+	user, err := a.usableUser(ctx, proof.UserID)
+	if err != nil {
+		return err
+	}
+	local, _, err := a.localMethods(ctx, user.ID)
+	if err != nil || local == 0 {
+		return err
+	}
+	count, _, err := account.CountSignInMethods(ctx, a.cfg.Identities, user.ID, local)
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "读取上游身份失败", err)
+	}
+	if count.CheckRemoval(1) != nil {
+		return newError(CodeLastSignInMethod, "口令是账号仅剩的一种登录方式")
+	}
+	if err := a.cfg.Passwords.RemovePassword(ctx, user.ID); err != nil {
+		return wrapError(CodeLookupUnavailable, "去掉口令失败", err)
+	}
+	a.emit(ctx, audit.Event{Kind: audit.PasswordRemoved, UserID: user.ID})
+	a.notifyUser(ctx, user.ID, messages.NoticePasswordRemoved)
+	return nil
+}
