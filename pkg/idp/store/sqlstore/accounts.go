@@ -131,6 +131,9 @@ func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p a
 
 // SetEnabled 启用或停用一个账号 (应用的管理功能用; 不在 account.Store 里)。账号不存在时返回 ErrNoSuchUser。
 // 停用之后, 库下一次读这个账号 (登录、续跑、换令牌、/userinfo) 就拒绝它。
+//
+// 受影响 0 行不等于没有这个账号: MySQL / TiDB 默认按「实际改变的行数」回报, 账号本来就是这个状态、更新时刻又落在
+// 同一秒时一列都没变。0 行时再查一次这个编号在不在。
 func (a *Accounts) SetEnabled(ctx context.Context, userID account.UserID, enabled bool) error {
 	res, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET enabled = ?, updated_at = ? WHERE id = ?`),
 		boolInt(enabled), unixFloor(time.Now()), string(userID))
@@ -141,8 +144,16 @@ func (a *Accounts) SetEnabled(ctx context.Context, userID account.UserID, enable
 	if err != nil {
 		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
 	}
-	if n == 0 {
+	if n > 0 {
+		return nil
+	}
+	var one int
+	err = a.db.QueryRowContext(ctx, a.d.bind(`SELECT 1 FROM idp_users WHERE id = ?`), string(userID)).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoSuchUser
+	case err != nil:
+		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
 	}
 	return nil
 }

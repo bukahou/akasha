@@ -22,6 +22,8 @@
 //
 // sql_mode 含 STRICT_TRANS_TABLES (两者的默认): 否则超长的值被截断而不是报错。TiDB 用悲观事务 (默认)。
 // 不要求 multiStatements (建表步骤每项一条语句) 与 parseTime (时刻是整数)。表上的 CHECK 约束 TiDB 默认不执行。
+// UPDATE 的受影响行数按默认的「实际改变的行数」或 clientFoundRows 的「匹配到的行数」都对: 按行数判定的写在匹配到时
+// 总会改变至少一列, 做不到的 (SetEnabled) 在 0 行时另查一次这一行在不在。
 //
 // # SQLite 的连接设置
 //

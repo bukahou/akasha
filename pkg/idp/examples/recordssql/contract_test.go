@@ -207,3 +207,39 @@ func TestColumns_MySQL(t *testing.T) {
 		t.Error("129 个字符的名字建号成功了")
 	}
 }
+
+// SetEnabled 在各后端上: 设成已经是的那个值 (同一秒里连设两次、建号之后马上设成可用) 不报「没有这个账号」 ——
+// MySQL / TiDB 默认按「实际改变的行数」回报, 一列都没变时是 0 行; 没有的编号照样报 ErrNoSuchUser。
+func TestAccounts_SetEnabled(t *testing.T) {
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			ctx := t.Context()
+			a, err := sqlstore.NewAccounts(b.open(t), b.d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subject := fmt.Sprintf("set-enabled-%d", time.Now().UnixNano())
+			u := &account.User{InternalID: account.DeriveInternalID("p", subject), Name: "n", Enabled: true}
+			if err := a.CreateUserWithIdentity(ctx, u, &account.FederatedIdentity{Provider: "p", Subject: subject}); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.SetEnabled(ctx, u.ID, true); err != nil {
+				t.Fatalf("建号之后马上设成可用: %v", err)
+			}
+			for i := range 5 {
+				for _, enabled := range []bool{false, false, true, true} {
+					if err := a.SetEnabled(ctx, u.ID, enabled); err != nil {
+						t.Fatalf("第 %d 轮 SetEnabled(%v): %v", i, enabled, err)
+					}
+					got, err := a.GetUserByID(ctx, u.ID)
+					if err != nil || got == nil || got.Enabled != enabled {
+						t.Fatalf("SetEnabled(%v) 之后读到 %+v (%v)", enabled, got, err)
+					}
+				}
+			}
+			if err := a.SetEnabled(ctx, "no-such-user", false); !errors.Is(err, sqlstore.ErrNoSuchUser) {
+				t.Fatalf("没有的编号: %v", err)
+			}
+		})
+	}
+}
