@@ -116,15 +116,21 @@ jobs:
   # 不单独跑, sqlstore 与示例应用的回归在 CI 里完全不可见。
   # MySQL 8 与 TiDB 各起一个一次性容器 (root 空密码只存在于容器里): 原子自增与读回、并发轮换、受影响行数、
   # 会话时区不是 UTC 的连接, 只能对着真实引擎验。测试自己建、删 akasha_scratch_ 开头的临时库。
+  # MySQL 跑两个版本: 8.0 与 8.4 LTS (8.4 改了若干默认值, 默认认证方式也变了), 各一遍全套。
   test-idp-examples:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mysql: ['8.0.45', '8.4.8']
+    name: test-idp-examples (mysql ${{ matrix.mysql }})
     defaults:
       run:
         working-directory: pkg/idp/examples
     services:
       mysql:
-        image: mysql:8.0.45
+        image: mysql:${{ matrix.mysql }}
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
         ports:

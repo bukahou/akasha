@@ -34,5 +34,6 @@
 //
 // 与库 (pkg/idp) 在同一个提交上打两个 tag: pkg/idp/vX.Y.Z 与 pkg/idp/localaccount/redisstore/vA.B.C;
 // 那个提交里本模块 go.mod 的 require 写 pkg/idp vX.Y.Z (仓里平时是占位版本, 靠 replace 指向同一个仓里的库;
-// replace 只对本模块自己生效, 引用本模块的应用看到的是 require 里的版本)。
+// replace 只对本模块自己生效, 引用本模块的应用看到的是 require 里的版本)。发布流水线核对 require 的库版本就是
+// 同一个提交上的库 tag, 并在这个组合 (发布的本模块 + 它 require 的库) 上跑一遍本模块的测试。
 package redisstore
