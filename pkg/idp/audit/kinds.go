@@ -76,6 +76,8 @@ const (
 	AccountCreatedByAdmin Kind = "account.created_by_admin"
 	// AccountBootstrapped 启动时建了第一个管理员
 	AccountBootstrapped Kind = "account.bootstrapped"
+	// AccountUnlocked 管理员清零了一个账号在账号维度上的登录失败计数 (Actor; Attempted = 交来的登录名)
+	AccountUnlocked Kind = "account.unlocked"
 	// PasswordRemoved 去掉了口令
 	PasswordRemoved Kind = "password.removed"
 	// PasswordRehashed 登录成功时把存量哈希升级成了当前算法与参数
@@ -151,7 +153,7 @@ func AllKinds() []Kind {
 		VerificationCodeMismatch, VerificationExhausted, VerificationConsumeFailed,
 		AccountRegistered, RecoveryAddressChanged, EmailChanged, EmailNotifyFailed,
 
-		AccountCreatedByAdmin, AccountBootstrapped, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
+		AccountCreatedByAdmin, AccountBootstrapped, AccountUnlocked, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
 		UsernameChanged, ProfileUpdated, SessionRevoked, SessionsRevokedEveryone, SessionReuseGrace,
 		IdentityLinked, IdentityUnlinked, IdentityLinkFailed,
 		AccountDeletionStarted, AccountDeleted, AccountDeletionFailed,
