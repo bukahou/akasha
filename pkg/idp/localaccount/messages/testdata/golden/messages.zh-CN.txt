@@ -12,15 +12,15 @@ Subject: [Example] 注册验证码
 —— Example
 
 ===== code.recover_password =====
-Subject: [Example] 找回口令的验证码
+Subject: [Example] 重置密码验证码
 
-有人申请重设这个邮箱所属账号的口令。验证码是：
+有人申请重置这个邮箱所绑定账号的密码。验证码是：
 
     123456
 
 10 分钟内有效，只能用一次。
 
-如果这不是你本人申请的，忽略这封信即可，口令不会改变。
+如果这不是你本人申请的，忽略这封信即可，密码不会改变。
 
 —— Example
 
@@ -38,9 +38,9 @@ Subject: [Example] 验证邮箱地址
 —— Example
 
 ===== code.setup_password =====
-Subject: [Example] 设定口令
+Subject: [Example] 设置密码
 
-请用下面的设定码为你的账号设定口令：
+请用下面的设定码为你的账号设置密码：
 
     ABCDEFGHIJKLMNOPQRSTUVWXYZ
 
@@ -81,7 +81,7 @@ Subject: [Example] 有人用你的邮箱尝试注册
 
 有人试图用这个邮箱地址注册新账号。这个地址已经属于一个账号，所以没有新建。
 
-如果是你本人，直接登录即可；忘了口令可以用「找回口令」。如果不是你，忽略这封信即可。
+如果是你本人，直接登录即可；忘记密码可以使用「找回密码」。如果不是你，忽略这封信即可。
 
 —— Example
 
@@ -95,45 +95,45 @@ Subject: [Example] 账号的邮箱已更改
 —— Example
 
 ===== notice.password_changed =====
-Subject: [Example] 口令已更改
+Subject: [Example] 密码已修改
 
-你的账号的口令刚刚更改。
+你的账号密码刚刚被修改。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
 —— Example
 
 ===== notice.password_set =====
-Subject: [Example] 账号设定了口令
+Subject: [Example] 账号已设置密码
 
-你的账号刚刚设定了口令，以后也可以用口令登录。
+你的账号刚刚设置了密码，以后也可以用密码登录。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
 —— Example
 
 ===== notice.password_removed =====
-Subject: [Example] 账号去掉了口令
+Subject: [Example] 账号已移除密码
 
-你的账号刚刚去掉了口令，以后不能再用口令登录。
+你的账号刚刚移除了密码，以后不能再用密码登录。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
 —— Example
 
 ===== notice.recovery_completed =====
-Subject: [Example] 口令已经找回重设
+Subject: [Example] 密码已重置
 
-你的账号的口令刚刚经「找回口令」重设。
+你的账号密码刚刚通过「找回密码」重置。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
 —— Example
 
 ===== notice.setup_issued =====
-Subject: [Example] 管理员发起了口令重设
+Subject: [Example] 管理员发起了密码重置
 
-管理员为你的账号发起了口令重设。你会另外收到一个设定码（或由管理员转交给你），凭它设定新口令。
+管理员为你的账号发起了密码重置。你会另外收到一个设定码（或由管理员转交给你），凭它设置新密码。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
@@ -221,18 +221,18 @@ Subject: [Example] 删除了一个通行密钥
 —— Example
 
 ===== notice.password_changed (support) =====
-Subject: [Example] 口令已更改
+Subject: [Example] 密码已修改
 
-你的账号的口令刚刚更改。
+你的账号密码刚刚被修改。
 
 如果这不是你本人的操作，请立即经 https://example.com/help 联系我们。
 
 —— Example
 
 ===== notice.password_changed (unnamed) =====
-Subject: 口令已更改
+Subject: 密码已修改
 
-你的账号的口令刚刚更改。
+你的账号密码刚刚被修改。
 
 如果这不是你本人的操作，请立即联系这个服务的管理员。
 

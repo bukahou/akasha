@@ -25,13 +25,13 @@
 {{template "signature" .}}
 {{end}}
 
-{{- define "code.recover_password.subject"}}{{template "service" .}}找回口令的验证码{{end}}
+{{- define "code.recover_password.subject"}}{{template "service" .}}重置密码验证码{{end}}
 {{- define "code.recover_password.text"}}
-有人申请重设这个邮箱所属账号的口令。验证码是：
+有人申请重置这个邮箱所绑定账号的密码。验证码是：
 
 {{template "code" .}}
 
-如果这不是你本人申请的，忽略这封信即可，口令不会改变。
+如果这不是你本人申请的，忽略这封信即可，密码不会改变。
 
 {{template "signature" .}}
 {{end}}
@@ -47,9 +47,9 @@
 {{template "signature" .}}
 {{end}}
 
-{{- define "code.setup_password.subject"}}{{template "service" .}}设定口令{{end}}
+{{- define "code.setup_password.subject"}}{{template "service" .}}设置密码{{end}}
 {{- define "code.setup_password.text"}}
-请用下面的设定码为你的账号设定口令：
+请用下面的设定码为你的账号设置密码：
 
 {{template "code" .}}
 
@@ -84,7 +84,7 @@
 {{- define "notice.existing_account.text"}}
 有人试图用这个邮箱地址注册新账号。这个地址已经属于一个账号，所以没有新建。
 
-如果是你本人，直接登录即可；忘了口令可以用「找回口令」。如果不是你，忽略这封信即可。
+如果是你本人，直接登录即可；忘记密码可以使用「找回密码」。如果不是你，忽略这封信即可。
 
 {{template "signature" .}}
 {{end}}
@@ -98,45 +98,45 @@
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_changed.subject"}}{{template "service" .}}口令已更改{{end}}
+{{- define "notice.password_changed.subject"}}{{template "service" .}}密码已修改{{end}}
 {{- define "notice.password_changed.text"}}
-你的账号的口令刚刚更改。
+你的账号密码刚刚被修改。
 
 {{template "not_you" .}}
 
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_set.subject"}}{{template "service" .}}账号设定了口令{{end}}
+{{- define "notice.password_set.subject"}}{{template "service" .}}账号已设置密码{{end}}
 {{- define "notice.password_set.text"}}
-你的账号刚刚设定了口令，以后也可以用口令登录。
+你的账号刚刚设置了密码，以后也可以用密码登录。
 
 {{template "not_you" .}}
 
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_removed.subject"}}{{template "service" .}}账号去掉了口令{{end}}
+{{- define "notice.password_removed.subject"}}{{template "service" .}}账号已移除密码{{end}}
 {{- define "notice.password_removed.text"}}
-你的账号刚刚去掉了口令，以后不能再用口令登录。
+你的账号刚刚移除了密码，以后不能再用密码登录。
 
 {{template "not_you" .}}
 
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.recovery_completed.subject"}}{{template "service" .}}口令已经找回重设{{end}}
+{{- define "notice.recovery_completed.subject"}}{{template "service" .}}密码已重置{{end}}
 {{- define "notice.recovery_completed.text"}}
-你的账号的口令刚刚经「找回口令」重设。
+你的账号密码刚刚通过「找回密码」重置。
 
 {{template "not_you" .}}
 
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.setup_issued.subject"}}{{template "service" .}}管理员发起了口令重设{{end}}
+{{- define "notice.setup_issued.subject"}}{{template "service" .}}管理员发起了密码重置{{end}}
 {{- define "notice.setup_issued.text"}}
-管理员为你的账号发起了口令重设。你会另外收到一个设定码（或由管理员转交给你），凭它设定新口令。
+管理员为你的账号发起了密码重置。你会另外收到一个设定码（或由管理员转交给你），凭它设置新密码。
 
 {{template "not_you" .}}
 
