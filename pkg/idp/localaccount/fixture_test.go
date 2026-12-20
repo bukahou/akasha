@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ type userRow struct {
 type directory struct {
 	mu       sync.Mutex
 	rows     map[account.UserID]*userRow
+	links    map[account.UserID][]account.FederatedIdentity
 	next     int
 	failFind bool
 	failLoad bool
@@ -38,7 +40,34 @@ type directory struct {
 	finds    int
 }
 
-func newDirectory() *directory { return &directory{rows: map[account.UserID]*userRow{}} }
+func newDirectory() *directory {
+	return &directory{rows: map[account.UserID]*userRow{}, links: map[account.UserID][]account.FederatedIdentity{}}
+}
+
+// link 给账号绑一个上游身份 (IdentityLinker 的数据)。
+func (d *directory) link(id account.UserID, provider, subject string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.links[id] = append(d.links[id], account.FederatedIdentity{UserID: id, Provider: provider, Subject: subject})
+}
+
+func (d *directory) ListIdentities(_ context.Context, id account.UserID) ([]account.FederatedIdentity, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.links[id]), nil
+}
+
+func (d *directory) AddIdentity(_ context.Context, id account.UserID, fi account.FederatedIdentity) error {
+	d.link(id, fi.Provider, fi.Subject)
+	return nil
+}
+
+func (d *directory) RemoveIdentity(_ context.Context, id account.UserID, provider, subject string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.links[id] = slices.DeleteFunc(d.links[id], func(fi account.FederatedIdentity) bool { return fi.Provider == provider && fi.Subject == subject })
+	return nil
+}
 
 func (d *directory) add(username, email string, verified bool, hash string) account.UserID {
 	d.mu.Lock()
@@ -340,7 +369,7 @@ func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 		codes: memstore.NewCodes(), epochs: memstore.NewEpochs(), source: "203.0.113.7"}
 	h.sessions = memstore.NewSessions(memstore.WithClock(h.clk.now))
 	cfg := localaccount.Config{
-		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir,
+		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir,
 		Flows: memstore.NewFlows(memstore.WithClock(h.clk.now)), LoginCounters: h.counters, Codes: h.codes,
 		Revoker: h.sessions, Epochs: h.epochs, Messages: h.box,
 		Policy: localaccount.Policy{
@@ -351,6 +380,7 @@ func newHarness(t *testing.T, mutate ...func(c *localaccount.Config)) *harness {
 		SourceKey: func(context.Context) string { return h.source },
 		Events:    h.ev.observe,
 		Clock:     h.clk.now,
+		Logger:    slog.New(slog.DiscardHandler),
 	}
 	for _, m := range mutate {
 		m(&cfg)
@@ -418,3 +448,5 @@ func wantCode(t *testing.T, err error, want localaccount.Code) *localaccount.Err
 
 // strongPassword 能过默认口令策略的口令。
 const strongPassword = "correct horse battery staple"
+
+func accountID(s string) account.UserID { return account.UserID(s) }

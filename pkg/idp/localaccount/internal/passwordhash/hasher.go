@@ -207,3 +207,16 @@ func (h *Hasher) acquire(ctx context.Context) (func(), error) {
 		return nil, ctx.Err()
 	}
 }
+
+// Recognized stored 是不是一个认得出的口令哈希 (argon2id 或 bcrypt)。空串、占位串、损坏的值都不是:
+// 这样的账号算「没有可用的口令」(不给出口令这种再认证方式、可以加口令)。
+func Recognized(stored string) bool {
+	if _, ok := parseArgon2(stored); ok {
+		return true
+	}
+	_, ok := bcryptCost(stored)
+	return ok && len(stored) == bcryptHashLen
+}
+
+// bcryptHashLen 一个完整的 bcrypt 哈希串的长度 ($2b$10$ + 22 位盐 + 31 位哈希)。
+const bcryptHashLen = 60

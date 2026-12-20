@@ -297,3 +297,20 @@ func TestHasher_错误不坍缩的对照(t *testing.T) {
 		t.Fatal("Verify 对两种情况给出了不同的结论")
 	}
 }
+
+func TestRecognized(t *testing.T) {
+	h := newHasher(t, fastParams())
+	argon, err := h.Hash(context.Background(), "a long enough password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := bcrypt.GenerateFromPassword([]byte("x"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stored, want := range map[string]bool{argon: true, string(legacy): true, "": false, "!": false, "$argon2id$v=19$m=1,t=1,p=1$bad$bad": false, "$2b$04$short": false} {
+		if got := Recognized(stored); got != want {
+			t.Errorf("Recognized(%q) = %v, 期望 %v", stored, got, want)
+		}
+	}
+}
