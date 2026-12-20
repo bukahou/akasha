@@ -85,7 +85,8 @@ var declaredDeps = map[string][]string{
 	// 本地账号模块 (给不嵌 Engine 也能用的应用): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
 	// 用户编号是 account.UserID, 上游身份关联的小接口在 account, 事件经 audit 通知;
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
-	"localaccount": {"account", "audit", "i18n"},
+	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema
+	"localaccount": {"account", "audit", "i18n", "sqlschema"},
 }
 
 // modulePath 本模块的路径。

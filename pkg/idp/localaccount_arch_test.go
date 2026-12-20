@@ -20,6 +20,7 @@ var localAccountDeps = map[string][]string{
 	"localaccount":                       {"account", "audit", "localaccount/internal/admission", "localaccount/internal/attempts", "localaccount/internal/breach", "localaccount/internal/flow", "localaccount/internal/passwordhash", "localaccount/internal/session", "localaccount/internal/verification", "localaccount/messages"},
 	"localaccount/messages":              {"i18n"},
 	"localaccount/memstore":              {"account", "audit", "localaccount"},
+	"localaccount/sqlstore":              {"account", "localaccount", "sqlschema"},
 	"localaccount/localaccounttest":      {"account", "localaccount"},
 	"localaccount/internal/admission":    {},
 	"localaccount/internal/attempts":     {},
