@@ -338,6 +338,21 @@ func (d *directory) SavePassword(_ context.Context, id account.UserID, rec local
 	return nil
 }
 
+// UpgradePasswordHash 只在存的仍是 oldHash 时换。
+func (d *directory) UpgradePasswordHash(_ context.Context, id account.UserID, oldHash, newHash string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failSave {
+		return false, errStoreDown
+	}
+	r, ok := d.rows[id]
+	if !ok || r.password.Hash != oldHash {
+		return false, nil
+	}
+	r.password.Hash = newHash
+	return true, nil
+}
+
 // RemovePassword 用户已不存在时什么都不做 (注销重跑时会走到)。
 func (d *directory) RemovePassword(_ context.Context, id account.UserID) error {
 	d.mu.Lock()

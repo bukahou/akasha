@@ -158,3 +158,11 @@ func TestFixture_标识存储过契约(t *testing.T) {
 		}}
 	})
 }
+
+// 测试替身的口令列守 PasswordStore 的约定: 跑一遍契约。
+func TestFixture_口令存储过契约(t *testing.T) {
+	localaccounttest.RunPasswordStore(t, func(*testing.T) localaccounttest.PasswordFixture {
+		d := newDirectory()
+		return localaccounttest.PasswordFixture{Store: d, Seed: func(context.Context) (account.UserID, error) { return d.add("", "", false, ""), nil }}
+	})
+}

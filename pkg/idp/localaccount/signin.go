@@ -102,20 +102,27 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 	return a.completeSignIn(ctx, user, []flow.Factor{factorOf(MethodPassword, now)}, rec.MustChange, nil)
 }
 
-// rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 修改时刻不变
-// (不是改口令, 不能让会话失效)。失败只发事件, 不挡登录 (下次登录再试)。
+// rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 只在存的仍是这次核对过的
+// 那一个哈希时写 (MustChange、修改时刻不动: 不是改口令)。这期间口令被改了 / 去掉了 → 不写 (旧口令不能被写回去),
+// 发 password.rehash_failed (Reason = password_changed)。失败只发事件, 不挡登录 (下次登录再试)。
 func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec PasswordRecord, plain string) {
 	hash, err := a.hasher.Hash(ctx, plain)
+	upgraded := false
 	if err == nil {
-		rec.Hash = hash
-		err = a.cfg.Passwords.SavePassword(ctx, userID, rec)
+		upgraded, err = a.cfg.Passwords.UpgradePasswordHash(ctx, userID, rec.Hash, hash)
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashFailed, UserID: userID, Detail: err.Error()})
-		return
+	case !upgraded:
+		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashFailed, UserID: userID, Reason: reasonPasswordChanged})
+	default:
+		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashed, UserID: userID})
 	}
-	a.emit(ctx, audit.Event{Kind: audit.PasswordRehashed, UserID: userID})
 }
+
+// reasonPasswordChanged 就地升级没写: 校验之后口令已被改了或去掉了。
+const reasonPasswordChanged = "password_changed"
 
 // UpstreamSignIn 上游 (第三方) 登录成功之后汇入同一条流程: 应用 (或 Engine 的钩子) 已经验完上游的令牌、
 // 找到了对应的账号。

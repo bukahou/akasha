@@ -39,6 +39,9 @@ func (stubPasswords) SavePassword(context.Context, account.UserID, PasswordRecor
 func (stubPasswords) RemovePassword(context.Context, account.UserID) error {
 	panic("构造期不该写口令")
 }
+func (stubPasswords) UpgradePasswordHash(context.Context, account.UserID, string, string) (bool, error) {
+	panic("构造期不该写口令")
+}
 
 type stubCounters struct{}
 

@@ -102,12 +102,18 @@ type PasswordRecord struct {
 	ChangedAt time.Time
 }
 
-// PasswordStore 口令的存取 (开口令时)。应用可以读写自己的列, 也可以用库的 sqlstore。
+// PasswordStore 口令的存取 (开口令时)。应用可以读写自己的列, 也可以用库的 sqlstore。实现跑一遍
+// localaccounttest.RunPasswordStore。
 type PasswordStore interface {
 	// LoadPassword 没有口令时返回空的记录, 不是错误。userID 为空时同样返回空记录、不报错, 且要像查一个不存在的编号
 	// 那样真的查一次: 登录名找不到人时库也调它一次, 让请求路径上的调用与耗时不随账号在不在而变。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
 	SavePassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error
+	// UpgradePasswordHash 就地升级 (登录成功时把存量哈希换成当前的算法与参数): 只在存的哈希仍是 oldHash 时换成 newHash,
+	// MustChange 与 ChangedAt 不动; 换了返回 true。必须是单条带条件的写 (UPDATE … SET hash = ? WHERE id = ? AND hash = ?,
+	// 按受影响行数判): 校验与写回之间隔着一次完整的哈希, 这期间本人改了口令、或管理员去掉了口令, 无条件的写回会把旧口令
+	// 写回去 (新口令失效、旧口令复活)。
+	UpgradePasswordHash(ctx context.Context, userID account.UserID, oldHash, newHash string) (bool, error)
 	// RemovePassword 没有口令、或用户已不存在时返回 nil (注销失败之后重跑会走到)。
 	RemovePassword(ctx context.Context, userID account.UserID) error
 }
