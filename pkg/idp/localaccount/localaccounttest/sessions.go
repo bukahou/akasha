@@ -216,7 +216,7 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			if _, out, _ := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t4"), Base.Add(time.Hour), Base, localaccount.Device{}); out != localaccount.RotateReplayed {
 				return failf("再发之后上一个哈希应仍认得, 得到 %v", out)
 			}
-			if err := s.RevokeSession(ctx, u1, c.ID); err != nil {
+			if _, err := s.RevokeSession(ctx, u1, c.ID); err != nil {
 				return err
 			}
 			if _, ok, _ := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshHash("t5"), Base.Add(time.Hour), Base); ok {
@@ -247,17 +247,20 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			if err != nil {
 				return err
 			}
-			if err := s.RevokeSession(ctx, other, c.ID); err != nil {
-				return err
+			if revoked, err := s.RevokeSession(ctx, other, c.ID); err != nil || revoked {
+				return failf("别人的编号应为 (false, nil), 得到 (%v, %v)", revoked, err)
 			}
 			if !found(ctx, s, "t1") {
 				return failf("别人的编号吊销了我的会话")
 			}
-			if err := s.RevokeSession(ctx, u1, c.ID); err != nil {
-				return err
+			if revoked, err := s.RevokeSession(ctx, u1, c.ID); err != nil || !revoked {
+				return failf("本人吊销应为 (true, nil), 得到 (%v, %v)", revoked, err)
 			}
 			if found(ctx, s, "t1") {
 				return failf("本人吊销之后应失效")
+			}
+			if revoked, err := s.RevokeSession(ctx, u1, c.ID); err != nil || revoked {
+				return failf("已失效的再吊销应为 (false, nil), 得到 (%v, %v)", revoked, err)
 			}
 			return nil
 		}},

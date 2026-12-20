@@ -153,7 +153,8 @@ type SessionStore interface {
 	// RevokeSessionByHash 吊销一条 (登出); 找不到不是错误。
 	RevokeSessionByHash(ctx context.Context, hash []byte) error
 	// RevokeSession 吊销一条: 必须同时匹配 userID, 只按会话编号删是越权 (任何人都能吊销别人的会话)。
-	RevokeSession(ctx context.Context, userID account.UserID, sessionID string) error
+	// revoked 为 true = 吊销了 (这条会话属于 userID 且原来有效); 编号不对、不是这个人的、已失效的都是 false 与 nil。
+	RevokeSession(ctx context.Context, userID account.UserID, sessionID string) (revoked bool, err error)
 	// RevokeUserSessions 吊销该用户全部会话, 返回条数。
 	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
 	// DeleteUserSessions 删掉该用户的全部会话行 (含已吊销、已过期的; 注销时用: 行里有设备描述与来源地址), 返回删了几行。

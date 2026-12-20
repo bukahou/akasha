@@ -201,16 +201,20 @@ func (s *SessionService) List(ctx context.Context, userID account.UserID) ([]Ses
 	return list, nil
 }
 
-// Revoke 踢掉自己的一台设备 (会话编号必须是这个用户的, 否则什么都不做)。那台设备已签出的 access 在有效期内仍然有效。
+// Revoke 踢掉自己的一台设备 (会话编号必须是这个用户的, 否则什么都不做、不发事件)。那台设备已签出的 access 在有效期内
+// 仍然有效。
 func (s *SessionService) Revoke(ctx context.Context, userID account.UserID, sessionID string) error {
 	a := s.a
 	if userID == "" || sessionID == "" {
 		return newError(CodeInvalidRequest, "要带用户编号与会话编号")
 	}
-	if err := a.cfg.Sessions.RevokeSession(ctx, userID, sessionID); err != nil {
+	revoked, err := a.cfg.Sessions.RevokeSession(ctx, userID, sessionID)
+	if err != nil {
 		return wrapError(CodeLookupUnavailable, "吊销会话失败", err)
 	}
-	a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: userID, Reason: reasonRevoked, Count: 1})
+	if revoked {
+		a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: userID, Reason: reasonRevoked, Count: 1})
+	}
 	return nil
 }
 

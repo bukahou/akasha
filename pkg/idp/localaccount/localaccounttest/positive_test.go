@@ -151,17 +151,17 @@ func (r replayAsRevoked) RotateSession(ctx context.Context, o, n []byte, exp, at
 // idorSessions 按编号吊销时不核对用户。
 type idorSessions struct{ *memstore.Sessions }
 
-func (s idorSessions) RevokeSession(ctx context.Context, _ account.UserID, id string) error {
+func (s idorSessions) RevokeSession(ctx context.Context, _ account.UserID, id string) (bool, error) {
 	list, err := s.Sessions.ListUserSessions(ctx, "u1")
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, r := range list {
 		if r.ID == id {
 			return s.Sessions.RevokeSession(ctx, r.UserID, id)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // rotateIgnoresExpiry 查的时候看过期、轮换时不看 (内层的时钟停在 Base, 外层的 FindSessionByHash 按注入的时钟判过期)。

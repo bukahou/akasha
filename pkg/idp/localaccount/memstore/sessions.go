@@ -127,13 +127,14 @@ func (s *Sessions) RevokeSessionByHash(_ context.Context, hash []byte) error {
 	return nil
 }
 
-func (s *Sessions) RevokeSession(_ context.Context, userID account.UserID, sessionID string) error {
+func (s *Sessions) RevokeSession(_ context.Context, userID account.UserID, sessionID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r, ok := s.rows[sessionID]; ok && r.rec.UserID == userID {
+	if r, ok := s.rows[sessionID]; ok && r.rec.UserID == userID && s.usable(r) {
 		r.valid = false
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 func (s *Sessions) RevokeUserSessions(_ context.Context, userID account.UserID) (int, error) {

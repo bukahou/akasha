@@ -104,3 +104,26 @@ func TestDeletion_库管的会话物理删除(t *testing.T) {
 		t.Fatalf("注销之后还留着 %d 行会话 (%v)", n, err)
 	}
 }
+
+// 踢一台设备: 交了别人的会话编号 (或已经失效的) 什么都不做, 也不记成「吊销了 1 条」。
+func TestSessions_踢设备只在真的吊销了时记事件(t *testing.T) {
+	h := sessionHarness(t, memstore.NewSessions())
+	alice := h.user("alice", "alice@example.com", strongPassword)
+	bob := h.user("bob", "bob@example.com", strongPassword)
+	ctx := context.Background()
+	toks, err := h.a.Sessions.Start(ctx, localaccount.SessionStart{Auth: h.proof(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ev.reset()
+	if err := h.a.Sessions.Revoke(ctx, bob, toks.Session.ID); err != nil || h.ev.has(audit.SessionRevoked) {
+		t.Fatalf("别人的会话编号: %v, 事件 %v", err, h.ev.kinds())
+	}
+	if err := h.a.Sessions.Revoke(ctx, alice, toks.Session.ID); err != nil || !h.ev.has(audit.SessionRevoked) {
+		t.Fatalf("自己的会话: %v, 事件 %v", err, h.ev.kinds())
+	}
+	h.ev.reset()
+	if err := h.a.Sessions.Revoke(ctx, alice, toks.Session.ID); err != nil || h.ev.has(audit.SessionRevoked) {
+		t.Fatalf("已经吊销的: %v, 事件 %v", err, h.ev.kinds())
+	}
+}
