@@ -1,0 +1,11 @@
+{
+  "generator": "github.com/bukahou/gokit/localauth v0.2.0 (提交 0b97e84e1b67ae18e42fd50f94ef762aff02e9d5) 的代码在临时目录里生成的合成数据; 口令、pepper、地址都是编的",
+  "redis_epoch": {
+    "epoch": "2030-01-02T03:04:06Z",
+    "has_ttl": true,
+    "key": "legacy:revoke:u-1",
+    "prefix": "legacy:revoke:",
+    "user": "u-1",
+    "value": "1893553446"
+  }
+}
