@@ -19,6 +19,8 @@ import (
 //   - 签发码与投递都在请求之外的 goroutine 里做 (ctx 与请求脱钩、带 Policy.SendTimeout 的超时): 同步做的话,
 //     「这个地址有账号」的那条路多一次写库与一次投递, 耗时就标出了账号是否存在。
 //   - 失败 (含投递方 panic) 只发事件: 发码的是 verification.send_failed, 通知的是 email.notify_failed。
+//   - 同时在投递中的有上限 (Policy.SendConcurrency): 满了的那一封不投递、同样只发失败事件 —— 让请求等名额,
+//     「这个地址有账号」的那条路就会变慢; 发信方卡住时 goroutine 也不会无限地堆起来。
 
 // catalogFor 发信用的模板: 应用给的, 或库自带的三语默认 (没有部署者信息)。DefaultLocale 必须是模板支持的语言。
 func catalogFor(cfg Config) (*messages.Catalog, error) {
@@ -57,12 +59,22 @@ func (a *Accounts) locale(ctx context.Context) string {
 	return a.catalog.Locale(l)
 }
 
-// background 在请求之外做一件投递的事。failure 是失败时要发的事件 (Detail 填上原因)。
+// background 在请求之外做一件投递的事。failure 是失败时要发的事件 (Detail 填上原因)。名额满了就不做。
 func (a *Accounts) background(ctx context.Context, failure audit.Event, job func(ctx context.Context) error) {
+	select {
+	case a.sendSlots <- struct{}{}:
+	default:
+		failure.Detail = "同时在投递中的已到上限 (Policy.SendConcurrency), 这一封没有投递"
+		a.emit(ctx, failure)
+		return
+	}
 	detached := context.WithoutCancel(ctx)
 	a.inflight.Add(1)
 	go func() {
-		defer a.inflight.Done()
+		defer func() {
+			<-a.sendSlots
+			a.inflight.Done()
+		}()
 		jobCtx, cancel := context.WithTimeout(detached, a.policy.SendTimeout)
 		defer cancel()
 		if err := runJob(jobCtx, job); err != nil {

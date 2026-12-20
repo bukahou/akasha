@@ -43,6 +43,8 @@ type Accounts struct {
 	catalog *messages.Catalog
 	// inflight 在请求之外进行中的投递 (测试等它们做完)
 	inflight sync.WaitGroup
+	// sendSlots 投递的名额 (容量 = Policy.SendConcurrency)
+	sendSlots chan struct{}
 
 	hasher     *passwordhash.Hasher
 	login      attempts.LoginRules
@@ -85,7 +87,7 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 	if now == nil {
 		now = time.Now
 	}
-	a := &Accounts{cfg: cfg, policy: p, now: now}
+	a := &Accounts{cfg: cfg, policy: p, now: now, sendSlots: make(chan struct{}, p.SendConcurrency)}
 	if err := a.checkRetention(); err != nil {
 		return nil, err
 	}

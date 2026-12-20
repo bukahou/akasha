@@ -60,6 +60,9 @@ func AllCounterDimensions() []CounterDimension { return attempts.AllDimensions()
 // 多副本下丢计数, 「自增之后再查一次」会读到别人的自增。键是提交上来的原文, 对不存在的登录名同样计数;
 // 键空间可被任意扩张, 必须有清理 (PurgeCounters), 且保留期要长于最长的退避窗口。键里含登录名
 // (常常是邮箱), 按个人信息对待。
+//
+// 发码限量与码的累计失败是固定窗口、不清零: 窗口从一个键第一次计数起一段接一段地排, 第一段计在键本身,
+// 之后各段另计在「键 + NUL + "w" + 段起点的 Unix 秒」上 (同样由 PurgeCounters 清)。
 type CounterStore interface {
 	// PeekCounter 只读; 没有这个键时返回零值。
 	PeekCounter(ctx context.Context, dim CounterDimension, key string) (CounterState, error)

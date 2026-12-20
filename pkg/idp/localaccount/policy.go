@@ -42,6 +42,9 @@ type Policy struct {
 	SecondFactor SecondFactorMode
 	// SendTimeout 异步投递一封信的超时。0 = 30 秒。
 	SendTimeout time.Duration
+	// SendConcurrency 同时在投递中的信 (请求之外的 goroutine) 最多几封。到了上限的那一封不投递, 发它的失败事件
+	// (verification.send_failed 或 email.notify_failed); 不让请求等, 也不另起排队。0 = 64。
+	SendConcurrency int
 }
 
 // UsernamePolicy 用户名的规则: 先按 PRECIS UsernameCaseMapped (RFC 8265) 规范化 (全半角统一、大小写折叠),

@@ -146,6 +146,7 @@ func (p Policy) resolve() (Policy, error) {
 
 	p.ReauthWindow = orDur(p.ReauthWindow, 10*time.Minute)
 	p.SendTimeout = orDur(p.SendTimeout, 30*time.Second)
+	p.SendConcurrency = orInt(p.SendConcurrency, 64)
 
 	for name, d := range map[string]time.Duration{
 		"Login.DecayInterval": l.DecayInterval, "Codes.TTL": c.TTL, "Codes.FailureWindow": c.FailureWindow,
@@ -162,7 +163,7 @@ func (p Policy) resolve() (Policy, error) {
 	for name, n := range map[string]int{
 		"Login.Threshold": l.Threshold, "Login.SourceThreshold": l.SourceThreshold, "Codes.MaxAttempts": c.MaxAttempts, "Codes.FailureLimit": c.FailureLimit,
 		"Codes.SetupMaxAttempts": c.SetupMaxAttempts, "Flows.MaxFailures": f.MaxFailures,
-		"Password.HashConcurrency": pw.HashConcurrency,
+		"Password.HashConcurrency": pw.HashConcurrency, "SendConcurrency": p.SendConcurrency,
 	} {
 		if n <= 0 {
 			return p, policyErr("%s 必须为正", name)

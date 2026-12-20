@@ -37,6 +37,7 @@ func TestDefaultPolicy_与设计的默认值一致(t *testing.T) {
 		{"第二因素默认由用户自己决定", p.SecondFactor == SecondFactorOptional},
 		{"注册默认关闭", p.Registration == RegistrationClosed},
 		{"异步投递 30 秒", p.SendTimeout == 30*time.Second},
+		{"同时在投递中最多 64 封", p.SendConcurrency == 64},
 		{"默认只用用户名登录且必填", slices.Equal(p.Identifiers, []IdentifierKind{IdentifierUsername}) && p.UsernameRequired},
 		{"用户名 3–32", p.Username.MinLength == 3 && p.Username.MaxLength == 32},
 		{"通知默认全发", len(p.Notify.Off) == 0},
@@ -66,6 +67,7 @@ func TestPolicy_不合法的设置在构造时报错(t *testing.T) {
 		"总时长短于滚动期":    {Sessions: SessionPolicy{RefreshTTL: 48 * time.Hour, MaxLifetime: 24 * time.Hour}},
 		"负的近期认证窗口":    {ReauthWindow: -time.Minute},
 		"不认识的来源维度设置":  {Login: LoginPolicy{SourceDimension: "maybe"}},
+		"负的投递上限":      {SendConcurrency: -1},
 	}
 	for name, p := range cases {
 		if _, err := p.resolve(); !errors.Is(err, errPolicy) {

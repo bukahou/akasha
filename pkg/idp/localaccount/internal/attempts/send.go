@@ -75,7 +75,8 @@ type SendDecision struct {
 	StoreErrs map[Dimension]error
 }
 
-// AllowSend 判定这次发码是否放行; 放行即计数 (「允许并记一次」, 不是纯查询)。
+// AllowSend 判定这次发码是否放行; 放行即计数 (「允许并记一次」, 不是纯查询)。读到已超限或在冷却期内的不计;
+// 读完之后才被别的请求挤超了的那一次已经计上 (只发生在同时到达的一批里)。
 //
 // 计数存储不可用时放行: fail-closed 等于「计数表抖动 = 没人能注册」, 放行期间的代价由发信侧的配额兜住。
 // 来源是空串时只做地址维度: 不能拿空串当键计数, 那会让所有来源不明的请求共用一个桶, 一个人就能把所有人锁掉。
@@ -121,27 +122,45 @@ func (d *SendDecision) storeErr(dim Dimension, err error) {
 	d.StoreErrs[dim] = err
 }
 
-// checkWindow 固定窗口: 窗口过期 → 清零重计; 冷却期内或已达上限 → 拒绝 (返回还要等多久, 至少 1 秒);
-// 否则计一次并返回 0。「查 → 清 → 增」不是一个原子操作, 多副本下可能多放过几次 (已知的近似)。
+// checkWindow 一维发码限量: 先读, 已在冷却期内或这一段已达上限的直接拒绝 (不计数: 冷却期内重点几次不占名额、
+// 不把冷却往后推); 否则计一次, 按计之后的值判 —— 同一时刻到达的一批都读到同一个旧值, 只按读到的值判会全部放行。
+// 冷却: 读与这次计数之间别的请求计上过, 它们与这一次几乎同时, 这一次按冷却期内拒绝。窗口按段排、不清零 (见 window.go)。
+// 拒绝时返回还要等多久 (至少 1 秒); 放行返回 0。
 func checkWindow(ctx context.Context, store Store, dim Dimension, key string, w Window, now time.Time) (time.Duration, error) {
-	st, err := store.PeekCounter(ctx, dim, key)
+	pre, err := PeekInWindow(ctx, store, dim, key, w.Window, now)
 	if err != nil {
 		return 0, err
 	}
-	if st.Count > 0 && !st.FirstFailAt.IsZero() && now.Sub(st.FirstFailAt) >= w.Window {
-		if err := store.ResetCounter(ctx, dim, key); err != nil {
-			return 0, err
-		}
-		st = State{}
+	if w.Cooldown > 0 && pre.Anchor.Count > 0 && now.Sub(pre.Anchor.LastFailAt) < w.Cooldown {
+		return max(pre.Anchor.LastFailAt.Add(w.Cooldown).Sub(now), time.Second), nil
 	}
-	if st.Count > 0 && w.Cooldown > 0 && now.Sub(st.LastFailAt) < w.Cooldown {
-		return max(st.LastFailAt.Add(w.Cooldown).Sub(now), time.Second), nil
+	if pre.Count >= w.Limit {
+		return max(pre.Start.Add(w.Window).Sub(now), time.Second), nil
 	}
-	if st.Count >= w.Limit {
-		return max(st.FirstFailAt.Add(w.Window).Sub(now), time.Second), nil
-	}
-	if _, err := store.BumpCounter(ctx, dim, key, now); err != nil {
+	anchor, err := store.BumpCounter(ctx, dim, key, now)
+	if err != nil {
 		return 0, err
 	}
+	// 冷却按键本身的计数判; 输了的不再给这一段计数: 否则这一段的名额先被它们占掉, 赢了冷却的那一次反而可能超了上限,
+	// 一个都发不出去。
+	if w.Cooldown > 0 && countedBetween(pre.Anchor, anchor) > 0 {
+		return max(w.Cooldown, time.Second), nil
+	}
+	post, err := bumpSegment(ctx, store, dim, key, w.Window, now, anchor)
+	if err != nil {
+		return 0, err
+	}
+	if post.Count > w.Limit {
+		return max(post.Start.Add(w.Window).Sub(now), time.Second), nil
+	}
 	return 0, nil
+}
+
+// countedBetween 读 (pre) 与这一次自增 (post) 之间别的请求计上的次数。读之后这个键被清掉过、重新计起 (起点变了,
+// 或次数没有比读到的多) 时, 新历史里除这一次以外的都算。
+func countedBetween(pre, post State) int {
+	if pre.Count > 0 && post.FirstFailAt.Equal(pre.FirstFailAt) && post.Count > pre.Count {
+		return post.Count - 1 - pre.Count
+	}
+	return post.Count - 1
 }
