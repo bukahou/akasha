@@ -89,14 +89,11 @@ type fakeFailure struct {
 
 func newFakeFailures() *fakeFailures { return &fakeFailures{m: map[string]fakeFailure{}} }
 
-func (f *fakeFailures) PeekFailures(_ context.Context, key string) (int, time.Time, error) {
+// count 这个键现在计了几次 (测试看清零没有)。
+func (f *fakeFailures) count(key string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.fail {
-		return 0, time.Time{}, errors.New("计数存储不可用")
-	}
-	v := f.m[key]
-	return v.n, v.firstAt, nil
+	return f.m[key].n
 }
 
 func (f *fakeFailures) BumpFailures(_ context.Context, key string, now time.Time) (int, error) {

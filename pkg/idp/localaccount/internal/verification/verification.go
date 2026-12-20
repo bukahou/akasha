@@ -103,11 +103,12 @@ const (
 )
 
 // FailureCounter 跨重发累计的失败计数 (按 用途 + 主体 一个键)。重发新码不清零: 否则每重发一次,
-// 攻击方就多得一轮猜的机会。
+// 攻击方就多得一轮猜的机会。窗口由实现定。
 type FailureCounter interface {
-	// PeekFailures 只读; 没有时 count 为 0。
-	PeekFailures(ctx context.Context, key string) (count int, firstAt time.Time, err error)
+	// BumpFailures 原子地计一次, 交回计之后、当前窗口内的次数 (并发的各自拿到不同的值)。窗口过了不靠先清零再计:
+	// 清零与计数之间并发的请求会互相清掉对方的计数。
 	BumpFailures(ctx context.Context, key string, now time.Time) (int, error)
+	// ResetFailures 清零 (校验成功、认领到码之后)。
 	ResetFailures(ctx context.Context, key string) error
 }
 
@@ -123,9 +124,8 @@ type Options struct {
 	MaxAttempts int
 	// Failures 跨重发累计的失败计数; nil = 只按行计。
 	Failures FailureCounter
-	// FailureLimit 在 FailureWindow 内 (从第一次失败起) 累计失败到这么多次, 这个 (用途, 主体) 的码一律无效,
+	// FailureLimit 当前窗口内 (窗口由 Failures 定) 累计失败到这么多次, 这个 (用途, 主体) 的码一律无效,
 	// 直到窗口过去或校验成功一次。Failures 不为 nil 时必须为正。
-	FailureLimit  int
-	FailureWindow time.Duration
-	Now           func() time.Time
+	FailureLimit int
+	Now          func() time.Time
 }

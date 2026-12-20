@@ -221,7 +221,7 @@ func TestVerify_失败次数跨重发累计(t *testing.T) {
 	clock := now
 	failures := newFakeFailures()
 	c, err := NewCodes(Options{Store: newFakeStore(), Current: testPepper, TTL: 10 * time.Minute, MaxAttempts: 5,
-		Failures: failures, FailureLimit: 3, FailureWindow: 24 * time.Hour, Now: func() time.Time { return clock }})
+		Failures: failures, FailureLimit: 3, Now: func() time.Time { return clock }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,24 +247,26 @@ func TestVerify_失败次数跨重发累计(t *testing.T) {
 	if _, err := c.Verify(ctx, "change_email", "u1", other); err != nil {
 		t.Fatalf("累计按 (用途, 主体) 分开: %v", err)
 	}
-	// 窗口过去之后重新计
-	clock = now.Add(24 * time.Hour)
+	// 窗口由计数的实现定 (门面按段排): 这里清掉代表新的一段从 0 起
+	if err := failures.ResetFailures(ctx, FailureKey("recover_password", "u1")); err != nil {
+		t.Fatal(err)
+	}
 	code, _ = c.Issue(ctx, "recover_password", "u1", "")
 	if _, err := c.Verify(ctx, "recover_password", "u1", "x"); reasonOf(err) != ReasonMismatch {
-		t.Fatalf("窗口过去后应重新计数, 得到 %v", err)
+		t.Fatalf("新的一段里应重新计数, 得到 %v", err)
 	}
 	// 认领成功清零 (校验通过、还没认领时不清: 认领输给了并发的另一方就不算成功)
 	proof, err := c.Verify(ctx, "recover_password", "u1", code)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _, _ := failures.PeekFailures(ctx, FailureKey("recover_password", "u1")); n == 0 {
+	if n := failures.count(FailureKey("recover_password", "u1")); n == 0 {
 		t.Fatal("还没认领就清零了累计")
 	}
 	if _, err := c.Consume(ctx, proof); err != nil {
 		t.Fatal(err)
 	}
-	if n, _, _ := failures.PeekFailures(ctx, FailureKey("recover_password", "u1")); n != 0 {
+	if n := failures.count(FailureKey("recover_password", "u1")); n != 0 {
 		t.Fatalf("认领成功之后累计应清零, 还有 %d", n)
 	}
 }
@@ -273,7 +275,7 @@ func TestVerify_累计计数不可用时仍按行限制并带出错误(t *testin
 	failures := newFakeFailures()
 	failures.fail = true
 	c, err := NewCodes(Options{Store: newFakeStore(), Current: testPepper, TTL: 10 * time.Minute, MaxAttempts: 2,
-		Failures: failures, FailureLimit: 10, FailureWindow: time.Hour, Now: time.Now})
+		Failures: failures, FailureLimit: 10, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

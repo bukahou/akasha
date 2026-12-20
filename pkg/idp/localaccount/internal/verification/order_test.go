@@ -78,7 +78,7 @@ func TestVerify_一批并发的猜码只比对累计上限内的(t *testing.T) {
 	store := &staleStore{fakeStore: newFakeStore()}
 	failures := newFakeFailures()
 	c, err := NewCodes(Options{Store: store, Current: testPepper, TTL: 10 * time.Minute, MaxAttempts: 100,
-		Failures: failures, FailureLimit: 3, FailureWindow: 24 * time.Hour, Now: time.Now})
+		Failures: failures, FailureLimit: 3, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

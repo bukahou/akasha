@@ -105,11 +105,11 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		if a.send, err = sendLimitsOf(p.Send); err != nil {
 			return nil, err
 		}
-		counter := codeFailureCounter{store: cfg.sendCounters()}
+		counter := codeFailureCounter{store: cfg.sendCounters(), window: p.Codes.FailureWindow}
 		a.codes, err = verification.NewCodes(verification.Options{
 			Store: cfg.Codes, Current: cfg.Keys.Codes.Current, Previous: cfg.Keys.Codes.Previous,
 			Format: verification.FormatDigits, TTL: p.Codes.TTL, MaxAttempts: p.Codes.MaxAttempts,
-			Failures: counter, FailureLimit: p.Codes.FailureLimit, FailureWindow: p.Codes.FailureWindow, Now: now,
+			Failures: counter, FailureLimit: p.Codes.FailureLimit, Now: now,
 		})
 		if err != nil {
 			return nil, wrapError(CodeMisconfigured, "验证码的参数不合法", err)

@@ -3,7 +3,6 @@ package verification
 import (
 	"context"
 	"crypto/subtle"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -26,8 +25,8 @@ func NewCodes(o Options) (*Codes, error) {
 		return nil, fmt.Errorf("%w: HMAC 密钥至少 %d 字节", ErrConfig, minKeyBytes)
 	case o.TTL <= 0 || o.MaxAttempts <= 0:
 		return nil, fmt.Errorf("%w: 有效期与尝试上限必须为正", ErrConfig)
-	case o.Failures != nil && (o.FailureLimit <= 0 || o.FailureWindow <= 0):
-		return nil, fmt.Errorf("%w: 跨重发累计的失败上限与窗口必须为正", ErrConfig)
+	case o.Failures != nil && o.FailureLimit <= 0:
+		return nil, fmt.Errorf("%w: 跨重发累计的失败上限必须为正", ErrConfig)
 	case o.Format != FormatDigits && o.Format != FormatSetup:
 		return nil, fmt.Errorf("%w: 未知的码格式", ErrConfig)
 	case o.Now == nil:
@@ -114,24 +113,13 @@ func (c *Codes) matches(stored []byte, purpose, subject, code string) bool {
 	return false
 }
 
-// bumpCumulative 给这个 (用途, 主体) 的跨重发累计先计一次 (窗口从第一次失败起; 过了窗口先清零), 返回计之后的值。
+// bumpCumulative 给这个 (用途, 主体) 的跨重发累计先计一次, 返回计之后、当前窗口内的值。
 // 计数存储出错时 fail-open (仍有按行的上限兜着), 错误带出去给门面留痕。
 func (c *Codes) bumpCumulative(ctx context.Context, purpose, subject string, now time.Time) (int, error) {
 	if c.o.Failures == nil {
 		return 0, nil
 	}
-	key := FailureKey(purpose, subject)
-	var errs error
-	if n, firstAt, err := c.o.Failures.PeekFailures(ctx, key); err != nil {
-		errs = err
-	} else if n > 0 && now.Sub(firstAt) >= c.o.FailureWindow {
-		errs = c.o.Failures.ResetFailures(ctx, key)
-	}
-	total, err := c.o.Failures.BumpFailures(ctx, key, now)
-	if err != nil {
-		return 0, errors.Join(errs, err)
-	}
-	return total, errs
+	return c.o.Failures.BumpFailures(ctx, FailureKey(purpose, subject), now)
 }
 
 // Consume 认领 (一次性消费): 业务写入之前调, 成功才写。并发下只有一方成功, 其余得到 ErrAlreadyConsumed。
