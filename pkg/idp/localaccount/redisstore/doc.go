@@ -1,0 +1,31 @@
+// Package redisstore 本地账号模块短期状态的 Redis 实现: 流程状态、计数、码、会话、吊销纪元
+// (localaccount.FlowStore、CounterStore、CodeStore、SessionStore、EpochStore)。独立模块: 不用 Redis 的应用不带 go-redis。
+//
+//	st, _ := redisstore.NewStore(client, redisstore.WithPrefix("app:la:"))  // client 是应用建好的 redis.UniversalClient
+//	cfg := localaccount.Config{Flows: st, LoginCounters: st, Codes: st, Sessions: st, Epochs: st, …}
+//
+// 只验令牌的进程 (网关) 只要纪元: localaccount.NewRevocationChecker(st), 与签发的进程用同一个纪元前缀。
+//
+// 要 Redis 7 起。客户端的超时由应用设: 吊销判定在每个已登录的请求上读纪元, 读超时宜短 (几百毫秒、不重试),
+// 判定器自己另有一层超时 (localaccount.WithRevocationTimeout)。
+//
+// # 一致性
+//
+// 每个「判断 + 改写」都是一个 Lua 脚本 (Redis 里原子地执行): 计数的自增与读回、码的计次与一次性消费、流程的取出即删、
+// 会话的轮换 (区分重放与已登出)、纪元的只前进。多个副本共用一个 Redis 是安全的。
+//
+// # 键与过期
+//
+// 键都在前缀之下 (WithPrefix, 默认 DefaultPrefix; 纪元另有 WithEpochPrefix)。每个键都带 Redis 的过期: 流程按它的
+// 有效期; 计数按计数的 TTL (每次计数刷新); 码与会话是过期之后再留 1 天、7 天; 纪元按纪元的 TTL —— 不跑清理也不会无限增长。
+// 各 Purge 用 SCAN 扫本类的键 (会话用自己的过期索引), 量大时慢但不阻塞 Redis; 跑不跑都行。
+//
+// 会话的键都带 {s}, 在 Redis 集群里落在同一个槽 (一个脚本要改几把键); 前缀里因此不能有 { 与 }。
+// 集群只在代码上照顾到了 (SCAN 逐个主节点), 测试只在单实例上跑过。
+//
+// # 发布
+//
+// 与库 (pkg/idp) 在同一个提交上打两个 tag: pkg/idp/vX.Y.Z 与 pkg/idp/localaccount/redisstore/vA.B.C;
+// 那个提交里本模块 go.mod 的 require 写 pkg/idp vX.Y.Z (仓里平时是占位版本, 靠 replace 指向同一个仓里的库;
+// replace 只对本模块自己生效, 引用本模块的应用看到的是 require 里的版本)。
+package redisstore

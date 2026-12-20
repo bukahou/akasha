@@ -1,0 +1,172 @@
+package redisstore
+
+import "github.com/redis/go-redis/v9"
+
+// 会话的脚本。KEYS[1] 是会话这一类键的公共前缀 T (= <前缀>{s}); 脚本里由它拼出要动的键 (都带 {s}, 在集群里是同一个槽):
+//
+//	T r:<编号>     HASH: u 用户、h 当前哈希、p 上一个哈希、c 建立、la 最近活动、e 过期、ra 轮换、dd/ds 设备、
+//	               m 方式、lv 等级、aa 认证时刻、rv 吊销 (0/1)
+//	T h:<哈希>     → 编号 (按当前哈希找)
+//	T p:<哈希>     → 编号 (按上一个哈希认出重放)
+//	T u:<用户>     SET: 这个用户的会话编号
+//	T x            ZSET: 编号 → 过期时刻 (清理用)
+//
+// 哈希是十六进制串。时刻是 Unix 秒; 「有效」= rv 为 0 且 e > 此刻 (此刻由调用方给)。键的过期 = 会话过期 + 7 天。
+
+const sessionLuaHelpers = extendLua + `
+local T = KEYS[1]
+local function keepAll(id, rec, at)
+  extend(T..'r:'..id, at)
+  extend(T..'h:'..rec.h, at)
+  if rec.p and rec.p ~= '' then extend(T..'p:'..rec.p, at) end
+  extend(T..'u:'..rec.u, at)
+  extend(T..'x', at)
+end
+local function load(id)
+  local flat = redis.call('HGETALL', T..'r:'..id)
+  if #flat == 0 then return nil end
+  local rec = {}
+  for i = 1, #flat, 2 do rec[flat[i]] = flat[i+1] end
+  return rec, flat
+end
+local function valid(rec, now) return rec.rv == '0' and tonumber(rec.e) > tonumber(now) end
+`
+
+var createSessionScript = redis.NewScript(sessionLuaHelpers + `
+local id = ARGV[1]
+redis.call('HSET', T..'r:'..id, 'u', ARGV[2], 'h', ARGV[3], 'p', '', 'c', ARGV[4], 'la', ARGV[5], 'e', ARGV[6], 'ra', ARGV[7],
+  'dd', ARGV[8], 'ds', ARGV[9], 'm', ARGV[10], 'lv', ARGV[11], 'aa', ARGV[12], 'rv', '0')
+redis.call('SET', T..'h:'..ARGV[3], id)
+redis.call('SADD', T..'u:'..ARGV[2], id)
+redis.call('ZADD', T..'x', ARGV[6], id)
+-- 清理索引里过期超过保留期的编号 (它们的键早已被 Redis 自己过期掉了): 不跑清理时索引也不会无限长
+redis.call('ZREMRANGEBYSCORE', T..'x', '-inf', '(' .. ARGV[14])
+keepAll(id, {h = ARGV[3], u = ARGV[2]}, tonumber(ARGV[13]))
+return 1
+`)
+
+// rotate: ARGV = 旧哈希、新哈希、新过期、此次时刻、设备描述、设备来源、此刻、保留到。
+// 返回 {1, 编号, 记录} 轮换了; {2, 编号, 用户, 轮换时刻} 重放; {3, 编号, 用户} 已失效; {0} 查无来历。
+var rotateSessionScript = redis.NewScript(sessionLuaHelpers + `
+local id = redis.call('GET', T..'h:'..ARGV[1])
+if id then
+  local rec = load(id)
+  if rec and rec.h == ARGV[1] and valid(rec, ARGV[7]) then
+    if rec.p ~= '' then redis.call('DEL', T..'p:'..rec.p) end
+    redis.call('HSET', T..'r:'..id, 'p', ARGV[1], 'h', ARGV[2], 'e', ARGV[3], 'la', ARGV[4], 'ra', ARGV[4], 'dd', ARGV[5], 'ds', ARGV[6])
+    redis.call('DEL', T..'h:'..ARGV[1])
+    redis.call('SET', T..'h:'..ARGV[2], id)
+    redis.call('SET', T..'p:'..ARGV[1], id)
+    redis.call('ZADD', T..'x', ARGV[3], id)
+    local cur, flat = load(id)
+    keepAll(id, cur, tonumber(ARGV[8]))
+    return {1, id, flat}
+  end
+end
+local pid = redis.call('GET', T..'p:'..ARGV[1])
+if pid then
+  local rec = load(pid)
+  if rec then return {2, pid, rec.u, rec.ra} end
+end
+if id then
+  local rec = load(id)
+  if rec then return {3, id, rec.u} end
+end
+return {0}
+`)
+
+// reissue: ARGV = 编号、上一个哈希、新哈希、新过期、此次时刻、此刻、保留到。上一个哈希不动。
+var reissueSessionScript = redis.NewScript(sessionLuaHelpers + `
+local id = ARGV[1]
+local rec = load(id)
+if not rec or rec.p ~= ARGV[2] or not valid(rec, ARGV[6]) then return {0} end
+redis.call('DEL', T..'h:'..rec.h)
+redis.call('HSET', T..'r:'..id, 'h', ARGV[3], 'e', ARGV[4], 'la', ARGV[5], 'ra', ARGV[5])
+redis.call('SET', T..'h:'..ARGV[3], id)
+redis.call('ZADD', T..'x', ARGV[4], id)
+local cur, flat = load(id)
+keepAll(id, cur, tonumber(ARGV[7]))
+return {1, id, flat}
+`)
+
+// elevate: ARGV = 用户、旧哈希、新哈希、方式、等级、此次时刻、此刻。
+var elevateSessionScript = redis.NewScript(sessionLuaHelpers + `
+local id = redis.call('GET', T..'h:'..ARGV[2])
+if not id then return {0} end
+local rec = load(id)
+if not rec or rec.u ~= ARGV[1] or rec.h ~= ARGV[2] or not valid(rec, ARGV[7]) then return {0} end
+if rec.p ~= '' then redis.call('DEL', T..'p:'..rec.p) end
+redis.call('HSET', T..'r:'..id, 'p', ARGV[2], 'h', ARGV[3], 'm', ARGV[4], 'lv', ARGV[5], 'aa', ARGV[6], 'la', ARGV[6], 'ra', ARGV[6])
+redis.call('DEL', T..'h:'..ARGV[2])
+redis.call('SET', T..'h:'..ARGV[3], id)
+redis.call('SET', T..'p:'..ARGV[2], id)
+local cur, flat = load(id)
+keepAll(id, cur, tonumber(redis.call('EXPIRETIME', T..'r:'..id)))
+return {1, id, flat}
+`)
+
+var revokeByHashScript = redis.NewScript(sessionLuaHelpers + `
+local id = redis.call('GET', T..'h:'..ARGV[1])
+if id and redis.call('EXISTS', T..'r:'..id) == 1 then redis.call('HSET', T..'r:'..id, 'rv', '1') end
+return 1
+`)
+
+// revokeOne: ARGV = 用户、编号、此刻。返回 1 = 吊销了。
+var revokeOneScript = redis.NewScript(sessionLuaHelpers + `
+local rec = load(ARGV[2])
+if not rec or rec.u ~= ARGV[1] or not valid(rec, ARGV[3]) then return 0 end
+redis.call('HSET', T..'r:'..ARGV[2], 'rv', '1')
+return 1
+`)
+
+// revokeUser: ARGV = 用户、要留下的编号 (空 = 全部)。返回吊销的条数; 顺手去掉集合里已不存在的编号。
+var revokeUserScript = redis.NewScript(sessionLuaHelpers + `
+local n = 0
+for _, id in ipairs(redis.call('SMEMBERS', T..'u:'..ARGV[1])) do
+  local rec = load(id)
+  if not rec then
+    redis.call('SREM', T..'u:'..ARGV[1], id)
+  elseif id ~= ARGV[2] and rec.rv == '0' then
+    redis.call('HSET', T..'r:'..id, 'rv', '1')
+    n = n + 1
+  end
+end
+return n
+`)
+
+// dropLua 删掉一条会话的全部键 (记录、两个哈希索引、集合与过期索引里的编号)。
+const dropLua = `
+local function drop(id, rec)
+  redis.call('DEL', T..'r:'..id, T..'h:'..rec.h)
+  if rec.p and rec.p ~= '' and redis.call('GET', T..'p:'..rec.p) == id then redis.call('DEL', T..'p:'..rec.p) end
+  redis.call('SREM', T..'u:'..rec.u, id)
+  redis.call('ZREM', T..'x', id)
+end
+`
+
+var deleteUserSessionsScript = redis.NewScript(sessionLuaHelpers + dropLua + `
+local n = 0
+for _, id in ipairs(redis.call('SMEMBERS', T..'u:'..ARGV[1])) do
+  local rec = load(id)
+  if rec then drop(id, rec) n = n + 1 end
+end
+redis.call('DEL', T..'u:'..ARGV[1])
+return n
+`)
+
+// purge: ARGV = 截止时刻 (过期早于它的删)。
+var purgeSessionsScript = redis.NewScript(sessionLuaHelpers + dropLua + `
+local n = 0
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', T..'x', '-inf', '(' .. ARGV[1])) do
+  local rec = load(id)
+  if rec and tonumber(rec.e) < tonumber(ARGV[1]) then
+    drop(id, rec)
+    n = n + 1
+  elseif rec then
+    redis.call('ZADD', T..'x', rec.e, id)
+  else
+    redis.call('ZREM', T..'x', id)
+  end
+end
+return n
+`)
