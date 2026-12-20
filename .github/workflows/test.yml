@@ -111,14 +111,28 @@ jobs:
       - name: 测试
         run: go test -race -count=1 ./...
 
-  # pkg/idp/examples 是不发布的嵌套模块 (示例内置应用、sqlstore 在 SQLite 上的契约测试):
-  # SQLite 驱动只在它的 go.mod 里, 根模块与 pkg/idp 的 go test ./... 都不下探它 ——
-  # 不单独跑, sqlstore 与示例应用的回归在 CI 里完全不可见。SQLite 是纯 Go 实现, 不起服务、不设环境变量。
+  # pkg/idp/examples 是不发布的嵌套模块 (示例内置应用、两个 sqlstore 在 SQLite / MySQL 8 / TiDB 上的契约测试):
+  # SQL 驱动只在它的 go.mod 里, 根模块与 pkg/idp 的 go test ./... 都不下探它 ——
+  # 不单独跑, sqlstore 与示例应用的回归在 CI 里完全不可见。
+  # MySQL 8 与 TiDB 各起一个一次性容器 (root 空密码只存在于容器里): 原子自增与读回、并发轮换、受影响行数、
+  # 会话时区不是 UTC 的连接, 只能对着真实引擎验。测试自己建、删 akasha_scratch_ 开头的临时库。
   test-idp-examples:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: pkg/idp/examples
+    services:
+      mysql:
+        image: mysql:8.0.45
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+      tidb:
+        image: pingcap/tidb:v8.5.3
+        ports:
+          - 4000:4000
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -133,7 +147,62 @@ jobs:
       - name: 静态检查
         run: go vet ./...
 
+      - name: 等待两个测试数据库就绪
+        # 容器启动不等于能接受连接。等待有上限: 超时即失败, 不无限挂着
+        run: |
+          command -v mysql >/dev/null || { echo "运行环境缺少 mysql 客户端"; exit 1; }
+          for port in 3306 4000; do
+            timeout 180 bash -c "until mysql -h 127.0.0.1 -P $port -u root -e 'SELECT 1' >/dev/null 2>&1; do sleep 2; done" || {
+              echo "端口 $port 上的测试数据库 180 秒内未就绪, 最后一次连接的报错:"
+              mysql -h 127.0.0.1 -P "$port" -u root -e "SELECT 1" || true
+              exit 1
+            }
+          done
+
       - name: 测试
+        # 不带 -short: 需要数据库的测试在这里必须真的跑, 没连上库就失败而不是跳过
+        env:
+          IDP_TEST_MYSQL_DSN: root@tcp(127.0.0.1:3306)/
+          IDP_TEST_TIDB_DSN: root@tcp(127.0.0.1:4000)/
+        run: go test -race -count=1 ./...
+
+  # pkg/idp/localaccount/redisstore 是独立发布的嵌套模块 (只有它带 go-redis): pkg/idp 的 go test ./... 不下探它。
+  # 契约测试要真的 Redis (Lua 脚本的原子语义内存替身证明不了), 起一个一次性容器。
+  test-idp-redisstore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: pkg/idp/localaccount/redisstore
+    services:
+      redis:
+        image: redis:7.4.2
+        ports:
+          - 6379:6379
+        # 就绪检查在容器里跑 (运行环境没有 redis-cli); 服务就绪之前作业的步骤不开始
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: pkg/idp/localaccount/redisstore/go.mod
+          cache-dependency-path: pkg/idp/localaccount/redisstore/go.sum
+
+      - name: 构建
+        run: go build ./...
+
+      - name: 静态检查
+        run: go vet ./...
+
+      - name: 测试
+        # 不带 -short: 没连上 Redis 就失败而不是跳过
+        env:
+          IDP_TEST_REDIS_ADDR: 127.0.0.1:6379
         run: go test -race -count=1 ./...
 
   # pkg/oidcrp 是嵌套 Go 模块 (自带 go.mod), 根模块的 go build ./... 不会
@@ -264,6 +333,10 @@ jobs:
 
       - name: 依赖漏洞扫描 (嵌套模块 pkg/idp/examples)
         working-directory: pkg/idp/examples
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: 依赖漏洞扫描 (嵌套模块 pkg/idp/localaccount/redisstore)
+        working-directory: pkg/idp/localaccount/redisstore
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: 依赖漏洞扫描 (嵌套模块 pkg/oidcrp)
