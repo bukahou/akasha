@@ -30,7 +30,10 @@ func (s *Epochs) LoadEpoch(_ context.Context, key string) (time.Time, bool, erro
 func (s *Epochs) AdvanceEpoch(ctx context.Context, key string, epoch time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	epoch = sec(epoch)
+	// 不足一秒的纪元向上取整 (宁可多吊销那一秒里签发的令牌; 与 SQL、Redis 的实现相同)
+	if t := sec(epoch); !t.Equal(epoch) {
+		epoch = t.Add(time.Second)
+	}
 	cur, ok := s.m[key]
 	if ok && !epoch.After(cur) {
 		return nil

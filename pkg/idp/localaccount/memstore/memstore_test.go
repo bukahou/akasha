@@ -48,8 +48,8 @@ func TestMemstore_时间截到整秒(t *testing.T) {
 	if err := e.AdvanceEpoch(ctx, "u1", at); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := e.LoadEpoch(ctx, "u1"); got.Nanosecond() != 0 {
-		t.Fatalf("纪元没截到整秒: %v", got)
+	if got, _, _ := e.LoadEpoch(ctx, "u1"); got.Nanosecond() != 0 || !got.Equal(at.Truncate(time.Second).Add(time.Second)) {
+		t.Fatalf("纪元应向上取整到整秒: %v", got)
 	}
 	c := memstore.NewCodes()
 	if _, err := c.IssueCode(ctx, localaccount.CodeRecord{Purpose: "register", Subject: "a", ExpiresAt: at}, make([]byte, 32)); err != nil {
