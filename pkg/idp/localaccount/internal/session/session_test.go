@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"testing"
 	"time"
 )
@@ -34,7 +35,7 @@ func TestRotateOutcome_零值是最保守的那一侧(t *testing.T) {
 	if zero != RotateUnknown {
 		t.Fatalf("零值必须是 RotateUnknown, 得到 %v", zero)
 	}
-	if OnRotate(zero) != ActionReject {
+	if OnRotate(zero, base, base, time.Minute) != ActionReject {
 		t.Fatal("零值的处置必须是只拒绝这一次 (不是放行, 也不是吊销全部)")
 	}
 	var zeroAction Action
@@ -51,9 +52,36 @@ func TestOnRotate_重放与已登出的处置相反(t *testing.T) {
 		RotateUnknown:  ActionReject,
 	}
 	for o, want := range cases {
-		if got := OnRotate(o); got != want {
+		if got := OnRotate(o, base, base.Add(time.Second), 0); got != want {
 			t.Errorf("OnRotate(%v) = %v, 期望 %v", o, got, want)
 		}
+	}
+}
+
+func TestOnRotate_重用宽限期(t *testing.T) {
+	rotated := base
+	cases := []struct {
+		name  string
+		now   time.Time
+		grace time.Duration
+		want  Action
+	}{
+		{"默认没有宽限期: 重放", base.Add(time.Second), 0, ActionRevokeAll},
+		{"宽限期内: 按当前状态再发一次", base.Add(10 * time.Second), 30 * time.Second, ActionGraceReissue},
+		{"刚好到宽限期: 重放", base.Add(30 * time.Second), 30 * time.Second, ActionRevokeAll},
+		{"超过宽限期: 重放", base.Add(time.Minute), 30 * time.Second, ActionRevokeAll},
+		{"时钟回拨 (现在早于轮换时刻): 重放", base.Add(-time.Second), 30 * time.Second, ActionRevokeAll},
+	}
+	for _, c := range cases {
+		if got := OnRotate(RotateReplayed, rotated, c.now, c.grace); got != c.want {
+			t.Errorf("%s: 得到 %v, 期望 %v", c.name, got, c.want)
+		}
+	}
+	if got := OnRotate(RotateReplayed, time.Time{}, base, time.Minute); got != ActionRevokeAll {
+		t.Error("存储不知道上一次轮换的时刻时按重放处理")
+	}
+	if got := OnRotate(RotateRevoked, rotated, base.Add(time.Second), time.Minute); got != ActionReject {
+		t.Error("宽限期只对重放生效, 已登出的照样只拒绝")
 	}
 }
 
@@ -158,4 +186,59 @@ func TestEpochThrough_同一秒签发的令牌必须失效(t *testing.T) {
 	if r, _ := Check(ctx, mutant, "u1", otherIAT); r {
 		t.Fatal("对照失效: 纪元写成 at 本身时同一秒的令牌本应幸存")
 	}
+}
+
+func TestCheck_全站纪元与用户纪元取较晚者(t *testing.T) {
+	store := newFakeEpochs()
+	ctx := context.Background()
+	if err := RevokeUser(ctx, store, "u1", base); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevokeEveryone(ctx, store, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := Check(ctx, store, "u2", base.Add(30*time.Minute)); !r {
+		t.Fatal("登出所有人之前签发的令牌 (哪个用户都一样) 应失效")
+	}
+	if r, _ := Check(ctx, store, "u1", base.Add(2*time.Hour)); r {
+		t.Fatal("两个纪元之后签发的应放行")
+	}
+	// 用户的纪元读不到时全站的仍然判, 错误带出
+	store2 := &splitEpochs{fakeEpochs: newFakeEpochs(), failKey: "u1"}
+	if err := RevokeEveryone(ctx, store2, base); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Check(ctx, store2, "u1", base.Add(-time.Second)); !r || err != nil {
+		t.Fatalf("全站纪元已能判定失效时应直接失效, 得到 (%v, %v)", r, err)
+	}
+	if r, err := Check(ctx, store2, "u1", base.Add(time.Minute)); r || err == nil {
+		t.Fatalf("没判定失效又有一个读不到时应 (false, err), 得到 (%v, %v)", r, err)
+	}
+}
+
+func TestEpoch_用户编号为空时拒绝(t *testing.T) {
+	store := newFakeEpochs()
+	ctx := context.Background()
+	if err := RevokeUser(ctx, store, "", base); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("空的用户编号会推进全站纪元 (把所有人登出), 必须拒绝: %v", err)
+	}
+	if len(store.epochs) != 0 {
+		t.Fatal("被拒绝的写入仍然写进了存储")
+	}
+	if _, err := Check(ctx, store, "", base); !errors.Is(err, ErrNoUser) {
+		t.Fatal("按空的用户编号判定应拒绝")
+	}
+}
+
+// splitEpochs 只有一个键读不到的纪元存储。
+type splitEpochs struct {
+	*fakeEpochs
+	failKey string
+}
+
+func (s *splitEpochs) LoadEpoch(ctx context.Context, key string) (time.Time, bool, error) {
+	if key == s.failKey {
+		return time.Time{}, false, errFake
+	}
+	return s.fakeEpochs.LoadEpoch(ctx, key)
 }

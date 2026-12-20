@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -34,17 +35,49 @@ func EpochThrough(at time.Time) time.Time { return NextSecond(at) }
 // 两处若各写各的, 一旦有人改了其中一个 (比如改成毫秒精度), 重签的令牌就会当场作废。
 func ReissueAt(at time.Time) time.Time { return EpochThrough(at) }
 
-// Check 判定一张 iat 为 issuedAt 的令牌此刻是否已被吊销。
+// GlobalKey 全站纪元 (「登出所有人」) 在纪元存储里的键: 空串。用户编号不会是空串 (account.UserID 的
+// 空串 = 没有), 所以它与任何用户都不撞; 反过来, 按用户读写纪元的入口都先拒绝空的用户编号,
+// 免得一个漏填的编号把所有人登出。
+const GlobalKey = ""
+
+// ErrNoUser 按用户读写纪元时用户编号是空的。
+var ErrNoUser = errors.New("用户编号为空")
+
+// Check 判定 userID 的一张 iat 为 issuedAt 的令牌此刻是否已被吊销: 该用户的纪元与全站纪元取较晚者。
 //
 // store 为 nil (没接纪元) 时永远不算吊销, 返回 nil 错误; 查不了时返回 (false, err):
 // 调用方放行 (fail-open: 存储抖动不能变成全站掉线) 并留下可计数的降级信号。没有纪元不是错误。
-func Check(ctx context.Context, store EpochStore, key string, issuedAt time.Time) (bool, error) {
+// 两个纪元里能读到的那个照样生效: 用户的读不到时, 全站的仍然判。
+func Check(ctx context.Context, store EpochStore, userID string, issuedAt time.Time) (bool, error) {
+	if userID == GlobalKey {
+		return false, ErrNoUser
+	}
 	if store == nil {
 		return false, nil
 	}
-	epoch, found, err := store.LoadEpoch(ctx, key)
-	if err != nil {
-		return false, err
+	var errs []error
+	for _, key := range []string{userID, GlobalKey} {
+		epoch, found, err := store.LoadEpoch(ctx, key)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if found && IsRevoked(issuedAt, epoch) {
+			return true, nil
+		}
 	}
-	return found && IsRevoked(issuedAt, epoch), nil
+	return false, errors.Join(errs...)
+}
+
+// RevokeUser 吊销 userID 在 at 这一秒及之前签发的全部令牌 (纪元推到 at 的下一秒起点)。
+func RevokeUser(ctx context.Context, store EpochStore, userID string, at time.Time) error {
+	if userID == GlobalKey {
+		return ErrNoUser
+	}
+	return store.AdvanceEpoch(ctx, userID, EpochThrough(at))
+}
+
+// RevokeEveryone 吊销所有人在 at 这一秒及之前签发的全部令牌 (全站纪元)。
+func RevokeEveryone(ctx context.Context, store EpochStore, at time.Time) error {
+	return store.AdvanceEpoch(ctx, GlobalKey, EpochThrough(at))
 }
