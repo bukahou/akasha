@@ -1,0 +1,102 @@
+package localaccount
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/breach"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
+)
+
+// 设新口令的几条路 (注册、凭设定码、找回、改口令、设口令、登录后的「必须改口令」) 共用这里: 规则只有一份。
+
+// hashNewPassword 新口令: 规则 (长度、常用口令表、与标识相同) → 泄露检查 → 哈希。不写入。
+// 规则不过 → password_rejected (Problems 列出每一个问题); 泄露库命中时按策略拒绝或放行 (放行时提示进 advice)。
+func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, plain string, identifiers []string) (string, *PasswordAdvice, error) {
+	rules := passwordhash.Rules{
+		MinLength: a.policy.Password.MinLength, MaxLength: a.policy.Password.MaxLength,
+		RejectCommon: !a.policy.Password.AllowCommonPasswords,
+	}
+	var problems []PasswordProblem
+	for _, p := range passwordhash.CheckNew(plain, rules, identifiers...) {
+		problems = append(problems, PasswordProblem{Field: "password", Problem: p.Kind, Params: p.Params})
+	}
+	if len(problems) > 0 {
+		return "", nil, rejected(problems)
+	}
+	advice := &PasswordAdvice{}
+	ev := breach.Evaluate(ctx, a.policy.Password.Breach, plain)
+	advice.Checked = ev.Checked
+	switch ev.Outcome {
+	case breach.OutcomeBreached:
+		a.emit(ctx, audit.Event{Kind: audit.PasswordBreached, UserID: userID, Count: ev.Count})
+		if a.policy.Password.RejectBreached {
+			return "", nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemBreached, Params: map[string]int{"count": ev.Count}}})
+		}
+		advice.Breached, advice.BreachCount = true, ev.Count
+	case breach.OutcomeUnavailable:
+		detail := ""
+		if ev.Err != nil {
+			detail = ev.Err.Error()
+		}
+		a.emit(ctx, audit.Event{Kind: audit.PasswordBreachCheckUnavailable, UserID: userID, Detail: detail})
+	}
+	hash, err := a.hasher.Hash(ctx, plain)
+	if errors.Is(err, passwordhash.ErrUnusable) {
+		return "", nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemInvalidCharacters}})
+	}
+	if err != nil {
+		return "", nil, a.hashError(ctx, userID, err)
+	}
+	return hash, advice, nil
+}
+
+func rejected(problems []PasswordProblem) *Error {
+	e := newError(CodePasswordRejected, "新口令不符合规则")
+	e.Problems = problems
+	return e
+}
+
+// savePassword 写入新口令 (哈希与修改时刻一起写, MustChange 清掉)。
+func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, hash string, at time.Time) error {
+	if err := a.cfg.Passwords.SavePassword(ctx, userID, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
+		return wrapError(CodeLookupUnavailable, "写入口令失败", err)
+	}
+	return nil
+}
+
+// revoker 吊销会话用哪个: 库管的会话, 或应用给的吊销接口; 都没有时为 nil (只靠吊销纪元与有效期)。
+func (a *Accounts) revoker() SessionRevoker {
+	if a.cfg.Sessions != nil {
+		return a.cfg.Sessions
+	}
+	return a.cfg.Revoker
+}
+
+// kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到 changedAt 的下一秒起点。
+// 失败不回滚口令 (已经改了), 只发事件。返回吊销的条数, 与给留下的会话重签 access 令牌时要用的签发时刻
+// (纪元就推到这一刻: 早于它签发的令牌一律失效, 等于它的不受影响)。
+func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep string, changedAt time.Time) (int, time.Time) {
+	revoked := 0
+	if r := a.revoker(); r != nil {
+		var err error
+		if keep != "" {
+			revoked, err = r.RevokeOtherSessions(ctx, userID, keep)
+		} else {
+			revoked, err = r.RevokeUserSessions(ctx, userID)
+		}
+		if err != nil {
+			a.emit(ctx, audit.Event{Kind: audit.PasswordRevokeFailed, UserID: userID, Detail: err.Error()})
+		}
+	}
+	if a.cfg.Epochs != nil {
+		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), changedAt); err != nil {
+			a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: userID, Detail: err.Error()})
+		}
+	}
+	return revoked, session.ReissueAt(changedAt)
+}

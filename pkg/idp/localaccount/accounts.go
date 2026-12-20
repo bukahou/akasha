@@ -2,12 +2,14 @@ package localaccount
 
 import (
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/verification"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
 // Accounts 本地账号模块的门面: 一个入口, 按职责分组。管理面 (Admin) 不做权限检查, 「谁能调」是应用的事。
@@ -35,9 +37,12 @@ type Accounts struct {
 	// Admin 管理面
 	Admin *AdminOperations
 
-	cfg    Config
-	policy Policy
-	now    func() time.Time
+	cfg     Config
+	policy  Policy
+	now     func() time.Time
+	catalog *messages.Catalog
+	// inflight 在请求之外进行中的投递 (测试等它们做完)
+	inflight sync.WaitGroup
 
 	hasher     *passwordhash.Hasher
 	login      attempts.LoginRules
@@ -89,7 +94,7 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		a.login = attempts.LoginRules{
 			Backoff:                      attempts.Backoff{Threshold: p.Login.Threshold, Ceiling: p.Login.Ceiling, DecayInterval: p.Login.DecayInterval},
 			SourceOff:                    p.Login.SourceDimension == SourceDimensionOff,
-			LockoutBlocksCorrectPassword: p.Login.LockoutBlocksCorrectPassword,
+			LockoutBlocksCorrectPassword: !p.Login.CorrectPasswordBypassesLockout,
 		}
 		if err := a.login.Backoff.Validate(); err != nil {
 			return nil, wrapError(CodeMisconfigured, "登录失败计数的参数不合法", err)
@@ -114,6 +119,11 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		})
 		if err != nil {
 			return nil, wrapError(CodeMisconfigured, "设定码的参数不合法", err)
+		}
+	}
+	if cfg.Messages != nil {
+		if a.catalog, err = catalogFor(cfg); err != nil {
+			return nil, err
 		}
 	}
 	if cfg.Flows != nil {

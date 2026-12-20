@@ -286,3 +286,27 @@ func TestOffer(t *testing.T) {
 		t.Errorf("口令之后要二级: 只给别的类别与单独到二级的, 得到 %v", got)
 	}
 }
+
+func TestMachine_原样放回同一个句柄不计失败(t *testing.T) {
+	clock := base
+	m := newMachine(t, newFakeStore(), &clock)
+	ctx := context.Background()
+	h, _ := m.Start(ctx, signIn("a", "verify_email"))
+	for range 5 { // 比失败上限 (3) 多: 放回不计失败
+		s, err := m.Take(ctx, h, KindSignIn)
+		if err != nil {
+			t.Fatalf("放回之后同一个句柄应能再取 (%v)", err)
+		}
+		if err := m.Restore(ctx, h, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := m.Take(ctx, h, KindSignIn)
+	if s.Failures != 0 {
+		t.Fatalf("放回不该计失败, 得到 %d", s.Failures)
+	}
+	clock = s.ExpiresAt
+	if err := m.Restore(ctx, h, s); !errors.Is(err, ErrExpired) {
+		t.Fatalf("已过期的不放回, 得到 %v", err)
+	}
+}

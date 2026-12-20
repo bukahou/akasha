@@ -67,6 +67,8 @@ type SendDecision struct {
 	Allowed bool
 	// Dimension 被拒时是哪一维。
 	Dimension Dimension
+	// RetryAfter 被拒时这一维还要等多久 (冷却或窗口剩下的时间)。
+	RetryAfter time.Duration
 	// SourceSkipped 来源是空串, 来源维度没有计 (门面留痕)。
 	SourceSkipped bool
 	// StoreErrs 计数存储出错的维度: 那一维没有生效、已放行 (fail-open, 门面留痕)。
@@ -100,13 +102,13 @@ func AllowSend(ctx context.Context, store Store, limits SendLimits, purpose, add
 		if s.w.Limit == 0 {
 			continue
 		}
-		blocked, err := checkWindow(ctx, store, s.dim, s.key, s.w, now)
+		wait, err := checkWindow(ctx, store, s.dim, s.key, s.w, now)
 		if err != nil {
 			d.storeErr(s.dim, err)
 			continue
 		}
-		if blocked {
-			return SendDecision{Dimension: s.dim, SourceSkipped: d.SourceSkipped, StoreErrs: d.StoreErrs}
+		if wait > 0 {
+			return SendDecision{Dimension: s.dim, RetryAfter: wait, SourceSkipped: d.SourceSkipped, StoreErrs: d.StoreErrs}
 		}
 	}
 	return d
@@ -119,27 +121,27 @@ func (d *SendDecision) storeErr(dim Dimension, err error) {
 	d.StoreErrs[dim] = err
 }
 
-// checkWindow 固定窗口: 窗口过期 → 清零重计; 冷却期内或已达上限 → 拒绝; 否则计一次。
-// 「查 → 清 → 增」不是一个原子操作, 多副本下可能多放过几次 (已知的近似)。
-func checkWindow(ctx context.Context, store Store, dim Dimension, key string, w Window, now time.Time) (bool, error) {
+// checkWindow 固定窗口: 窗口过期 → 清零重计; 冷却期内或已达上限 → 拒绝 (返回还要等多久, 至少 1 秒);
+// 否则计一次并返回 0。「查 → 清 → 增」不是一个原子操作, 多副本下可能多放过几次 (已知的近似)。
+func checkWindow(ctx context.Context, store Store, dim Dimension, key string, w Window, now time.Time) (time.Duration, error) {
 	st, err := store.PeekCounter(ctx, dim, key)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	if st.Count > 0 && !st.FirstFailAt.IsZero() && now.Sub(st.FirstFailAt) >= w.Window {
 		if err := store.ResetCounter(ctx, dim, key); err != nil {
-			return false, err
+			return 0, err
 		}
 		st = State{}
 	}
 	if st.Count > 0 && w.Cooldown > 0 && now.Sub(st.LastFailAt) < w.Cooldown {
-		return true, nil
+		return max(st.LastFailAt.Add(w.Cooldown).Sub(now), time.Second), nil
 	}
 	if st.Count >= w.Limit {
-		return true, nil
+		return max(st.FirstFailAt.Add(w.Window).Sub(now), time.Second), nil
 	}
 	if _, err := store.BumpCounter(ctx, dim, key, now); err != nil {
-		return false, err
+		return 0, err
 	}
-	return false, nil
+	return 0, nil
 }

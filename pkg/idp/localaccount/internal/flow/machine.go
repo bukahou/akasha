@@ -176,6 +176,16 @@ func (m *Machine) Fail(ctx context.Context, handle string, s State) error {
 	return m.write(ctx, storeKey(handle), s, now)
 }
 
+// Restore 原样放回 (同一个句柄, 不计失败、不延长有效期): 这一步没有往前走 (比如只是发了一个码),
+// 句柄照旧可用。已过期的不放回。
+func (m *Machine) Restore(ctx context.Context, handle string, s State) error {
+	now := m.now()
+	if !now.Before(s.ExpiresAt) {
+		return ErrExpired
+	}
+	return m.write(ctx, storeKey(handle), s, now)
+}
+
 // Resolve 完成一项待办。
 func Resolve(s State, action string) (State, error) {
 	i := slices.Index(s.Pending, action)

@@ -19,8 +19,8 @@ func TestAllowSend_地址维度与冷却(t *testing.T) {
 	if d := allow("a@example.com", 0); !d.Allowed {
 		t.Fatal("第一次应当放行")
 	}
-	if d := allow("a@example.com", time.Second); d.Allowed || d.Dimension != DimSendAddress {
-		t.Fatalf("60 秒冷却期内又发了一次: %+v", d)
+	if d := allow("a@example.com", time.Second); d.Allowed || d.Dimension != DimSendAddress || d.RetryAfter != 59*time.Second {
+		t.Fatalf("60 秒冷却期内又发了一次 (或没说还要等 59 秒): %+v", d)
 	}
 	if d := allow("a@example.com", 61*time.Second); !d.Allowed {
 		t.Fatal("冷却过后应当放行")
@@ -28,8 +28,8 @@ func TestAllowSend_地址维度与冷却(t *testing.T) {
 	if d := allow("a@example.com", 122*time.Second); !d.Allowed {
 		t.Fatal("第 3 次应当放行")
 	}
-	if d := allow("a@example.com", 183*time.Second); d.Allowed {
-		t.Fatal("10 分钟内第 4 次应当被拒")
+	if d := allow("a@example.com", 183*time.Second); d.Allowed || d.RetryAfter != 10*time.Minute-183*time.Second {
+		t.Fatalf("10 分钟内第 4 次应当被拒, 并说出窗口还剩多久: %+v", d)
 	}
 	if d := allow("b@example.com", 183*time.Second); !d.Allowed {
 		t.Fatal("别的地址不该受影响")

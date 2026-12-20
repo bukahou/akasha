@@ -9,6 +9,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
 // Config 构造 Accounts 的全部输入。按开的功能给: 一样东西给了 (比如 Passwords), 它的功能就开了,
@@ -56,6 +57,9 @@ type Config struct {
 
 	// Messages 发信; nil = 没配发信 (要发信的流程回 CodeDeliveryUnavailable)。
 	Messages MessageSender
+	// Templates 信件模板; nil = 库自带的三语模板 (不带部署者信息: 要署名与联系邮箱就用
+	// messages.DefaultCatalog(messages.CatalogOptions{Operator: …}) 建一份传进来)。
+	Templates *messages.Catalog
 
 	// —— 策略与钩子 ——
 
@@ -83,8 +87,9 @@ type Config struct {
 	Events audit.Observer
 	// Logger nil = 写日志那一刻的 slog.Default()。
 	Logger *slog.Logger
-	// Locale 这次请求用哪种语言发信; nil = DefaultLocale。
-	Locale        func(ctx context.Context) string
+	// Locale 这次请求用哪种语言发信 (zh-CN、zh、ja、en……, 由模板协商成支持的一种); nil 或返回空串 = DefaultLocale。
+	Locale func(ctx context.Context) string
+	// DefaultLocale 没有指定语言时用的语言; 空 = 模板的默认 (库自带的是 en)。必须是模板支持的语言之一。
 	DefaultLocale string
 	// Clock nil = time.Now。
 	Clock func() time.Time
@@ -144,8 +149,9 @@ func (c Config) validate(p Policy) error {
 		return configErr("Policy.RequireVerifiedEmail 要 Flows (登录后的待办)")
 	case c.Hooks.RequiredActions != nil && c.Flows == nil:
 		return configErr("Hooks.RequiredActions 要 Flows (登录后的待办)")
-	case p.SecondFactor == SecondFactorRequired && c.Flows == nil:
-		return configErr("必须开第二因素的策略要 Flows")
+	case p.SecondFactor == SecondFactorRequired:
+		// 第二因素在第二阶段才有: 现在开了也完成不了「必须开第二因素」这项待办, 等于谁都登录不了
+		return configErr("必须开第二因素的策略在这个版本还不可用")
 	case c.Sessions != nil && c.Revoker != nil:
 		return configErr("Sessions 与 Revoker 只给一个 (库管会话时由它吊销)")
 	}
