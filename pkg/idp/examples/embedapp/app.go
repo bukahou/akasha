@@ -2,7 +2,7 @@
 //
 // 它演示嵌入方要做的全部事情:
 //   - 存储: 协议状态用 sqlstore (SQLite), 账号用应用自己的成员表 (Members, 实现 account.Store);
-//     建表语句放进应用自己的迁移 (Migrations), 库不建表
+//     库给的编号建表步骤放进应用自己的迁移 (Migrations), 库不建表; 启动时核对版本, 不够就拒绝启动
 //   - 签名私钥: 第一次启动时生成并存进库, 之后读回 (schema.go; 生产要加密后再存)
 //   - 用户模型故意与 akasha 不同: UUID 编号、没有用户名、三种状态 (members.go)
 //   - 端点挂在 /oauth 下 (Config.Mount); 两份发现文档仍在根的 /.well-known/
@@ -82,13 +82,16 @@ type App struct {
 	mux      *http.ServeMux
 }
 
-// New 读回 (或第一次生成) 签名私钥, 装配身份内核与应用的页面。不访问上游 (上游的发现文档在 Run 里取)。
+// New 核对表结构版本, 读回 (或第一次生成) 签名私钥, 装配身份内核与应用的页面。不访问上游 (上游的发现文档在 Run 里取)。
 func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
 	if cfg.TTL == (op.TTLConfig{}) {
 		cfg.TTL = DefaultTTL
+	}
+	if err := checkSchema(ctx, cfg.DB); err != nil {
+		return nil, err
 	}
 	key, err := loadOrCreateSigningKey(ctx, cfg.DB)
 	if err != nil {

@@ -44,10 +44,23 @@ CREATE TABLE app_signing_key (
 );
 `
 
-// Migrations 应用的迁移, 按顺序: 第 1 步应用自己的表, 第 2 步身份内核的协议状态表 (sqlstore 给的建表语句)。
-// 以后库的表结构有变, 在后面追加一步, 不改已有的步骤。
+// Migrations 应用的迁移, 按顺序: 第 1 步应用自己的表, 之后是身份内核协议状态表的编号建表步骤 (sqlstore 给的,
+// 每一步原样放进来; 库升级时在后面追加, 已有的步骤不改)。启动时 New 核对版本 (checkSchema)。
 func Migrations() []string {
-	return []string{appSchema, sqlstore.SQLite.RecordsSchema()}
+	steps := []string{appSchema}
+	for _, s := range sqlstore.SQLite.Migrations(sqlstore.ComponentRecords) {
+		steps = append(steps, s.Script())
+	}
+	return steps
+}
+
+// checkSchema 协议状态表的结构版本不够就拒绝启动 (迁移没跑)。早先按 RecordsSchema 的整段语句建好表的库:
+// 先执行 sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords) 给的语句补登版本。
+func checkSchema(ctx context.Context, db *sql.DB) error {
+	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
+		return fmt.Errorf("embedapp: 协议状态表的结构版本不够 (先执行 Migrations): %w", err)
+	}
+	return nil
 }
 
 // loadOrCreateSigningKey 读回签名私钥; 第一次启动时生成一把存进库。
