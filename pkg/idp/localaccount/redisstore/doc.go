@@ -6,6 +6,8 @@
 //
 // 只验令牌的进程 (网关) 只要纪元: localaccount.NewRevocationChecker(st), 与签发的进程用同一个纪元前缀。
 //
+// 设定码 (Config.LongCodes, 默认 24 小时) 放这里时 Redis 要开持久化: 重启丢了, 发出去的邀请与重置就都作废了。
+//
 // 要 Redis 7 起。客户端的超时由应用设: 吊销判定在每个已登录的请求上读纪元, 读超时宜短 (几百毫秒、不重试),
 // 判定器自己另有一层超时 (localaccount.WithRevocationTimeout)。
 //
