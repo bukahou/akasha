@@ -199,14 +199,15 @@ const (
 )
 
 // NotifyPolicy 通知 (账号有可通知的地址、配了发信时发)。默认全发; Off 里列出不发的种类。
-// 找回完成、邮箱改了 (发旧地址)、绑定了上游身份, 以及第二阶段「加」一种登录方式的通知不可关。
+// 找回完成、邮箱改了 (发旧地址), 以及「加了一种登录方式」的 (绑定了上游身份、设了口令, 第二阶段的开了第二因素、加了
+// passkey) 不可关: 偷到会话的人悄悄加一种自己知道的登录方式, 本人只能从这封信知道。
 type NotifyPolicy struct {
 	Off []messages.Notice
 }
 
 // mandatoryNotices 不可关的通知。
 var mandatoryNotices = []messages.Notice{
-	messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked,
+	messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasswordSet,
 	messages.NoticeSecondFactorEnabled, messages.NoticePasskeyAdded,
 }
 

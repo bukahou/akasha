@@ -79,7 +79,7 @@ func TestPolicy_不合法的设置在构造时报错(t *testing.T) {
 }
 
 func TestNoticeMandatory(t *testing.T) {
-	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasskeyAdded, messages.NoticeSecondFactorEnabled} {
+	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasswordSet, messages.NoticePasskeyAdded, messages.NoticeSecondFactorEnabled} {
 		if !NoticeMandatory(n) {
 			t.Errorf("%s 应不可关", n)
 		}
