@@ -75,3 +75,40 @@ func TestSendKeys_持久格式(t *testing.T) {
 		t.Errorf("来源维度的键 %q", got)
 	}
 }
+
+func TestAllowSend_地址每天合计与全站(t *testing.T) {
+	limits := SendLimits{
+		PerAddress:      Window{Limit: 100, Window: time.Hour},
+		PerAddressDaily: Window{Limit: 2, Window: 24 * time.Hour},
+		PerSource:       Window{Limit: 100, Window: time.Hour},
+		Global:          Window{Limit: 3, Window: time.Hour},
+	}
+	ctx := context.Background()
+	store := newFakeStore()
+	AllowSend(ctx, store, limits, "register", "a@example.com", "203.0.113.1", base)
+	AllowSend(ctx, store, limits, "recover_password", "a@example.com", "203.0.113.2", base)
+	if d := AllowSend(ctx, store, limits, "change_email", "a@example.com", "203.0.113.3", base); d.Allowed || d.Dimension != DimSendAddress {
+		t.Fatalf("同一地址换着用途、换着来源发, 每天合计应拦住: %+v", d)
+	}
+	if d := AllowSend(ctx, store, limits, "register", "b@example.com", "203.0.113.4", base); !d.Allowed {
+		t.Fatalf("全站第 3 次应放行: %+v", d)
+	}
+	if d := AllowSend(ctx, store, limits, "register", "c@example.com", "203.0.113.5", base); d.Allowed || d.Dimension != DimSendGlobal {
+		t.Fatalf("换着地址、换着来源发, 全站合计应兜住: %+v", d)
+	}
+	if st, _ := store.PeekCounter(ctx, DimSendGlobal, SendKeyGlobal); st.Count != 3 {
+		t.Fatalf("全站计数 %d", st.Count)
+	}
+}
+
+func TestSendLimits_Validate(t *testing.T) {
+	if err := DefaultSendLimits().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (SendLimits{Global: Window{Limit: 1}}).Validate(); err == nil {
+		t.Fatal("生效的窗口时长为 0 应当报错")
+	}
+	if err := (SendLimits{PerSource: Window{Limit: -1, Window: time.Hour}}).Validate(); err == nil {
+		t.Fatal("负的次数应当报错")
+	}
+}

@@ -74,3 +74,29 @@ func (b Backoff) Validate() error {
 	}
 	return nil
 }
+
+// RetryAfter 从 now 起还要等多久才不再处于退避中 (没被拦时为 0)。按「之后不再有新的失败」估计,
+// 即最坏情况下的下界: 期间每多一次计数都会把它推后。
+func (b Backoff) RetryAfter(s State, now time.Time) time.Duration {
+	if !b.Blocked(s, now) {
+		return 0
+	}
+	c := s.Count
+	if b.Ceiling > 0 && c > b.Ceiling {
+		c = b.Ceiling
+	}
+	// 有效计数 = c − ⌊(t − last) / decay⌋ < 阈值 ⇔ t − last ≥ (c − 阈值 + 1) × decay
+	free := s.LastFailAt.Add(time.Duration(c-b.Threshold+1) * b.DecayInterval)
+	if d := free.Sub(now); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// RoundUpToMinute 给人看的等待时长: 不足一分钟按一分钟, 其余向上取整到分钟。
+func RoundUpToMinute(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return ((d + time.Minute - 1) / time.Minute) * time.Minute
+}

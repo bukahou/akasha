@@ -18,7 +18,14 @@ const (
 	DimSendAddress Dimension = "send_address"
 	// DimSendSource 发码, 按来源计。
 	DimSendSource Dimension = "send_source"
+	// DimSendGlobal 发码, 全站合计。
+	DimSendGlobal Dimension = "send_global"
 )
+
+// AllDimensions 全部维度 (存储实现按它穷举映射到表或前缀)。
+func AllDimensions() []Dimension {
+	return []Dimension{DimAccount, DimSource, DimSendAddress, DimSendSource, DimSendGlobal}
+}
 
 // Store 计数的存储。BumpCounter 必须原子自增并返回【本次】自增之后的状态: 读-改-写会在多副本下丢计数,
 // 「自增之后再查一次」会读到别人的自增。
