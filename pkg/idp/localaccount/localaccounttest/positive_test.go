@@ -164,9 +164,27 @@ func (s idorSessions) RevokeSession(ctx context.Context, _ account.UserID, id st
 	return nil
 }
 
+// rotateIgnoresExpiry 查的时候看过期、轮换时不看 (内层的时钟停在 Base, 外层的 FindSessionByHash 按注入的时钟判过期)。
+type rotateIgnoresExpiry struct {
+	*memstore.Sessions
+	now func() time.Time
+}
+
+func (s rotateIgnoresExpiry) FindSessionByHash(ctx context.Context, hash []byte) (localaccount.SessionRecord, bool, error) {
+	rec, ok, err := s.Sessions.FindSessionByHash(ctx, hash)
+	if ok && !s.now().Before(rec.ExpiresAt) {
+		return localaccount.SessionRecord{}, false, nil
+	}
+	return rec, ok, err
+}
+
 func TestSessions_阳性对照(t *testing.T) {
 	cases := sessionCases(func(n string) account.UserID { return account.UserID(n) })
 	good := func(c *Clock) localaccount.SessionStore { return memstore.NewSessions(memstore.WithClock(c.Now)) }
+	expectRed(t, cases, "过期 (没吊销) 的会话不轮换、不再发、不提升: Rotate 为 Revoked",
+		func(c *Clock) localaccount.SessionStore {
+			return rotateIgnoresExpiry{Sessions: memstore.NewSessions(memstore.WithClock(func() time.Time { return Base })), now: c.Now}
+		}, good)
 	expectRed(t, cases, "Rotate 用上一个哈希 = 重放, 带出 UserID 与上一次轮换的时刻",
 		func(c *Clock) localaccount.SessionStore {
 			return replayAsRevoked{memstore.NewSessions(memstore.WithClock(c.Now))}

@@ -145,6 +145,30 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
+		{"过期 (没吊销) 的会话不轮换、不再发、不提升: Rotate 为 Revoked", func(ctx context.Context, s localaccount.SessionStore, clock *Clock) error {
+			c, err := create(ctx, s, u1, "t1")
+			if err != nil {
+				return err
+			}
+			if _, _, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil {
+				return err
+			}
+			clock.Advance(time.Hour + time.Second)
+			got, out, err := s.RotateSession(ctx, refreshHash("t2"), refreshHash("t3"), Base.Add(3*time.Hour), clock.Now(), localaccount.Device{})
+			if err != nil || out != localaccount.RotateRevoked || got.UserID != u1 {
+				return failf("过期的会话再续期应为 Revoked 并带 UserID, 得到 %+v %v %v (换成 Rotated 等于让过期的 refresh 复活)", got, out, err)
+			}
+			if found(ctx, s, "t3") {
+				return failf("过期的会话被换出了新的 refresh")
+			}
+			if _, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshHash("t4"), Base.Add(3*time.Hour), clock.Now()); err != nil || ok {
+				return failf("过期的会话不能再发 (%v, %v)", ok, err)
+			}
+			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("t2"), refreshHash("t5"), nil, localaccount.AssuranceAAL1, clock.Now()); err != nil || ok {
+				return failf("过期的会话不能提升 (%v, %v)", ok, err)
+			}
+			return nil
+		}},
 		{"Rotate 未知哈希 = Unknown 且无错", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			if _, out, err := s.RotateSession(ctx, refreshHash("ghost"), refreshHash("x"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil || out != localaccount.RotateUnknown {
 				return failf("得到 %v %v", out, err)

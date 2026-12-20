@@ -73,6 +73,8 @@ const (
 	reasonLoggedOut       = "logged_out"
 	reasonUnknown         = "unknown"
 	reasonReplay          = "replay"
+	reasonExpired         = "expired"
+	reasonInconsistent    = "inconsistent_store"
 )
 
 // Start 建一条会话并签第一张 access 令牌。认证结果要够新 (近期认证的窗口内)、账号可用。
@@ -114,9 +116,10 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 
 // Refresh 续期: 交旧的 refresh, 得到新的一对令牌。
 //
-// 顺序: 按哈希找有效会话 → 账号可用、没超过总时长与闲置上限、不早于「登出所有人」的时刻 → 签 access →
-// 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 命中上一个哈希 = 重放 (吊销这个用户的全部会话并推进纪元;
-// 重用宽限期内则按同一会话再发一次); 命中当前哈希但会话已失效 = 已登出 (只拒绝这一次); 查无来历 = 只拒绝。
+// 顺序: 按哈希找有效会话 → 没过期 (存储交出了过期的也不认)、账号可用、没超过总时长与闲置上限、不早于「登出所有人」的
+// 时刻 → 签 access → 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 命中上一个哈希 = 重放 (吊销这个用户的全部会话并
+// 推进纪元; 重用宽限期内则按同一会话再发一次); 命中当前哈希但会话已失效 = 已登出 (只拒绝这一次); 查无来历 = 只拒绝;
+// 竟然换到了 = 存储前后不一致 (吊销这一条、拒绝)。
 // 对外都是 invalid_credentials; 存储故障是 lookup_unavailable, 不当重放。
 //
 // 已知代价: 并发续期输掉的一方, 它已经签出的 access 在有效期内仍然有效 (反过来的顺序代价是 refresh 被白白烧掉)。
@@ -142,8 +145,7 @@ func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*Sess
 			return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
 		}
 		if outcome == RotateRotated {
-			// 找的时候没有、换的时候有: 存储前后不一致, 按换到了处理 (这次是先换后签)
-			return a.afterLateRotate(ctx, missed, newHash, newToken, now)
+			return nil, a.lateRotate(ctx, missed, newHash)
 		}
 		return a.rotateMissed(ctx, missed, outcome, oldHash, now)
 	}

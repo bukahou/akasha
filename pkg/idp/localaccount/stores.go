@@ -141,6 +141,8 @@ type SessionStore interface {
 	FindSessionByHash(ctx context.Context, hash []byte) (SessionRecord, bool, error)
 	// RotateSession 用旧哈希换新哈希 (旧的挪进「上一个」), 同时更新过期时刻、最近活动、轮换时刻与设备信息;
 	// 并说明失败时是哪一种 (见 RotateOutcome)。失配时尽力按上一个 / 当前哈希反查出 UserID 填进返回的记录。
+	// 只轮换有效的会话: 已吊销或已过期的 (条件里带 expires_at > 此刻) 是 RotateRevoked —— 漏了过期的条件,
+	// 过期的 refresh 就复活了。ReissueSession、ElevateSession 同样只对有效的会话生效。
 	RotateSession(ctx context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
 	// ReissueSession 重用宽限期内的再发: 只在这条会话有效、且上一个哈希仍是 prevHash 时, 把当前哈希换成 newHash
 	// (上一个哈希不动, 宽限期内再来一次仍认得)。原子; 条件不满足时 ok 为 false。

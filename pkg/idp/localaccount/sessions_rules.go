@@ -73,6 +73,9 @@ func (a *Accounts) checkSession(ctx context.Context, rec SessionRecord, hash []b
 	}
 	p := a.policy.Sessions
 	switch {
+	case !now.Before(rec.ExpiresAt):
+		// 存储只该交出有效的会话; 交出了过期的也不认
+		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonExpired)
 	case !user.Usable():
 		return a.rejectSession(ctx, rec, hash, audit.SessionAccountInactive, "")
 	case now.Sub(rec.CreatedAt) >= p.MaxLifetime:
@@ -157,12 +160,9 @@ func (a *Accounts) graceReissue(ctx context.Context, rec SessionRecord, oldHash 
 	return out, nil
 }
 
-// afterLateRotate 预查没找到、轮换却换到了 (存储前后不一致): 已经换了, 照常检查并签发; 签不出时这一次失败
-// (旧 refresh 已经换掉, 客户端要重新登录)。
-func (a *Accounts) afterLateRotate(ctx context.Context, rec SessionRecord, hash []byte, token string, now time.Time) (*SessionTokens, error) {
-	ep := a.loadEpochs(ctx, rec.UserID)
-	if err := a.checkSession(ctx, rec, hash, now, ep); err != nil {
-		return nil, err
-	}
-	return a.signSession(ctx, rec, token, now, ep)
+// lateRotate 预查没找到、轮换却换到了: 存储前后不一致 (按契约, 查不到的会话 —— 已吊销、已过期 —— 轮换不了;
+// 两者读的不是同一份数据, 或轮换的条件漏了过期)。这一条会话的有效性没法核对, 不签发: 吊销刚换上的这一条、
+// 发事件、回 invalid_credentials (客户端重新登录)。
+func (a *Accounts) lateRotate(ctx context.Context, rec SessionRecord, newHash []byte) error {
+	return a.rejectSession(ctx, rec, newHash, audit.SessionRefreshRejected, reasonInconsistent)
 }
