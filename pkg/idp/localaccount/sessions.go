@@ -1,0 +1,285 @@
+package localaccount
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
+)
+
+// 库管的会话 (可选整块: 给了 Config.Sessions 才有 Accounts.Sessions)。refresh 只存哈希; 每次续期轮换, 区分重放
+// (吊销这个用户的全部会话) 与已登出 (只拒绝这一次)。access 令牌由应用经 Config.IssueAccess 签, 库只给签发时刻:
+// 签发在轮换之前 (签不出来时 refresh 不动, 客户端可以原样重试)。
+
+// SessionInfo 签 access 令牌要用的信息。
+type SessionInfo struct {
+	// SessionID 会话编号 (进令牌的 sid: 判定「当前会话是哪条」不需要 refresh 明文)
+	SessionID string
+	UserID    account.UserID
+	// Auth 会话带着的认证信息 (auth_time、amr、等级)。AMR 由 Methods 与 Level 算出 (口令 pwd、TOTP otp, 二级加 mfa;
+	// 会话里不存上游给的 amr)
+	Auth Authentication
+}
+
+// IssueAccess 应用签 access 令牌: iat 用 issuedAt (吊销纪元按它判; 它可能比现在晚不到一秒 —— 刚推进过纪元时,
+// 新令牌的签发时刻定到纪元那一刻才不会当场失效)。
+type IssueAccess func(ctx context.Context, s SessionInfo, issuedAt time.Time) (token string, expiresAt time.Time, err error)
+
+// SessionTokens 交给客户端的一对令牌与会话记录。
+type SessionTokens struct {
+	Session SessionRecord
+	// RefreshToken refresh 的明文: 只在这里出现一次, 不得进日志
+	RefreshToken    string
+	AccessToken     string
+	AccessExpiresAt time.Time
+	// IssuedAt access 令牌的签发时刻 (iat)
+	IssuedAt time.Time
+}
+
+// SessionStart 认证走完之后建会话。
+type SessionStart struct {
+	// Auth 流程走完得到的认证结果 (要够新)
+	Auth   Authentication
+	Device Device
+}
+
+// SessionRefresh 续期。
+type SessionRefresh struct {
+	RefreshToken string
+	// Device 这次续期的设备信息 (轮换时一并更新)
+	Device Device
+}
+
+// SessionElevate 近期认证之后更新会话带着的认证信息。
+type SessionElevate struct {
+	RefreshToken string
+	// Auth StepUp 走完得到的认证结果 (要够新、是这条会话的人)
+	Auth Authentication
+}
+
+// 会话事件的 Reason。
+const (
+	reasonSignedOut       = "signed_out"
+	reasonRevoked         = "revoked"
+	reasonRevokedOthers   = "revoked_others"
+	reasonRevokedEveryone = "revoked_everyone"
+	reasonMaxLifetime     = "max_lifetime"
+	reasonIdle            = "idle"
+	reasonLoggedOut       = "logged_out"
+	reasonUnknown         = "unknown"
+	reasonReplay          = "replay"
+)
+
+// Start 建一条会话并签第一张 access 令牌。认证结果要够新 (近期认证的窗口内)、账号可用。
+// 签不出 access 时刚建的会话立即作废, 返回错误 (应用拿着认证结果重来)。
+func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionTokens, error) {
+	a := s.a
+	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
+		return nil, err
+	}
+	user, err := a.usableUser(ctx, req.Auth.UserID)
+	if err != nil {
+		return nil, err
+	}
+	token, err := session.NewRefreshToken()
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+	}
+	now := a.now()
+	hash := session.HashRefreshToken(token)
+	rec, err := a.cfg.Sessions.CreateSession(ctx, SessionRecord{
+		UserID: user.ID, CreatedAt: now, LastActiveAt: now, RotatedAt: now, ExpiresAt: a.sessionExpiry(now, now), Device: req.Device,
+		Methods: slices.Clone(req.Auth.Methods), Level: req.Auth.Level, AuthenticatedAt: req.Auth.At,
+	}, hash)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "建会话失败", err)
+	}
+	if rec.ID == "" {
+		return nil, configErr("SessionStore.CreateSession 没有返回会话编号 (access 令牌的 sid 会是空的)")
+	}
+	out, err := a.signSession(ctx, rec, token, now, a.loadEpochs(ctx, user.ID))
+	if err != nil {
+		if rerr := a.cfg.Sessions.RevokeSessionByHash(ctx, hash); rerr != nil {
+			return nil, errors.Join(err, wrapError(CodeLookupUnavailable, "作废签不出令牌的会话失败", rerr))
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+// Refresh 续期: 交旧的 refresh, 得到新的一对令牌。
+//
+// 顺序: 按哈希找有效会话 → 账号可用、没超过总时长与闲置上限、不早于「登出所有人」的时刻 → 签 access →
+// 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 命中上一个哈希 = 重放 (吊销这个用户的全部会话并推进纪元;
+// 重用宽限期内则按同一会话再发一次); 命中当前哈希但会话已失效 = 已登出 (只拒绝这一次); 查无来历 = 只拒绝。
+// 对外都是 invalid_credentials; 存储故障是 lookup_unavailable, 不当重放。
+//
+// 已知代价: 并发续期输掉的一方, 它已经签出的 access 在有效期内仍然有效 (反过来的顺序代价是 refresh 被白白烧掉)。
+func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*SessionTokens, error) {
+	a := s.a
+	if req.RefreshToken == "" {
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	oldHash := session.HashRefreshToken(req.RefreshToken)
+	now := a.now()
+	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, oldHash)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
+	}
+	newToken, err := session.NewRefreshToken()
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+	}
+	newHash := session.HashRefreshToken(newToken)
+	if !found {
+		missed, outcome, err := a.cfg.Sessions.RotateSession(ctx, oldHash, newHash, now.Add(a.policy.Sessions.RefreshTTL), now, req.Device)
+		if err != nil {
+			return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
+		}
+		if outcome == RotateRotated {
+			// 找的时候没有、换的时候有: 存储前后不一致, 按换到了处理 (这次是先换后签)
+			return a.afterLateRotate(ctx, missed, newHash, newToken, now)
+		}
+		return a.rotateMissed(ctx, missed, outcome, oldHash, now)
+	}
+	ep := a.loadEpochs(ctx, rec.UserID)
+	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
+		return nil, err
+	}
+	signed, err := a.signSession(ctx, rec, newToken, now, ep)
+	if err != nil {
+		return nil, err
+	}
+	rotated, outcome, err := a.cfg.Sessions.RotateSession(ctx, oldHash, newHash, a.sessionExpiry(rec.CreatedAt, now), now, req.Device)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
+	}
+	if outcome != RotateRotated {
+		return a.rotateMissed(ctx, rotated, outcome, oldHash, now)
+	}
+	signed.Session = rotated
+	return signed, nil
+}
+
+// End 自己登出: 吊销这一条会话。找不到不是错误 (登出是幂等的, 「这个令牌存不存在」也不该被问出来)。
+// 已签出的 access 在有效期内仍然有效。
+func (s *SessionService) End(ctx context.Context, refreshToken string) error {
+	a := s.a
+	if refreshToken == "" {
+		return nil
+	}
+	hash := session.HashRefreshToken(refreshToken)
+	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, hash)
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "查会话失败", err)
+	}
+	if err := a.cfg.Sessions.RevokeSessionByHash(ctx, hash); err != nil {
+		return wrapError(CodeLookupUnavailable, "吊销会话失败", err)
+	}
+	if found {
+		a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: rec.UserID, Reason: reasonSignedOut, Count: 1})
+	}
+	return nil
+}
+
+// List 这个用户的有效会话。「哪一条是当前会话」由应用按 access 令牌里的 sid 判, 不要求客户端交 refresh。
+func (s *SessionService) List(ctx context.Context, userID account.UserID) ([]SessionRecord, error) {
+	if userID == "" {
+		return nil, newError(CodeInvalidRequest, "要带用户编号")
+	}
+	list, err := s.a.cfg.Sessions.ListUserSessions(ctx, userID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "列出会话失败", err)
+	}
+	return list, nil
+}
+
+// Revoke 踢掉自己的一台设备 (会话编号必须是这个用户的, 否则什么都不做)。那台设备已签出的 access 在有效期内仍然有效。
+func (s *SessionService) Revoke(ctx context.Context, userID account.UserID, sessionID string) error {
+	a := s.a
+	if userID == "" || sessionID == "" {
+		return newError(CodeInvalidRequest, "要带用户编号与会话编号")
+	}
+	if err := a.cfg.Sessions.RevokeSession(ctx, userID, sessionID); err != nil {
+		return wrapError(CodeLookupUnavailable, "吊销会话失败", err)
+	}
+	a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: userID, Reason: reasonRevoked, Count: 1})
+	return nil
+}
+
+// RevokeOthers 登出其它设备, 留下 keepSessionID 这一条。keep 不能为空 (要全部登出用 Admin.RevokeSessions):
+// 空串的语义不清, 一个漏填的编号会把用户自己也踢掉。返回吊销的条数。
+func (s *SessionService) RevokeOthers(ctx context.Context, userID account.UserID, keepSessionID string) (int, error) {
+	a := s.a
+	if userID == "" || keepSessionID == "" {
+		return 0, newError(CodeInvalidRequest, "登出其它设备要带用户编号与要留下的会话编号")
+	}
+	n, err := a.cfg.Sessions.RevokeOtherSessions(ctx, userID, keepSessionID)
+	if err != nil {
+		return 0, wrapError(CodeLookupUnavailable, "吊销会话失败", err)
+	}
+	a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: userID, Reason: reasonRevokedOthers, Count: n})
+	return n, nil
+}
+
+// Elevate 近期认证 (StepUp) 走完之后: 会话记下新的认证信息 (方式、等级、认证时刻), 同时换新的 refresh
+// (再认证之后换新令牌), 签一张带新信息的 access。认证结果要够新、是这条会话的人。
+func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*SessionTokens, error) {
+	a := s.a
+	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
+		return nil, err
+	}
+	oldHash := session.HashRefreshToken(req.RefreshToken)
+	now := a.now()
+	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, oldHash)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
+	}
+	if !found || req.RefreshToken == "" {
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	if rec.UserID != req.Auth.UserID {
+		return nil, newError(CodeReauthRequired, "凭证不是这条会话的人")
+	}
+	ep := a.loadEpochs(ctx, rec.UserID)
+	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
+		return nil, err
+	}
+	newToken, err := session.NewRefreshToken()
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+	}
+	next := rec
+	next.Methods, next.Level, next.AuthenticatedAt = slices.Clone(req.Auth.Methods), req.Auth.Level, req.Auth.At
+	signed, err := a.signSession(ctx, next, newToken, now, ep)
+	if err != nil {
+		return nil, err
+	}
+	elevated, ok, err := a.cfg.Sessions.ElevateSession(ctx, rec.UserID, oldHash, session.HashRefreshToken(newToken), next.Methods, next.Level, next.AuthenticatedAt)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "更新会话失败", err)
+	}
+	if !ok {
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	signed.Session = elevated
+	return signed, nil
+}
+
+// sessionAuth 会话记录 → 它带着的认证结果。amr 由方式与等级算出 (会话里不存上游给的 amr)。
+func sessionAuth(rec SessionRecord) Authentication {
+	var factors []flow.Factor
+	for _, m := range rec.Methods {
+		factors = append(factors, factorOf(m, rec.AuthenticatedAt))
+	}
+	amr := flow.AMR(factors)
+	if rec.Level >= AssuranceAAL2 && !slices.Contains(amr, flow.AMRMultiFactor) {
+		amr = append(amr, flow.AMRMultiFactor)
+	}
+	return Authentication{UserID: rec.UserID, At: rec.AuthenticatedAt, Methods: slices.Clone(rec.Methods), AMR: amr, Level: rec.Level}
+}

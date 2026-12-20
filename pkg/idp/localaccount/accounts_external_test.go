@@ -1,8 +1,10 @@
 package localaccount_test
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
@@ -11,15 +13,21 @@ import (
 
 func TestNewAccounts_会话一整块(t *testing.T) {
 	users := account.NewMemoryStore()
-	a, err := localaccount.NewAccounts(localaccount.Config{Users: users, Sessions: memstore.NewSessions(), Epochs: memstore.NewEpochs()})
+	issue := func(context.Context, localaccount.SessionInfo, time.Time) (string, time.Time, error) {
+		return "", time.Time{}, nil
+	}
+	a, err := localaccount.NewAccounts(localaccount.Config{Users: users, Sessions: memstore.NewSessions(), Epochs: memstore.NewEpochs(), IssueAccess: issue})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := localaccount.NewAccounts(localaccount.Config{Users: users, Sessions: memstore.NewSessions()}); !errors.Is(err, localaccount.CodeMisconfigured) {
+		t.Fatalf("库管会话却没给 IssueAccess, 得到 %v", err)
 	}
 	if a.Sessions == nil {
 		t.Fatal("给了会话存储, 会话这一整块应在")
 	}
 	sessions := memstore.NewSessions()
-	if _, err := localaccount.NewAccounts(localaccount.Config{Users: users, Sessions: sessions, Revoker: sessions}); !errors.Is(err, localaccount.CodeMisconfigured) {
+	if _, err := localaccount.NewAccounts(localaccount.Config{Users: users, Sessions: sessions, Revoker: sessions, IssueAccess: issue}); !errors.Is(err, localaccount.CodeMisconfigured) {
 		t.Fatalf("Sessions 与 Revoker 只给一个, 得到 %v", err)
 	}
 	// 库的会话存储同时满足「自己管会话的应用」要实现的吊销接口

@@ -46,8 +46,10 @@ type Config struct {
 	Codes CodeStore
 	// LongCodes 设定码 (有效期长, 默认 24 小时, 要放持久的后端: 经常发布的应用不能放内存); nil = 与 Codes 同一个。
 	LongCodes CodeStore
-	// Sessions 库管的会话; nil = 应用自己管会话。
+	// Sessions 库管的会话; nil = 应用自己管会话。给了就要 IssueAccess。
 	Sessions SessionStore
+	// IssueAccess 签 access 令牌 (给了 Sessions 时必填): 建会话、续期、提升等级时库调它, 签在轮换之前。
+	IssueAccess IssueAccess
 	// Revoker 自己管会话的应用给: 改口令、找回之后踢掉会话。
 	Revoker SessionRevoker
 	// Epochs 吊销纪元 (可选): 改口令、踢人之后让已签出的 access 令牌立即失效; nil 时只靠有效期兜底。
@@ -156,6 +158,8 @@ func (c Config) validate(p Policy) error {
 		return configErr("必须开第二因素的策略在这个版本还不可用")
 	case c.Sessions != nil && c.Revoker != nil:
 		return configErr("Sessions 与 Revoker 只给一个 (库管会话时由它吊销)")
+	case c.Sessions != nil && c.IssueAccess == nil:
+		return configErr("库管会话要 IssueAccess (签 access 令牌)")
 	}
 	if c.Codes != nil {
 		if err := c.Keys.Codes.validate("Keys.Codes"); err != nil {

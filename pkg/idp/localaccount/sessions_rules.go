@@ -1,0 +1,168 @@
+package localaccount
+
+import (
+	"context"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
+)
+
+// 会话编排里的判断: 会话还能不能用、轮换没成时怎么处置、签发时刻。
+
+// sessionExpiry 续期之后的过期时刻: refresh 滚动有效期, 但不超过会话从建立起的总时长上限。
+func (a *Accounts) sessionExpiry(createdAt, now time.Time) time.Time {
+	exp := now.Add(a.policy.Sessions.RefreshTTL)
+	if limit := createdAt.Add(a.policy.Sessions.MaxLifetime); limit.Before(exp) {
+		return limit
+	}
+	return exp
+}
+
+// epochPair 一个用户的吊销纪元与全站纪元 (没有时为零值)。
+type epochPair struct{ user, global time.Time }
+
+// loadEpochs 读两个纪元 (没配 Epochs 时都是零值)。查不了时发降级事件、按没有处理 (fail-open: 存储抖动不能变成全站掉线)。
+func (a *Accounts) loadEpochs(ctx context.Context, userID account.UserID) epochPair {
+	if a.cfg.Epochs == nil {
+		return epochPair{}
+	}
+	load := func(key string) time.Time {
+		t, found, err := a.cfg.Epochs.LoadEpoch(ctx, key)
+		if err != nil {
+			a.emit(ctx, audit.Event{Kind: audit.SessionRevocationCheckUnavailable, UserID: userID, Detail: err.Error()})
+			return time.Time{}
+		}
+		if !found {
+			return time.Time{}
+		}
+		return t
+	}
+	return epochPair{user: load(string(userID)), global: load(session.GlobalKey)}
+}
+
+// issuedAt 新 access 令牌的签发时刻: 现在; 刚推进过的纪元 (改口令、找回之后那一秒的下一秒起点) 比现在晚时取纪元 ——
+// 否则与吊销同一秒签出的新令牌满足 iat < 纪元, 当场失效。
+func (e epochPair) issuedAt(now time.Time) time.Time {
+	at := now
+	for _, t := range []time.Time{e.user, e.global} {
+		if t.After(at) {
+			at = t
+		}
+	}
+	return at
+}
+
+// signSession 给会话签一张 access 令牌 (令牌与 refresh 明文一起交回)。签不出 → lookup_unavailable。
+func (a *Accounts) signSession(ctx context.Context, rec SessionRecord, refresh string, now time.Time, ep epochPair) (*SessionTokens, error) {
+	at := ep.issuedAt(now)
+	token, exp, err := a.cfg.IssueAccess(ctx, SessionInfo{SessionID: rec.ID, UserID: rec.UserID, Auth: sessionAuth(rec)}, at)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "签 access 令牌失败", err)
+	}
+	return &SessionTokens{Session: rec, RefreshToken: refresh, AccessToken: token, AccessExpiresAt: exp, IssuedAt: at}, nil
+}
+
+// checkSession 一条有效会话现在还能不能续: 账号可用、没超过总时长与闲置上限、建立得不早于「登出所有人」的时刻。
+// 不能 → 吊销这一条、发事件、invalid_credentials; 查用户失败 → lookup_unavailable (什么都不动)。
+func (a *Accounts) checkSession(ctx context.Context, rec SessionRecord, hash []byte, now time.Time, ep epochPair) error {
+	user, err := a.cfg.Users.GetUserByID(ctx, rec.UserID)
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "读取用户失败", err)
+	}
+	p := a.policy.Sessions
+	switch {
+	case !user.Usable():
+		return a.rejectSession(ctx, rec, hash, audit.SessionAccountInactive, "")
+	case now.Sub(rec.CreatedAt) >= p.MaxLifetime:
+		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonMaxLifetime)
+	case p.IdleTimeout > 0 && now.Sub(rec.LastActiveAt) >= p.IdleTimeout:
+		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonIdle)
+	case !ep.global.IsZero() && rec.CreatedAt.Before(ep.global):
+		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonRevokedEveryone)
+	}
+	return nil
+}
+
+// rejectSession 吊销这一条会话 (失败写进事件的 Detail)、发事件、回 invalid_credentials。
+func (a *Accounts) rejectSession(ctx context.Context, rec SessionRecord, hash []byte, kind audit.Kind, reason string) error {
+	ev := audit.Event{Kind: kind, UserID: rec.UserID, Reason: reason}
+	if err := a.cfg.Sessions.RevokeSessionByHash(ctx, hash); err != nil {
+		ev.Detail = "吊销失败: " + err.Error()
+	}
+	a.emit(ctx, ev)
+	return newError(CodeInvalidCredentials, "凭据无效")
+}
+
+// rotateMissed 轮换没成 (旧哈希不是任何有效会话的当前哈希): 按结果处置。
+//   - 重放 (命中上一个哈希): 重用宽限期内 → 按同一会话再发一次; 否则吊销这个用户的全部会话并推进纪元 (把拿着偷来
+//     令牌的一方踢出去; 代价是本人也要重新登录, 所以一定发事件)。
+//   - 已登出 (命中当前哈希但会话已失效)、查无来历: 只拒绝这一次 (已登出的会话再来续期是正常事件, 吊销全部 =
+//     把用户自己踢掉)。
+func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome RotateOutcome, oldHash []byte, now time.Time) (*SessionTokens, error) {
+	switch session.OnRotate(outcome, rec.RotatedAt, now, a.policy.Sessions.RefreshReuseGrace) {
+	case session.ActionGraceReissue:
+		return a.graceReissue(ctx, rec, oldHash, now)
+	case session.ActionRevokeAll:
+		ev := audit.Event{Kind: audit.SessionReplayDetected, UserID: rec.UserID}
+		if rec.UserID != "" {
+			n, err := a.cfg.Sessions.RevokeUserSessions(ctx, rec.UserID)
+			ev.Count = n
+			if err != nil {
+				ev.Detail = "吊销失败: " + err.Error()
+			}
+			if a.cfg.Epochs != nil {
+				if err := session.RevokeUser(ctx, a.cfg.Epochs, string(rec.UserID), now); err != nil {
+					a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: rec.UserID, Detail: err.Error()})
+				}
+			}
+		}
+		a.emit(ctx, ev)
+	default:
+		reason := reasonUnknown
+		if outcome == RotateRevoked {
+			reason = reasonLoggedOut
+		}
+		a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, UserID: rec.UserID, Reason: reason})
+	}
+	return nil, newError(CodeInvalidCredentials, "凭据无效")
+}
+
+// graceReissue 刚被轮换掉的旧 refresh 在重用宽限期内又来了 (客户端没收到上一次的响应就重试): 按这条会话的当前状态
+// 再发一次 —— 换一个新的当前哈希 (上一个哈希不动, 宽限期内再来仍认得), 签一张 access。
+func (a *Accounts) graceReissue(ctx context.Context, rec SessionRecord, oldHash []byte, now time.Time) (*SessionTokens, error) {
+	token, err := session.NewRefreshToken()
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+	}
+	hash := session.HashRefreshToken(token)
+	re, ok, err := a.cfg.Sessions.ReissueSession(ctx, rec.ID, oldHash, hash, now.Add(a.policy.Sessions.RefreshTTL), now)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "再发会话失败", err)
+	}
+	if !ok {
+		a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, UserID: rec.UserID, Reason: reasonReplay})
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	ep := a.loadEpochs(ctx, re.UserID)
+	if err := a.checkSession(ctx, re, hash, now, ep); err != nil {
+		return nil, err
+	}
+	out, err := a.signSession(ctx, re, token, now, ep)
+	if err != nil {
+		return nil, err
+	}
+	a.emit(ctx, audit.Event{Kind: audit.SessionReuseGrace, UserID: re.UserID})
+	return out, nil
+}
+
+// afterLateRotate 预查没找到、轮换却换到了 (存储前后不一致): 已经换了, 照常检查并签发; 签不出时这一次失败
+// (旧 refresh 已经换掉, 客户端要重新登录)。
+func (a *Accounts) afterLateRotate(ctx context.Context, rec SessionRecord, hash []byte, token string, now time.Time) (*SessionTokens, error) {
+	ep := a.loadEpochs(ctx, rec.UserID)
+	if err := a.checkSession(ctx, rec, hash, now, ep); err != nil {
+		return nil, err
+	}
+	return a.signSession(ctx, rec, token, now, ep)
+}
