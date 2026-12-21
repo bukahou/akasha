@@ -21,8 +21,7 @@ type SessionInfo struct {
 	// SessionID 会话编号 (进令牌的 sid: 判定「当前会话是哪条」不需要 refresh 明文)
 	SessionID string
 	UserID    account.UserID
-	// Auth 会话带着的认证信息 (auth_time、amr、等级)。AMR 由 Methods 与 Level 算出 (口令 pwd、TOTP otp, 二级加 mfa;
-	// 会话里不存上游给的 amr)
+	// Auth 会话带着的认证信息 (auth_time、amr、等级)。AMR 由 Methods 与 Level 算出 (口令 pwd、TOTP otp, 二级加 mfa)
 	Auth Authentication
 }
 
@@ -277,7 +276,7 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	return signed, nil
 }
 
-// sessionAuth 会话记录 → 它带着的认证结果。amr 由方式与等级算出 (会话里不存上游给的 amr)。
+// sessionAuth 会话记录 → 它带着的认证结果。amr 由方式与等级算出 (会话里只存方式与等级)。
 func sessionAuth(rec SessionRecord) Authentication {
 	var factors []flow.Factor
 	for _, m := range rec.Methods {

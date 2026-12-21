@@ -57,15 +57,6 @@ type Resume struct {
 
 // ResumeParked 应用确认了 userID (在 authTime 登录) 之后续跑停车的请求 next (在 parkedAt 停车)。
 func (h *Handler) ResumeParked(ctx context.Context, next string, userID account.UserID, authTime, parkedAt time.Time) (*Resume, error) {
-	return h.ResumeParkedFor(ctx, next, userID, SignedIn{At: authTime}, parkedAt)
-}
-
-// ResumeParkedFor 同 ResumeParked, 另带认证方式 (who.AMR 进签出的 id_token)。
-func (h *Handler) ResumeParkedFor(ctx context.Context, next string, userID account.UserID, who SignedIn, parkedAt time.Time) (*Resume, error) {
-	if _, err := JoinAMR(who.AMR); err != nil {
-		return nil, err
-	}
-	authTime := who.At
 	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime, parkedAt)
 	if err != nil {
 		return nil, err
@@ -80,7 +71,7 @@ func (h *Handler) ResumeParkedFor(ctx context.Context, next string, userID accou
 	if ask {
 		return &Resume{Consent: h.describe(a, u)}, nil
 	}
-	target, err = h.issueCodeURL(ctx, a, userID, who)
+	target, err = h.issueCodeURL(ctx, a, userID, authTime)
 	if err != nil {
 		return nil, err
 	}
@@ -93,16 +84,7 @@ func (h *Handler) ResumeParkedFor(ctx context.Context, next string, userID accou
 // 停车的时刻 parkedAt 由同意凭证带来: 用户在同意界面停留多久都不影响 max_age 的判断。
 func (h *Handler) ApproveParked(ctx context.Context, next string, userID account.UserID, authTime, parkedAt time.Time,
 	shownScope string, record func(*consent.Prompt) error) (string, error) {
-	return h.ApproveParkedFor(ctx, next, userID, SignedIn{At: authTime}, parkedAt, shownScope, record)
-}
-
-// ApproveParkedFor 同 ApproveParked, 另带认证方式 (who.AMR 进签出的 id_token)。
-func (h *Handler) ApproveParkedFor(ctx context.Context, next string, userID account.UserID, who SignedIn, parkedAt time.Time,
-	shownScope string, record func(*consent.Prompt) error) (string, error) {
-	if _, err := JoinAMR(who.AMR); err != nil {
-		return "", err
-	}
-	a, u, target, err := h.parkedForUser(ctx, next, userID, who.At, parkedAt)
+	a, u, target, err := h.parkedForUser(ctx, next, userID, authTime, parkedAt)
 	if err != nil || target != "" {
 		return target, err
 	}
@@ -113,7 +95,7 @@ func (h *Handler) ApproveParkedFor(ctx context.Context, next string, userID acco
 	if err := record(p); err != nil {
 		return "", err
 	}
-	return h.issueCodeURL(ctx, a, userID, who)
+	return h.issueCodeURL(ctx, a, userID, authTime)
 }
 
 // ErrPromptChanged 用户看到之后, 授权的内容变了 (资源登记改了范围等): 要重新给用户看。
@@ -244,9 +226,9 @@ func (h *Handler) denyURL(ctx context.Context, a *authorization, errCode, desc s
 }
 
 // issueCodeURL 签授权码, 返回带着它的回调地址。
-func (h *Handler) issueCodeURL(ctx context.Context, a *authorization, userID account.UserID, who SignedIn) (string, error) {
+func (h *Handler) issueCodeURL(ctx context.Context, a *authorization, userID account.UserID, authTime time.Time) (string, error) {
 	req := a.req
-	code, err := h.svc.IssueCodeFor(ctx, req, userID, who)
+	code, err := h.svc.IssueCodeAt(ctx, req, userID, authTime)
 	if err != nil {
 		return "", fmt.Errorf("签发授权码失败: %w", err)
 	}

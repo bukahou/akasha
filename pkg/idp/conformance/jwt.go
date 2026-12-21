@@ -238,7 +238,7 @@ func mustNoInternalIDs(t reporter, what string, values map[string]any, ids []str
 // 各种令牌里允许出现的 claim (本服务约定的全集; 多出来的就是不该有的)。
 var (
 	idTokenClaims = []string{
-		"iss", "sub", "aud", "exp", "iat", "auth_time", "azp", "at_hash", "nonce", "amr",
+		"iss", "sub", "aud", "exp", "iat", "auth_time", "azp", "at_hash", "nonce",
 		"email", "email_verified", "name", "picture",
 	}
 	accessTokenClaims = []string{"iss", "sub", "aud", "exp", "iat", "azp", "client_id", "jti", "scope"}

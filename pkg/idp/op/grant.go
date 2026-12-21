@@ -43,21 +43,10 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID a
 
 // IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 内置时是应用确认的登录时刻。
 func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID account.UserID, authenticatedAt time.Time) (string, error) {
-	return s.IssueCodeFor(ctx, req, userID, SignedIn{At: authenticatedAt})
-}
-
-// IssueCodeFor 同 IssueCodeAt, 另带认证方式 (amr; 空 = 签出的 id_token 不带 amr)。amr 不合法时返回 ErrBadAMR, 不签。
-func (s *Service) IssueCodeFor(ctx context.Context, req *AuthorizeRequest, userID account.UserID, who SignedIn) (string, error) {
-	amr, err := JoinAMR(who.AMR)
+	code, err := randomOpaque()
 	if err != nil {
 		return "", err
 	}
-	authenticatedAt := who.At
-	random, err := randomOpaque()
-	if err != nil {
-		return "", err
-	}
-	code := withAMR(random, amr)
 	// 截到秒: auth_time 以秒计 (OIDC Core §2), 库里的列也只存到秒
 	authTime := authenticatedAt.Truncate(time.Second)
 	ac := &AuthCode{
@@ -122,10 +111,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if err != nil {
 		return nil, err
 	}
-	g := grantFromCode(ac, time.Now().Truncate(time.Second))
-	// 授权码的哈希对上了存储里的记录, 值里带的 amr 就是签发时写进去的
-	g.AMR = amrOf(code)
-	return s.issueTokens(ctx, g, res)
+	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), res)
 }
 
 // resourceURI 资源的地址; 没有资源 (普通登录) 为空串, 与库里不带资源的记录一致。
@@ -161,9 +147,7 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if err != nil {
 		return nil, err
 	}
-	g := grantFromRefresh(rt)
-	g.AMR = amrOf(refreshToken)
-	return s.issueTokens(ctx, g, res)
+	return s.issueTokens(ctx, grantFromRefresh(rt), res)
 }
 
 // grantFromCode / grantFromRefresh 把持久化的授权记录翻译成一次签发的依据。
@@ -205,7 +189,6 @@ func grantFromRefresh(rt *RefreshToken) tokenGrant {
 		AuthTime: rt.AuthTime,
 		// 资源继承: 一条链始终只给同一个资源
 		Resource: rt.Resource,
-		// amr 不在存储里 (在 refresh 的值里, 见 amr.go), 由调用方从交上来的 refresh 取
 	}
 }
 
@@ -224,6 +207,4 @@ type tokenGrant struct {
 	FamilyStartedAt *time.Time
 	// Resource 给哪个资源的授权 (RFC 8707); 空 = 普通登录
 	Resource string
-	// AMR 认证方式 (空格分隔); 空 = id_token 不带 amr
-	AMR string
 }

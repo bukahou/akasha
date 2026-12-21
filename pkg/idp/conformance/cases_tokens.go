@@ -123,7 +123,6 @@ func (s *suite) testTokenContent(t *testing.T) {
 		if authTime < before || authTime > iat+1 {
 			t.Errorf("auth_time = %d, 期望在这次登录前后 (登录前 %d, iat %d)", authTime, before, iat)
 		}
-		s.mustAMR(t, "id_token", id)
 	})
 
 	t.Run("access_token", func(t *testing.T) {
@@ -185,19 +184,4 @@ func (s *suite) testTokenContent(t *testing.T) {
 		mustNoInternalIDs(t, "access_token", at.claims, ids)
 		mustNoInternalIDs(t, "id_token 头部", id.header, ids)
 	})
-}
-
-// mustAMR id_token 的 amr 与宿主声明的 (Target.AMR) 相同; 没声明时不得有 amr。
-func (s *suite) mustAMR(t *testing.T, what string, id verified) {
-	t.Helper()
-	got, present := id.claims["amr"]
-	if s.target.AMR == nil {
-		if present {
-			t.Errorf("%s 带了 amr = %v, 期望没有 (宿主没给认证方式)", what, got)
-		}
-		return
-	}
-	if !slices.Equal(stringList(got), s.target.AMR) {
-		t.Errorf("%s 的 amr = %v, 期望 %v", what, got, s.target.AMR)
-	}
 }

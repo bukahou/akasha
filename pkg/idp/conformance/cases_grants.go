@@ -86,9 +86,8 @@ func (s *suite) testRefresh(t *testing.T) {
 			}
 		}
 		mustAudience(t, "刷新签出的 id_token", secondID, login.ID)
-		// 刷新不是新的认证, 不带当初的 nonce; amr 与 auth_time 一样沿用最初那次的
+		// 刷新不是新的认证, 不带当初的 nonce
 		mustNoClaims(t, "刷新签出的 id_token", secondID, "nonce")
-		s.mustAMR(t, "刷新签出的 id_token", secondID)
 		if s.verifyJWT(t, "access_token", second.AccessToken).str("jti") == s.verifyJWT(t, "access_token", first.AccessToken).str("jti") {
 			t.Error("两张 access_token 的 jti 相同")
 		}

@@ -536,8 +536,7 @@ func TestGrantMapping_NoFieldDropped(t *testing.T) {
 // 靠反射数字段数量 —— 加字段时这条会红, 强制你回去看 grantFromCode /
 // grantFromRefresh 是否需要同步。不这么做的话, 新字段会默默保持零值。
 func TestTokenGrant_AllFieldsMapped(t *testing.T) {
-	// AMR 不在存储里: ExchangeCode / RefreshTokens 从交上来的值里取 (amr.go), 两条映射都不填它
-	const known = 9 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt / Resource / AMR
+	const known = 8 // UserID / ClientID / Nonce / FamilyID / Scope / AuthTime / FamilyStartedAt / Resource
 	if n := reflect.TypeOf(tokenGrant{}).NumField(); n != known {
 		t.Errorf("tokenGrant 现在有 %d 个字段 (原 %d)。\n"+
 			"  请确认 grantFromCode 与 grantFromRefresh 都已决定新字段怎么填,\n"+
