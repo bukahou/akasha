@@ -393,6 +393,12 @@ func flipFirst(s string) string {
 	return "A" + s[1:]
 }
 
+// flipSignature 改 JWT 签名段的第一个字符 (仍是合法的 base64url): 每一位都是数据, 签名一定变。
+func flipSignature(token string) string {
+	i := strings.LastIndexByte(token, '.') + 1
+	return token[:i] + flipFirst(token[i:])
+}
+
 // flipLast 改最后一个字符 (base64 的最后一个字符只有一部分比特有效, 改它可能只改了多余的比特:
 // 宽松的解码会把它读成同样的字节)。
 func flipLast(s string) string {
@@ -479,7 +485,7 @@ func (h *embeddedHost) checkEndSession(t *testing.T) {
 	valid := url.Values{"id_token_hint": {idToken}, "client_id": {login.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}, "state": {"st-out"}}
 
 	// 不合规的请求: 照旧不回跳 (或照旧回跳), 但不调钩子
-	tampered := idToken[:len(idToken)-2] + map[bool]string{true: "AA", false: "BB"}[strings.HasSuffix(idToken, "BB")]
+	tampered := flipSignature(idToken)
 	for name, q := range map[string]url.Values{
 		"hint 签名被改":            {"id_token_hint": {tampered}, "client_id": {login.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}},
 		"hint 与 client_id 对不上": {"id_token_hint": {idToken}, "client_id": {h.target.OtherLogin.ID}, "post_logout_redirect_uri": {login.PostLogoutRedirectURI}},

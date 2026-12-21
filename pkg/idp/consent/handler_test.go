@@ -266,7 +266,9 @@ func TestConsent_必须被拒(t *testing.T) {
 		return v
 	}
 	tampered := *c
-	tampered.Value = c.Value[:len(c.Value)-3] + "AAA"
+	// 改认证标签 (最后一段) 的第一个字符: 每一位都是数据; 改末尾几个字符可能只动了多余的位
+	i := strings.LastIndexByte(c.Value, '.') + 1
+	tampered.Value = c.Value[:i] + map[bool]string{true: "B", false: "A"}[c.Value[i] == 'A'] + c.Value[i+1:]
 	otherID, otherCookie := f.ask(t, "43")
 
 	cases := map[string]*httptest.ResponseRecorder{

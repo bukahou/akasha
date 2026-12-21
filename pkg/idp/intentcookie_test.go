@@ -37,7 +37,7 @@ func TestIntentCookie_签名与有效期(t *testing.T) {
 		"没有用户": func() error { _, err := c.open(value, "", state, "up"); return err },
 		"换了往返": func() error { _, err := c.open(value, "user-1", strings.Repeat("cd", 32), "up"); return err },
 		"换了上游": func() error { _, err := c.open(value, "user-1", state, "other"); return err },
-		"签名被改": func() error { _, err := c.open(value[:len(value)-1]+"A", "user-1", state, "up"); return err },
+		"签名被改": func() error { _, err := c.open(flipSignatureHead(value), "user-1", state, "up"); return err },
 		"没有签名": func() error { _, err := c.open(strings.Split(value, ".")[0], "user-1", state, "up"); return err },
 		"已经过期": func() error {
 			c.now = func() time.Time { return time.Now().Add(federation.DefaultFlowTTL + time.Second) }
@@ -50,4 +50,15 @@ func TestIntentCookie_签名与有效期(t *testing.T) {
 			t.Errorf("%s: %v, 期望 errIntentInvalid", name, err)
 		}
 	}
+}
+
+// flipSignatureHead 改「内容.签名」里签名段的第一个字符 (仍是合法的 base64url)。不改最后一个字符: 它只有一部分位是数据,
+// 改成的字符可能就是原来的, 或只动了多余的位。
+func flipSignatureHead(value string) string {
+	i := strings.LastIndexByte(value, '.') + 1
+	repl := "A"
+	if strings.HasPrefix(value[i:], "A") {
+		repl = "B"
+	}
+	return value[:i] + repl + value[i+1:]
 }
