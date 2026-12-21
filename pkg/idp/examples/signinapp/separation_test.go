@@ -126,3 +126,21 @@ func TestSignInApp_口令登录挡跨站提交(t *testing.T) {
 		t.Fatalf("对照: 同站的提交应登录成功, 得到 %q", got)
 	}
 }
+
+// 口令登录之后回到哪里只认本站路径: 外站的 next 被丢掉 (回首页)。对照: 本站路径照常回去。
+func TestSignInApp_口令登录的next只认本站路径(t *testing.T) {
+	ta := newTestApp(t)
+	ta.register("hugo", "hugo@example.com", "hugo's long passphrase")
+	for next, want := range map[string]string{
+		"https://evil.example.com/": "/",
+		"//evil.example.com/":       "/",
+		"/account/delete":           "/account/delete",
+	} {
+		got := ta.newBrowser().post("/login/password", url.Values{
+			"identifier": {"hugo"}, "password": {"hugo's long passphrase"}, "next": {next},
+		}).want(t, http.StatusSeeOther)
+		if got.Location != want {
+			t.Errorf("next=%q: 登录之后去了 %q, 期望 %q", next, got.Location, want)
+		}
+	}
+}
