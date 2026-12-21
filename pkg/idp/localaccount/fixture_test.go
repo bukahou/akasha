@@ -25,6 +25,8 @@ type userRow struct {
 	user     account.User
 	ids      []localaccount.IdentifierInfo
 	password localaccount.PasswordRecord
+	// social 经第三方登录建的账号 (同一张表里的另一种): 交给本模块的读取看不见它 (见 addSocial)
+	social bool
 }
 
 // directory 应用的用户模型: UserReader、IdentifierStore、LocalUserCreator、PasswordStore。
@@ -41,8 +43,13 @@ type directory struct {
 	failDelete bool
 	// duplicateEmails 邮箱列没有唯一约束 (SaveIdentifier 不挡重复的邮箱)
 	duplicateEmails bool
-	finds           int
+	// unfiltered 把第三方账号也交给本模块 (故意做错: 适配层没按种类过滤; 阳性对照用)
+	unfiltered bool
+	finds      int
 }
+
+// hidden 这一行不交给本模块 (第三方账号, 且适配层按种类过滤了)。调用方持锁。
+func (d *directory) hidden(r *userRow) bool { return r.social && !d.unfiltered }
 
 func newDirectory() *directory {
 	return &directory{rows: map[account.UserID]*userRow{}}
@@ -96,7 +103,7 @@ func (d *directory) GetLocalUser(_ context.Context, id account.UserID) (*account
 		return nil, errStoreDown
 	}
 	r, ok := d.rows[id]
-	if !ok {
+	if !ok || d.hidden(r) {
 		return nil, nil
 	}
 	u := r.user
@@ -111,6 +118,9 @@ func (d *directory) FindByIdentifier(_ context.Context, id localaccount.Identifi
 		return "", localaccount.IdentifierInfo{}, false, errStoreDown
 	}
 	for uid, r := range d.rows {
+		if d.hidden(r) {
+			continue
+		}
 		for _, info := range r.ids {
 			// 守约定: 没验证过的邮箱不拿来找人
 			if info.Kind == id.Kind && info.Value == id.Value && (info.Kind != localaccount.IdentifierEmail || info.Verified) {
@@ -130,6 +140,9 @@ func (d *directory) FindUsersByUnverifiedEmail(_ context.Context, email string) 
 	}
 	var out []account.UserID
 	for uid, r := range d.rows {
+		if d.hidden(r) {
+			continue
+		}
 		for _, info := range r.ids {
 			if info.Kind == localaccount.IdentifierEmail && info.Value == email {
 				out = append(out, uid)
@@ -145,7 +158,7 @@ func (d *directory) ListIdentifiers(_ context.Context, id account.UserID) ([]loc
 	if d.failLoad {
 		return nil, errStoreDown
 	}
-	if r, ok := d.rows[id]; ok {
+	if r, ok := d.rows[id]; ok && !d.hidden(r) {
 		return slices.Clone(r.ids), nil
 	}
 	return nil, nil
@@ -158,6 +171,9 @@ func (d *directory) SaveIdentifier(_ context.Context, id account.UserID, info lo
 		return errStoreDown
 	}
 	for uid, r := range d.rows {
+		if r.social {
+			continue // 唯一约束只在本地账号之间 (两种账号可以用同一个邮箱)
+		}
 		for _, x := range r.ids {
 			if d.duplicateEmails && info.Kind == localaccount.IdentifierEmail {
 				break
@@ -244,6 +260,9 @@ func (d *directory) CreateLocalUser(_ context.Context, u localaccount.NewLocalUs
 	d.mu.Lock()
 	taken := func(kind localaccount.IdentifierKind, v string) bool {
 		for _, r := range d.rows {
+			if r.social {
+				continue // 唯一约束只在本地账号之间
+			}
 			for _, x := range r.ids {
 				if x.Kind == kind && x.Value == v {
 					return true

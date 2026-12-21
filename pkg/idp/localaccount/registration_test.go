@@ -40,7 +40,7 @@ func TestRegistration_全流程(t *testing.T) {
 	}
 	row := h.dir.rows[reg.UserID]
 	if row.user.Username != "alice" || row.user.Email != "alice@example.com" || !row.user.EmailVerified {
-		t.Fatalf("建号的内容 (用户名规范化、域名小写、邮箱已验证、内部编号 32 字节): %+v", row.user)
+		t.Fatalf("建号的内容 (用户名规范化、域名小写、邮箱已验证): %+v", row.user)
 	}
 	if !strings.HasPrefix(h.dir.password(reg.UserID).Hash, "$argon2id$") {
 		t.Fatal("口令应以 argon2id 存")
