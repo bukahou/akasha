@@ -265,6 +265,9 @@ func (e *Engine) withParkedHandle(hook func(http.ResponseWriter, *http.Request, 
 	}
 	return func(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure) {
 		f.Handle = e.handleIn(f.Next)
+		if e.acct != nil {
+			f.Intent = e.acct.intentOf(r, f.Provider)
+		}
 		hook(w, r, f)
 	}
 }

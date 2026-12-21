@@ -86,6 +86,10 @@ type embeddedHost struct {
 	endSessionMode string
 	// internal 登录过的账号的内部稳定键 (事件里绝不能出现)
 	internal []string
+	// links / reauths 应用收到的绑定、上游再认证结果; signIns 上游登录成功的次数 (绑定往返不该调到它)
+	links   []idp.LinkResult
+	reauths []idp.ReauthResult
+	signIns int
 }
 
 // appSession 应用自己的登录状态。
@@ -159,11 +163,15 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 			Name: embedUpstream, IdentityKey: upstream.URL, IssuerURL: upstream.URL,
 			ClientID: upstream.ClientID, ClientSecret: upstream.ClientSecret, CookiePrefix: embedCookiePrefix,
 		}},
+		Identities: h.accounts,
 		SignIn: idp.SignIn{
 			ResumeURL:      func(next string) string { return "/app/continue?next=" + url.QueryEscape(next) },
 			AfterUpstream:  h.afterUpstream,
 			UpstreamFailed: h.upstreamFailed,
 			EndSession:     h.endSession,
+			SessionUser:    h.sessionUser,
+			AfterLink:      h.afterLink,
+			AfterReauth:    h.afterReauth,
 		},
 		TTL: op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 24 * time.Hour,
 			AuthCode: time.Minute, RefreshMaxLifetime: 48 * time.Hour},
@@ -186,6 +194,8 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	mux.HandleFunc("POST /app/consent", h.decideConsent)
 	mux.HandleFunc("GET /app/apps", h.showApps)
 	mux.HandleFunc("POST /app/apps/revoke", h.revokeApp)
+	mux.HandleFunc("POST /app/link", h.beginIntent)
+	mux.HandleFunc("POST /app/reauth", h.beginIntent)
 	srv.Config.Handler = mux
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -269,6 +279,7 @@ func (h *embeddedHost) afterUpstream(w http.ResponseWriter, r *http.Request, use
 	h.mu.Lock()
 	h.sessions[id] = &appSession{userID: user.ID, at: time.Now(), csrf: rand.Text()}
 	h.internal = append(h.internal, user.InternalID)
+	h.signIns++
 	h.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	if next == "" {

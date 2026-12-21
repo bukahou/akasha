@@ -38,7 +38,13 @@ type parkedCookies struct {
 type cookieSpot struct{ prefix, path string }
 
 func newParkedCookies(handles *handleSealer, upstreams []federation.OIDCUpstream, mount string, secure bool) *parkedCookies {
-	p := &parkedCookies{handles: handles, spots: map[string]cookieSpot{}, secure: secure, ttl: handles.requestTTL}
+	return &parkedCookies{handles: handles, spots: cookieSpotsOf(upstreams, mount), secure: secure, ttl: handles.requestTTL}
+}
+
+// cookieSpotsOf 每个上游的往返状态 cookie 的前缀与 Path (没给的取默认): 库自己另放的 cookie (停车请求的句柄、
+// 带意图的往返) 与状态 cookie 放在同一处, 只随回调发送。
+func cookieSpotsOf(upstreams []federation.OIDCUpstream, mount string) map[string]cookieSpot {
+	spots := make(map[string]cookieSpot, len(upstreams))
 	for _, u := range upstreams {
 		spot := cookieSpot{prefix: u.CookiePrefix, path: u.CookiePath}
 		if spot.prefix == "" {
@@ -47,9 +53,9 @@ func newParkedCookies(handles *handleSealer, upstreams []federation.OIDCUpstream
 		if spot.path == "" {
 			spot.path = federation.CookiePath(mount)
 		}
-		p.spots[u.Name] = spot
+		spots[u.Name] = spot
 	}
-	return p
+	return spots
 }
 
 func parkedDigest(handle string) string {

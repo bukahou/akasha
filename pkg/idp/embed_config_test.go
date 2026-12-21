@@ -38,6 +38,36 @@ func TestNewEngine_内置形的配置(t *testing.T) {
 			c.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
 		}, errNoAfterUpstream},
 		"issuer 带路径": {func(c *Config) { c.Issuer = "https://idp.example.test/base" }, errIssuerHasPath},
+		"托管形配了绑定的字段": {func(c *Config) {
+			c.SignIn.SessionUser = func(*http.Request) (account.UserID, bool) { return "", false }
+		}, errSignInHostedOnly},
+		"托管形配了上游身份关联": {func(c *Config) { c.Identities = account.NewMemoryStore() }, errAccountsHostedOnly},
+		"托管形配了注销":     {func(c *Config) { c.Deletion.Eraser = account.NewMemoryStore() }, errAccountsHostedOnly},
+		"绑定没有 SessionUser": {func(c *Config) {
+			c.SignIn = embedded
+			c.Identities = account.NewMemoryStore()
+			c.SignIn.UpstreamFailed = func(http.ResponseWriter, *http.Request, federation.UpstreamFailure) {}
+			c.SignIn.AfterLink = func(http.ResponseWriter, *http.Request, LinkResult) {}
+		}, errIntentHooks},
+		"再认证没有 UpstreamFailed": {func(c *Config) {
+			c.SignIn = embedded
+			c.SignIn.SessionUser = func(*http.Request) (account.UserID, bool) { return "", false }
+			c.SignIn.AfterReauth = func(http.ResponseWriter, *http.Request, ReauthResult) {}
+		}, errIntentHooks},
+		"绑定没有 Identities": {func(c *Config) {
+			c.SignIn = embedded
+			c.SignIn.SessionUser = func(*http.Request) (account.UserID, bool) { return "", false }
+			c.SignIn.UpstreamFailed = func(http.ResponseWriter, *http.Request, federation.UpstreamFailure) {}
+			c.SignIn.AfterLink = func(http.ResponseWriter, *http.Request, LinkResult) {}
+		}, errLinkIdentities},
+		"近期认证的窗口为负": {func(c *Config) {
+			c.SignIn = embedded
+			c.SignIn.ReauthWindow = -time.Second
+		}, errNegativeWindow},
+		"注销缺墓碑": {func(c *Config) {
+			c.SignIn = embedded
+			c.Deletion.Eraser = account.NewMemoryStore()
+		}, errDeletionParts},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

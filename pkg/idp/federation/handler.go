@@ -112,6 +112,10 @@ type HostHooks struct {
 	// 上限, 内置形的 next 里带着停车请求的句柄, 原样放进状态 cookie 可能超限 (超了浏览器悄悄丢掉)。
 	PackNext   func(w http.ResponseWriter, provider, next string) string
 	UnpackNext func(w http.ResponseWriter, r *http.Request, provider, next string) string
+	// Intent 可选: 回调验完上游身份之后、裁决账号之前, 先问这次往返是不是带意图的 (绑定、上游再认证; 内置形由
+	// Engine.BeginLink / BeginReauth 发起)。是 → 由它处理并写完响应, 返回 true: 库不建号、不刷新资料、不调
+	// AfterUpstream; 不是 → false, 照常登录。
+	Intent func(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string) bool
 }
 
 // UpstreamFailure 一次没成功的上游登录。
@@ -126,7 +130,18 @@ type UpstreamFailure struct {
 	// 未过期的句柄; ResumeURL 把句柄放在查询参数里时才认得出)。非空时应用可以直接调
 	// Engine.DenyAuthorize(ctx, Handle, …) 把拒绝回投给客户端; 空 = 不是为了授权, 或句柄已过期
 	Handle string
+	// Intent 这次往返的意图: IntentLink (绑定)、IntentReauth (上游再认证); 空 = 普通的上游登录
+	// (或意图已认不出: 状态丢了、不是同一个用户)
+	Intent string
 }
+
+// 带意图的往返 (内置形的 Engine.BeginLink / BeginReauth)。
+const (
+	// IntentLink 把上游身份绑到已登录的账号
+	IntentLink = "link"
+	// IntentReauth 已登录的用户经上游再认证一次 (近期认证)
+	IntentReauth = "reauth"
+)
 
 // Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
 type Pages interface {
@@ -255,6 +270,11 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.log().Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
 			"provider", name, "reason", f.Reason)
 		h.fail(w, r, name, f.Reason, f.Next)
+		return
+	}
+
+	// 带意图的往返 (绑定、上游再认证) 交给应用的那一侧处理: 不建号、不刷新资料、不建会话
+	if h.host != nil && h.host.Intent != nil && h.host.Intent(w, r, name, upstream, next) {
 		return
 	}
 

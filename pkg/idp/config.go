@@ -56,6 +56,18 @@ type Config struct {
 	// Records 协议状态的存储 (应用实现; 契约见 store/storetest 与 op/optest)
 	Records store.Records
 
+	// —— 内置形里与账号有关的入口 (托管形不用, 给了装配失败) ——
+
+	// Identities 一个账号的上游身份关联 (列出、加、删): 绑定 (SignIn.AfterLink)、解绑 (Engine.UnlinkUpstream)、列出
+	// (Engine.LinkedUpstreams) 要它, 注销时撤销上游授权也要知道绑了哪些。Accounts 的实现常常一并实现它
+	// (account.MemoryStore 就是)。nil = 这几个入口回 ErrNotConfigured
+	Identities account.IdentityLinker
+	// Tombstones 注销留下的稳定键 (只存摘要; store.Memory 与 sqlstore.Records 实现): 经上游建号时派生的稳定键在里面
+	// 就改用随机值, 新账号不会拿到已注销账号的 sub。开注销 (Deletion.Eraser) 时必填
+	Tombstones account.StableKeyTombstones
+	// Deletion 注销 (Engine.DeleteAccount、AdminDeleteAccount); 零值 = 不开
+	Deletion DeletionConfig
+
 	// Clients 固定的客户端名单
 	Clients client.Directory
 	// TrustedClientURLPrefixes 按网址认客户端时信任的前缀 (由 clientmeta.ParseTrustedPrefixes 从字符串解析,
@@ -118,6 +130,19 @@ type SignIn struct {
 	// SafeNext 发起上游登录时带的 next 能不能去; nil = 只认本站路径 (rp.DefaultSafeNext: 以单个 / 开头、
 	// 没有 scheme 与主机、不含控制字符与反斜杠)
 	SafeNext func(next string) bool
+	// SessionUser 带意图的上游往返 (BeginLink、BeginReauth) 回来时, 这个浏览器现在登录的是应用的哪个用户 (读应用自己的
+	// 会话); 没登录 ok = false。回调用它核对就是发起往返的那个用户 (发起时种下的状态里只有它的签名)。
+	// 给了 AfterLink 或 AfterReauth 时必填
+	SessionUser func(r *http.Request) (userID account.UserID, ok bool)
+	// AfterLink 给了 = 开绑定 (Engine.BeginLink; 还要 Config.Identities)。绑定往返成功之后调, 应用把浏览器送回 res.Next。
+	// 失败的 (已属别的账号、会话对不上、账号停用……) 交给 UpstreamFailed, Intent 是 federation.IntentLink
+	AfterLink func(w http.ResponseWriter, r *http.Request, res LinkResult)
+	// AfterReauth 给了 = 开上游再认证 (Engine.BeginReauth)。回来的上游身份确认属于这个账号之后调: 用法 ③ 拿 res 喂
+	// accounts.StepUp.WithUpstream; 只嵌 Engine 的应用自己记下再认证的时刻 (res.At)
+	AfterReauth func(w http.ResponseWriter, r *http.Request, res ReauthResult)
+	// ReauthWindow 绑定、解绑、注销要的近期认证: 交来的 Authenticated.At 到现在不超过它; 0 = DefaultReauthWindow
+	ReauthWindow time.Duration
+
 	// EndSession 可选: RP 发起的登出 (/end_session) 合规时, 让应用结束自己的登录会话。nil = 不调 (库只按规范
 	// 把人送回 RP 或显示已登出页, 应用的会话不受影响)。
 	//
@@ -184,7 +209,12 @@ var (
 	errNoRecords          = errors.New("Records 为空")
 	errNoClients          = errors.New("Clients 为空")
 	errDupUpstream        = errors.New("Upstreams 里有重名的上游")
-	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、UpstreamFailed、SafeNext、EndSession 只在内置形 (ResumeURL 非 nil) 时有意义")
+	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、UpstreamFailed、SafeNext、EndSession、SessionUser、AfterLink、AfterReauth、ReauthWindow 只在内置形 (ResumeURL 非 nil) 时有意义")
+	errAccountsHostedOnly = errors.New("Identities、Tombstones、Deletion 只在内置形有意义 (托管形不开本地账号)")
+	errIntentHooks        = errors.New("SignIn.AfterLink 或 AfterReauth 要 SessionUser (回来时核对是同一个用户) 与 UpstreamFailed (失败由应用说明)")
+	errLinkIdentities     = errors.New("SignIn.AfterLink 要 Config.Identities (写上游身份关联)")
+	errDeletionParts      = errors.New("Deletion.Eraser 要 Deletion.Grants (清协议状态) 与 Config.Tombstones (留下稳定键)")
+	errNegativeWindow     = errors.New("SignIn.ReauthWindow 不能为负")
 	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 必填")
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
@@ -214,9 +244,11 @@ func (c *Config) validate() error {
 		errs = append(errs, errNegativeRequestTTL)
 	}
 	if !c.SignIn.embedded() && (c.SignIn.RequestTTL != 0 || c.SignIn.AfterUpstream != nil ||
-		c.SignIn.UpstreamFailed != nil || c.SignIn.SafeNext != nil || c.SignIn.EndSession != nil) {
+		c.SignIn.UpstreamFailed != nil || c.SignIn.SafeNext != nil || c.SignIn.EndSession != nil ||
+		c.SignIn.SessionUser != nil || c.SignIn.AfterLink != nil || c.SignIn.AfterReauth != nil || c.SignIn.ReauthWindow != 0) {
 		errs = append(errs, errSignInHostedOnly)
 	}
+	errs = append(errs, c.validateAccountSide()...)
 	if c.SignIn.embedded() && len(c.Upstreams) > 0 && c.SignIn.AfterUpstream == nil {
 		errs = append(errs, errNoAfterUpstream)
 	}
@@ -248,4 +280,29 @@ func (c *Config) validate() error {
 		seen[u.Name] = true
 	}
 	return errors.Join(errs...)
+}
+
+// validateAccountSide 绑定、上游再认证、注销这几样配置是否配齐。
+func (c *Config) validateAccountSide() []error {
+	var errs []error
+	if !c.SignIn.embedded() {
+		if c.Identities != nil || c.Tombstones != nil || c.Deletion.configured() {
+			errs = append(errs, errAccountsHostedOnly)
+		}
+		return errs
+	}
+	s := c.SignIn
+	if s.ReauthWindow < 0 {
+		errs = append(errs, errNegativeWindow)
+	}
+	if (s.AfterLink != nil || s.AfterReauth != nil) && (s.SessionUser == nil || s.UpstreamFailed == nil) {
+		errs = append(errs, errIntentHooks)
+	}
+	if s.AfterLink != nil && c.Identities == nil {
+		errs = append(errs, errLinkIdentities)
+	}
+	if c.Deletion.Eraser != nil && (c.Deletion.Grants == nil || c.Tombstones == nil) {
+		errs = append(errs, errDeletionParts)
+	}
+	return errs
 }

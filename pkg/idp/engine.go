@@ -47,6 +47,8 @@ type Engine struct {
 	events  audit.Observer
 	// taskRestart 后台任务 panic 之后的重启退避 (零值 = 默认; 测试里改小)
 	taskRestart restartBackoff
+	// acct 内置形里与账号有关的入口 (绑定、解绑、注销; 见 accountside.go); 托管形为 nil
+	acct *accountSide
 }
 
 // signingKey 当前签名私钥: 签令牌, 并报出它的 kid (就绪检查核对它在公布的公钥集里)。
@@ -96,7 +98,11 @@ func NewEngine(cfg Config) (*Engine, error) {
 	}
 
 	// account: 身份权威。存储给 op 直连 (签 token 时取用户 claims), Service 给 federation (上游身份裁决 + 建号)
-	accountSvc := account.NewService(cfg.Accounts, account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy))
+	accountOpts := []account.ServiceOption{account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy)}
+	if cfg.Tombstones != nil {
+		accountOpts = append(accountOpts, account.WithTombstones(cfg.Tombstones))
+	}
+	accountSvc := account.NewService(cfg.Accounts, accountOpts...)
 
 	// op: 协议核心。Records 同时充当授权记录与 pairwise 映射两种存储
 	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL, op.WithLogger(logger))
@@ -270,6 +276,7 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 		return err
 	}
 	e.parked = newParkedCookies(e.handles, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer))
+	e.acct = newAccountSide(cfg, e.upstream)
 	fedHandler, err := federation.NewHandler(federation.Deps{
 		Registry: providerRegistry, Accounts: accountSvc,
 		OP:    federation.OPBridge{SafeNext: safeNext},
@@ -280,6 +287,7 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 			FailedPage:     noticePages.SignInFailed,
 			PackNext:       e.parked.pack,
 			UnpackNext:     e.parked.unpack,
+			Intent:         e.acct.handleIntent,
 		},
 		Logger: cfg.Logger,
 		Mount:  cfg.Mount,
