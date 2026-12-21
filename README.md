@@ -128,14 +128,20 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 库只看 `account.User` 的几个字段。两种用法：
 
 - 只用这个模块、不嵌 `Engine`：第三方登录由应用自己当 OIDC 客户端（`pkg/idp/rp`）。
-- 与 `Engine` 一起内置：本地账号与上游登录进同一个账号。
+- 与 `Engine` 一起内置：本地账号与上游登录进同一个账号。装配时把 `accounts.EngineHooks()` 放进 `AccountPolicy.Local`
+  （口令也算一种登录方式；有口令的账号经上游登录时不被覆盖邮箱；注销时清本模块的数据；绑定、解绑的通知）；
+  绑定与上游再认证的往返由 `Engine.BeginLink` / `BeginReauth` 走（由应用已认证、防跨站的后端请求发起），解绑与列出用
+  `Engine.UnlinkUpstream` / `LinkedUpstreams`，注销用 `Engine.DeleteAccount` / `AdminDeleteAccount`（八步走完：另清授权码、
+  refresh、同意记录、pairwise 映射，删用户之前把稳定键记进墓碑，同一个上游身份再来登录不会拿回已注销账号的 sub）；
+  会话里的 `Authentication.AMR` 交给 `idp.Authenticated.AMR`，写进 id_token 的 `amr`。
 
 登录与近期认证是流程：每一步说下一步能做什么（只开口令、没有待办时一次调用就走完）。口令新哈希用 argon2id、
 存量 bcrypt 登录时就地升级；内置常用口令表；失败按账号与来源两维计数；各种码只存 HMAC、一次性；
 管理员不替别人定口令（发一次性的设定码，本人凭码自己设）；注销是一个编排（停用 → 清库里的数据 → 删用户 → 应用的业务数据）。
 短期状态（流程、计数、码、会话、吊销纪元）每一样单独选后端：内存、SQL（SQLite、MySQL / TiDB）、Redis（单独的模块，Redis 7 起）。
 
-示例：`pkg/idp/examples/localapp`（不嵌 `Engine` 的 JSON 接口应用，经 HTTP 的黑盒测试）。
+示例：`pkg/idp/examples/localapp`（不嵌 `Engine` 的 JSON 接口应用，经 HTTP 的黑盒测试）；`pkg/idp/examples/embedapp`
+（与 `Engine` 一起内置：口令登录、绑定、解绑、注销；OIDC 黑盒套件在「经上游登录」与「用口令登录」两种宿主下各跑一遍）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
 akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。

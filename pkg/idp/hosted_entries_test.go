@@ -12,7 +12,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/federation"
 )
 
-// 托管形 (akasha 服务的形态) 不开本地账号: 第 6 批新加的每个入口都回 ErrNotEmbedded, 什么都不做;
+// 托管形 (akasha 服务的形态) 不开本地账号: 账号这一侧的每个入口 (绑定、再认证、解绑、列出、注销) 都回 ErrNotEmbedded, 什么都不做;
 // 协议端点与路由表与没有这些入口时相同; 上游回调不经带意图的分流。
 func TestHostedForm_账号这一侧的入口都回ErrNotEmbedded(t *testing.T) {
 	cfg := minimalConfig(t)
