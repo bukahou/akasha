@@ -1,10 +1,12 @@
-// Package localaccount 身份内核的本地账号模块: 应用自己的账号 (用户名、邮箱、口令) 与它们的认证、找回、
-// 会话与管理, 只给 Go 门面与接口, 不给页面与 HTTP 处理器。
+// Package localaccount 本地注册入口: 应用自己的账号 (用户名、邮箱、口令) 与它们的注册、认证、找回、会话与管理,
+// 只给 Go 门面与接口, 不给页面与 HTTP 处理器。
 //
 // # 怎么用
 //
-// 用法 ① 只用本模块、不嵌 Engine (见 pkg/idp 的包说明)。本模块不认识上游身份: 应用另有第三方登录时, 两种账号互不相通
-// (不绑定、不合并, 同一个邮箱可以各有一个账号)。托管形 (akasha 服务) 不启用本模块。
+// 与第三方登录入口 (pkg/idp/sociallogin) 互相独立、互不引用; 应用可以只用其中一个, 也可以并排用。本模块不认识上游身份:
+// 两种账号不互通 —— 不绑定、不合并, 同一个邮箱可以各有一个账号; 第三方账号没有口令, 也设不上 (找回、设定码都碰不到它)。
+// 这一条靠应用交来的读取 (UserReader、IdentifierStore) 只看本地账号: 两种账号放一张用户表时, 适配层按种类过滤,
+// 跑 localaccounttest.RunLocalView 核对 (并排的样子见 examples 的 signinapp)。托管形 (akasha 服务) 不启用本模块。
 //
 // 构造: NewAccounts(Config)。Config 里按开的功能给应用实现的小接口 (UserReader、IdentifierStore、PasswordStore……)
 // 与短期状态的后端 (每一样单独选: memstore、sqlstore、redisstore 或应用自己的)。构造不访问网络、不读写存储。
