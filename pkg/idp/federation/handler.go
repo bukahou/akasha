@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -129,6 +130,11 @@ type UpstreamSignIn struct {
 	Upstream string
 	// Identity 上游给的身份: Provider 是身份键 (OIDCUpstream.IdentityKey), Email 只是上游的说法
 	Identity account.UpstreamIdentity
+	// Created 这次登录新建了账号 (第一次用这个上游身份登录)
+	Created bool
+	// At 库核完这次回调、裁决完账号的时刻 (UTC)。应用把它记进自己的会话; 要「刚登录过」的操作 (第三方登录入口的注销)
+	// 交回它
+	At time.Time
 	// Next 发起时带的、过了回跳判据的地址; 没有时为空串
 	Next string
 }
@@ -333,7 +339,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	// 内置: 应用建自己的登录状态, 再把浏览器送回 next (库不在这里续跑授权请求)
 	if h.host != nil {
 		if h.host.AfterUpstreamSignIn != nil {
-			h.host.AfterUpstreamSignIn(w, r, UpstreamSignIn{User: user, Upstream: name, Identity: upstream, Next: h.unpackNext(w, r, name, next)})
+			h.host.AfterUpstreamSignIn(w, r, UpstreamSignIn{User: user, Upstream: name, Identity: upstream, Created: created,
+				At: time.Now().UTC(), Next: h.unpackNext(w, r, name, next)})
 			return
 		}
 		h.host.AfterUpstream(w, r, user, h.unpackNext(w, r, name, next))
