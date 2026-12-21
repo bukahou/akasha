@@ -73,9 +73,26 @@ func (m *Members) GetUserByID(ctx context.Context, id account.UserID) (*account.
 // ExistsUsername 这个应用没有用户名 (账号策略的 Username 返回空串), 永远没被占用。
 func (m *Members) ExistsUsername(context.Context, string) (bool, error) { return false, nil }
 
-// CreateUserWithIdentity 新成员与它的登录方式在一个事务里建; 同一个上游身份已关联时两行都不留。
-// u.Username 不存 (没有这一列)。
+// CreateUserWithIdentity 新成员与它的登录方式在一个事务里建; 同一个上游身份已关联、或稳定键已属于别的成员时两行都不留。
+// 稳定键已被占用时返回的错误包着 account.ErrInternalIDTaken (身份内核据此改用随机值再建)。u.Username 不存 (没有这一列)。
 func (m *Members) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
+	err := m.createInTx(ctx, u, fi)
+	if err == nil {
+		return nil
+	}
+	// 撞了哪个约束不按驱动的错误码猜: 事务结束之后重查稳定键
+	var one int
+	switch qerr := m.db.QueryRowContext(ctx, `SELECT 1 FROM members WHERE stable_key = ?`, u.InternalID).Scan(&one); {
+	case qerr == nil:
+		return fmt.Errorf("%w: %w", account.ErrInternalIDTaken, err)
+	case errors.Is(qerr, sql.ErrNoRows):
+		return err
+	default:
+		return fmt.Errorf("%w (重查稳定键也失败了: %w)", err, qerr)
+	}
+}
+
+func (m *Members) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := newMemberID()
 	now := time.Now().Unix()
 	state := StateActive

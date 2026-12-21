@@ -2,9 +2,6 @@ package localaccount
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -189,18 +186,9 @@ func creatorError(err error) error {
 	}
 }
 
-// internalIDBytes 本地账号内部稳定标识的随机字节数。
-const internalIDBytes = 32
-
 // newInternalID 本地账号的内部稳定标识: 32 字节随机数的十六进制 (内置 Engine 时算 pairwise sub 用;
-// 不由邮箱、用户名这类会变、会复用的值派生)。
-func newInternalID() (string, error) {
-	b := make([]byte, internalIDBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("读随机数: %w", err)
-	}
-	return hex.EncodeToString(b), nil
-}
+// 不由邮箱、用户名这类会变、会复用的值派生)。与经上游建号时改用的随机值同一个出处。
+func newInternalID() (string, error) { return account.NewRandomInternalID() }
 
 // SetupAcceptance 凭设定码设口令 (邀请、管理员发起的重置都走这里)。
 type SetupAcceptance struct {

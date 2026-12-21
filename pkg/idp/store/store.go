@@ -11,6 +11,12 @@
 package store
 
 import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/op"
 )
@@ -24,14 +30,63 @@ type Records interface {
 	consent.Store
 }
 
+// UserGrantEraser 按用户清掉协议状态 (注销时; 内置 Engine 的 DeleteAccount 用): 这个用户的全部授权码、refresh、
+// 同意记录 (含已撤销的) 与 pairwise 映射。不在 Records 里: 不开注销的实现不必有它。
+// 幂等 (没有行时返回 nil); 实现跑一遍 storetest.RunUserGrantEraser。
+//
+// 同意记录平时只写撤销时刻、不删行, 注销是唯一的例外。已签出的 access token 不在存储里, 在有效期内仍能被离线验过。
+type UserGrantEraser interface {
+	EraseUserGrants(ctx context.Context, userID account.UserID) error
+}
+
+// errEmptyUserID 用户编号为空: 不能变成「删掉所有编号为空的行」。
+var errEmptyUserID = errors.New("用户编号为空")
+
 // Memory Records 的内存实现: 进程内、不持久化, 重启即丢。给测试与示例用。
+// 另实现 UserGrantEraser 与 account.StableKeyTombstones。
 type Memory struct {
 	*op.MemoryRecords
 	*consent.MemoryStore
+
+	mu         sync.Mutex
+	tombstones map[string]time.Time
 }
 
 func NewMemory() *Memory {
-	return &Memory{MemoryRecords: op.NewMemoryRecords(), MemoryStore: consent.NewMemoryStore()}
+	return &Memory{MemoryRecords: op.NewMemoryRecords(), MemoryStore: consent.NewMemoryStore(), tombstones: map[string]time.Time{}}
 }
 
-var _ Records = (*Memory)(nil)
+var (
+	_ Records                     = (*Memory)(nil)
+	_ UserGrantEraser             = (*Memory)(nil)
+	_ account.StableKeyTombstones = (*Memory)(nil)
+)
+
+// EraseUserGrants 见 UserGrantEraser。
+func (m *Memory) EraseUserGrants(ctx context.Context, userID account.UserID) error {
+	if userID == "" {
+		return errEmptyUserID
+	}
+	if err := m.MemoryRecords.DeleteUserRecords(ctx, userID); err != nil {
+		return err
+	}
+	return m.MemoryStore.DeleteUserConsents(ctx, userID)
+}
+
+// BuryStableKey 见 account.StableKeyTombstones; 已有的不改时刻。
+func (m *Memory) BuryStableKey(_ context.Context, digest string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tombstones[digest]; !ok {
+		m.tombstones[digest] = at
+	}
+	return nil
+}
+
+// StableKeyBuried 见 account.StableKeyTombstones。
+func (m *Memory) StableKeyBuried(_ context.Context, digest string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.tombstones[digest]
+	return ok, nil
+}

@@ -69,9 +69,12 @@ func TestContracts(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Run("records", func(t *testing.T) {
-				storetest.Run(t, func(*testing.T) storetest.Env {
+				newEnv := func(*testing.T) storetest.Env {
 					return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users, ConsentByID: consentByID(db)}
-				})
+				}
+				storetest.Run(t, newEnv)
+				storetest.RunUserGrantEraser(t, newEnv)
+				storetest.RunTombstones(t, newEnv)
 			})
 			t.Run("grants", func(t *testing.T) {
 				optest.Run(t, func(*testing.T) optest.Env {
@@ -80,7 +83,7 @@ func TestContracts(t *testing.T) {
 			})
 			t.Run("accounts", func(t *testing.T) {
 				accounttest.Run(t, func(*testing.T) accounttest.Env {
-					return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
+					return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
 				})
 			})
 		})
@@ -132,16 +135,24 @@ func TestCheckSchema_补登版本(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	steps := sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)
+	var behind *sqlschema.VersionError
+	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); !errors.As(err, &behind) || behind.Have != 1 {
+		t.Fatalf("补登之后 (还没执行第 2 步起): %v, 期望版本 1 不够", err)
+	}
+	if err := dbtest.ApplySteps(ctx, db, steps[1:]); err != nil {
+		t.Fatalf("补登之后执行第 2 步起: %v", err)
+	}
 	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
-		t.Fatalf("补登之后: %v", err)
+		t.Fatalf("补登并执行之后的步骤之后: %v", err)
 	}
 	var ve *sqlschema.VersionError
 	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords, sqlstore.ComponentAccounts); !errors.As(err, &ve) ||
 		ve.Component != "accounts" || ve.Have != 0 {
 		t.Errorf("账号的表没建: %v, 期望 accounts 版本不够", err)
 	}
-	// 补登过的库照常执行之后的步骤 (现在只有第 1 步: 再执行一次第 1 步会撞表已存在, 这正是不该重跑的那一步)
-	if err := dbtest.ApplySteps(ctx, db, sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)); err == nil {
+	// 补登过的库不该再执行第 1 步: 再执行会撞表已存在
+	if err := dbtest.ApplySteps(ctx, db, steps[:1]); err == nil {
 		t.Error("已补登第 1 步的库又执行了第 1 步而没报错")
 	}
 }

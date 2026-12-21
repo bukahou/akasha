@@ -23,8 +23,10 @@ type Dialect struct {
 	returning bool
 	// recordPairwise 登记 pairwise 映射: 已有时什么都不做, 不报错
 	recordPairwise string
-	recordsSteps   []sqlschema.Step
-	accountsSteps  []sqlschema.Step
+	// buryStableKey 记下注销的稳定键 (摘要): 已有时什么都不做, 不报错
+	buryStableKey string
+	recordsSteps  []sqlschema.Step
+	accountsSteps []sqlschema.Step
 }
 
 // SQLite SQLite 3.35 起。连接的设置见包说明 (busy_timeout 必须设)。
@@ -37,6 +39,7 @@ var SQLite = Dialect{
 	returning:      true,
 	recordPairwise: `INSERT INTO idp_pairwise_subs (client_id, sub, user_id, created_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT DO NOTHING`,
+	buryStableKey: `INSERT INTO idp_stable_key_tombstones (key_digest, buried_at) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 	recordsSteps:  sqliteRecordsSteps,
 	accountsSteps: sqliteAccountsSteps,
 }
@@ -51,6 +54,8 @@ var MySQL = Dialect{
 	// INSERT IGNORE 会把列宽超长等错误也降成警告 (值被截断后照样写进去); 这里只吞主键冲突
 	recordPairwise: `INSERT INTO idp_pairwise_subs (client_id, sub, user_id, created_at) VALUES (?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE client_id = client_id`,
+	buryStableKey: `INSERT INTO idp_stable_key_tombstones (key_digest, buried_at) VALUES (?, ?)
+		ON DUPLICATE KEY UPDATE key_digest = key_digest`,
 	recordsSteps:  mysqlRecordsSteps,
 	accountsSteps: mysqlAccountsSteps,
 }

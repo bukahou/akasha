@@ -15,10 +15,12 @@ import (
 var frozen = map[string]map[string]string{
 	"sqlite": {
 		"records/1":  "cf92131a63759e04c592376b5b64e7c7cd88c8b2f8e30fcc2c7f438bce27d7a2",
+		"records/2":  "7c9a6d253695b410524ac6392b3d49ba0e97a5f0be1b6a8a2297cac677f4a0d3",
 		"accounts/1": "1dfdc3790d915a0f2f19e335e241414660fd45dadcda42650c5fdb2fad5a4994",
 	},
 	"mysql": {
 		"records/1":  "9406c888c35c07a7bcb265a95a2de14eb9c9a5963110ace8f0f513b40d9c8956",
+		"records/2":  "61aa080eb128784e840ada626c6dfd4c56e995ae6fd9866f78acb7028e104693",
 		"accounts/1": "c169c2a798699f67a4a57e6c8f5cfe76ed32b00937df73580f92f010b6d36c29",
 	},
 }
@@ -48,7 +50,7 @@ func TestMigrations_已发布的步骤逐字节不变(t *testing.T) {
 
 // 阳性对照: 改一个已发布步骤的一个字节, 冻结的核对要判红。
 func TestMigrations_已发布的步骤逐字节不变_阳性对照(t *testing.T) {
-	steps := sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)
+	steps := sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)[:1]
 	steps[0].Statements[1] = strings.Replace(steps[0].Statements[1], "client_id", "client_iD", 1)
 	if v := sqlschema.FrozenViolations(steps, map[string]string{"records/1": frozen["sqlite"]["records/1"]}); len(v) != 1 {
 		t.Errorf("改了一个字节没被报出来: %v", v)

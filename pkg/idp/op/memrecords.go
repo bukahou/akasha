@@ -217,3 +217,25 @@ func (m *MemoryRecords) LookupPairwiseSub(_ context.Context, clientID, sub strin
 	defer m.mu.Unlock()
 	return m.subs[pairwiseKey{clientID, sub}], nil
 }
+
+// DeleteUserRecords 删掉这个用户的全部授权码、refresh 与 pairwise 映射 (注销时; 见 store.UserGrantEraser)。
+func (m *MemoryRecords) DeleteUserRecords(_ context.Context, userID account.UserID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, ac := range m.codes {
+		if ac.UserID == userID {
+			delete(m.codes, k)
+		}
+	}
+	for k, rt := range m.refreshes {
+		if rt.UserID == userID {
+			delete(m.refreshes, k)
+		}
+	}
+	for k, u := range m.subs {
+		if u == userID {
+			delete(m.subs, k)
+		}
+	}
+	return nil
+}

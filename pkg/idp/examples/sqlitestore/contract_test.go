@@ -32,7 +32,7 @@ var users = [3]account.UserID{
 	"成员 Ab_09",
 }
 
-// openDB 一个建好两组表的临时文件库。
+// openDB 一个建好两组表的临时文件库: 按旧的整段建表语句建表, 补登版本, 再执行之后的步骤 (早先这样建表的应用升级的路子)。
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sqlitedb.Open(t.Context(), filepath.Join(t.TempDir(), "idp.db"))
@@ -40,8 +40,20 @@ func openDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := sqlitedb.Migrate(t.Context(), db, []string{sqlstore.SQLite.RecordsSchema(), sqlstore.SQLite.AccountsSchema()}); err != nil {
+	scripts := []string{sqlstore.SQLite.RecordsSchema(), sqlstore.SQLite.AccountsSchema()}
+	adopt, err := sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts = append(scripts, strings.Join(adopt, ";\n"))
+	for _, step := range sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)[1:] {
+		scripts = append(scripts, step.Script())
+	}
+	if err := sqlitedb.Migrate(t.Context(), db, scripts); err != nil {
 		t.Fatalf("建表: %v", err)
+	}
+	if err := sqlstore.CheckSchema(t.Context(), db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
+		t.Fatalf("补登版本并执行之后的步骤之后: %v", err)
 	}
 	return db
 }
@@ -67,10 +79,13 @@ func newAccounts(t *testing.T, db *sql.DB) *sqlstore.Accounts {
 func TestRecordsContract_SQLite(t *testing.T) {
 	db := openDB(t)
 	records := newRecords(t, db)
-	storetest.Run(t, func(*testing.T) storetest.Env {
+	newEnv := func(*testing.T) storetest.Env {
 		return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users,
 			ConsentByID: consentByID(db)}
-	})
+	}
+	storetest.Run(t, newEnv)
+	storetest.RunUserGrantEraser(t, newEnv)
+	storetest.RunTombstones(t, newEnv)
 }
 
 // consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。
@@ -109,7 +124,7 @@ func TestGrantContract_SQLite(t *testing.T) {
 func TestAccountsContract_SQLite(t *testing.T) {
 	accounts := newAccounts(t, openDB(t))
 	accounttest.Run(t, func(*testing.T) accounttest.Env {
-		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
+		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
 	})
 }
 

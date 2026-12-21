@@ -13,6 +13,6 @@ import (
 // 这里跑内存实现那一半。
 func TestAccountStoreContract_Memory(t *testing.T) {
 	accounttest.Run(t, func(*testing.T) accounttest.Env {
-		return accounttest.Env{Store: account.NewMemoryStore(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano())}
+		return accounttest.Env{Store: account.NewMemoryStore(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
 	})
 }

@@ -87,9 +87,18 @@ func (a *Accounts) ExistsUsername(ctx context.Context, username string) (bool, e
 	return true, nil
 }
 
-// CreateUserWithIdentity 用户与关联在一个事务里建; 撞唯一约束 (同一上游身份、同一用户名) 时两行都不留。
-// 编号在提交之后才写回 u 与 fi。
+// CreateUserWithIdentity 用户与关联在一个事务里建; 撞唯一约束 (同一上游身份、同一用户名、同一稳定键) 时两行都不留。
+// 稳定键已属于别的用户时返回的错误包着 account.ErrInternalIDTaken。编号在提交之后才写回 u 与 fi。
 func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
+	if err := a.createInTx(ctx, u, fi); err != nil {
+		// 事务已经结束 (SQLite 的写锁已放掉), 重查在事务之外
+		return a.classifyCreateError(ctx, u.InternalID, err)
+	}
+	return nil
+}
+
+// createInTx CreateUserWithIdentity 的事务本身。
+func (a *Accounts) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := newUUID()
 	now := time.Now()
 	sec := unixFloor(now)
@@ -117,6 +126,20 @@ func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, 
 	u.ID = account.UserID(id)
 	fi.ID, fi.UserID, fi.CreatedAt = identityID, u.ID, timeOf(sec)
 	return nil
+}
+
+// classifyCreateError 建用户失败之后重查一次稳定键 (不按驱动的错误码猜撞了哪个约束): 已属于别的用户 →
+// 包上 account.ErrInternalIDTaken (Service 据此改用随机值再建); 否则原样。
+func (a *Accounts) classifyCreateError(ctx context.Context, internalID string, err error) error {
+	var one int
+	switch qerr := a.db.QueryRowContext(ctx, a.d.bind(`SELECT 1 FROM idp_users WHERE internal_id = ?`), internalID).Scan(&one); {
+	case qerr == nil:
+		return fmt.Errorf("%w: %w", account.ErrInternalIDTaken, err)
+	case errors.Is(qerr, sql.ErrNoRows):
+		return err
+	default:
+		return fmt.Errorf("%w (重查稳定键也失败了: %w)", err, qerr)
+	}
 }
 
 // UpdateProfile 用户名与能否使用不动。

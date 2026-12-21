@@ -40,9 +40,10 @@ type UpstreamIdentity struct {
 
 // Service 身份权威门面。
 type Service struct {
-	repo   Store
-	policy Policy
-	logger *slog.Logger
+	repo       Store
+	policy     Policy
+	tombstones StableKeyTombstones
+	logger     *slog.Logger
 }
 
 // Policy 应用的账号策略: 每一项为 nil 时用默认做法。
@@ -140,8 +141,12 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 		return nil, false, err
 	}
 	profile := profileFrom(id, username)
+	internalID, random, err := s.stableKeyFor(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
 	user := &User{
-		InternalID:    DeriveInternalID(id.Provider, id.Subject),
+		InternalID:    internalID,
 		Username:      username,
 		Email:         profile.Email,
 		EmailVerified: profile.EmailVerified,
@@ -155,7 +160,21 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 		Subject:  id.Subject,
 		Email:    id.Email,
 	}
-	if err := s.repo.CreateUserWithIdentity(ctx, user, fi); err != nil {
+	err = s.repo.CreateUserWithIdentity(ctx, user, fi)
+	if errors.Is(err, ErrInternalIDTaken) && !random {
+		// 派生的稳定键已属于别的用户: 并发首登 (同一个身份, 先来者已经建好) 先按下面的重查认出来;
+		// 不是的话, 是这个身份从原账号解绑之后又来登录 —— 改用随机值再建一次 (见 stablekey.go)
+		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing == nil {
+			s.log().InfoContext(ctx, "派生的稳定键已被占用, 改用随机值建号", "event", eventStableKeyRandomized,
+				"provider", id.Provider, "reason", "taken")
+			if user.InternalID, err = NewRandomInternalID(); err != nil {
+				return nil, false, err
+			}
+			fi = &FederatedIdentity{Provider: id.Provider, Subject: id.Subject, Email: id.Email}
+			err = s.repo.CreateUserWithIdentity(ctx, user, fi)
+		}
+	}
+	if err != nil {
 		// 并发首登: 另一个请求抢先建好了同一个上游身份, 我们这笔撞唯一索引整体回滚。
 		// 此时正确的行为是【复用它建好的那个账号】, 而不是把 500 抛给用户 ——
 		// 两个请求本来就在为同一个人建号, 谁先谁后无所谓。
@@ -275,6 +294,7 @@ const (
 	eventProfileUpdateFailed = "account.profile_update_failed"
 	eventNotAdmitted         = "account.not_admitted"
 	eventOnSignInPanicked    = "account.on_sign_in_panicked"
+	eventStableKeyRandomized = "account.stable_key_randomized"
 )
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。

@@ -21,9 +21,12 @@ var opaqueUsers = [3]account.UserID{
 }
 
 func TestRecordsContract_Memory(t *testing.T) {
-	storetest.Run(t, func(*testing.T) storetest.Env {
+	newEnv := func(*testing.T) storetest.Env {
 		mem := store.NewMemory()
 		return storetest.Env{Records: mem, Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano()), Users: opaqueUsers,
 			ConsentByID: mem.ConsentByID}
-	})
+	}
+	storetest.Run(t, newEnv)
+	storetest.RunUserGrantEraser(t, newEnv)
+	storetest.RunTombstones(t, newEnv)
 }

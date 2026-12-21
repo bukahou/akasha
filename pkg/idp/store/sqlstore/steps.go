@@ -29,6 +29,9 @@ var (
 		Component: string(ComponentRecords), Version: 1, Name: "授权码、refresh、pairwise 映射、同意记录",
 		Statements: []string{sqlschema.CreateVersionTable(sqlschema.FlavorSQLite), sqliteRecordsSchema,
 			sqlschema.RecordVersion(string(ComponentRecords), 1)},
+	}, {
+		Component: string(ComponentRecords), Version: 2, Name: recordsStep2Name,
+		Statements: append(slices.Clone(sqliteRecordsStep2), sqlschema.RecordVersion(string(ComponentRecords), 2)),
 	}}
 	sqliteAccountsSteps = []sqlschema.Step{{
 		Component: string(ComponentAccounts), Version: 1, Name: "用户与上游身份关联",
@@ -39,6 +42,9 @@ var (
 		Component: string(ComponentRecords), Version: 1, Name: "授权码、refresh、pairwise 映射、同意记录",
 		Statements: slices.Concat([]string{sqlschema.CreateVersionTable(sqlschema.FlavorMySQL)}, mysqlRecordsTables,
 			[]string{sqlschema.RecordVersion(string(ComponentRecords), 1)}),
+	}, {
+		Component: string(ComponentRecords), Version: 2, Name: recordsStep2Name,
+		Statements: append(slices.Clone(mysqlRecordsStep2), sqlschema.RecordVersion(string(ComponentRecords), 2)),
 	}}
 	mysqlAccountsSteps = []sqlschema.Step{{
 		Component: string(ComponentAccounts), Version: 1, Name: "用户与上游身份关联",
@@ -46,6 +52,25 @@ var (
 			[]string{sqlschema.RecordVersion(string(ComponentAccounts), 1)}),
 	}}
 )
+
+// recordsStep2Name Records 第 2 步: 注销用的稳定键墓碑, 与按用户删 pairwise 映射用的索引。
+const recordsStep2Name = "稳定键的墓碑、pairwise 映射按用户的索引"
+
+var sqliteRecordsStep2 = []string{
+	`CREATE INDEX idp_pairwise_subs_user ON idp_pairwise_subs (user_id)`,
+	`CREATE TABLE idp_stable_key_tombstones (
+  key_digest TEXT    PRIMARY KEY CHECK (length(key_digest) = 64), -- account.StableKeyDigest (不存稳定键本身); 只增不删
+  buried_at  INTEGER NOT NULL
+)`,
+}
+
+var mysqlRecordsStep2 = []string{
+	`CREATE INDEX idp_pairwise_subs_user ON idp_pairwise_subs (user_id)`,
+	`CREATE TABLE idp_stable_key_tombstones (
+  key_digest VARBINARY(64) NOT NULL PRIMARY KEY,
+  buried_at  BIGINT        NOT NULL
+)` + mysqlTableOptions,
+}
 
 // Migrations 一组表的编号建表步骤, 按顺序交给应用的迁移工具执行 (库不建表)。不认识的组返回 nil。
 func (d Dialect) Migrations(c Component) []sqlschema.Step {
