@@ -12,6 +12,9 @@ import (
 )
 
 // LinkResult 绑定往返成功 (交给 SignIn.AfterLink)。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 type LinkResult struct {
 	UserID account.UserID
 	// Upstream 上游名 (OIDCUpstream.Name)
@@ -25,6 +28,9 @@ type LinkResult struct {
 }
 
 // ReauthResult 上游再认证成功: 回来的上游身份确认属于这个账号 (交给 SignIn.AfterReauth)。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 type ReauthResult struct {
 	UserID   account.UserID
 	Upstream string
@@ -45,6 +51,9 @@ type ReauthResult struct {
 //
 // 要近期认证: who.At 到现在不超过 SignIn.ReauthWindow, 否则 ErrReauthenticate。账号不可用 → ErrAccountDisabled;
 // 没开绑定 (SignIn.AfterLink、Config.Identities) → ErrNotConfigured; 托管形 → ErrNotEmbedded。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 func (e *Engine) BeginLink(w http.ResponseWriter, r *http.Request, provider string, who Authenticated, next string) (string, error) {
 	return e.beginIntent(w, r, federation.IntentLink, provider, who, next)
 }
@@ -54,6 +63,9 @@ func (e *Engine) BeginLink(w http.ResponseWriter, r *http.Request, provider stri
 // (原因 wrong_identity)。不要求 who 是近期登录的 (这一趟就是为了补上它)。
 //
 // 多数上游不会真的让用户重输凭据 (只证明上游的会话还在): 注销这类操作, 应用页面要再加一步明确的确认。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 func (e *Engine) BeginReauth(w http.ResponseWriter, r *http.Request, provider string, who Authenticated, next string) (string, error) {
 	return e.beginIntent(w, r, federation.IntentReauth, provider, who, next)
 }

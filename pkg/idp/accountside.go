@@ -21,23 +21,41 @@ import (
 // 不开本地账号, 认证入口只有上游联邦。
 
 // DefaultReauthWindow 绑定、解绑、注销默认要的近期认证: 登录 (或再认证) 到现在不超过 10 分钟。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 const DefaultReauthWindow = 10 * time.Minute
 
 // 账号这一侧入口的错误 (另见 ErrNotEmbedded、ErrReauthenticate)。
 var (
 	// ErrNotConfigured 这个入口要的配置没给 (错误里写着缺哪一样)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	ErrNotConfigured = errors.New("身份内核没有配置这个入口要的东西")
 	// ErrAccountDisabled 账号不存在或现在不能用 (Enabled 为 false)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	ErrAccountDisabled = errors.New("账号不可用")
 	// ErrUnknownUpstream 没有这个名字的上游
 	ErrUnknownUpstream = federation.ErrUnknownUpstream
 	// ErrUpstreamUnavailable 上游暂不可用 (还没取到它的发现文档), 稍后重试
 	ErrUpstreamUnavailable = federation.ErrUpstreamUnavailable
 	// ErrIdentityTaken 要绑的上游身份已属于另一个账号 (不合并)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	ErrIdentityTaken = account.ErrIdentityTaken
 	// ErrLastSignInMethod 要去掉的是账号仅剩的一种登录方式
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	ErrLastSignInMethod = account.ErrLastSignInMethod
 	// ErrUpstreamNotLinked 要解绑的上游身份没有绑在这个账号上 (UnlinkUpstream 收的是身份键, 不是上游名)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	ErrUpstreamNotLinked = account.ErrIdentityNotLinked
 	// errNotSignedIn 交来的 Authenticated 没有用户编号
 	errNotSignedIn = errors.New("没有已登录的用户 (Authenticated.UserID 为空)")

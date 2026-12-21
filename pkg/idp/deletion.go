@@ -11,6 +11,9 @@ import (
 )
 
 // DeletionConfig 注销 (Engine.DeleteAccount、AdminDeleteAccount) 要的。零值 = 这两个入口回 ErrNotConfigured。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用的第三方账号改用 sociallogin.SocialLogin 的 DeleteAccount / AdminDeleteAccount 注销, 本地账号用 localaccount 的 Deletion.Delete / Admin.DeleteAccount。
 type DeletionConfig struct {
 	// Eraser 应用实现: 停用 (第 3 步, 之后 Enabled 恒为 false) 与删用户 (第 7 步, 用户行 + 上游身份关联, 一个事务)。
 	// 两个方法都要幂等。给了它就开注销 (还要 Grants 与 Config.Tombstones)
@@ -39,6 +42,9 @@ func (d DeletionConfig) configured() bool {
 // 自助注销在那之后失败时本人已登录不了, 由应用在服务端重试 AdminDeleteAccount。
 //
 // 已签出的 access token 在有效期内仍能被离线验过。没开注销 (Deletion.Eraser) → ErrNotConfigured; 托管形 → ErrNotEmbedded。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用的第三方账号改用 sociallogin.SocialLogin 的 DeleteAccount / AdminDeleteAccount 注销, 本地账号用 localaccount 的 Deletion.Delete / Admin.DeleteAccount。
 func (e *Engine) DeleteAccount(ctx context.Context, proof Authenticated, hooks account.DeleteHooks) (*account.DeletionReport, error) {
 	a := e.acct
 	if a == nil {
@@ -56,6 +62,9 @@ func (e *Engine) DeleteAccount(ctx context.Context, proof Authenticated, hooks a
 // AdminDeleteAccount 管理员删人: 与 DeleteAccount 同一个编排, 免近期认证 (调用方自己核对操作者的权限, 宜先要操作者的近期认证)。
 // 应用自己删用户的任何路径 (管理页、批处理、合规删除) 都要走它: 库的表没有外键连应用的用户表, 直接删用户行会把
 // 授权码、refresh、同意记录、pairwise 映射留下, 也不留墓碑 (同一个上游身份再来登录会算出已删账号的 sub)。
+//
+// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+// 应用的第三方账号改用 sociallogin.SocialLogin 的 DeleteAccount / AdminDeleteAccount 注销, 本地账号用 localaccount 的 Deletion.Delete / Admin.DeleteAccount。
 func (e *Engine) AdminDeleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
 	a := e.acct
 	if a == nil {

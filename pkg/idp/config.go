@@ -33,6 +33,9 @@ type Config struct {
 	// 给上游登记的回调地址、往返 cookie 的 Path 都带上它。
 	// 非空时只能与 SignIn 的内置形一起用: 库的托管页 (登录页、同意页、「已授权的应用」页、说明页、
 	// 隐私页) 只挂在根下
+	//
+	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	Mount string
 
 	// SigningKey 签令牌的私钥 (RS256)。
@@ -58,11 +61,20 @@ type Config struct {
 	// Identities 一个账号的上游身份关联 (列出、加、删): 绑定 (SignIn.AfterLink)、解绑 (Engine.UnlinkUpstream)、列出
 	// (Engine.LinkedUpstreams) 要它, 注销时撤销上游授权也要知道绑了哪些。Accounts 的实现常常一并实现它
 	// (account.MemoryStore 就是)。nil = 这几个入口回 ErrNotConfigured
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
 	Identities account.IdentityLinker
 	// Tombstones 注销留下的稳定键 (只存摘要; store.Memory 与 sqlstore.Records 实现): 经上游建号时派生的稳定键在里面
 	// 就改用随机值, 新账号不会拿到已注销账号的 sub。开注销 (Deletion.Eraser) 时必填
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用的第三方账号改用 sociallogin.SocialLogin 的 DeleteAccount / AdminDeleteAccount 注销, 本地账号用 localaccount 的 Deletion.Delete / Admin.DeleteAccount。
 	Tombstones account.StableKeyTombstones
 	// Deletion 注销 (Engine.DeleteAccount、AdminDeleteAccount); 零值 = 不开
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	// 应用的第三方账号改用 sociallogin.SocialLogin 的 DeleteAccount / AdminDeleteAccount 注销, 本地账号用 localaccount 的 Deletion.Delete / Admin.DeleteAccount。
 	Deletion DeletionConfig
 
 	// Clients 固定的客户端名单
@@ -81,6 +93,9 @@ type Config struct {
 	// 名字不能重复; 可以为空
 	Upstreams []federation.OIDCUpstream
 	// SignIn 授权请求停车之后怎么确认是谁; 零值 = 每次去上游, 回来后库自己续跑 (见 SignIn)
+	//
+	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	SignIn SignIn
 	// Events 事件通知 (上游登录、同意、签发令牌; 见 audit 包): 同步调用, 要尽快返回; nil = 不通知
 	Events audit.Observer
@@ -113,6 +128,9 @@ const MinSecretBytes = 32
 // 应用确认是谁之后调 Engine.ContinueAuthorize, 要问同意时由应用自己画, 用户决定后调 ApproveConsent /
 // DenyConsent。上游登录只是应用登录的一种方式: 成功后交给 AfterUpstream (应用建自己的会话再回 next)。
 // 库的登录页与同意页不挂。
+//
+// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type SignIn struct {
 	// ResumeURL 停车的授权请求交给应用的哪个页面: next 是库签过名的请求句柄 (URL 安全的字符串),
 	// 原样交回 ContinueAuthorize。返回值是 302 的目标 (通常是本站路径, 把 next 放进查询串)
@@ -154,6 +172,9 @@ type SignIn struct {
 }
 
 // EndSessionRequest 一次合规的 RP 发起的登出。
+//
+// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type EndSessionRequest struct {
 	// UserID 经 id_token_hint 认出的用户 (本服务签的 id_token, 不看过期; 它的 sub 按 aud 反查 pairwise 映射);
 	// 没给 hint、映射里没有时为空
@@ -163,6 +184,9 @@ type EndSessionRequest struct {
 }
 
 // DefaultRequestTTL 停车的请求句柄交给应用之后默认的有效期 (含用户在应用里登录的时间)。
+//
+// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 const DefaultRequestTTL = 10 * time.Minute
 
 // embedded 内置形。

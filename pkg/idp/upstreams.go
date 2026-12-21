@@ -41,6 +41,9 @@ func (e *Engine) DiscoverUpstream(ctx context.Context, name string) error {
 
 // UpstreamStartURL 用名为 provider 的上游登录的本站地址 (<mount>/federation/<provider>/start?next=…):
 // 内置时应用的登录页上的按钮链到它。next 是登录成功后要回到的地方 (要过 SignIn.SafeNext, 过不了的被丢掉)。
+//
+// Deprecated: 内置签发形的一部分。
+// 应用的第三方登录按钮改用 sociallogin.SocialLogin.StartURL。
 func (e *Engine) UpstreamStartURL(provider, next string) string {
 	return federation.StartURLAt(e.mount, provider, next)
 }
