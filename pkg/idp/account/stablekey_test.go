@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
-	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
 // 稳定键的冲突: 解绑之后又来登录、注销之后又来登录, 新账号都不能拿到原账号的稳定键 (否则各客户端的 sub 相同)。
@@ -49,7 +48,7 @@ func TestStableKey_解绑之后再登录改用随机值(t *testing.T) {
 
 func TestStableKey_注销之后再登录改用随机值(t *testing.T) {
 	ctx := context.Background()
-	repo, tombs := account.NewMemoryStore(), store.NewMemory()
+	repo, tombs := account.NewMemoryStore(), tombstoneSet{}
 	svc := account.NewService(repo, account.WithTombstones(tombs))
 	first, _, err := svc.SignInWithUpstream(ctx, upstream("g-2"))
 	if err != nil {
@@ -83,6 +82,18 @@ func TestStableKey_注销之后再登录改用随机值(t *testing.T) {
 	if err != nil || u2.InternalID != u1.InternalID {
 		t.Fatalf("对照: 没有墓碑时 (%v), 期望拿回同一个稳定键", err)
 	}
+}
+
+// tombstoneSet 墓碑的最小实现 (契约在 store/storetest.RunTombstones; 本包的测试不引用 store, 免得账号包的依赖面变大)。
+type tombstoneSet map[string]bool
+
+func (t tombstoneSet) BuryStableKey(_ context.Context, digest string, _ time.Time) error {
+	t[digest] = true
+	return nil
+}
+
+func (t tombstoneSet) StableKeyBuried(_ context.Context, digest string) (bool, error) {
+	return t[digest], nil
 }
 
 // failingTombstones 查墓碑失败。
