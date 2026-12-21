@@ -7,7 +7,6 @@ import (
 	"net/url"
 
 	"github.com/bukahou/akasha/pkg/idp"
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
@@ -24,14 +23,16 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 
 // afterUpstream 上游登录成功: 汇入本地账号模块的登录出口 (核对这个上游身份绑在这个成员上、查待办, 给出带认证方式的
 // 结果), 建应用自己的会话, 回到 next。
-func (a *App) afterUpstream(w http.ResponseWriter, r *http.Request, user *account.User, id account.UpstreamIdentity, next string) {
-	step, err := a.accounts.SignIn.WithUpstream(r.Context(), localaccount.UpstreamSignIn{UserID: user.ID, Provider: id.Provider, Subject: id.Subject})
+func (a *App) afterUpstream(w http.ResponseWriter, r *http.Request, s federation.UpstreamSignIn) {
+	step, err := a.accounts.SignIn.WithUpstream(r.Context(),
+		localaccount.UpstreamSignIn{UserID: s.User.ID, Provider: s.Identity.Provider, Subject: s.Identity.Subject})
 	if err != nil || step.Done == nil {
 		a.logger.WarnContext(r.Context(), "上游登录汇入本地账号的出口失败", "err", err)
 		render(w, http.StatusForbidden, messagePage, map[string]string{"Title": "登录没有成功", "Detail": "请稍后再试。"})
 		return
 	}
 	a.sessions.start(w, *step.Done, a.secure)
+	next := s.Next
 	if next == "" {
 		next = "/"
 	}

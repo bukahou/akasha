@@ -17,8 +17,9 @@ type DeletionConfig struct {
 	Eraser account.Eraser
 	// Grants 第 5 步: 按用户清授权码、refresh、同意记录、pairwise 映射 (sqlstore.Records 与 store.Memory 实现)
 	Grants store.UserGrantEraser
-	// RevokeUpstream 第 6 步, 可选: 撤销用户在各上游给本应用的授权 (例如「用 Apple 登录」要求注销时调 Apple 的撤销接口)。
-	// identities 是这个账号绑着的上游身份。要幂等; 返回错误时注销停在这一步。nil = 跳过
+	// RevokeUpstream 第 6 步, 可选: 撤销用户在各上游给本应用的授权。identities 是这个账号绑着的上游身份。要幂等; 返回错误时
+	// 注销停在这一步。nil = 跳过。库不保存、也不交出上游签给本应用的令牌: 撤销接口要上游令牌的上游 (如「用 Apple 登录」),
+	// 在库交出上游令牌之前接不了
 	RevokeUpstream func(ctx context.Context, userID account.UserID, identities []account.FederatedIdentity) error
 }
 

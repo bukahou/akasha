@@ -42,7 +42,7 @@ func TestNewEngine_内置形的配置(t *testing.T) {
 			c.SignIn = embedded
 			c.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
 			c.SignIn.AfterUpstream = after
-			c.SignIn.AfterUpstreamWithIdentity = func(http.ResponseWriter, *http.Request, *account.User, account.UpstreamIdentity, string) {}
+			c.SignIn.AfterUpstreamSignIn = func(http.ResponseWriter, *http.Request, federation.UpstreamSignIn) {}
 		}, errNoAfterUpstream},
 		"托管形配了绑定的字段": {func(c *Config) {
 			c.SignIn.SessionUser = func(*http.Request) (account.UserID, bool) { return "", false }

@@ -107,7 +107,8 @@ type appSession struct {
 	csrf   string
 }
 
-func startEmbeddedHost(t *testing.T) *embeddedHost {
+// configure 可选: 装配之前改配置 (换掉宿主的某个钩子之类)。
+func startEmbeddedHost(t *testing.T, configure ...func(h *embeddedHost, c *idp.Config)) *embeddedHost {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	issuer := "http://" + srv.Listener.Addr().String()
@@ -153,7 +154,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		identityKey: upstream.URL, sessions: map[string]*appSession{}, passwords: map[account.UserID]bool{},
 		records: store.NewMemory(),
 	}
-	engine, err := idp.NewEngine(idp.Config{
+	cfg := idp.Config{
 		Issuer:     issuer,
 		Mount:      embedMount,
 		SigningKey: key,
@@ -189,7 +190,11 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		DefaultLocale: "en",
 		Events:        h.recordEvent,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	for _, f := range configure {
+		f(h, &cfg)
+	}
+	engine, err := idp.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("装配失败: %v", err)
 	}

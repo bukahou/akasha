@@ -125,9 +125,10 @@ type SignIn struct {
 	// AfterUpstream 上游登录成功、账号可用之后: 应用建自己的登录会话, 再把浏览器送回 next
 	// (发起上游登录时带的、过了 SafeNext 的地址; 没有时为空串)。有上游时必填
 	AfterUpstream func(w http.ResponseWriter, r *http.Request, user *account.User, next string)
-	// AfterUpstreamWithIdentity 与 AfterUpstream 二选一: 另交出这次的上游身份 (id.Provider 是身份键)。用法 ③ 要它 ——
-	// accounts.SignIn.WithUpstream 核对 (Provider, Subject) 绑在这个账号上, 再给出带认证方式的 Authentication
-	AfterUpstreamWithIdentity func(w http.ResponseWriter, r *http.Request, user *account.User, id account.UpstreamIdentity, next string)
+	// AfterUpstreamSignIn 与 AfterUpstream 二选一: 收一次成功的上游登录的全部结果 (账号、上游名、上游身份 —— Identity.Provider
+	// 是身份键 —— 与 next; 以后多交的东西加进结构体)。用法 ③ 要它: accounts.SignIn.WithUpstream 核对 (Provider, Subject)
+	// 绑在这个账号上, 再给出带认证方式的 Authentication
+	AfterUpstreamSignIn func(w http.ResponseWriter, r *http.Request, s federation.UpstreamSignIn)
 	// UpstreamFailed 上游登录没成功时由应用显示 (原因码见 federation.Reason*); nil = 库的提示页
 	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure)
 	// SafeNext 发起上游登录时带的 next 能不能去; nil = 只认本站路径 (rp.DefaultSafeNext: 以单个 / 开头、
@@ -212,13 +213,13 @@ var (
 	errNoRecords          = errors.New("Records 为空")
 	errNoClients          = errors.New("Clients 为空")
 	errDupUpstream        = errors.New("Upstreams 里有重名的上游")
-	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、AfterUpstreamWithIdentity、UpstreamFailed、SafeNext、EndSession、SessionUser、AfterLink、AfterReauth、ReauthWindow 只在内置形 (ResumeURL 非 nil) 时有意义")
+	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、AfterUpstreamSignIn、UpstreamFailed、SafeNext、EndSession、SessionUser、AfterLink、AfterReauth、ReauthWindow 只在内置形 (ResumeURL 非 nil) 时有意义")
 	errAccountsHostedOnly = errors.New("Identities、Tombstones、Deletion 只在内置形有意义 (托管形不开本地账号)")
 	errIntentHooks        = errors.New("SignIn.AfterLink 或 AfterReauth 要 SessionUser (回来时核对是同一个用户) 与 UpstreamFailed (失败由应用说明)")
 	errLinkIdentities     = errors.New("SignIn.AfterLink 要 Config.Identities (写上游身份关联)")
 	errDeletionParts      = errors.New("Deletion.Eraser 要 Deletion.Grants (清协议状态) 与 Config.Tombstones (留下稳定键)")
 	errNegativeWindow     = errors.New("SignIn.ReauthWindow 不能为负")
-	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 与 AfterUpstreamWithIdentity 必须给一个")
+	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 与 AfterUpstreamSignIn 必须给一个")
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
 
@@ -246,13 +247,13 @@ func (c *Config) validate() error {
 	if c.SignIn.RequestTTL < 0 {
 		errs = append(errs, errNegativeRequestTTL)
 	}
-	if !c.SignIn.embedded() && (c.SignIn.RequestTTL != 0 || c.SignIn.AfterUpstream != nil || c.SignIn.AfterUpstreamWithIdentity != nil ||
+	if !c.SignIn.embedded() && (c.SignIn.RequestTTL != 0 || c.SignIn.AfterUpstream != nil || c.SignIn.AfterUpstreamSignIn != nil ||
 		c.SignIn.UpstreamFailed != nil || c.SignIn.SafeNext != nil || c.SignIn.EndSession != nil ||
 		c.SignIn.SessionUser != nil || c.SignIn.AfterLink != nil || c.SignIn.AfterReauth != nil || c.SignIn.ReauthWindow != 0) {
 		errs = append(errs, errSignInHostedOnly)
 	}
 	errs = append(errs, c.validateAccountSide()...)
-	if c.SignIn.embedded() && len(c.Upstreams) > 0 && (c.SignIn.AfterUpstream == nil) == (c.SignIn.AfterUpstreamWithIdentity == nil) {
+	if c.SignIn.embedded() && len(c.Upstreams) > 0 && (c.SignIn.AfterUpstream == nil) == (c.SignIn.AfterUpstreamSignIn == nil) {
 		errs = append(errs, errNoAfterUpstream)
 	}
 	if c.SigningKey == nil {

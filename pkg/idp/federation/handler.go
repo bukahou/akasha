@@ -100,11 +100,11 @@ type Deps struct {
 // HostHooks 内置时上游登录之后交给应用的地方。应用有自己的登录状态, 上游登录只是它登录的一种方式:
 // 成功后由应用建自己的会话再把浏览器送回 next (库不续跑授权请求); 失败时由应用显示。
 type HostHooks struct {
-	// AfterUpstream 上游登录成功、账号可用 (与 AfterUpstreamIdentity 至少给一个)。next 是发起时带的、过了回跳判据的地址;
+	// AfterUpstream 上游登录成功、账号可用 (与 AfterUpstreamSignIn 至少给一个)。next 是发起时带的、过了回跳判据的地址;
 	// 没有时为空串
 	AfterUpstream func(w http.ResponseWriter, r *http.Request, user *account.User, next string)
-	// AfterUpstreamIdentity 同 AfterUpstream, 另交出这次的上游身份 (给了它就不调 AfterUpstream)
-	AfterUpstreamIdentity func(w http.ResponseWriter, r *http.Request, user *account.User, id account.UpstreamIdentity, next string)
+	// AfterUpstreamSignIn 同 AfterUpstream, 收一次成功的上游登录的全部结果 (含上游身份; 给了它就不调 AfterUpstream)
+	AfterUpstreamSignIn func(w http.ResponseWriter, r *http.Request, s UpstreamSignIn)
 	// UpstreamFailed 上游登录没成功 (用户取消、状态校验失败、上游出错或暂不可用、账号不可用、
 	// 本服务出错)。nil = FailedPage
 	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f UpstreamFailure)
@@ -119,6 +119,18 @@ type HostHooks struct {
 	// Engine.BeginLink / BeginReauth 发起)。是 → 由它处理并写完响应, 返回 true: 库不建号、不刷新资料、不调
 	// AfterUpstream; 不是 → false, 照常登录。
 	Intent func(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string) bool
+}
+
+// UpstreamSignIn 一次成功的上游登录 (内置时交给应用)。以后要多交的 (上游的认证时刻与方式、上游令牌) 加字段, 不改钩子的形状。
+type UpstreamSignIn struct {
+	// User 账号 (已确认可用)
+	User *account.User
+	// Upstream 上游名 (OIDCUpstream.Name)
+	Upstream string
+	// Identity 上游给的身份: Provider 是身份键 (OIDCUpstream.IdentityKey), Email 只是上游的说法
+	Identity account.UpstreamIdentity
+	// Next 发起时带的、过了回跳判据的地址; 没有时为空串
+	Next string
 }
 
 // UpstreamFailure 一次没成功的上游登录。
@@ -185,11 +197,11 @@ func (h *Handler) log() *slog.Logger {
 var errMissingLinks = errors.New("联邦端点缺少登录页或说明页的地址 (Deps.LoginURL、Deps.AuthenticatedURL 都必填)")
 
 // errMissingHostHooks 内置时没给上游登录成功之后的去处, 或失败时既没有应用的处理也没有提示页。
-var errMissingHostHooks = errors.New("联邦端点缺少应用的处理 (HostHooks.AfterUpstream 与 AfterUpstreamIdentity 至少一个, UpstreamFailed 与 FailedPage 至少一个)")
+var errMissingHostHooks = errors.New("联邦端点缺少应用的处理 (HostHooks.AfterUpstream 与 AfterUpstreamSignIn 至少一个, UpstreamFailed 与 FailedPage 至少一个)")
 
 func NewHandler(d Deps) (*Handler, error) {
 	if d.Host != nil {
-		if (d.Host.AfterUpstream == nil && d.Host.AfterUpstreamIdentity == nil) || (d.Host.UpstreamFailed == nil && d.Host.FailedPage == nil) {
+		if (d.Host.AfterUpstream == nil && d.Host.AfterUpstreamSignIn == nil) || (d.Host.UpstreamFailed == nil && d.Host.FailedPage == nil) {
 			return nil, errMissingHostHooks
 		}
 	} else if d.LoginURL == nil || d.AuthenticatedURL == "" {
@@ -320,8 +332,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 
 	// 内置: 应用建自己的登录状态, 再把浏览器送回 next (库不在这里续跑授权请求)
 	if h.host != nil {
-		if h.host.AfterUpstreamIdentity != nil {
-			h.host.AfterUpstreamIdentity(w, r, user, upstream, h.unpackNext(w, r, name, next))
+		if h.host.AfterUpstreamSignIn != nil {
+			h.host.AfterUpstreamSignIn(w, r, UpstreamSignIn{User: user, Upstream: name, Identity: upstream, Next: h.unpackNext(w, r, name, next)})
 			return
 		}
 		h.host.AfterUpstream(w, r, user, h.unpackNext(w, r, name, next))
