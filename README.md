@@ -130,7 +130,7 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 - 只用这个模块、不嵌 `Engine`：第三方登录由应用自己当 OIDC 客户端（`pkg/idp/rp`）。
 - 与 `Engine` 一起内置：本地账号与上游登录进同一个账号。本模块的 `Config` 设 `PairedWithEngine`（注销只走 `Engine` 的入口，
   本模块的 `Deletion.Delete`、`Admin.DeleteAccount` 回配置错误），装配时把 `accounts.EngineHooks()` 放进 `AccountPolicy.Local`
-  （口令也算一种登录方式；有口令的账号经上游登录时不被覆盖邮箱；注销时清本模块的数据；绑定、解绑的通知）；
+  （口令也算一种登录方式；有口令的账号经上游登录时不被覆盖邮箱、上游没给的名字与头像不被清空；注销时清本模块的数据；绑定、解绑的通知）；
   绑定与上游再认证的往返由 `Engine.BeginLink` / `BeginReauth` 走（由应用已认证、防跨站的后端请求发起），解绑与列出用
   `Engine.UnlinkUpstream` / `LinkedUpstreams`，注销用 `Engine.DeleteAccount` / `AdminDeleteAccount`（八步走完：另清授权码、
   refresh、同意记录、pairwise 映射，删用户之前把稳定键记进墓碑，同一个上游身份再来登录不会拿回已注销账号的 sub）；

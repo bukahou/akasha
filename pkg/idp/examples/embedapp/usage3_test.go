@@ -225,3 +225,33 @@ func (h headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return base.RoundTrip(req)
 }
+
+// 有口令的成员绑了上游、之后经上游登录: 上游没给名字与头像时, 成员在本应用里的名字与头像不被清空; 邮箱也不被覆盖。
+func TestUsage3_口令成员经上游登录不清空名字头像(t *testing.T) {
+	h := startHost(t)
+	h.byKey = map[string]account.UserID{}
+	ctx := context.Background()
+	key := "pwn-" + strings.ToLower(rand.Text())
+	member := conformance.TestUser{Key: key, Email: key + "@example.test", Name: "本地的名字", Picture: "https://img.example.test/local.png"}
+	id := h.ensurePasswordMember(t, member)
+	b := h.browser(t)
+	if loc := conformance.MustLocation(t, h.passwordSignInVia(t, b, "/login?return=/account/methods", member)); loc.Path != "/account/methods" {
+		t.Fatalf("登录之后到了 %s", loc)
+	}
+	csrf := formFields(conformance.Body(t, b.Get(t, h.issuer+"/account/methods"))).Get("csrf")
+	bare := conformance.TestUser{Key: "noname-" + rand.Text()} // 上游只给编号 (没有 profile、email 范围)
+	toUpstream := conformance.MustLocation(t, b.PostForm(t, h.issuer+"/account/link", url.Values{"csrf": {csrf}}))
+	h.upstream.Approve(toUpstream.Query().Get("state"), bare)
+	b.Get(t, conformance.MustLocation(t, b.Get(t, toUpstream.String())).String())
+	if fi, _ := h.app.Members().GetIdentity(ctx, h.upstream.URL, bare.Key); fi == nil || fi.UserID != id {
+		t.Fatalf("没绑上: %+v", fi)
+	}
+	h.signInVia(t, h.browser(t), "/login?return=/", bare)
+	u, err := h.app.Members().GetUserByID(ctx, id)
+	if err != nil || u == nil {
+		t.Fatal(err)
+	}
+	if u.Name != member.Name || u.AvatarURL != member.Picture || u.Email != member.Email {
+		t.Errorf("经上游登录之后: 名字 %q、头像 %q、邮箱 %q; 期望不变", u.Name, u.AvatarURL, u.Email)
+	}
+}

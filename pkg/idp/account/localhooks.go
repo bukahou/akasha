@@ -7,7 +7,7 @@ import "context"
 // 行为与原来相同。
 type LocalAccountHooks struct {
 	// SignInMethods 账号的本地第一因素凭据有几条 (有口令算 1)。用在两处: 解绑上游时「最后一种登录方式」要算上它;
-	// 有本地登录方式的账号经上游登录时不覆盖邮箱 (那是本应用验证过、找回口令要用的地址)
+	// 有本地登录方式的账号经上游登录时不覆盖邮箱 (那是本应用验证过、找回口令要用的地址), 上游没给的名字与头像也不清空
 	SignInMethods func(ctx context.Context, userID UserID) (int, error)
 	// EraseLocalData 注销的第 4 步: 本地凭据、会话、待用的码, 推进吊销纪元 (localaccount 的 Deletion.EraseLocalData)
 	EraseLocalData func(ctx context.Context, userID UserID) error

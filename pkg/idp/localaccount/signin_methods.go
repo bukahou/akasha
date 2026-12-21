@@ -203,7 +203,8 @@ func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) err
 }
 
 // EngineHooks 用法 ③ (与 Engine 一起内置): 交给 idp.Config.AccountPolicy.Local 的几样 ——
-//   - 本地口令也算一种登录方式: Engine 解绑上游时「最后一种不能去掉」算上它; 有口令的账号经上游登录时不被覆盖邮箱
+//   - 本地口令也算一种登录方式: Engine 解绑上游时「最后一种不能去掉」算上它; 有口令的账号经上游登录时不被覆盖邮箱、
+//     上游没给的名字与头像不被清空
 //   - 注销时清本模块的数据 (Engine.DeleteAccount 的第 4 步 = Deletion.EraseLocalData)
 //   - Engine 绑定、解绑上游之后通知本人 (与 Methods.LinkUpstream / UnlinkUpstream 同样的信: 绑定的不可关, 解绑的可关)
 //
