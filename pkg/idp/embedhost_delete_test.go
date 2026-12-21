@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,4 +202,75 @@ func (h *embeddedHost) hasFailedStep(userID account.UserID, step account.Deletio
 		}
 	}
 	return false
+}
+
+// 应用的账号存储把「正在注销」的用户当成不存在 (不守 account.Eraser 的约定) 时, 稳定键照样进墓碑: 在停用之前读用户。
+func TestEmbedded_注销不靠正在注销的用户读得到(t *testing.T) {
+	ctx := t.Context()
+	hidden := &hiddenUsers{ids: map[account.UserID]bool{}}
+	h := startEmbeddedHost(t, func(h *embeddedHost, c *idp.Config) {
+		c.Accounts = hidingStore{Store: h.accounts, hidden: hidden}
+		c.Deletion.Eraser = hidingEraser{Eraser: c.Deletion.Eraser, hidden: hidden}
+	})
+	gina := testUser("gina")
+	h.signInAs(t, newJarBrowser(t), gina)
+	id := h.ownerOf(t, gina.Key)
+	u, err := h.accounts.GetUserByID(ctx, id)
+	if err != nil || u == nil {
+		t.Fatal(err)
+	}
+	if _, err := h.engine.AdminDeleteAccount(ctx, id, account.DeleteHooks{}); err != nil {
+		t.Fatalf("注销: %v", err)
+	}
+	if !hidden.has(id) {
+		t.Fatal("对照: 停用之后存储没有把用户藏起来")
+	}
+	if buried, err := h.records.StableKeyBuried(ctx, account.StableKeyDigest(u.InternalID)); err != nil || !buried {
+		t.Errorf("稳定键没进墓碑 (%v)", err)
+	}
+}
+
+// hiddenUsers 停用过的用户 (hidingStore 读不到它们)。
+type hiddenUsers struct {
+	mu  sync.Mutex
+	ids map[account.UserID]bool
+}
+
+func (h *hiddenUsers) add(id account.UserID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ids[id] = true
+}
+
+func (h *hiddenUsers) has(id account.UserID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ids[id]
+}
+
+// hidingStore 停用之后 GetUserByID 返回 nil 的账号存储 (不守约定的实现)。
+type hidingStore struct {
+	account.Store
+	hidden *hiddenUsers
+}
+
+func (s hidingStore) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
+	if s.hidden.has(id) {
+		return nil, nil
+	}
+	return s.Store.GetUserByID(ctx, id)
+}
+
+// hidingEraser 停用时记下这个用户。
+type hidingEraser struct {
+	account.Eraser
+	hidden *hiddenUsers
+}
+
+func (e hidingEraser) MarkDeleting(ctx context.Context, id account.UserID) error {
+	if err := e.Eraser.MarkDeleting(ctx, id); err != nil {
+		return err
+	}
+	e.hidden.add(id)
+	return nil
 }

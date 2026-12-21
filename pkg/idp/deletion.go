@@ -32,8 +32,8 @@ func (d DeletionConfig) configured() bool {
 // (不够回 ErrReauthenticate)。多数上游不会真的让用户重输凭据, 应用的页面要再加一步明确的确认。
 //
 // 跑注销编排的全部八步 (account.Deletion): ① 近期认证 → ② hooks.Before (返回错误即否决, 什么都不动) → ③ 停用
-// (Deletion.Eraser.MarkDeleting) → ④ 本地数据 (用法 ③: AccountPolicy.Local.EraseLocalData) → ⑤ 协议状态 (授权码、refresh、
-// 同意记录、pairwise 映射; Deletion.Grants) → ⑥ 上游撤销 (Deletion.RevokeUpstream, 可选) → ⑦ 稳定键记进墓碑、删用户
+// (Deletion.Eraser.MarkDeleting; 之后把稳定键记进墓碑) → ④ 本地数据 (用法 ③: AccountPolicy.Local.EraseLocalData) → ⑤ 协议状态 (授权码、refresh、
+// 同意记录、pairwise 映射; Deletion.Grants) → ⑥ 上游撤销 (Deletion.RevokeUpstream, 可选) → ⑦ 删用户
 // (Deletion.Eraser.DeleteUser) → ⑧ hooks.After (应用删业务数据)。每一步幂等; 某一步失败就停, 返回 *account.DeletionError
 // (errors.As 取 Step) 并发 account.deletion_failed; 再调一次从头走。第 ③ 步最先动数据, 所以中途失败的账号也已经不能用了:
 // 自助注销在那之后失败时本人已登录不了, 由应用在服务端重试 AdminDeleteAccount。
@@ -110,23 +110,28 @@ func (a *accountSide) deleteAccount(ctx context.Context, userID account.UserID, 
 	return report, nil
 }
 
-// buryingEraser 应用的 Eraser, 删用户之前先把它的稳定键记进墓碑 (同一步里、在删之前: 删掉了就一定记过;
-// 重跑时用户已不存在就不再记)。
+// buryingEraser 应用的 Eraser, 停用那一步里顺带把用户的稳定键记进墓碑: 停用之前读用户 (不靠「正在注销的用户照常读得到」),
+// 停用成功之后记 (Before 已经放行, 注销一定往下走; 万一之后一直失败, 账号已停用、稳定键本来就被它自己占着, 记了也无害)。
+// 删用户在后面, 所以删掉了就一定记过; 重跑时照样记一次 (幂等)。用户已不存在 (上一次删完了) 就没有可记的。
 type buryingEraser struct{ a *accountSide }
 
 func (b buryingEraser) MarkDeleting(ctx context.Context, userID account.UserID) error {
-	return b.a.deletion.Eraser.MarkDeleting(ctx, userID)
-}
-
-func (b buryingEraser) DeleteUser(ctx context.Context, userID account.UserID) error {
 	u, err := b.a.store.GetUserByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("读取用户: %w", err)
 	}
-	if u != nil {
-		if err := b.a.tombstones.BuryStableKey(ctx, account.StableKeyDigest(u.InternalID), b.a.now()); err != nil {
-			return fmt.Errorf("稳定键记进墓碑: %w", err)
-		}
+	if err := b.a.deletion.Eraser.MarkDeleting(ctx, userID); err != nil {
+		return err
 	}
+	if u == nil {
+		return nil
+	}
+	if err := b.a.tombstones.BuryStableKey(ctx, account.StableKeyDigest(u.InternalID), b.a.now()); err != nil {
+		return fmt.Errorf("稳定键记进墓碑: %w", err)
+	}
+	return nil
+}
+
+func (b buryingEraser) DeleteUser(ctx context.Context, userID account.UserID) error {
 	return b.a.deletion.Eraser.DeleteUser(ctx, userID)
 }
