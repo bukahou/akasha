@@ -22,6 +22,10 @@
 // 把 account.NoUsername 当 AccountPolicy.Username。RP 发起的登出合规时交给 SignIn.EndSession (可选), 应用
 // 结束自己的会话 (只能加 Set-Cookie, 回跳由库决定)。
 //
+// 应用把本库用进自己的服务有三种用法 (各包注释里的 ①②③ 指这里): ① 只用本地账号模块 (localaccount)、不嵌 Engine;
+// ② 只嵌 Engine (内置形)、不用本地账号模块 (账号只经上游登录建); ③ 两者都用 (本地账号与上游登录进同一个账号)。
+// 托管形 (akasha 服务) 不在这三种里。
+//
 // 内置形里与账号有关的入口 (托管形一律回 ErrNotEmbedded: akasha 服务不开本地账号): 应用交来的 Authenticated 可以带
 // AMR (认证方式, 写进 id_token 的 amr)。绑定上游与上游再认证的往返 (BeginLink、BeginReauth) 由应用已认证、防跨站的
 // 后端请求发起, 在那个响应上种往返的状态; 回调用 SignIn.SessionUser 核对还是同一个人, 结果交给 SignIn.AfterLink /

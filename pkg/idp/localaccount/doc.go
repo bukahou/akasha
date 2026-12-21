@@ -4,6 +4,7 @@
 // # 怎么用
 //
 // 用法 ① 只用本模块、不嵌 Engine (第三方登录由应用自己当 OIDC 客户端, 经 pkg/idp/rp 接外部的身份服务);
+// 用法 ② 只嵌 Engine、不用本模块 (账号只经上游登录建, 见 pkg/idp 的包说明);
 // 用法 ③ 与 Engine 一起内置 (Config.PairedWithEngine; 装配时把 EngineHooks 交给 Engine, 注销改走 Engine.DeleteAccount /
 // AdminDeleteAccount)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
 //
