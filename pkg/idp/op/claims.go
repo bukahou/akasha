@@ -3,6 +3,7 @@ package op
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -79,6 +80,11 @@ func idTokenClaims(base jwt.MapClaims, u *account.User, g tokenGrant, exp time.T
 	// (§12.2)。时刻未知 (该记录出现在记录这项之前) 就不下发, 不编一个。
 	if g.AuthTime != nil {
 		c["auth_time"] = g.AuthTime.Unix()
+	}
+	// amr: 用户是怎么认证的 (OIDC Core §2, RFC 8176), 内置形由应用给; 没给就不下发 (托管形的令牌逐字不变)。
+	// 与 auth_time 一样, 刷新签发时沿用最初那次的
+	if g.AMR != "" {
+		c["amr"] = strings.Fields(g.AMR)
 	}
 	// azp (authorized party): 拿到这张票的是谁。aud 单值且等于 client_id 时规范上
 	// 可省, 但主流 OP 一律发送, 严格的 RP 也会读它做交叉校验。

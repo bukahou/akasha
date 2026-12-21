@@ -41,7 +41,14 @@ type Authenticated struct {
 	// At 这个人是什么时候登录的: 写进 id_token 的 auth_time, 并按授权请求的 max_age 判断要不要
 	// 重新登录。不能是零值, 也不能在将来
 	At time.Time
+	// AMR 这次登录用了哪些认证方式 (RFC 8176 的值: pwd、otp、mfa……; 用本地账号模块的应用填
+	// localaccount.Authentication.AMR)。非空时写进 id_token 的 amr (刷新签出的照样带); 空 = 不写。
+	// 至多 8 个互不相同的值, 每个 1–32 字节, 只含字母、数字与 -._; 不合法时返回 ErrBadAMR
+	AMR []string
 }
+
+// signedIn 交给协议核心的形式。
+func (a Authenticated) signedIn() op.SignedIn { return op.SignedIn{At: a.At, AMR: a.AMR} }
 
 // AuthorizeResult ContinueAuthorize 的结果: RedirectURL 与 Consent 恰好一个非空。
 type AuthorizeResult struct {
@@ -85,6 +92,8 @@ var (
 	ErrReauthenticate = op.ErrReauthenticate
 	// ErrPromptChanged 用户看过之后授权的内容变了 (资源登记改了范围等): 再调一次 ContinueAuthorize 重新问
 	ErrPromptChanged = op.ErrPromptChanged
+	// ErrBadAMR Authenticated.AMR 不合法 (见它的说明)
+	ErrBadAMR = op.ErrBadAMR
 	// errBadDenial DenyAuthorize 的错误码不在允许之列, 或说明含不能进协议字段的字符
 	errBadDenial = errors.New("拒绝的错误码不在允许之列, 或说明含不允许的字符 (只能是可打印 ASCII, 不含 \" 与 \\)")
 )
@@ -105,7 +114,7 @@ func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authe
 	if err != nil {
 		return nil, err
 	}
-	res, err := e.op.ResumeParked(ctx, next, who.UserID, who.At, parkedAt)
+	res, err := e.op.ResumeParkedFor(ctx, next, who.UserID, who.signedIn(), parkedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +154,7 @@ func (e *Engine) ApproveConsent(ctx context.Context, ticket string, who Authenti
 	if err != nil {
 		return "", err
 	}
-	return httpTarget(e.op.ApproveParked(ctx, next, who.UserID, who.At, parkedAt, scope, func(p *consent.Prompt) error {
+	return httpTarget(e.op.ApproveParkedFor(ctx, next, who.UserID, who.signedIn(), parkedAt, scope, func(p *consent.Prompt) error {
 		_, err := e.consent.Grant(ctx, e.log(), e.events, who.UserID, p)
 		return err
 	}))

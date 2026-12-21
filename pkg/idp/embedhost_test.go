@@ -52,6 +52,7 @@ func TestConformance_内置宿主(t *testing.T) {
 	t.Run("内置_最长请求的上游往返", h.checkLongestRoundTrip)
 	t.Run("内置_登出钩子", h.checkEndSession)
 	t.Run("内置_max_age", h.checkMaxAge)
+	t.Run("内置_amr", h.checkAMR)
 }
 
 const (

@@ -74,6 +74,10 @@ type Target struct {
 	Resource ResourceFixture
 	// MetadataClient 按网址认的客户端 (Client ID Metadata Document); nil = 不测这一组。
 	MetadataClient *MetadataClientFixture
+
+	// AMR SignIn 确认身份的方式写进 id_token 的 amr (RFC 8176, 按顺序); nil = id_token 里不得有 amr
+	// (托管形、不给认证方式的宿主)。刷新签出的 id_token 要沿用它。
+	AMR []string
 }
 
 // TestUser 一个测试用户。套件生成, 宿主据此建人 (见 Target.SignIn)。

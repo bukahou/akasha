@@ -142,10 +142,12 @@ func (s *Service) issueRefresh(ctx context.Context, g tokenGrant, userID account
 		// 起始时间未知的链在刷新核对时已被拒, 走到这里说明调用方漏填了
 		return "", errors.New("refresh 令牌链缺少起始时间")
 	}
-	refresh, err := randomOpaque()
+	random, err := randomOpaque()
 	if err != nil {
 		return "", err
 	}
+	// amr 与 auth_time 一样说的是最初那次认证: 写进新的 refresh, 刷新签出的 id_token 照样带它
+	refresh := withAMR(random, g.AMR)
 	// 单张的有效期不越过整条链的总寿命: 到点的链在存储层就已是"过期", 清理也按时进行
 	expiresAt := now.Add(s.ttl.Refresh)
 	if end := g.FamilyStartedAt.Add(s.ttl.RefreshMaxLifetime); end.Before(expiresAt) {
