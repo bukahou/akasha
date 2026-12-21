@@ -30,7 +30,10 @@
 // 稳定键进墓碑再删用户)。与本地账号模块 (localaccount) 一起用时, 它的 Config 设 PairedWithEngine (注销只走 Engine 的入口),
 // 装配时把 accounts.EngineHooks() 放进 AccountPolicy.Local; 上游登录用 SignIn.AfterUpstreamWithIdentity 拿到上游身份, 交给 accounts.SignIn.WithUpstream。
 //
-// 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事 —— 续跑页与同意界面
+// 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事。建会话的提交 (口令登录、
+// 注册后自动登录、设定码登录) 也要挡跨站 (登录 CSRF; 预会话令牌, 或核对 Sec-Fetch-Site / Origin, 如 net/http 的
+// CrossOriginProtection): 否则别的站点能让受害者登进攻击者的账号, 受害者之后发起的绑定 (BeginLink) 把自己的上游身份
+// 交给攻击者 —— 库这一侧的核对 (state、目标用户、意图、会话) 都对得上, 挡不住。续跑页与同意界面
 // 不许被别的站点嵌进框架 (CSP frame-ancestors 'none' 或 X-Frame-Options DENY; 透明 iframe 诱导用户点「允许」,
 // 同意凭证挡不住用户本人的点击); 同意界面的 CSP 若限制 form-action, 要放行这次回调的来源 (允许之后会 302 过去,
 // securityheaders.ContentSecurityPolicy 可以直接用)。库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户

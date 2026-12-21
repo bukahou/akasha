@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -155,3 +156,72 @@ func receivedAddresses(box <-chan string, n int, wait time.Duration) map[string]
 type senderFunc func(context.Context, messages.Message) error
 
 func (f senderFunc) SendMessage(ctx context.Context, m messages.Message) error { return f(ctx, m) }
+
+// 口令登录挡跨站的提交 (登录 CSRF: 让受害者登进攻击者的账号, 之后受害者点「绑定」, 绑上的是攻击者的账号)。
+func TestUsage3_口令登录挡跨站的提交(t *testing.T) {
+	h := startHost(t)
+	h.byKey = map[string]account.UserID{}
+	key := "csrf-" + strings.ToLower(rand.Text())
+	member := conformance.TestUser{Key: key, Email: key + "@example.test", Name: "CSRF"}
+	h.ensurePasswordMember(t, member)
+	submit := func(headers map[string]string, host string) *http.Response {
+		b := conformance.NewBrowser(t, headerTransport{base: h.target.HTTP.Transport, set: headers, host: host})
+		return b.PostForm(t, h.issuer+"/login/password", url.Values{"email": {member.Email}, "password": {testPassword}, "return": {"/account/methods"}})
+	}
+	signedIn := func(resp *http.Response) bool {
+		for _, c := range resp.Cookies() {
+			if c.Name == "app_session" && c.Value != "" {
+				return true
+			}
+		}
+		return false
+	}
+	for name, c := range map[string]struct {
+		headers map[string]string
+		host    string
+	}{
+		"跨站 (Sec-Fetch-Site: cross-site)":   {headers: map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://attacker.example.test"}},
+		"同站的另一个来源 (same-site)":              {headers: map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "https://sibling.example.test"}},
+		"没有 Sec-Fetch-Site, Origin 是别的站":    {headers: map[string]string{"Origin": "https://attacker.example.test"}},
+		"没有 Sec-Fetch-Site, Origin 与主机名都不对": {headers: map[string]string{"Origin": "https://attacker.example.test"}, host: "app.example.test"},
+	} {
+		if resp := submit(c.headers, c.host); resp.StatusCode != http.StatusForbidden || signedIn(resp) {
+			t.Errorf("%s: %d, 登录了 %v; 期望 403、不建会话", name, resp.StatusCode, signedIn(resp))
+		}
+	}
+	for name, c := range map[string]struct {
+		headers map[string]string
+		host    string
+	}{
+		"同源": {headers: map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": h.issuer}},
+		"没有 Sec-Fetch-Site, Origin 是本站":           {headers: map[string]string{"Origin": h.issuer}},
+		"反向代理后面 (Host 不是对外的主机名), Origin 是 issuer": {headers: map[string]string{"Origin": h.issuer}, host: "internal.example.test"},
+		"不是浏览器 (两个头都没有)":                          {},
+	} {
+		if resp := submit(c.headers, c.host); resp.StatusCode != http.StatusSeeOther || !signedIn(resp) {
+			t.Errorf("%s: %d %s, 期望登录成功", name, resp.StatusCode, conformance.Body(t, resp))
+		}
+	}
+}
+
+// headerTransport 每个请求加上几个头 (浏览器会带的 Sec-Fetch-Site、Origin), host 非空时改掉 Host。
+type headerTransport struct {
+	base http.RoundTripper
+	set  map[string]string
+	host string
+}
+
+func (h headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for k, v := range h.set {
+		req.Header.Set(k, v)
+	}
+	if h.host != "" {
+		req.Host = h.host
+	}
+	base := h.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}

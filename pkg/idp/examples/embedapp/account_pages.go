@@ -34,7 +34,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // passwordLogin 口令登录: 交给本地账号模块 (找人、限次、校验、升级哈希、待办); 走完了建会话, 回到 return。
+// 先挡跨站的提交 (登录 CSRF): 别的站点让受害者的浏览器以攻击者的口令登录, 受害者之后在「登录方式」页点绑定, 绑上的是攻击者的账号。
 func (a *App) passwordLogin(w http.ResponseWriter, r *http.Request) {
+	if err := a.loginGuard.Check(r); err != nil {
+		render(w, http.StatusForbidden, messagePage, map[string]string{"Title": "请求被拒绝", "Detail": "请从本站的登录页登录。"})
+		return
+	}
 	step, err := a.accounts.SignIn.WithPassword(r.Context(), localaccount.PasswordSignIn{
 		Identifier: r.PostFormValue("email"), Password: r.PostFormValue("password"),
 	})
@@ -88,7 +93,12 @@ func (a *App) showMethods(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	render(w, http.StatusOK, methodsPage, map[string]any{"Methods": methods, "CSRF": sess.csrf,
+	// 绑定成功时写明绑到了哪个账号: 被登录 CSRF 登进了别人账号的人, 在这里看得出不是自己
+	var account string
+	if u, err := a.members.GetUserByID(r.Context(), sess.member); err == nil && u != nil {
+		account = u.Email
+	}
+	render(w, http.StatusOK, methodsPage, map[string]any{"Methods": methods, "CSRF": sess.csrf, "Account": account,
 		"Link": pathLink, "Unlink": pathUnlink, "Delete": pathDelete, "Linked": r.URL.Query().Get("linked") == "1"})
 }
 
@@ -211,7 +221,7 @@ var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html 
 <button>登录</button></form><p><a href="{{.Upstream}}">用上游登录</a></p></html>`))
 
 var methodsPage = template.Must(template.New("methods").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>登录方式</title>
-<h1>登录方式</h1>{{if .Linked}}<p>已绑定。</p>{{end}}
+<h1>登录方式</h1>{{if .Linked}}<p>已绑定到账号 {{.Account}}。</p>{{end}}
 {{range .Methods}}<p>{{.Kind}} {{.Label}}</p>{{if and .Removable .Provider}}<form method="post" action="{{$.Unlink}}"><input type="hidden" name="provider" value="{{.Provider}}"><input type="hidden" name="subject" value="{{.Subject}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button>解绑</button></form>{{end}}
 {{end}}<form method="post" action="{{.Link}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>绑定上游</button></form>
 <form method="post" action="{{.Delete}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>注销账号</button></form></html>`))

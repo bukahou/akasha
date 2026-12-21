@@ -40,7 +40,8 @@ type ReauthResult struct {
 // SignIn.AfterLink, 失败交给 SignIn.UpstreamFailed (Intent = federation.IntentLink)。绑定往返不建号、不建会话、不改资料。
 //
 // ⚠️ 只在应用已认证、已防跨站请求伪造的后端请求 (如带 CSRF 令牌的 POST) 里调, 在【这个请求的响应】上种 cookie:
-// 一个能直接打开的绑定链接会被用来把受害者的上游身份绑到攻击者的账号上。
+// 一个能直接打开的绑定链接会被用来把受害者的上游身份绑到攻击者的账号上。同理, 应用建会话的提交 (口令登录等) 要挡登录
+// CSRF: 受害者被登进攻击者的账号之后自己点「绑定」, 绑上的也是攻击者的账号; 绑定成功的页面宜写明绑到了哪个账号。
 //
 // 要近期认证: who.At 到现在不超过 SignIn.ReauthWindow, 否则 ErrReauthenticate。账号不可用 → ErrAccountDisabled;
 // 没开绑定 (SignIn.AfterLink、Config.Identities) → ErrNotConfigured; 托管形 → ErrNotEmbedded。

@@ -22,6 +22,7 @@ package embedapp
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -86,8 +87,10 @@ type App struct {
 	sessions *sessions
 	upstream string
 	secure   bool
-	logger   *slog.Logger
-	mux      *http.ServeMux
+	// loginGuard 建会话的提交 (口令登录) 挡跨站: 登录 CSRF 会让受害者登进攻击者的账号, 之后的绑定把受害者的上游身份交给攻击者
+	loginGuard *http.CrossOriginProtection
+	logger     *slog.Logger
+	mux        *http.ServeMux
 }
 
 // New 核对表结构版本, 读回 (或第一次生成) 签名私钥, 装配身份内核与应用的页面。不访问上游 (上游的发现文档在 Run 里取)。
@@ -116,7 +119,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a := &App{
 		members: NewMembers(cfg.DB), sessions: newSessions(), upstream: cfg.Upstream.Name,
-		secure: idp.IssuerIsHTTPS(cfg.Issuer), logger: cfg.Logger, mux: http.NewServeMux(),
+		secure: idp.IssuerIsHTTPS(cfg.Issuer), loginGuard: http.NewCrossOriginProtection(), logger: cfg.Logger, mux: http.NewServeMux(),
+	}
+	// 浏览器带了 Sec-Fetch-Site 就按它 (只认 same-origin 与 none); 没带时比对 Origin 与 Host, 对外的地址 (issuer) 也认
+	// (反向代理后面 Host 可能不是对外的主机名)。两个头都没有的不是浏览器发起的, 放行
+	if err := a.loginGuard.AddTrustedOrigin(originOf(cfg.Issuer)); err != nil {
+		return nil, fmt.Errorf("embedapp: issuer 不是合法的来源: %w", err)
 	}
 	// 本地账号模块 (用法 ③): 口令、失败计数、吊销纪元放在库的 localaccount/sqlstore 表里, 成员表由应用实现那几个小接口
 	localStore, err := localsql.NewStore(cfg.DB, localsql.SQLite)

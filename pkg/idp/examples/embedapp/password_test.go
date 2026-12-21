@@ -85,8 +85,12 @@ func (h *host) checkLinkUnlinkDelete(t *testing.T) {
 	toUpstream := conformance.MustLocation(t, b.PostForm(t, h.issuer+"/account/link", url.Values{"csrf": {csrf}}))
 	h.upstream.Approve(toUpstream.Query().Get("state"), upstreamUser)
 	back := conformance.MustLocation(t, b.Get(t, toUpstream.String()))
-	if done := conformance.MustLocation(t, b.Get(t, back.String())); done.Path != "/account/methods" || done.Query().Get("linked") != "1" {
+	done := conformance.MustLocation(t, b.Get(t, back.String()))
+	if done.Path != "/account/methods" || done.Query().Get("linked") != "1" {
 		t.Fatalf("绑定之后到了 %s", done)
+	}
+	if page := conformance.Body(t, b.Get(t, done.String())); !strings.Contains(page, "已绑定到账号 "+member.Email) {
+		t.Errorf("绑定成功的页面没写明绑到了哪个账号: %s", page)
 	}
 	if fi, err := h.app.Members().GetIdentity(ctx, h.upstream.URL, upstreamUser.Key); err != nil || fi == nil || fi.UserID != id {
 		t.Fatalf("绑定之后上游身份归 %+v (%v)", fi, err)
