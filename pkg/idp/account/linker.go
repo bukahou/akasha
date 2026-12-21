@@ -9,7 +9,7 @@ import (
 var ErrIdentityTaken = errors.New("这个上游身份已属于另一个账号")
 
 // IdentityLinker 一个账号的上游身份关联: 列出、加、删 (开绑定 / 解绑、或要在「登录方式」里列出上游时)。
-// 它是 Store 之外的小接口: 只用账号模块、不嵌 Engine 的应用只实现它, 不必实现整个 Store。
+// 它是 Store 之外的小接口: 内置 Engine、开了绑定与解绑的应用 (idp.Config.Identities) 另实现它。
 type IdentityLinker interface {
 	// GetIdentity 按 (provider, subject) 找这个上游身份属于哪个账号; 没有返回 nil 与 nil (与 Store.GetIdentity 同一个签名,
 	// account.Store 的实现直接满足)。绑定时库先用它查「已属别的账号」, 唯一约束兜底。

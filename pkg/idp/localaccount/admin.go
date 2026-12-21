@@ -28,7 +28,7 @@ func actorOf(ctx context.Context) account.UserID {
 	return actor
 }
 
-// Methods 列出这个人的登录方式 (管理页显示「有没有口令、绑了哪些上游」)。停用的账号也列。
+// Methods 列出这个人的登录方式 (管理页显示「有没有口令」)。停用的账号也列。
 func (o *AdminOperations) Methods(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {
 	return o.a.methodsOf(ctx, userID)
 }

@@ -112,7 +112,7 @@ type LoginPolicy struct {
 	SourceDimension SourceDimensionMode
 	// CorrectPasswordBypassesLockout 账号维度处于退避中时, 口令对了照样放行 (账号维度只挡错的那些)。
 	// 默认 false: 退避期间口令对也回「被限」+ 还要等多久 (先做完与正常校验等量的哈希工作), 挡住对单个账号的
-	// 在线猜测; 代价是任何人连错到阈值都能把别人的账号暂时锁住 (最坏 55 分钟; 上游登录与找回不受影响,
+	// 在线猜测; 代价是任何人连错到阈值都能把别人的账号暂时锁住 (最坏 55 分钟; 找回不受影响,
 	// 找回完成时清零这个账号的计数)。来源维度被限时不论口令对错一律拒绝, 不受这个开关影响。
 	CorrectPasswordBypassesLockout bool
 }

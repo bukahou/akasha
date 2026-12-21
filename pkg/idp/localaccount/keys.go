@@ -45,7 +45,6 @@ func (k KeySet) validate(name string) error {
 
 // DeriveKey 从应用已有的任意根秘密 (至少 32 字节的高熵值) 派生一把用途专用的 32 字节密钥:
 // HKDF-SHA256, 用途标签进 info。同一个根秘密、不同标签得到互不相关的密钥, 应用不必为每个用途多配一个秘密。
-// 内置 Engine 的应用可以用 idp.Config.Secret 当根。
 func DeriveKey(root []byte, label string) ([]byte, error) {
 	if len(root) < minRootBytes {
 		return nil, fmt.Errorf("%w: 根秘密至少 %d 字节", errKey, minRootBytes)

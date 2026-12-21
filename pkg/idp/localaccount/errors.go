@@ -180,8 +180,8 @@ func (e *Error) Is(target error) bool {
 	return ok && c == e.Code
 }
 
-// NewError 给应用的存储实现用: 把撞唯一约束之类的情况报成带码的错误 (如 CodeUsernameTaken、CodeEmailTaken、
-// CodeIdentityTaken)。业务规则的错误由本模块自己产生, 应用不替它决定「这算不算凭据无效」。
+// NewError 给应用的存储实现用: 把撞唯一约束之类的情况报成带码的错误 (如 CodeUsernameTaken、CodeEmailTaken)。
+// 业务规则的错误由本模块自己产生, 应用不替它决定「这算不算凭据无效」。
 func NewError(code Code, msg string) error { return &Error{Code: code, msg: msg} }
 
 // CodeOf 取出 err 带的码; 不是本模块的错误时返回空串。

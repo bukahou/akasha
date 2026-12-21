@@ -95,7 +95,7 @@ func (a *Accounts) PurgeExpired(ctx context.Context) (PurgeReport, error) {
 }
 
 // RunMaintenance 阻塞到 ctx 取消, 启动时清一轮、之后每小时一轮。失败只写日志 (清理失败不影响任何在线功能,
-// 等下一轮), ctx 取消时返回 nil。内置 Engine 时 Engine 的清理不顺带清这里, 两样都要跑。
+// 等下一轮), ctx 取消时返回 nil。
 func (a *Accounts) RunMaintenance(ctx context.Context) error {
 	round := func() {
 		r, err := a.PurgeExpired(ctx)
