@@ -271,15 +271,24 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 	if safeNext == nil {
 		safeNext = rp.DefaultSafeNext
 	}
-	providerRegistry, err := e.buildUpstreams(cfg, safeNext)
+	// 上游往返的状态里: 带意图的往返 (BeginLink、BeginReauth) 的 next 带标记, 其余部分照应用的判据; 登录入口不放行带标记的
+	providerRegistry, err := e.buildUpstreams(cfg, func(next string) bool {
+		if _, rest, marked := cutIntentNext(next); marked {
+			return rest == "" || safeNext(rest)
+		}
+		return safeNext(next)
+	})
 	if err != nil {
 		return err
 	}
 	e.parked = newParkedCookies(e.handles, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer))
-	e.acct = newAccountSide(cfg, e.upstream)
+	e.acct = newAccountSide(cfg, e.upstream, noticePages.SignInFailed)
 	fedHandler, err := federation.NewHandler(federation.Deps{
 		Registry: providerRegistry, Accounts: accountSvc,
-		OP:    federation.OPBridge{SafeNext: safeNext},
+		OP: federation.OPBridge{SafeNext: func(next string) bool {
+			_, _, marked := cutIntentNext(next)
+			return !marked && safeNext(next)
+		}},
 		Pages: noticePages,
 		Host: &federation.HostHooks{
 			AfterUpstream:       cfg.SignIn.AfterUpstream,

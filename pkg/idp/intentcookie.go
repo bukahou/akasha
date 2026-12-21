@@ -24,7 +24,9 @@ import (
 // 这个浏览器现在登录的用户 (SignIn.SessionUser) 重算签名: 不是发起时的那个用户 (或没登录)、拿到别的往返上、
 // 换了意图, 签名都对不上, 一律拒绝。用户编号因此不出现在 cookie 里。
 //
-// 回调时没有这个 cookie = 普通的上游登录 (库从不在别处种它)。
+// 「这一趟带意图」另签进 rp 的状态 cookie: 交给 rp 的 next 前面加一个标记 (markIntentNext; rp 只签名、原样交回)。
+// 回调时状态里的 next 带标记而意图 cookie 不在 (丢了), 或意图 cookie 在而 next 不带标记, 都按 session_mismatch 拒绝,
+// 不退化成普通的上游登录 (去绑定的人被登进另一个账号)。两样都没有 = 普通的上游登录。
 
 const (
 	intentCookieInfo = "idp-upstream-intent-v1"
@@ -40,6 +42,23 @@ var (
 	// errNoState 上游授权地址里没有 state (rp 的约定变了)
 	errNoState = errors.New("上游授权地址里没有 state")
 )
+
+// intentNextMark 带意图的往返交给 rp 的 next 的开头 (后面接意图、\x00、应用给的 next)。以 \x00 开头: 应用的回跳判据
+// 不会放行它, 普通登录的入口也带不进来 (内置形的入口另外挡掉它)。
+const intentNextMark = "\x00intent:"
+
+// markIntentNext 带意图的往返交给 rp 的 next。
+func markIntentNext(kind, next string) string { return intentNextMark + kind + "\x00" + next }
+
+// cutIntentNext rp 交回的 next 带意图的标记时, 拆出意图与应用给的 next; 不带时 marked 为 false, next 原样。
+func cutIntentNext(raw string) (kind, next string, marked bool) {
+	body, ok := strings.CutPrefix(raw, intentNextMark)
+	if !ok {
+		return "", raw, false
+	}
+	kind, next, _ = strings.Cut(body, "\x00")
+	return kind, next, true
+}
 
 // intentCookies 签发、核对、清掉意图 cookie。
 type intentCookies struct {

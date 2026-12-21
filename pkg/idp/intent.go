@@ -63,11 +63,8 @@ func (e *Engine) beginIntent(w http.ResponseWriter, r *http.Request, kind, provi
 	if a == nil {
 		return "", ErrNotEmbedded
 	}
-	switch {
-	case kind == federation.IntentLink && (a.signIn.AfterLink == nil || a.identities == nil):
-		return "", fmt.Errorf("%w: 绑定要 SignIn.AfterLink 与 Config.Identities", ErrNotConfigured)
-	case kind == federation.IntentReauth && a.signIn.AfterReauth == nil:
-		return "", fmt.Errorf("%w: 上游再认证要 SignIn.AfterReauth", ErrNotConfigured)
+	if err := a.intentReady(kind); err != nil {
+		return "", err
 	}
 	p, ok := a.providers[provider]
 	if !ok {
@@ -86,7 +83,8 @@ func (e *Engine) beginIntent(w http.ResponseWriter, r *http.Request, kind, provi
 	if !e.safeNext(next) {
 		next = ""
 	}
-	authURL, err := p.Begin(w, next)
+	// 「这一趟带意图」签进 rp 的状态 (回调时与意图 cookie 互相核对)
+	authURL, err := p.Begin(w, markIntentNext(kind, next))
 	if err != nil {
 		return "", err
 	}
@@ -101,21 +99,47 @@ func (e *Engine) beginIntent(w http.ResponseWriter, r *http.Request, kind, provi
 	return authURL, nil
 }
 
-// handleIntent 上游回调验完身份之后 (federation 的 HostHooks.Intent): 这次往返带意图就处理并写完响应, 返回 true。
-func (a *accountSide) handleIntent(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string) bool {
-	if a.signIn.SessionUser == nil || a.signIn.UpstreamFailed == nil {
-		// 没开带意图的往返 (BeginLink、BeginReauth 都发不起来): 有这样的 cookie 也不认
-		return false
+// intentReady 这种意图要的钩子都在 (发起时、回调时各核对一次: 两次之间配置可能换过)。
+func (a *accountSide) intentReady(kind string) error {
+	switch {
+	case a.signIn.SessionUser == nil:
+		return fmt.Errorf("%w: 绑定与上游再认证要 SignIn.SessionUser", ErrNotConfigured)
+	case kind == federation.IntentLink && (a.signIn.AfterLink == nil || a.identities == nil):
+		return fmt.Errorf("%w: 绑定要 SignIn.AfterLink 与 Config.Identities", ErrNotConfigured)
+	case kind == federation.IntentReauth && a.signIn.AfterReauth == nil:
+		return fmt.Errorf("%w: 上游再认证要 SignIn.AfterReauth", ErrNotConfigured)
+	case kind != federation.IntentLink && kind != federation.IntentReauth:
+		return fmt.Errorf("%w: 不认识的意图 %q", ErrNotConfigured, kind)
 	}
+	return nil
+}
+
+// handleIntent 上游回调验完身份之后 (federation 的 HostHooks.Intent): 这次往返带意图就处理并写完响应, 返回 true。
+// rawNext 是 rp 交回的 next (带意图的往返有标记, 见 markIntentNext)。
+func (a *accountSide) handleIntent(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, rawNext string) bool {
+	markedKind, next, marked := cutIntentNext(rawNext)
 	state := r.URL.Query().Get("state")
-	value, ok := a.intents.take(w, r, provider, state)
-	if !ok {
-		return false
+	value, hasCookie := a.intents.take(w, r, provider, state)
+	if !marked && !hasCookie {
+		return false // 普通的上游登录
 	}
 	ctx := r.Context()
 	fail := func(kind, reason string, userID account.UserID, detail string) bool {
 		a.failed(w, r, federation.UpstreamFailure{Provider: provider, Reason: reason, Next: next, Intent: kind}, userID, detail)
 		return true
+	}
+	if !marked || !hasCookie {
+		// 状态说这一趟带意图而意图 cookie 不在 (丢了), 或反过来: 不退化成普通的上游登录
+		detail := "intent_cookie_missing"
+		if !marked {
+			detail = "intent_not_marked"
+		}
+		a.log().WarnContext(ctx, "带意图的往返状态不全, 拒绝", "event", eventIntentRejected, "provider", provider, "reason", detail)
+		return fail("", federation.ReasonSessionMismatch, "", detail)
+	}
+	if a.signIn.SessionUser == nil {
+		// 发起之后配置换过 (去掉了 SessionUser): 认不出现在是谁
+		return fail("", federation.ReasonInternal, "", "带意图的往返要 SignIn.SessionUser")
 	}
 	userID, signedIn := a.signIn.SessionUser(r)
 	if !signedIn {
@@ -123,10 +147,14 @@ func (a *accountSide) handleIntent(w http.ResponseWriter, r *http.Request, provi
 		return fail("", federation.ReasonSessionMismatch, "", "no_session")
 	}
 	kind, err := a.intents.open(value, userID, state, provider)
-	if err != nil {
-		// 不是发起时的那个用户、不是这次往返、被改过或过期: 意图本身也就不可信 (Intent 留空)
+	if err != nil || kind != markedKind {
+		// 不是发起时的那个用户、不是这次往返、被改过或过期, 或与状态里签的意图不同: 意图本身也就不可信 (Intent 留空)
 		a.log().WarnContext(ctx, "带意图的往返核对不上, 拒绝", "event", eventIntentRejected, "provider", provider, "reason", "signature")
 		return fail("", federation.ReasonSessionMismatch, "", "signature")
+	}
+	if err := a.intentReady(kind); err != nil {
+		// 发起之后配置换过 (去掉了这种意图要的钩子): 按失败交给应用, 不调空的钩子
+		return fail(kind, federation.ReasonInternal, userID, err.Error())
 	}
 	if _, err := a.usableUser(ctx, userID); err != nil {
 		reason := federation.ReasonBanned

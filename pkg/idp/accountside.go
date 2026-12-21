@@ -51,13 +51,15 @@ type accountSide struct {
 	signIn     SignIn
 	window     time.Duration
 	intents    *intentCookies
+	// failedPage 应用没给 UpstreamFailed 时 (发起之后配置换过) 显示的库的提示页
+	failedPage func(w http.ResponseWriter, r *http.Request, reason string)
 	providers  map[string]federation.Provider
 	logger     *slog.Logger
 	events     audit.Observer
 	now        func() time.Time
 }
 
-func newAccountSide(cfg Config, providers []federation.Provider) *accountSide {
+func newAccountSide(cfg Config, providers []federation.Provider, failedPage func(http.ResponseWriter, *http.Request, string)) *accountSide {
 	window := cfg.SignIn.ReauthWindow
 	if window <= 0 {
 		window = DefaultReauthWindow
@@ -69,8 +71,8 @@ func newAccountSide(cfg Config, providers []federation.Provider) *accountSide {
 	return &accountSide{
 		store: cfg.Accounts, identities: cfg.Identities, local: cfg.AccountPolicy.Local, tombstones: cfg.Tombstones,
 		deletion: cfg.Deletion, signIn: cfg.SignIn, window: window,
-		intents:   newIntentCookies(cfg.Secret, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer)),
-		providers: byName, logger: cfg.Logger, events: cfg.Events, now: time.Now,
+		intents:    newIntentCookies(cfg.Secret, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer)),
+		failedPage: failedPage, providers: byName, logger: cfg.Logger, events: cfg.Events, now: time.Now,
 	}
 }
 
@@ -152,6 +154,10 @@ func (a *accountSide) failed(w http.ResponseWriter, r *http.Request, f federatio
 		kind = audit.IdentityLinkFailed
 	}
 	a.emit(r.Context(), audit.Event{Kind: kind, UserID: userID, Provider: f.Provider, Reason: f.Reason, Detail: detail})
+	if a.signIn.UpstreamFailed == nil {
+		a.failedPage(w, r, f.Reason)
+		return
+	}
 	a.signIn.UpstreamFailed(w, r, f)
 }
 

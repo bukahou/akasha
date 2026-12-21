@@ -264,6 +264,7 @@ func (e *Engine) withParkedHandle(hook func(http.ResponseWriter, *http.Request, 
 		return nil
 	}
 	return func(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure) {
+		_, f.Next, _ = cutIntentNext(f.Next) // 带意图的往返的标记不交给应用
 		f.Handle = e.handleIn(f.Next)
 		if e.acct != nil {
 			f.Intent = e.acct.intentOf(r, f.Provider)
