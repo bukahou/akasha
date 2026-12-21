@@ -83,8 +83,8 @@ var declaredDeps = map[string][]string{
 	// 编号的建表步骤与版本表: 两个 database/sql 实现 (store/sqlstore、localaccount/sqlstore) 共用, 只用 database/sql
 	"sqlschema": {},
 
-	// 本地账号模块 (给不嵌 Engine 也能用的应用): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
-	// 用户编号是 account.UserID, 上游身份关联的小接口在 account, 事件经 audit 通知;
+	// 本地账号模块 (不嵌 Engine, 不认识上游身份): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
+	// 用户编号是 account.UserID, 注销的编排在 account, 事件经 audit 通知 (引用闭包另见 entries_arch_test.go);
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
 	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema
 	"localaccount": {"account", "audit", "i18n", "sqlschema"},

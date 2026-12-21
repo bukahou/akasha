@@ -59,7 +59,7 @@ func TestLocalAccount_子包的依赖方向_阳性对照(t *testing.T) {
 func TestLocalAccount_协议层与托管形的包不引用它(t *testing.T) {
 	for pkg, deps := range moduleImports(t) {
 		if slices.Contains(notImportingLocalAccount, pkg) && slices.Contains(deps, "localaccount") {
-			t.Errorf("%s 引用了 localaccount: 托管形与协议层不带本地账号模块 (与 Engine 互通只经装配时传的函数)", pkg)
+			t.Errorf("%s 引用了 localaccount: 托管形与协议层不带本地账号模块", pkg)
 		}
 	}
 	if slices.Contains(declaredDeps["idp"], "localaccount") {
