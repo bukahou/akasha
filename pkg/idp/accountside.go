@@ -62,6 +62,9 @@ type accountSide struct {
 func newAccountSide(cfg Config, providers []federation.Provider, failedPage func(http.ResponseWriter, *http.Request, string)) *accountSide {
 	window := cfg.SignIn.ReauthWindow
 	if window <= 0 {
+		window = cfg.AccountPolicy.Local.ReauthWindow
+	}
+	if window <= 0 {
 		window = DefaultReauthWindow
 	}
 	byName := make(map[string]federation.Provider, len(providers))

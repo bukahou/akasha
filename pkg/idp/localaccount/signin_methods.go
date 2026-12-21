@@ -216,6 +216,8 @@ func (a *Accounts) EngineHooks() (account.LocalAccountHooks, error) {
 			"注销改由 Engine 编排 (Engine.DeleteAccount、AdminDeleteAccount), 本模块的 Deletion.Delete 与 Admin.DeleteAccount 不再可用")
 	}
 	return account.LocalAccountHooks{
+		// 近期认证窗口只有一个出处: Engine 取本模块的 (idp.SignIn.ReauthWindow 另给了不同的值时装配失败)
+		ReauthWindow: a.policy.ReauthWindow,
 		SignInMethods: func(ctx context.Context, userID account.UserID) (int, error) {
 			n, _, err := a.localMethods(ctx, userID)
 			return n, err

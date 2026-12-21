@@ -1,6 +1,7 @@
 package idp
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,15 @@ func TestNewEngine_内置形的配置(t *testing.T) {
 		}, errSignInHostedOnly},
 		"托管形配了上游身份关联": {func(c *Config) { c.Identities = account.NewMemoryStore() }, errAccountsHostedOnly},
 		"托管形配了注销":     {func(c *Config) { c.Deletion.Eraser = account.NewMemoryStore() }, errAccountsHostedOnly},
+		"托管形配了本地账号的钩子": {func(c *Config) {
+			c.AccountPolicy.Local.SignInMethods = func(context.Context, account.UserID) (int, error) { return 1, nil }
+		}, errAccountsHostedOnly},
+		"托管形配了本地账号的近期认证窗口": {func(c *Config) { c.AccountPolicy.Local.ReauthWindow = time.Minute }, errAccountsHostedOnly},
+		"近期认证窗口两处不一致": {func(c *Config) {
+			c.SignIn = embedded
+			c.SignIn.ReauthWindow = 5 * time.Minute
+			c.AccountPolicy.Local.ReauthWindow = 10 * time.Minute
+		}, errReauthWindows},
 		"绑定没有 SessionUser": {func(c *Config) {
 			c.SignIn = embedded
 			c.Identities = account.NewMemoryStore()

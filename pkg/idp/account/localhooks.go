@@ -1,6 +1,9 @@
 package account
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // LocalAccountHooks 用法 ③ (本地账号模块与 Engine 一起内置): 本地账号模块交给账号规则与 Engine 的几样。
 // localaccount.Accounts.EngineHooks() 给出 (要 localaccount.Config.PairedWithEngine), 装配时放进 Policy.Local。零值 = 没有本地账号模块 (用法 ②、托管形),
@@ -13,6 +16,9 @@ type LocalAccountHooks struct {
 	EraseLocalData func(ctx context.Context, userID UserID) error
 	// MethodsChanged 绑定、解绑上游之后通知本人 (发信)。在请求里同步调, 要尽快返回; panic 被拦下并记日志
 	MethodsChanged func(ctx context.Context, userID UserID, change MethodChange)
+	// ReauthWindow 本地账号模块的近期认证窗口 (解析后的值): Engine 的绑定、解绑、注销与本地账号模块的改口令、改邮箱用同一个
+	// 窗口 —— idp.SignIn.ReauthWindow 为 0 时取它, 两者都给了且不同则装配失败。0 = 没有 (用 idp 的)
+	ReauthWindow time.Duration
 }
 
 // MethodChange 登录方式的变化 (通知用; 字符串值稳定)。

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
@@ -23,6 +24,13 @@ func TestEngineHooks(t *testing.T) {
 	hooks, err := h.a.EngineHooks()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if hooks.ReauthWindow != 10*time.Minute {
+		t.Errorf("近期认证窗口 %s, 期望本模块解析后的 10 分钟", hooks.ReauthWindow)
+	}
+	if custom, err := newHarness(t, pairedWithEngine, func(c *localaccount.Config) { c.Policy.ReauthWindow = 25 * time.Minute }).a.EngineHooks(); err != nil ||
+		custom.ReauthWindow != 25*time.Minute {
+		t.Errorf("配了 25 分钟: (%s, %v)", custom.ReauthWindow, err)
 	}
 	id := h.user("alice", "alice@example.com", strongPassword)
 	if n, err := hooks.SignInMethods(ctx, id); err != nil || n != 1 {
