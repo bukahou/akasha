@@ -130,23 +130,28 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 			for i := range c.upstreams {
 				l.rows = append(l.rows, account.FederatedIdentity{UserID: "u1", Provider: "up", Subject: string(rune('a' + i))})
 			}
-			removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(c.local))
-			if !errors.Is(err, c.want) || (c.want == nil) != removed {
-				t.Fatalf("removed %v, err %v, 期望 %v", removed, err, c.want)
+			err := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(c.local))
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err %v, 期望 %v", err, c.want)
 			}
 			if c.want != nil && len(l.rows) != c.upstreams {
 				t.Fatal("被拒时动了数据")
 			}
 		})
 	}
-	// 本来就没绑: 成功, 什么都不动
+	// 没绑在这个账号上 (上游编号不对、身份键不对、是别人的): ErrIdentityNotLinked, 什么都不动
 	l := &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "a"}}}
-	if removed, err := account.UnlinkIdentity(ctx, l, "u1", "up", "zzz", localCount(0)); err != nil || removed {
-		t.Fatalf("没绑的身份: %v, %v", removed, err)
-	}
-	// 别人的身份不能经我解绑
-	if removed, err := account.UnlinkIdentity(ctx, l, "u2", "up", "a", localCount(1)); err != nil || removed || len(l.rows) != 1 {
-		t.Fatalf("别人的身份: %v, %v", removed, err)
+	for name, c := range map[string]struct {
+		user              account.UserID
+		provider, subject string
+	}{
+		"上游编号不对":        {"u1", "up", "zzz"},
+		"身份键不对 (传了上游名)": {"u1", "up-name", "a"},
+		"别人的身份":         {"u2", "up", "a"},
+	} {
+		if err := account.UnlinkIdentity(ctx, l, c.user, c.provider, c.subject, localCount(1)); !errors.Is(err, account.ErrIdentityNotLinked) || len(l.rows) != 1 {
+			t.Errorf("%s: %v, 期望 ErrIdentityNotLinked 且什么都不动", name, err)
+		}
 	}
 }
 
@@ -157,9 +162,9 @@ func TestUnlinkIdentity_并发去掉最后两种时至少留下一种(t *testing
 	var second error
 	l.beforeRemove = func() {
 		// 第一个请求数完、动手之前, 另一个请求解绑了 b
-		_, second = account.UnlinkIdentity(ctx, l, "u1", "up", "b", localCount(0))
+		second = account.UnlinkIdentity(ctx, l, "u1", "up", "b", localCount(0))
 	}
-	_, first := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(0))
+	first := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(0))
 	if ids, _ := l.ListIdentities(ctx, "u1"); len(ids) == 0 {
 		t.Fatalf("两个都解绑成功了, 账号一种登录方式都不剩 (%v, %v)", first, second)
 	}

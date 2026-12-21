@@ -119,8 +119,8 @@ func (m *SignInMethods) LinkUpstream(ctx context.Context, proof Authentication, 
 	return nil
 }
 
-// UnlinkUpstream 解绑账号的一个上游身份。要近期认证。本来就没绑 → 成功 (什么都不做); 解绑之后一种登录方式都不剩
-// → last_sign_in_method。解绑了发通知 (可关)。
+// UnlinkUpstream 解绑账号的一个上游身份 (provider 是身份键, 与 Methods.List 列出的 Provider 相同)。要近期认证。没绑在这个
+// 账号上 → identity_not_linked; 解绑之后一种登录方式都不剩 → last_sign_in_method (这两种都什么都不动)。解绑了发通知 (可关)。
 func (m *SignInMethods) UnlinkUpstream(ctx context.Context, proof Authentication, provider, subject string) error {
 	a := m.a
 	if a.cfg.Identities == nil {
@@ -133,14 +133,14 @@ func (m *SignInMethods) UnlinkUpstream(ctx context.Context, proof Authentication
 	if err != nil {
 		return err
 	}
-	removed, err := account.UnlinkIdentity(ctx, a.cfg.Identities, user.ID, provider, subject, a.localMethodCount(user.ID))
+	err = account.UnlinkIdentity(ctx, a.cfg.Identities, user.ID, provider, subject, a.localMethodCount(user.ID))
 	switch {
 	case errors.Is(err, account.ErrLastSignInMethod):
 		return newError(CodeLastSignInMethod, "这是账号仅剩的一种登录方式")
+	case errors.Is(err, account.ErrIdentityNotLinked):
+		return newError(CodeIdentityNotLinked, "这个账号没有绑这个上游身份 (provider 要的是身份键)")
 	case err != nil:
 		return wrapError(CodeLookupUnavailable, "解绑上游身份失败", err)
-	case !removed:
-		return nil
 	}
 	a.emit(ctx, audit.Event{Kind: audit.IdentityUnlinked, UserID: user.ID, Provider: provider})
 	a.notifyUser(ctx, user.ID, messages.NoticeIdentityUnlinked)

@@ -16,6 +16,9 @@ import (
 // ErrLastSignInMethod 要去掉的是账号仅剩的一种登录方式。
 var ErrLastSignInMethod = errors.New("这是账号仅剩的一种登录方式, 不能去掉")
 
+// ErrIdentityNotLinked 要解绑的上游身份没有绑在这个账号上 (身份键与上游编号对不上任何一条: 常见于把上游名当成身份键传进来)。
+var ErrIdentityNotLinked = errors.New("这个账号没有绑这个上游身份")
+
 // SignInMethodCount 一个账号此刻有几种登录方式。
 type SignInMethodCount struct {
 	// Upstreams 上游身份关联的条数
@@ -97,37 +100,38 @@ func LinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, fi 
 // LocalMethods 数账号的本地第一因素凭据有几条 (有口令算 1)。去掉一种登录方式之后要重数一遍, 所以交函数不交数。
 type LocalMethods func(ctx context.Context) (int, error)
 
-// UnlinkIdentity 解绑账号的一个上游身份。本来就没绑 → 成功, removed 为 false; 解绑之后一种登录方式都不剩 →
-// ErrLastSignInMethod, 什么都不动。
+// UnlinkIdentity 解绑账号的一个上游身份 (provider 是身份键, 与 ListIdentities 列出的 Provider 相同)。没绑在这个账号上 →
+// ErrIdentityNotLinked (不当成功: 传错了键的调用方会以为解绑了); 解绑之后一种登录方式都不剩 → ErrLastSignInMethod。
+// 这两种都什么都不动。
 //
 // 「数一遍再删」不是原子的 (口令与上游身份常在两张表、两个存储): 删完再数一遍, 一种都不剩 (同时有别的请求去掉了另一种)
 // 或数不了时把它加回去, 回 ErrLastSignInMethod —— 并发地去掉最后两种, 至少一种留下。
-func UnlinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, provider, subject string, local LocalMethods) (removed bool, err error) {
+func UnlinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, provider, subject string, local LocalMethods) error {
 	n, err := local(ctx)
 	if err != nil {
-		return false, fmt.Errorf("数本地凭据: %w", err)
+		return fmt.Errorf("数本地凭据: %w", err)
 	}
 	count, ids, err := CountSignInMethods(ctx, linker, userID, n)
 	if err != nil {
-		return false, err
+		return err
 	}
 	i := slices.IndexFunc(ids, func(fi FederatedIdentity) bool { return fi.Provider == provider && fi.Subject == subject })
 	if i < 0 {
-		return false, nil
+		return ErrIdentityNotLinked
 	}
 	if err := count.CheckRemoval(1); err != nil {
-		return false, err
+		return err
 	}
 	if err := linker.RemoveIdentity(ctx, userID, provider, subject); err != nil {
-		return false, fmt.Errorf("删除上游身份: %w", err)
+		return fmt.Errorf("删除上游身份: %w", err)
 	}
 	if left, err := remainingMethods(ctx, linker, userID, local); err == nil && left > 0 {
-		return true, nil
+		return nil
 	}
 	if err := linker.AddIdentity(ctx, userID, ids[i]); err != nil {
-		return false, fmt.Errorf("%w (加回刚删的上游身份也失败了: %w)", ErrLastSignInMethod, err)
+		return fmt.Errorf("%w (加回刚删的上游身份也失败了: %w)", ErrLastSignInMethod, err)
 	}
-	return false, ErrLastSignInMethod
+	return ErrLastSignInMethod
 }
 
 // remainingMethods 重数一遍账号的登录方式。

@@ -28,11 +28,12 @@ func (e *Engine) LinkedUpstreams(ctx context.Context, userID account.UserID) ([]
 	return ids, nil
 }
 
-// UnlinkUpstream 已登录的 who 解绑一个上游身份 (provider 是身份键, 与 LinkedUpstreams 列出的相同)。要近期认证
-// (不够回 ErrReauthenticate)。本来就没绑 → 成功 (什么都不做); 去掉之后一种登录方式都不剩 → ErrLastSignInMethod
-// (与 accounts.Methods.UnlinkUpstream 同一条规则; 装了本地账号模块时口令也算一种, 经 AccountPolicy.Local 问到)。
+// UnlinkUpstream 已登录的 who 解绑一个上游身份。identityKey 是身份键 (OIDCUpstream.IdentityKey, 与 LinkedUpstreams 列出的
+// Provider 相同), 不是 BeginLink 收的上游名。要近期认证 (不够回 ErrReauthenticate)。没绑在这个账号上 (含把上游名当成身份键)
+// → ErrUpstreamNotLinked; 去掉之后一种登录方式都不剩 → ErrLastSignInMethod (与 accounts.Methods.UnlinkUpstream 同一条规则;
+// 装了本地账号模块时口令也算一种, 经 AccountPolicy.Local 问到)。这两种都什么都不动。
 // 解绑了发 identity.unlinked 并经 AccountPolicy.Local 通知本人。
-func (e *Engine) UnlinkUpstream(ctx context.Context, who Authenticated, provider, subject string) error {
+func (e *Engine) UnlinkUpstream(ctx context.Context, who Authenticated, identityKey, subject string) error {
 	a := e.acct
 	switch {
 	case a == nil:
@@ -46,16 +47,16 @@ func (e *Engine) UnlinkUpstream(ctx context.Context, who Authenticated, provider
 	if _, err := a.usableUser(ctx, who.UserID); err != nil {
 		return err
 	}
-	removed, err := account.UnlinkIdentity(ctx, a.identities, who.UserID, provider, subject, a.localMethods(who.UserID))
+	err := account.UnlinkIdentity(ctx, a.identities, who.UserID, identityKey, subject, a.localMethods(who.UserID))
 	switch {
 	case errors.Is(err, account.ErrLastSignInMethod):
 		return err
+	case errors.Is(err, account.ErrIdentityNotLinked):
+		return fmt.Errorf("%w: 身份键 %q 下没有这个上游编号 (UnlinkUpstream 收身份键, 不是上游名)", err, identityKey)
 	case err != nil:
 		return fmt.Errorf("解绑上游身份: %w", err)
-	case !removed:
-		return nil
 	}
-	a.emit(ctx, audit.Event{Kind: audit.IdentityUnlinked, UserID: who.UserID, Provider: provider})
+	a.emit(ctx, audit.Event{Kind: audit.IdentityUnlinked, UserID: who.UserID, Provider: identityKey})
 	a.notifyMethods(ctx, who.UserID, account.UpstreamUnlinked)
 	return nil
 }

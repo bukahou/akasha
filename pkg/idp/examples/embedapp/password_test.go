@@ -110,6 +110,10 @@ func (h *host) checkLinkUnlinkDelete(t *testing.T) {
 	if fi, _ := h.app.Members().GetIdentity(ctx, h.upstream.URL, upstreamUser.Key); fi != nil {
 		t.Error("解绑之后上游身份还在")
 	}
+	// 再解绑一次 (已经没有了): 明说没有这个登录方式, 不当成功
+	if resp := b.PostForm(t, h.issuer+"/account/unlink", url.Values{"csrf": {csrf}, "provider": {h.upstream.URL}, "subject": {upstreamUser.Key}}); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("再解绑一次: %d, 期望 404", resp.StatusCode)
+	}
 
 	// 注销: 成员、口令、协议状态都清掉; 稳定键进墓碑; 会话结束
 	u, _ := h.app.Members().GetUserByID(ctx, id)

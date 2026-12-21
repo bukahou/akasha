@@ -37,6 +37,8 @@ var (
 	ErrIdentityTaken = account.ErrIdentityTaken
 	// ErrLastSignInMethod 要去掉的是账号仅剩的一种登录方式
 	ErrLastSignInMethod = account.ErrLastSignInMethod
+	// ErrUpstreamNotLinked 要解绑的上游身份没有绑在这个账号上 (UnlinkUpstream 收的是身份键, 不是上游名)
+	ErrUpstreamNotLinked = account.ErrIdentityNotLinked
 	// errNotSignedIn 交来的 Authenticated 没有用户编号
 	errNotSignedIn = errors.New("没有已登录的用户 (Authenticated.UserID 为空)")
 )

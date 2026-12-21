@@ -188,10 +188,12 @@ func TestPasswordRemove(t *testing.T) {
 	if m := h.box.last(t, "alice@example.com"); m.Notice != messages.NoticeIdentityUnlinked {
 		t.Fatalf("解绑通知: %+v", m)
 	}
-	// 本来就没绑: 成功, 什么都不做
+	// 没绑在这个账号上 (上游编号不对, 或把上游名当成身份键): identity_not_linked, 什么都不做
 	h.ev.reset()
-	if err := h.a.Methods.UnlinkUpstream(ctx, h.proof(id), "up", "no-such"); err != nil || h.ev.has(audit.IdentityUnlinked) {
-		t.Fatalf("没绑的身份: %v", err)
+	for _, c := range [][2]string{{"up", "no-such"}, {"up-name", "s-1"}} {
+		if err := h.a.Methods.UnlinkUpstream(ctx, h.proof(id), c[0], c[1]); !errors.Is(err, localaccount.CodeIdentityNotLinked) || h.ev.has(audit.IdentityUnlinked) {
+			t.Fatalf("没绑的身份 %v: %v", c, err)
+		}
 	}
 	stale := h.proof(id)
 	stale.At = stale.At.Add(-time.Hour)

@@ -102,7 +102,7 @@ func TestEmbedded_解绑与列出(t *testing.T) {
 		t.Fatalf("列出: %+v %v, 期望两个上游身份", ids, err)
 	}
 
-	t.Run("解绑: 去掉一个; 本来没绑的算成功; 最后一种不能去掉", func(t *testing.T) {
+	t.Run("解绑: 去掉一个; 没绑的 (含传了上游名) 回 ErrUpstreamNotLinked; 最后一种不能去掉", func(t *testing.T) {
 		if err := h.engine.UnlinkUpstream(ctx, now, h.identityKey, extra.Key); err != nil {
 			t.Fatalf("解绑: %v", err)
 		}
@@ -112,8 +112,14 @@ func TestEmbedded_解绑与列出(t *testing.T) {
 		if !h.hasEvent(audit.IdentityUnlinked, carolID) {
 			t.Error("没有 identity.unlinked 事件")
 		}
-		if err := h.engine.UnlinkUpstream(ctx, now, h.identityKey, "never-linked"); err != nil {
-			t.Errorf("本来没绑的: %v", err)
+		if err := h.engine.UnlinkUpstream(ctx, now, h.identityKey, "never-linked"); !errors.Is(err, idp.ErrUpstreamNotLinked) {
+			t.Errorf("本来没绑的: %v, 期望 ErrUpstreamNotLinked", err)
+		}
+		if err := h.engine.UnlinkUpstream(ctx, now, embedUpstream, carol.Key); !errors.Is(err, idp.ErrUpstreamNotLinked) {
+			t.Errorf("传了上游名 (不是身份键): %v, 期望 ErrUpstreamNotLinked", err)
+		}
+		if got := h.ownerOf(t, carol.Key); got != carolID {
+			t.Error("传了上游名, 却动了绑定")
 		}
 		if err := h.engine.UnlinkUpstream(ctx, now, h.identityKey, carol.Key); !errors.Is(err, idp.ErrLastSignInMethod) {
 			t.Errorf("最后一种: %v, 期望 ErrLastSignInMethod", err)

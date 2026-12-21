@@ -175,6 +175,8 @@ func (a *App) methodError(w http.ResponseWriter, r *http.Request, err error) boo
 		render(w, http.StatusForbidden, messagePage, map[string]string{"Title": "要重新登录", "Detail": "这个操作要近期登录过, 请重新登录再试。"})
 	case errors.Is(err, idp.ErrLastSignInMethod):
 		render(w, http.StatusConflict, messagePage, map[string]string{"Title": "不能去掉", "Detail": "这是账号仅剩的一种登录方式。"})
+	case errors.Is(err, idp.ErrUpstreamNotLinked):
+		render(w, http.StatusNotFound, messagePage, map[string]string{"Title": "没有这个登录方式", "Detail": "它可能已经解绑了, 请刷新页面。"})
 	case errors.Is(err, idp.ErrAccountDisabled):
 		render(w, http.StatusForbidden, messagePage, map[string]string{"Title": "账号不可用", "Detail": "请联系管理员。"})
 	default:
