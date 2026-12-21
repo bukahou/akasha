@@ -64,7 +64,7 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 
 // recoverable 这个账号能不能找回: 可用。本模块只看得见本地账号 (UserReader 不交第三方账号), 所以找回不会给第三方账号设口令。
 func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (bool, error) {
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return false, err
 	}
@@ -122,7 +122,7 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 		a.emit(ctx, audit.Event{Kind: audit.RecoveryAddressChanged, UserID: userID})
 		return nil, invalid
 	}
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

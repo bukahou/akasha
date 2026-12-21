@@ -89,7 +89,7 @@ func (d *directory) identifiers(id account.UserID) []localaccount.IdentifierInfo
 	return slices.Clone(d.rows[id].ids)
 }
 
-func (d *directory) GetUserByID(_ context.Context, id account.UserID) (*account.User, error) {
+func (d *directory) GetLocalUser(_ context.Context, id account.UserID) (*account.User, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failLoad {

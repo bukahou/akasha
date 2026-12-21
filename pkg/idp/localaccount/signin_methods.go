@@ -31,7 +31,7 @@ func (a *Accounts) methodsOf(ctx context.Context, userID account.UserID) ([]Sign
 	if userID == "" {
 		return nil, newError(CodeInvalidRequest, "要带用户编号")
 	}
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

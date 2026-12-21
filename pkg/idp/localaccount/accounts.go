@@ -24,11 +24,11 @@ type Accounts struct {
 	Registration *RegistrationFlows
 	// Recovery 找回
 	Recovery *RecoveryFlows
-	// Password 改、去掉口令
+	// Password 改口令
 	Password *PasswordSettings
 	// Identifiers 改邮箱、改用户名、改资料
 	Identifiers *IdentifierSettings
-	// Methods 列出登录方式; 绑定、解绑上游身份
+	// Methods 列出登录方式
 	Methods *SignInMethods
 	// Sessions 库管的会话 (可选; 没给 Config.Sessions 时为 nil)
 	Sessions *SessionService

@@ -14,7 +14,7 @@ import (
 
 type noUsers struct{}
 
-func (noUsers) GetUserByID(context.Context, account.UserID) (*account.User, error) { return nil, nil }
+func (noUsers) GetLocalUser(context.Context, account.UserID) (*account.User, error) { return nil, nil }
 
 // 键的过期与门面的策略对不上 (短于策略要的保留期) 时 localaccount.NewAccounts 报 misconfigured; 默认的过期配默认的策略能构造。
 // 构造都不做 I/O, 不要 Redis。

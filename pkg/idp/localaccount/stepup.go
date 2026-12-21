@@ -94,7 +94,7 @@ func (s *StepUpFlows) Begin(ctx context.Context, req StepUpRequest) (*Step, erro
 	if cur.UserID == "" || req.Want < AssuranceNone || req.Want > AssuranceAAL2 {
 		return nil, newError(CodeInvalidRequest, "近期认证要带当前的认证结果与合法的等级")
 	}
-	user, err := a.cfg.Users.GetUserByID(ctx, cur.UserID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, cur.UserID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

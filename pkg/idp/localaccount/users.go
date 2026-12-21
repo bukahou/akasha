@@ -9,10 +9,15 @@ import (
 
 // 应用的用户模型要实现的小接口: 按开的功能给, 不要求整个 account.Store。
 
-// UserReader 读用户 (总要)。与 account.Store 的同名方法签名相同 (account.Store 的实现直接满足):
-// 没有这个用户时返回 nil 与 nil。库只看 account.User 的字段, 其中能不能登录只看 Enabled。
+// UserReader 读用户 (总要)。
+//
+// ⚠️ 只交本地账号 (本模块建的、或应用按本地账号建的): 经第三方登录建的账号返回 nil 与 nil, 当成不存在。本模块的找回、
+// 凭设定码设口令会给读得到的、没有口令的账号设一个口令 —— 读得到第三方账号, 就等于让它多了一种登录方式 (找回的信还会
+// 发到上游声称的地址)。两种账号放在一张表里时, 这里只读本地那一种 (通常是多一个 WHERE kind = 'local'), 不要直接用
+// account.Store 的 GetUserByID。没有这个用户时也返回 nil 与 nil。库只看 account.User 的字段, 其中能不能登录只看 Enabled。
+// 实现跑一遍 localaccounttest.RunLocalView。
 type UserReader interface {
-	GetUserByID(ctx context.Context, id account.UserID) (*account.User, error)
+	GetLocalUser(ctx context.Context, id account.UserID) (*account.User, error)
 }
 
 // IdentifierKind 标识的种类 (字符串值稳定; 以后加手机号不加接口)。
@@ -41,7 +46,8 @@ type IdentifierInfo struct {
 //
 // 比较规则 (大小写、排序规则) 由应用的表定, 库不在 Go 侧另做一份 (两份规则会漂移)。
 // FindByIdentifier 只返回「能交互登录的人」: 服务账号这类由应用挡掉; 不唯一或没验证过的邮箱不要拿来找人。
-// 实现跑一遍 localaccounttest.RunIdentifierStore。
+// 与 UserReader 一样只看本地账号: 第三方账号按邮箱、用户名都找不到, ListIdentifiers 对它返回空; 同一个邮箱可以另有一个
+// 第三方账号, 按邮箱找到的是本地那个 (不算「不唯一」)。实现跑一遍 localaccounttest.RunIdentifierStore 与 RunLocalView。
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
 	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)

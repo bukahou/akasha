@@ -12,7 +12,7 @@ import (
 
 type stubUsers struct{}
 
-func (stubUsers) GetUserByID(context.Context, account.UserID) (*account.User, error) {
+func (stubUsers) GetLocalUser(context.Context, account.UserID) (*account.User, error) {
 	panic("构造期不该读用户")
 }
 

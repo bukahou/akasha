@@ -45,7 +45,7 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 	if _, _, err := a.reverifyPassword(ctx, req.UserID, req.Current); err != nil {
 		return nil, err
 	}
-	user, err := a.cfg.Users.GetUserByID(ctx, req.UserID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, req.UserID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

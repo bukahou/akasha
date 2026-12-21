@@ -22,9 +22,9 @@ type countedUsers struct {
 	c *callCounter
 }
 
-func (u countedUsers) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
+func (u countedUsers) GetLocalUser(ctx context.Context, id account.UserID) (*account.User, error) {
 	u.c.hit()
-	return u.UserReader.GetUserByID(ctx, id)
+	return u.UserReader.GetLocalUser(ctx, id)
 }
 
 type countedIdentifiers struct {

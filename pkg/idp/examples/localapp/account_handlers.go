@@ -11,7 +11,7 @@ import (
 // 不够新 (默认 10 分钟) 时库回 reauth_required, 前端走一遍 /stepup/begin → /session/elevate 再来。
 
 func (a *App) me(w http.ResponseWriter, r *http.Request, p principal) {
-	user, err := a.users.GetUserByID(r.Context(), p.Auth.UserID)
+	user, err := a.users.GetLocalUser(r.Context(), p.Auth.UserID)
 	if err != nil {
 		a.writeError(w, r, err)
 		return

@@ -69,7 +69,7 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 		return nil, newError(CodeInvalidCredentials, "凭据无效")
 	}
 
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

@@ -114,7 +114,7 @@ func (a *Accounts) advance(ctx context.Context, st flow.State, start bool, offer
 
 // stillUsable 流程走到这一步, 账号还能不能用: 查不了 → lookup_unavailable; 不可用 (或已不存在) → account_disabled。
 func (a *Accounts) stillUsable(ctx context.Context, st flow.State) error {
-	user, err := a.cfg.Users.GetUserByID(ctx, st.UserID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, st.UserID)
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

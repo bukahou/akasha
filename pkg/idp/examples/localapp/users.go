@@ -43,8 +43,8 @@ const (
 // NewUsers db 已执行过 Migrations。
 func NewUsers(db *sql.DB, now func() time.Time) *Users { return &Users{db: db, now: now} }
 
-// GetUserByID 没有这个用户时返回 nil 与 nil。只有 active 的能登录 (停用的、正在注销的 Enabled 为 false)。
-func (u *Users) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
+// GetLocalUser 没有这个用户时返回 nil 与 nil (这张表里只有本地账号)。只有 active 的能登录 (停用的、正在注销的 Enabled 为 false)。
+func (u *Users) GetLocalUser(ctx context.Context, id account.UserID) (*account.User, error) {
 	var (
 		user     account.User
 		verified int64
@@ -108,7 +108,7 @@ func (u *Users) FindUsersByUnverifiedEmail(ctx context.Context, email string) ([
 
 // ListIdentifiers 表里只有一个用户名列、一个邮箱列: 返回至多两条。
 func (u *Users) ListIdentifiers(ctx context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {
-	user, err := u.GetUserByID(ctx, id)
+	user, err := u.GetLocalUser(ctx, id)
 	if err != nil || user == nil {
 		return nil, err
 	}

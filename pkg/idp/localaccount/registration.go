@@ -147,7 +147,7 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 		return nil, err
 	}
 	a.emit(ctx, audit.Event{Kind: audit.AccountRegistered, UserID: userID, Method: string(MethodPassword)})
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "账号已建好, 但读回失败 (让本人去登录)", err)
 	}
@@ -277,7 +277,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
-	user, err := a.cfg.Users.GetUserByID(ctx, userID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}

@@ -6,13 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/memstore"
 )
 
 func TestNewAccounts_会话一整块(t *testing.T) {
-	users := account.NewMemoryStore()
+	users := newDirectory()
 	issue := func(context.Context, localaccount.SessionInfo, time.Time) (string, time.Time, error) {
 		return "", time.Time{}, nil
 	}
@@ -41,7 +40,7 @@ func TestNewAccounts_用内存实现配齐口令与发码(t *testing.T) {
 	}
 	counters := memstore.NewCounters()
 	cfg := localaccount.Config{
-		Users:         account.NewMemoryStore(),
+		Users:         newDirectory(),
 		LoginCounters: counters, Codes: memstore.NewCodes(), Flows: memstore.NewFlows(),
 		Keys:   localaccount.KeyRing{Codes: localaccount.KeySet{Current: key}},
 		Policy: localaccount.Policy{RequireVerifiedEmail: true},

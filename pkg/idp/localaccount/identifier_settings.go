@@ -15,7 +15,7 @@ import (
 
 // usableUser 已认证的调用里取用户: 查不了 → lookup_unavailable; 没有 → user_not_found; 不可用 → account_disabled。
 func (a *Accounts) usableUser(ctx context.Context, id account.UserID) (*account.User, error) {
-	user, err := a.cfg.Users.GetUserByID(ctx, id)
+	user, err := a.cfg.Users.GetLocalUser(ctx, id)
 	switch {
 	case err != nil:
 		return nil, wrapError(CodeLookupUnavailable, "读取用户失败", err)

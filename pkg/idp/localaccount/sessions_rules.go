@@ -67,7 +67,7 @@ func (a *Accounts) signSession(ctx context.Context, rec SessionRecord, refresh s
 // checkSession 一条有效会话现在还能不能续: 账号可用、没超过总时长与闲置上限、建立得不早于「登出所有人」的时刻。
 // 不能 → 吊销这一条、发事件、invalid_credentials; 查用户失败 → lookup_unavailable (什么都不动)。
 func (a *Accounts) checkSession(ctx context.Context, rec SessionRecord, hash []byte, now time.Time, ep epochPair) error {
-	user, err := a.cfg.Users.GetUserByID(ctx, rec.UserID)
+	user, err := a.cfg.Users.GetLocalUser(ctx, rec.UserID)
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "读取用户失败", err)
 	}
