@@ -318,7 +318,7 @@ func TestEmbedded_绑定与上游再认证(t *testing.T) {
 		}
 	})
 
-	t.Run("上游再认证: 自己的上游身份 → AfterReauth; 不属于这个账号的 → wrong_identity, 不建号", func(t *testing.T) {
+	t.Run("上游再认证: 自己的上游身份 → AfterReauth; 陌生的、属于别的已有账号的 → wrong_identity, 不建号、会话不变", func(t *testing.T) {
 		before := time.Now().Add(-time.Second)
 		resp := h.finishUpstream(t, ba, h.startIntent(t, ba, "/app/reauth"), alice, nil)
 		if loc := location(t, resp); loc.Path != "/app/reauthed" {
@@ -337,6 +337,26 @@ func TestEmbedded_绑定与上游再认证(t *testing.T) {
 		}
 		if got := h.ownerOf(t, stranger.Key); got != "" {
 			t.Errorf("再认证给陌生的上游身份建了号: %q", got)
+		}
+		// alice 发起再认证, 在上游选了 bob 的账号 (bob 的上游身份绑在 bob 的已有账号上)
+		h.mu.Lock()
+		n := len(h.reauths)
+		h.mu.Unlock()
+		h.finishUpstream(t, ba, h.startIntent(t, ba, "/app/reauth"), bob, nil)
+		h.mu.Lock()
+		got := len(h.reauths)
+		h.mu.Unlock()
+		if got != n {
+			t.Errorf("别的账号的上游身份通过了 alice 的再认证 (AfterReauth %d → %d 次)", n, got)
+		}
+		if f := h.lastFailure(t); f.Reason != federation.ReasonWrongIdentity || f.Intent != federation.IntentReauth {
+			t.Errorf("失败 %+v, 期望 wrong_identity / reauth", f)
+		}
+		if _, sess := h.sessionOf(t, ba); sess == nil || sess.userID != aliceID {
+			t.Errorf("alice 的会话变了: %+v", sess)
+		}
+		if got := h.ownerOf(t, bob.Key); got != bobID {
+			t.Errorf("bob 的上游身份归 %q, 期望 bob", got)
 		}
 	})
 
