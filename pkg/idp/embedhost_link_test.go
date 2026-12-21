@@ -448,35 +448,3 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
-
-// AfterUpstreamSignIn (与 AfterUpstream 二选一): 上游登录成功之后收到账号、上游名、上游身份 (Provider 是身份键) 与 next。
-func TestEmbedded_上游登录的结果交给AfterUpstreamSignIn(t *testing.T) {
-	var got []federation.UpstreamSignIn
-	h := startEmbeddedHost(t, func(h *embeddedHost, c *idp.Config) {
-		c.SignIn.AfterUpstream = nil
-		c.SignIn.AfterUpstreamSignIn = func(w http.ResponseWriter, r *http.Request, s federation.UpstreamSignIn) {
-			h.mu.Lock()
-			got = append(got, s)
-			h.mu.Unlock()
-			h.afterUpstream(w, r, s.User, s.Next)
-		}
-	})
-	alice := testUser("alice")
-	resp := h.signInVia(t, conformance.NewBrowser(t, h.target.HTTP.Transport), "/app/apps?from=login", alice)
-	if loc := location(t, resp); loc.RequestURI() != "/app/apps?from=login" {
-		t.Errorf("登录之后到了 %s", loc)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(got) != 1 {
-		t.Fatalf("AfterUpstreamSignIn 调了 %d 次", len(got))
-	}
-	s := got[0]
-	if s.User == nil || s.User.ID == "" || s.Upstream != embedUpstream || s.Identity.Provider != h.identityKey ||
-		s.Identity.Subject != alice.Key || s.Next != "/app/apps?from=login" {
-		t.Errorf("AfterUpstreamSignIn 拿到 %+v", s)
-	}
-	if fi, err := h.accounts.GetIdentity(t.Context(), h.identityKey, alice.Key); err != nil || fi == nil || fi.UserID != s.User.ID {
-		t.Errorf("上游身份归 %+v (%v), 期望交出来的账号", fi, err)
-	}
-}

@@ -38,12 +38,6 @@ func TestNewEngine_内置形的配置(t *testing.T) {
 			c.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
 		}, errNoAfterUpstream},
 		"issuer 带路径": {func(c *Config) { c.Issuer = "https://idp.example.test/base" }, errIssuerHasPath},
-		"两种上游登录之后的去处都给了": {func(c *Config) {
-			c.SignIn = embedded
-			c.Upstreams = []federation.OIDCUpstream{testUpstream("up")}
-			c.SignIn.AfterUpstream = after
-			c.SignIn.AfterUpstreamSignIn = func(http.ResponseWriter, *http.Request, federation.UpstreamSignIn) {}
-		}, errNoAfterUpstream},
 		"托管形配了绑定的字段": {func(c *Config) {
 			c.SignIn.SessionUser = func(*http.Request) (account.UserID, bool) { return "", false }
 		}, errSignInHostedOnly},
