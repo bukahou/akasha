@@ -9,6 +9,9 @@
 //     IDP_TEST_TIDB_DSN, 没配就失败, 只有 -short 跳过) 与执行编号建表步骤的小工具
 //   - localaccountsql: localaccount/sqlstore 在 SQLite、MySQL 8 (含会话时区 +09:00、按匹配行计数两遍)、TiDB 上的契约测试
 //   - recordssql: store/sqlstore 按编号的建表步骤建表后, 在 SQLite、MySQL 8、TiDB 上的契约测试; 版本核对与补登版本
+//   - signinapp: 第三方登录入口 (sociallogin) 与本地注册入口 (localaccount) 并排的示例应用 (页面): 一张用户表放两种账号,
+//     交给两个入口的适配层各看各的那一种; 两种账号不互通 (同邮箱各有一个账号、第三方账号设不上口令)、各自注销;
+//     黑盒测试经 HTTP 走一遍 (假上游、SQLite、内存里的发信替身)
 //   - embedapp: 示例内置应用 —— 一个把库嵌进自己服务的应用, 用户模型与 akasha 故意不同;
 //     黑盒套件 (conformance) 对它跑一遍
 //   - localapp: 只用本地账号模块、不嵌 Engine 的示例应用 (JSON 接口): 注册、登录与登录后的待办、找回、改邮箱与近期认证、
