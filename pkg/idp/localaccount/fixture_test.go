@@ -256,9 +256,6 @@ func (d *directory) CreateLocalUser(_ context.Context, u localaccount.NewLocalUs
 	case d.failSave:
 		d.mu.Unlock()
 		return "", errStoreDown
-	case u.InternalID == "":
-		d.mu.Unlock()
-		return "", errors.New("库应当生成 InternalID")
 	case u.Username != "" && taken(localaccount.IdentifierUsername, u.Username):
 		d.mu.Unlock()
 		return "", localaccount.NewError(localaccount.CodeUsernameTaken, "撞唯一约束")
@@ -269,7 +266,7 @@ func (d *directory) CreateLocalUser(_ context.Context, u localaccount.NewLocalUs
 	d.mu.Unlock()
 	id := d.add(u.Username, u.Email, u.EmailVerified, "")
 	d.mu.Lock()
-	d.rows[id].user.Name, d.rows[id].user.InternalID = u.Name, u.InternalID
+	d.rows[id].user.Name = u.Name
 	d.mu.Unlock()
 	return id, nil
 }

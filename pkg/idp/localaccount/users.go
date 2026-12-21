@@ -68,9 +68,6 @@ type UnverifiedEmailFinder interface {
 
 // NewLocalUser 本地建号 (注册、邀请、管理员建号) 的内容。
 type NewLocalUser struct {
-	// InternalID 库生成的 32 字节随机值 (十六进制): 内置 Engine 的应用必须存并加唯一约束 (算 sub 用);
-	// 只用账号模块的应用可以不存。
-	InternalID    string
 	Username      string
 	Email         string
 	EmailVerified bool

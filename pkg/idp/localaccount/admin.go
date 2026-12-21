@@ -88,13 +88,8 @@ func (a *Accounts) adminIdentifiers(rawUsername, rawEmail string) (username, ema
 	return username, email, nil
 }
 
-// createLocal 建一个本地账号 (库生成内部稳定标识)。
+// createLocal 建一个本地账号。
 func (a *Accounts) createLocal(ctx context.Context, u NewLocalUser) (account.UserID, error) {
-	internalID, err := newInternalID()
-	if err != nil {
-		return "", wrapError(CodeMisconfigured, "生成内部编号失败", err)
-	}
-	u.InternalID = internalID
 	id, err := a.cfg.Creator.CreateLocalUser(ctx, u)
 	if err != nil {
 		return "", creatorError(err)

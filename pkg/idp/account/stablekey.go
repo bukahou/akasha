@@ -49,8 +49,8 @@ func StableKeyDigest(internalID string) string {
 // randomInternalIDBytes 随机稳定键的字节数。
 const randomInternalIDBytes = 32
 
-// NewRandomInternalID 不由任何值派生的稳定键: 32 字节随机数的十六进制。本地建的账号用它; 经上游建号而派生值
-// 不能用 (在墓碑里、已被占用) 时也用它。
+// NewRandomInternalID 不由任何值派生的稳定键: 32 字节随机数的十六进制。经上游建号而派生值不能用 (在墓碑里、已被占用)
+// 时用它; 不经上游建、又要经 Engine 签发的账号 (应用自己给 InternalID) 也可以用它。
 func NewRandomInternalID() (string, error) {
 	b := make([]byte, randomInternalIDBytes)
 	if _, err := rand.Read(b); err != nil {

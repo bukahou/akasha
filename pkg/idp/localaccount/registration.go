@@ -129,15 +129,11 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err != nil {
 		return nil, err
 	}
-	internalID, err := newInternalID()
-	if err != nil {
-		return nil, wrapError(CodeMisconfigured, "生成内部编号失败", err)
-	}
 	if err := a.claimCode(ctx, a.codes, proof, ""); err != nil {
 		return nil, err
 	}
 	userID, err := a.cfg.Creator.CreateLocalUser(ctx, NewLocalUser{
-		InternalID: internalID, Username: username, Email: email, EmailVerified: true, Name: req.Name, AppData: req.AppData,
+		Username: username, Email: email, EmailVerified: true, Name: req.Name, AppData: req.AppData,
 	})
 	if err != nil {
 		return nil, creatorError(err)
@@ -185,10 +181,6 @@ func creatorError(err error) error {
 		return wrapError(CodeLookupUnavailable, "建号失败", err)
 	}
 }
-
-// newInternalID 本地账号的内部稳定标识: 32 字节随机数的十六进制 (内置 Engine 时算 pairwise sub 用;
-// 不由邮箱、用户名这类会变、会复用的值派生)。与经上游建号时改用的随机值同一个出处。
-func newInternalID() (string, error) { return account.NewRandomInternalID() }
 
 // SetupAcceptance 凭设定码设口令 (邀请、管理员发起的重置都走这里)。
 type SetupAcceptance struct {
