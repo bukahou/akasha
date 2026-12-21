@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,9 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/conformance"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/memstore"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
+	localsql "github.com/bukahou/akasha/pkg/idp/localaccount/sqlstore"
 )
 
 // 用法 ③ 的几条约定, 在示例应用上核对。
@@ -39,3 +44,114 @@ func TestUsage3_本地模块的注销入口不可用(t *testing.T) {
 		t.Errorf("口令: %d 行 (%v), 期望还在", n, err)
 	}
 }
+
+// 「已验证」分两列 (上游说的、本应用验证过的): 经上游另建的成员带着同一个「已验证」邮箱登录一次, 原来的口令成员照样能登录。
+func TestUsage3_同邮箱的上游成员不挤掉口令成员(t *testing.T) {
+	h := startHost(t)
+	h.byKey = map[string]account.UserID{}
+	key := "pw-" + strings.ToLower(rand.Text())
+	member := conformance.TestUser{Key: key, Email: key + "@example.test", Name: "PW"}
+	h.ensurePasswordMember(t, member)
+	if loc := conformance.MustLocation(t, h.passwordSignInVia(t, h.browser(t), "/login?return=/account/methods", member)); loc.Path != "/account/methods" {
+		t.Fatalf("对照: 口令登录到了 %s", loc)
+	}
+	// 另一个上游身份 (没绑在口令成员上, 按不认亲另建成员), 上游说邮箱就是这个、已验证
+	other := conformance.TestUser{Key: "up-" + rand.Text(), Email: member.Email, Name: "Upstream"}
+	h.signInVia(t, h.browser(t), "/login?return=/", other)
+	if u := h.memberOf(t, other); u.ID == h.byKey[key] || !u.EmailVerified {
+		t.Fatalf("上游成员: %+v (期望另建、令牌里照上游说的已验证)", u)
+	}
+	resp := h.passwordSignInVia(t, h.browser(t), "/login?return=/account/methods", member)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("同一个邮箱的上游成员出现之后, 口令成员登录: %d %s", resp.StatusCode, conformance.Body(t, resp))
+	}
+}
+
+// 只有上游身份的成员: 上游说验证过的邮箱不当成本应用验证过的 —— 找回口令找不到它 (信不会发到上游声称的地址);
+// 本应用验证过的照常找得到 (阳性对照)。上游刷新改了地址时, 本应用那一列清零。
+func TestUsage3_上游说的已验证不用于找回(t *testing.T) {
+	h := startHost(t)
+	h.byKey = map[string]account.UserID{}
+	ctx := context.Background()
+	upstreamOnly := conformance.TestUser{Key: "up-" + rand.Text(), Email: "claimed-" + strings.ToLower(rand.Text()) + "@example.test", Name: "Up"}
+	h.signInVia(t, h.browser(t), "/login?return=/", upstreamOnly)
+	if u := h.memberOf(t, upstreamOnly); !u.EmailVerified {
+		t.Fatalf("对照: 上游说邮箱已验证, 令牌里却不是: %+v", u)
+	}
+	key := "pw-" + strings.ToLower(rand.Text())
+	local := conformance.TestUser{Key: key, Email: key + "@example.test", Name: "PW"}
+	h.ensurePasswordMember(t, local)
+
+	box := make(chan string, 4)
+	recovery := h.recoveryModule(t, box)
+	if err := recovery.Recovery.Start(ctx, localaccount.RecoveryStart{Address: upstreamOnly.Email}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recovery.Recovery.Start(ctx, localaccount.RecoveryStart{Address: local.Email}); err != nil {
+		t.Fatal(err)
+	}
+	got := receivedAddresses(box, 2, 3*time.Second)
+	if !got[local.Email] {
+		t.Fatalf("对照: 本应用验证过的邮箱没收到找回的信 (收到 %v)", got)
+	}
+	if got[upstreamOnly.Email] {
+		t.Error("找回口令的信发到了上游声称的地址")
+	}
+
+	// 上游刷新改了地址: 本应用验证过的那一列说的是原来的地址, 清零
+	id := h.memberOf(t, upstreamOnly).ID
+	if err := h.app.Members().SaveIdentifier(ctx, id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: upstreamOnly.Email, Verified: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, found, _ := h.app.Members().FindByIdentifier(ctx, localaccount.Identifier{Kind: localaccount.IdentifierEmail, Value: upstreamOnly.Email}); !found {
+		t.Fatal("对照: 本应用验证过之后按邮箱找不到")
+	}
+	moved := upstreamOnly
+	moved.Email = "moved-" + strings.ToLower(rand.Text()) + "@example.test"
+	h.signInVia(t, h.browser(t), "/login?return=/", moved)
+	ids, err := h.app.Members().ListIdentifiers(ctx, id)
+	if err != nil || len(ids) != 1 || ids[0].Value != moved.Email || ids[0].Verified {
+		t.Errorf("上游改了地址之后: %+v (%v), 期望新地址、本应用没验证过", ids, err)
+	}
+}
+
+// recoveryModule 在示例应用的成员表与本地账号表上另装一个开了找回的本地账号模块 (示例本身不配发信): 发出的信的收件地址进 box。
+func (h *host) recoveryModule(t *testing.T, box chan<- string) *localaccount.Accounts {
+	t.Helper()
+	st, err := localsql.NewStore(h.db, localsql.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := h.app.Members()
+	a, err := localaccount.NewAccounts(localaccount.Config{
+		Users: m, Identifiers: m, Passwords: st, LoginCounters: memstore.NewCounters(), Codes: memstore.NewCodes(),
+		Messages:  senderFunc(func(_ context.Context, msg messages.Message) error { box <- msg.To; return nil }),
+		Keys:      localaccount.KeyRing{Codes: localaccount.KeySet{Current: []byte("0123456789abcdef0123456789abcdef")}},
+		Policy:    localaccount.Policy{Identifiers: []localaccount.IdentifierKind{localaccount.IdentifierEmail}},
+		SourceKey: func(context.Context) string { return "203.0.113.9" },
+		Logger:    slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// receivedAddresses 等 box 里收到 n 封信或到了 wait (信在请求之外投递), 返回收件地址。
+func receivedAddresses(box <-chan string, n int, wait time.Duration) map[string]bool {
+	got := map[string]bool{}
+	deadline := time.After(wait)
+	for len(got) < n {
+		select {
+		case to := <-box:
+			got[to] = true
+		case <-deadline:
+			return got
+		}
+	}
+	return got
+}
+
+type senderFunc func(context.Context, messages.Message) error
+
+func (f senderFunc) SendMessage(ctx context.Context, m messages.Message) error { return f(ctx, m) }

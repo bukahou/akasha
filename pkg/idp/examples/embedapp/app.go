@@ -9,7 +9,8 @@
 //   - 应用自己的登录会话 (sessions.go)、「继续授权」页、自己画的同意界面、「已授权的应用」页 (pages.go);
 //     认人与挡跨站是应用的事, 库信任应用交来的身份
 //   - 本地账号模块与身份内核一起内置 (用法 ③): 邮箱与口令登录 (localaccount; 口令、计数、吊销纪元在库的表里, 成员表实现
-//     找人、建号、上游身份关联、停用与删除, members_local.go); 会话记着认证方式, 交给身份内核写进 id_token 的 amr
+//     找人、建号、上游身份关联、停用与删除, members_local.go; 「邮箱已验证」分两列: 上游说的、本应用验证过的, 找人与找回只认
+//     后者); 会话记着认证方式, 交给身份内核写进 id_token 的 amr
 //   - 上游登录由库构造与处理; 成功后汇入本地账号模块的登录出口再建会话 (AfterUpstreamWithIdentity), 失败交给应用 (UpstreamFailed)
 //   - 「登录方式」页: 列出、绑定上游 (BeginLink, 由带 CSRF 令牌的 POST 发起)、解绑; 注销 (DeleteAccount 跑完整的编排)
 //     (account_pages.go)

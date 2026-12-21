@@ -2,6 +2,7 @@ package embedapp
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -22,12 +23,14 @@ var (
 	_ account.Eraser                = (*Members)(nil)
 )
 
-// FindByIdentifier 只认已验证、且只属于一个成员的邮箱 (这个应用没有用户名; 邮箱列不唯一: 经两个上游建的两个成员可以同一个邮箱)。
+// FindByIdentifier 只认本应用验证过 (email_verified_locally)、且只属于一个成员的邮箱 (这个应用没有用户名; 邮箱列不唯一:
+// 经两个上游建的两个成员可以同一个邮箱)。上游说的「已验证」不算: 否则找回口令会发到上游声称的地址, 经上游另建的成员带着
+// 同一个地址也会让这里「不唯一」、挤掉原来的口令成员。
 func (m *Members) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
 	if id.Kind != localaccount.IdentifierEmail {
 		return "", localaccount.IdentifierInfo{}, false, nil
 	}
-	rows, err := m.db.QueryContext(ctx, `SELECT id FROM members WHERE email = ? AND email_verified = 1 LIMIT 2`, id.Value)
+	rows, err := m.db.QueryContext(ctx, `SELECT id FROM members WHERE email = ? AND email_verified_locally = 1 LIMIT 2`, id.Value)
 	if err != nil {
 		return "", localaccount.IdentifierInfo{}, false, fmt.Errorf("embedapp: 按邮箱找成员: %w", err)
 	}
@@ -49,22 +52,33 @@ func (m *Members) FindByIdentifier(ctx context.Context, id localaccount.Identifi
 	return account.UserID(ids[0]), localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: id.Value, Verified: true}, true, nil
 }
 
-// ListIdentifiers 成员只有一个邮箱列。没有这个成员时照样查一次, 返回空列表。
+// ListIdentifiers 成员只有一个邮箱列; Verified 只看本应用验证过的那一列。没有这个成员时照样查一次, 返回空列表。
 func (m *Members) ListIdentifiers(ctx context.Context, userID account.UserID) ([]localaccount.IdentifierInfo, error) {
-	u, err := m.GetUserByID(ctx, userID)
-	if err != nil || u == nil || u.Email == "" {
-		return nil, err
+	var (
+		email        string
+		verifiedHere int64
+	)
+	err := m.db.QueryRowContext(ctx, `SELECT COALESCE(email, ''), email_verified_locally FROM members WHERE id = ?`, string(userID)).
+		Scan(&email, &verifiedHere)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("embedapp: 取成员的标识: %w", err)
+	case email == "":
+		return nil, nil
 	}
-	return []localaccount.IdentifierInfo{{Kind: localaccount.IdentifierEmail, Value: u.Email, Verified: u.EmailVerified}}, nil
+	return []localaccount.IdentifierInfo{{Kind: localaccount.IdentifierEmail, Value: email, Verified: verifiedHere != 0}}, nil
 }
 
-// SaveIdentifier 改邮箱或标记已验证。
+// SaveIdentifier 改邮箱或标记已验证 (本地账号模块调): 只写本应用验证过的那一列。地址变了, 上游那一列清零 (它说的是原来那个地址)。
 func (m *Members) SaveIdentifier(ctx context.Context, userID account.UserID, info localaccount.IdentifierInfo) error {
 	if info.Kind != localaccount.IdentifierEmail {
 		return fmt.Errorf("embedapp: 不支持的标识种类 %q", info.Kind)
 	}
-	res, err := m.db.ExecContext(ctx, `UPDATE members SET email = ?, email_verified = ? WHERE id = ?`,
-		nullable(info.Value), boolInt(info.Verified), string(userID))
+	res, err := m.db.ExecContext(ctx, `UPDATE members SET email = ?, email_verified_locally = ?,
+		email_verified = CASE WHEN email IS ? THEN email_verified ELSE 0 END WHERE id = ?`,
+		nullable(info.Value), boolInt(info.Verified), nullable(info.Value), string(userID))
 	if err != nil {
 		return fmt.Errorf("embedapp: 改邮箱: %w", err)
 	}
@@ -74,10 +88,10 @@ func (m *Members) SaveIdentifier(ctx context.Context, userID account.UserID, inf
 	return nil
 }
 
-// CreateLocalUser 建一个本地成员 (没有上游身份): 稳定键用库生成的随机值 (必须存, 算 sub 用)。
+// CreateLocalUser 建一个本地成员 (没有上游身份): 稳定键用库生成的随机值 (必须存, 算 sub 用); 「已验证」写本应用那一列。
 func (m *Members) CreateLocalUser(ctx context.Context, nu localaccount.NewLocalUser) (account.UserID, error) {
 	id := newMemberID()
-	if _, err := m.db.ExecContext(ctx, `INSERT INTO members (id, stable_key, display_name, email, email_verified, avatar_url, state, joined_at)
+	if _, err := m.db.ExecContext(ctx, `INSERT INTO members (id, stable_key, display_name, email, email_verified_locally, avatar_url, state, joined_at)
 		VALUES (?, ?, ?, ?, ?, '', ?, ?)`, id, nu.InternalID, nu.Name, nullable(nu.Email), boolInt(nu.EmailVerified), StateActive,
 		time.Now().Unix()); err != nil {
 		return "", fmt.Errorf("embedapp: 建本地成员: %w", err)

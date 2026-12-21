@@ -48,6 +48,13 @@ CREATE TABLE app_signing_key (
 // appSchemaDeleting 应用的第 2 步: 成员加「正在注销」的标记 (注销编排的第一步写它, 之后成员不能再用)。
 const appSchemaDeleting = `ALTER TABLE members ADD COLUMN deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1));`
 
+// appSchemaLocalVerified 应用的第 3 步: 「邮箱已验证」分成两列。email_verified 是上游说的 (只由上游登录刷新资料时写),
+// email_verified_locally 是本应用验证过的 (只由本地账号模块的验证流程写: 注册、改邮箱、凭设定码设口令……)。按邮箱找人、
+// 找回口令、发通知只认后者: 上游说「验证过」只是上游的说法, 当成本地验证过的, 找回口令的信会发到上游声称的地址, 别的
+// 账号的上游声称同一个已验证邮箱也会挤掉本账号的口令登录。已有的库: 有口令的成员沿用原来那一列 (原来也由本地账号模块写)。
+const appSchemaLocalVerified = `ALTER TABLE members ADD COLUMN email_verified_locally INTEGER NOT NULL DEFAULT 0 CHECK (email_verified_locally IN (0, 1));
+UPDATE members SET email_verified_locally = email_verified WHERE id IN (SELECT user_id FROM idp_local_passwords);`
+
 // Migrations 应用的迁移, 按顺序 (只在后面追加, 已有的步骤不改): 应用自己的表、身份内核协议状态表与本地账号表的编号建表
 // 步骤 (库给的, 每一步原样放进来; 库升级时把新的一步追加在最后)。启动时 New 核对版本 (checkSchema)。
 func Migrations() []string {
@@ -59,6 +66,7 @@ func Migrations() []string {
 		records[1].Script(), // 稳定键的墓碑 (注销用)
 		appSchemaDeleting,
 		local[0].Script(), // 本地账号: 口令、计数、吊销纪元等
+		appSchemaLocalVerified,
 	}
 }
 

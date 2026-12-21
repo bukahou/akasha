@@ -7,6 +7,9 @@
 // 用法 ③ 与 Engine 一起内置 (Config.PairedWithEngine; 装配时把 EngineHooks 交给 Engine, 注销改走 Engine.DeleteAccount /
 // AdminDeleteAccount)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
 //
+// 与 Engine 一起内置时, 本模块认的「邮箱已验证」与上游登录刷新的 email_verified 分两列存 (见 IdentifierStore): 本模块那一列
+// 只由本模块的验证流程写。
+//
 // 构造: NewAccounts(Config)。Config 里按开的功能给应用实现的小接口 (UserReader、IdentifierStore、PasswordStore……)
 // 与短期状态的后端 (每一样单独选: memstore、sqlstore、redisstore 或应用自己的)。构造不访问网络、不读写存储。
 //

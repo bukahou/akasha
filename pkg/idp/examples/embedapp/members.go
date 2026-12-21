@@ -52,23 +52,23 @@ func (m *Members) GetIdentity(ctx context.Context, provider, subject string) (*a
 
 func (m *Members) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
 	var (
-		u             account.User
-		memberID      string
-		emailVerified int64
-		state         string
-		deleting      int64
+		u                          account.User
+		memberID                   string
+		upstreamSaid, verifiedHere int64
+		state                      string
+		deleting                   int64
 	)
-	err := m.db.QueryRowContext(ctx, `SELECT id, stable_key, display_name, COALESCE(email, ''), email_verified, avatar_url, state, deleting
-		FROM members WHERE id = ?`, string(id)).
-		Scan(&memberID, &u.InternalID, &u.Name, &u.Email, &emailVerified, &u.AvatarURL, &state, &deleting)
+	err := m.db.QueryRowContext(ctx, `SELECT id, stable_key, display_name, COALESCE(email, ''), email_verified, email_verified_locally,
+		avatar_url, state, deleting FROM members WHERE id = ?`, string(id)).
+		Scan(&memberID, &u.InternalID, &u.Name, &u.Email, &upstreamSaid, &verifiedHere, &u.AvatarURL, &state, &deleting)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("embedapp: 取成员: %w", err)
 	}
-	// 正在注销的成员不能再用 (注销编排的第一步之后)
-	u.ID, u.EmailVerified, u.Enabled = account.UserID(memberID), emailVerified != 0, state == StateActive && deleting == 0
+	// 正在注销的成员不能再用 (注销编排的第一步之后)。令牌里的 email_verified: 上游说过或本应用验证过 (两列都只描述现在的地址)
+	u.ID, u.EmailVerified, u.Enabled = account.UserID(memberID), upstreamSaid != 0 || verifiedHere != 0, state == StateActive && deleting == 0
 	return &u, nil
 }
 
@@ -124,9 +124,12 @@ func (m *Members) createInTx(ctx context.Context, u *account.User, fi *account.F
 	return nil
 }
 
+// UpdateProfile 上游登录刷新资料 (身份内核调): 只写上游那一列「已验证」。地址变了, 本应用验证过的那一列清零 —— 它说的是
+// 原来那个地址 (有本地登录方式的成员, 身份内核不改它的邮箱, 这一列也就留着)。
 func (m *Members) UpdateProfile(ctx context.Context, userID account.UserID, p account.Profile) error {
-	if _, err := m.db.ExecContext(ctx, `UPDATE members SET display_name = ?, email = ?, email_verified = ?, avatar_url = ? WHERE id = ?`,
-		p.Name, nullable(p.Email), boolInt(p.EmailVerified), p.AvatarURL, string(userID)); err != nil {
+	if _, err := m.db.ExecContext(ctx, `UPDATE members SET display_name = ?, email = ?, email_verified = ?, avatar_url = ?,
+		email_verified_locally = CASE WHEN email IS ? THEN email_verified_locally ELSE 0 END WHERE id = ?`,
+		p.Name, nullable(p.Email), boolInt(p.EmailVerified), p.AvatarURL, nullable(p.Email), string(userID)); err != nil {
 		return fmt.Errorf("embedapp: 改成员资料: %w", err)
 	}
 	return nil
