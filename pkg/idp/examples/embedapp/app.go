@@ -1,6 +1,10 @@
-// Package embedapp 示例内置应用: 一个把身份内核 (pkg/idp) 嵌进自己服务的应用。
+// Package embedapp 内置签发形 (已弃用) 的测试宿主, 不是给应用照抄的示例。新应用用第三方登录入口 (pkg/idp/sociallogin)
+// 与本地注册入口 (pkg/idp/localaccount), 两者并排的样子见 signinapp; 给别的应用签令牌只在 akasha 服务 (托管形)。
 //
-// 它演示嵌入方要做的全部事情:
+// 它把 idp.Engine 的内置签发形嵌进一个服务, 让这些入口在删掉之前一直有端到端的覆盖: 黑盒套件 (conformance) 对它跑一遍,
+// 另有两个上游身份之间的绑定与解绑、Engine.DeleteAccount (SQLite 的 sqlstore 上的稳定键墓碑与按用户清协议状态)。
+//
+// 它用到的东西:
 //   - 存储: 协议状态用 sqlstore (SQLite), 账号用应用自己的成员表 (Members, 实现 account.Store);
 //     库给的编号建表步骤放进应用自己的迁移 (Migrations), 库不建表; 启动时核对版本, 不够就拒绝启动
 //   - 签名私钥: 第一次启动时生成并存进库, 之后读回 (schema.go; 生产要加密后再存)
@@ -73,7 +77,7 @@ type Config struct {
 var DefaultTTL = op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 30 * 24 * time.Hour,
 	AuthCode: time.Minute, RefreshMaxLifetime: 90 * 24 * time.Hour}
 
-// App 示例应用。
+// App 内置签发形的测试宿主。
 type App struct {
 	engine   *idp.Engine
 	members  *Members

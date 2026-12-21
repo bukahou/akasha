@@ -12,9 +12,9 @@
 //   - signinapp: 第三方登录入口 (sociallogin) 与本地注册入口 (localaccount) 并排的示例应用 (页面): 一张用户表放两种账号,
 //     交给两个入口的适配层各看各的那一种; 两种账号不互通 (同邮箱各有一个账号、第三方账号设不上口令)、各自注销;
 //     黑盒测试经 HTTP 走一遍 (假上游、SQLite、内存里的发信替身)
-//   - embedapp: 示例内置应用 —— 一个把库嵌进自己服务的应用, 用户模型与 akasha 故意不同;
+//   - embedapp: 内置签发形 (Engine 嵌进应用、应用自己签令牌; 已弃用) 的测试宿主, 不是给应用照抄的示例;
 //     黑盒套件 (conformance) 对它跑一遍
 //   - localapp: 只用本地账号模块、不嵌 Engine 的示例应用 (JSON 接口): 注册、登录与登录后的待办、找回、改邮箱与近期认证、
 //     库管的会话、管理员建号与发设定码、封禁、注销; 黑盒测试经 HTTP 走一遍 (SQLite + 内存里的发信替身)
-//   - cmd/embedapp: 把 embedapp 跑起来的程序
+//   - cmd/embedapp: 把 embedapp 跑起来的程序 (同样只为内置签发形保留)
 package examples
