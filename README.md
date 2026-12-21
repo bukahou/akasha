@@ -142,7 +142,7 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 短期状态（流程、计数、码、会话、吊销纪元）每一样单独选后端：内存、SQL（SQLite、MySQL / TiDB）、Redis（单独的模块，Redis 7 起）。
 
 示例：`pkg/idp/examples/localapp`（不嵌 `Engine` 的 JSON 接口应用，经 HTTP 的黑盒测试）；`pkg/idp/examples/embedapp`
-（与 `Engine` 一起内置：口令登录、绑定、解绑、注销；OIDC 黑盒套件在「经上游登录」与「用口令登录」两种宿主下各跑一遍）。
+（只嵌 `Engine`、账号只经上游登录建：再绑一个上游身份、解绑、注销；OIDC 黑盒套件对它跑一遍）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
 akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。

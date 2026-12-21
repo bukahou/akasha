@@ -44,6 +44,7 @@ func TestConformance_示例内置应用(t *testing.T) {
 	t.Run("内置_停用的成员续跑回投access_denied", h.checkSuspendedContinue)
 	t.Run("内置_max_age", h.checkMaxAge)
 	t.Run("内置_签名私钥重启后读回同一把", h.checkKeyPersisted)
+	t.Run("内置_绑定解绑注销", h.checkLinkUnlinkDelete)
 }
 
 const (
@@ -62,9 +63,6 @@ type host struct {
 	db       *sql.DB // 第一次装配时打开的连接 (自查直接读应用的表)
 	cfg      embedapp.Config
 	logs     *logCapture
-	// password 测试用户用邮箱与口令登录 (经本地账号模块), 不经上游; byKey 测试用户的 Key → 成员
-	password bool
-	byKey    map[string]account.UserID
 }
 
 func startHost(t *testing.T) *host {
@@ -221,9 +219,6 @@ func (h *host) signIn(t *testing.T, b *conformance.Browser, login *http.Response
 // signInVia 从应用的登录页 (loginURI 带 return) 经上游登录; 返回上游回调之后的响应 (回到 return)。
 func (h *host) signInVia(t *testing.T, b *conformance.Browser, loginURI string, user conformance.TestUser) *http.Response {
 	t.Helper()
-	if h.password {
-		return h.passwordSignInVia(t, b, loginURI, user)
-	}
 	page := conformance.Body(t, b.Get(t, h.issuer+loginURI))
 	m := upstreamLink.FindStringSubmatch(page)
 	if m == nil {
@@ -297,13 +292,6 @@ func (h *host) revokeConsent(t *testing.T, b *conformance.Browser, user conforma
 func (h *host) memberOf(t *testing.T, user conformance.TestUser) *account.User {
 	t.Helper()
 	members := h.app.Members()
-	if h.password {
-		u, err := members.GetUserByID(context.Background(), h.byKey[user.Key])
-		if err != nil || u == nil {
-			t.Fatalf("查不到测试用户 %s 的成员: %v", user.Key, err)
-		}
-		return u
-	}
 	fi, err := members.GetIdentity(context.Background(), h.upstream.URL, user.Key)
 	if err != nil || fi == nil {
 		t.Fatalf("查不到测试用户 %s 的登录方式: %v", user.Key, err)
