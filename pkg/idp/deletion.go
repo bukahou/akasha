@@ -2,8 +2,11 @@ package idp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
@@ -22,4 +25,107 @@ type DeletionConfig struct {
 // configured 给了其中任何一样。
 func (d DeletionConfig) configured() bool {
 	return d.Eraser != nil || d.Grants != nil || d.RevokeUpstream != nil
+}
+
+// DeleteAccount 自助注销: proof 是应用会话里的认证 (任何一种方式的都行 —— 只有第三方登录的账号也必须能注销), 要近期认证
+// (不够回 ErrReauthenticate)。多数上游不会真的让用户重输凭据, 应用的页面要再加一步明确的确认。
+//
+// 跑注销编排的全部八步 (account.Deletion): ① 近期认证 → ② hooks.Before (返回错误即否决, 什么都不动) → ③ 停用
+// (Deletion.Eraser.MarkDeleting) → ④ 本地数据 (用法 ③: AccountPolicy.Local.EraseLocalData) → ⑤ 协议状态 (授权码、refresh、
+// 同意记录、pairwise 映射; Deletion.Grants) → ⑥ 上游撤销 (Deletion.RevokeUpstream, 可选) → ⑦ 稳定键记进墓碑、删用户
+// (Deletion.Eraser.DeleteUser) → ⑧ hooks.After (应用删业务数据)。每一步幂等; 某一步失败就停, 返回 *account.DeletionError
+// (errors.As 取 Step) 并发 account.deletion_failed; 再调一次从头走。第 ③ 步最先动数据, 所以中途失败的账号也已经不能用了:
+// 自助注销在那之后失败时本人已登录不了, 由应用在服务端重试 AdminDeleteAccount。
+//
+// 已签出的 access token 在有效期内仍能被离线验过。没开注销 (Deletion.Eraser) → ErrNotConfigured; 托管形 → ErrNotEmbedded。
+func (e *Engine) DeleteAccount(ctx context.Context, proof Authenticated, hooks account.DeleteHooks) (*account.DeletionReport, error) {
+	a := e.acct
+	if a == nil {
+		return nil, ErrNotEmbedded
+	}
+	if a.deletion.Eraser == nil {
+		return nil, fmt.Errorf("%w: 注销要 Config.Deletion", ErrNotConfigured)
+	}
+	if err := a.recent(proof); err != nil {
+		return nil, err
+	}
+	return a.deleteAccount(ctx, proof.UserID, hooks)
+}
+
+// AdminDeleteAccount 管理员删人: 与 DeleteAccount 同一个编排, 免近期认证 (调用方自己核对操作者的权限, 宜先要操作者的近期认证)。
+// 应用自己删用户的任何路径 (管理页、批处理、合规删除) 都要走它: 库的表没有外键连应用的用户表, 直接删用户行会把
+// 授权码、refresh、同意记录、pairwise 映射留下, 也不留墓碑 (同一个上游身份再来登录会算出已删账号的 sub)。
+func (e *Engine) AdminDeleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
+	a := e.acct
+	if a == nil {
+		return nil, ErrNotEmbedded
+	}
+	if a.deletion.Eraser == nil {
+		return nil, fmt.Errorf("%w: 注销要 Config.Deletion", ErrNotConfigured)
+	}
+	if userID == "" {
+		return nil, errNotSignedIn
+	}
+	return a.deleteAccount(ctx, userID, hooks)
+}
+
+// deleteAccount 装上各步, 跑编排, 发事件。Before 否决时它的错误原样交还。
+func (a *accountSide) deleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
+	d := account.Deletion{
+		Eraser:    buryingEraser{a: a},
+		LocalData: a.local.EraseLocalData,
+		Grants:    a.deletion.Grants.EraseUserGrants,
+		Progress: func(ctx context.Context, step account.DeletionStep) {
+			if step == account.DeletionDisable {
+				a.emit(ctx, audit.Event{Kind: audit.AccountDeletionStarted, UserID: userID})
+			}
+		},
+	}
+	if revoke := a.deletion.RevokeUpstream; revoke != nil {
+		d.Upstream = func(ctx context.Context, userID account.UserID) error {
+			var ids []account.FederatedIdentity
+			if a.identities != nil {
+				var err error
+				if ids, err = a.identities.ListIdentities(ctx, userID); err != nil {
+					return fmt.Errorf("列出上游身份: %w", err)
+				}
+			}
+			return revoke(ctx, userID, ids)
+		}
+	}
+	report, err := d.Run(ctx, userID, hooks)
+	if err != nil {
+		var de *account.DeletionError
+		if !errors.As(err, &de) {
+			de = &account.DeletionError{Err: err}
+		}
+		a.emit(ctx, audit.Event{Kind: audit.AccountDeletionFailed, UserID: userID, Reason: string(de.Step), Detail: err.Error()})
+		if de.Step == account.DeletionBefore && hooks.Before != nil {
+			return report, de.Err
+		}
+		return report, err
+	}
+	a.emit(ctx, audit.Event{Kind: audit.AccountDeleted, UserID: userID})
+	return report, nil
+}
+
+// buryingEraser 应用的 Eraser, 删用户之前先把它的稳定键记进墓碑 (同一步里、在删之前: 删掉了就一定记过;
+// 重跑时用户已不存在就不再记)。
+type buryingEraser struct{ a *accountSide }
+
+func (b buryingEraser) MarkDeleting(ctx context.Context, userID account.UserID) error {
+	return b.a.deletion.Eraser.MarkDeleting(ctx, userID)
+}
+
+func (b buryingEraser) DeleteUser(ctx context.Context, userID account.UserID) error {
+	u, err := b.a.store.GetUserByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("读取用户: %w", err)
+	}
+	if u != nil {
+		if err := b.a.tombstones.BuryStableKey(ctx, account.StableKeyDigest(u.InternalID), b.a.now()); err != nil {
+			return fmt.Errorf("稳定键记进墓碑: %w", err)
+		}
+	}
+	return b.a.deletion.Eraser.DeleteUser(ctx, userID)
 }

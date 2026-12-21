@@ -93,6 +93,11 @@ type embeddedHost struct {
 	// passwords 有本地口令的账号 (本地账号模块的替身: AccountPolicy.Local.SignInMethods 数它); notices 收到的通知
 	passwords map[account.UserID]bool
 	notices   []account.MethodChange
+	// records 协议状态 (也是墓碑); failStep 注销时让这一步失败 (account.DeletionStep 的值; 空 = 不出错);
+	// revoked 上游撤销收到的身份
+	records  *store.Memory
+	failStep string
+	revoked  [][]account.FederatedIdentity
 }
 
 // appSession 应用自己的登录状态。
@@ -146,6 +151,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	h := &embeddedHost{
 		target: target, upstream: upstream, accounts: account.NewMemoryStore(), issuer: issuer,
 		identityKey: upstream.URL, sessions: map[string]*appSession{}, passwords: map[account.UserID]bool{},
+		records: store.NewMemory(),
 	}
 	engine, err := idp.NewEngine(idp.Config{
 		Issuer:     issuer,
@@ -156,8 +162,8 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号; 本地口令的条数由测试给 (h.passwords)
 		AccountPolicy: account.Policy{Username: account.NoUsername, Admit: func(_ context.Context, id account.UpstreamIdentity) bool {
 			return !strings.HasPrefix(id.Subject, notAdmittedPrefix)
-		}, Local: account.LocalAccountHooks{SignInMethods: h.passwordCount, MethodsChanged: h.methodsChanged}},
-		Records:                  store.NewMemory(),
+		}, Local: account.LocalAccountHooks{SignInMethods: h.passwordCount, MethodsChanged: h.methodsChanged, EraseLocalData: h.eraseLocal}},
+		Records:                  h.records,
 		Clients:                  clients,
 		TrustedClientURLPrefixes: prefixes,
 		ClientMetadataTransport:  idp.ClientMetadataTransport{Dial: docs.Dial, RootCAs: docs.RootCAs()},
@@ -167,6 +173,8 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 			ClientID: upstream.ClientID, ClientSecret: upstream.ClientSecret, CookiePrefix: embedCookiePrefix,
 		}},
 		Identities: h.accounts,
+		Tombstones: h.records,
+		Deletion:   idp.DeletionConfig{Eraser: faultyEraser{h}, Grants: faultyGrants{h}, RevokeUpstream: h.revokeUpstream},
 		SignIn: idp.SignIn{
 			ResumeURL:      func(next string) string { return "/app/continue?next=" + url.QueryEscape(next) },
 			AfterUpstream:  h.afterUpstream,
