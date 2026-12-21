@@ -50,7 +50,8 @@ type Config struct {
 	// Deletion 注销; 零值 = DeleteAccount / AdminDeleteAccount 回 ErrNotConfigured
 	Deletion DeletionConfig
 
-	// Events 事件通知 (upstream.signed_in、upstream.failed、account.deletion_*、engine.task_panicked; 见 audit 包):
+	// Events 事件通知 (upstream.signed_in、upstream.failed、account.deletion_started、account.deleted、account.deletion_failed、
+	// engine.task_panicked; 见 audit 包):
 	// 同步调用, 要尽快返回; nil = 不通知
 	Events audit.Observer
 	// Logger 入口里全部日志写进它; nil = 写日志那一刻的 slog.Default()
