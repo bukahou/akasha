@@ -62,17 +62,13 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	return nil
 }
 
-// recoverable 这个账号能不能找回: 可用, 且 (有口令, 或策略允许只有上游身份的账号加口令 —— 找回等于设一个口令)。
+// recoverable 这个账号能不能找回: 可用。本模块只看得见本地账号 (UserReader 不交第三方账号), 所以找回不会给第三方账号设口令。
 func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (bool, error) {
 	user, err := a.cfg.Users.GetUserByID(ctx, userID)
-	if err != nil || !user.Usable() {
+	if err != nil {
 		return false, err
 	}
-	if !a.policy.NoPasswordOnUpstreamAccounts {
-		return true, nil
-	}
-	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
-	return err == nil && passwordhash.Recognized(rec.Hash), err
+	return user.Usable(), nil
 }
 
 // RecoveryCompletion 完成找回。
@@ -164,8 +160,6 @@ const (
 // invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
-//
-// 只有上游身份的账号经找回设口令等于加一种登录方式, Policy.NoPasswordOnUpstreamAccounts 时拒绝; 设定码由管理员发起, 不受它限制。
 func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, verifyAddress string, claim func() error) (*Step, error) {
 	ids, err := a.listIdentifiers(ctx, user.ID)
 	if err != nil {
@@ -176,9 +170,6 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	hadPassword := passwordhash.Recognized(rec.Hash)
-	if kind == resetByRecovery && !hadPassword && a.policy.NoPasswordOnUpstreamAccounts {
-		return nil, newError(CodeMethodNotAllowed, "只有上游身份的账号不许加口令")
-	}
 	hash, advice, err := a.hashNewPassword(ctx, user.ID, plain, identifierValues(ids))
 	if err != nil {
 		return nil, err

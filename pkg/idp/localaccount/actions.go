@@ -104,7 +104,7 @@ func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain 
 	if a.hasher == nil {
 		return nil, configErr("没有配置口令 (Passwords)")
 	}
-	out, err := a.replacePassword(ctx, st.UserID, plain, "", true)
+	out, err := a.replacePassword(ctx, st.UserID, plain, "")
 	if err != nil {
 		return nil, err
 	}

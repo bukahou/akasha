@@ -172,8 +172,8 @@ func TestRecovery_申请与完成之间地址被换(t *testing.T) {
 	}
 }
 
-// 只有上游身份的账号: 默认能经找回加口令 (等于加一种登录方式); 策略不许时什么都不发。
-func TestRecovery_只有上游身份的账号(t *testing.T) {
+// 账号可用、邮箱已验证就能找回: 还没有口令的本地账号 (管理员建号之后没设过口令) 也能经找回设一个。
+func TestRecovery_没有口令的账号照样能找回(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	id := h.dir.add("bob", "bob@example.com", true, "")
@@ -182,16 +182,6 @@ func TestRecovery_只有上游身份的账号(t *testing.T) {
 	}
 	step, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: h.codeFor("bob@example.com"), NewPassword: strongPassword})
 	mustDone(t, step, err, id)
-
-	strict := newHarness(t, func(c *localaccount.Config) { c.Policy.NoPasswordOnUpstreamAccounts = true })
-	strict.dir.add("bob", "bob@example.com", true, "")
-	if err := strict.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
-		t.Fatal(err)
-	}
-	strict.wait()
-	if n := len(strict.box.all()); n != 0 {
-		t.Fatalf("策略不许时不发码, 发了 %d 封", n)
-	}
 }
 
 // 码发出之后地址变成了「没验证过」(应用撤销了验证): 不能拿它完成找回。

@@ -24,7 +24,7 @@ type Accounts struct {
 	Registration *RegistrationFlows
 	// Recovery 找回
 	Recovery *RecoveryFlows
-	// Password 改、设、去掉口令
+	// Password 改、去掉口令
 	Password *PasswordSettings
 	// Identifiers 改邮箱、改用户名、改资料
 	Identifiers *IdentifierSettings

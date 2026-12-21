@@ -11,7 +11,8 @@ import (
 )
 
 // 通知矩阵 (第一阶段的全部种类): 每一种由对应的操作触发、发到对的地址 (改邮箱发旧地址); 能关的关得掉;
-// 不可关的 (找回完成、邮箱改了, 以及「加」一种登录方式的: 绑定了上游、设了口令、第二阶段的两种) 在构造时就关不掉。
+// 不可关的 (找回完成、邮箱改了, 以及「加」一种登录方式的: 绑定了上游、设了口令 (凭设定码设第一个口令)、第二阶段的两种)
+// 在构造时就关不掉。
 func TestNotify_矩阵(t *testing.T) {
 	ctx := context.Background()
 	type trigger func(t *testing.T, h *harness) (to string)
@@ -42,8 +43,9 @@ func TestNotify_矩阵(t *testing.T) {
 		},
 		messages.NoticePasswordSet: func(t *testing.T, h *harness) string {
 			id := h.dir.add("bob", "bob@example.com", true, "")
-			h.dir.link(id, "up", "s-1")
-			_, err := h.a.Password.Set(ctx, h.proof(id), strongPassword)
+			code, err := localaccount.IssueSetupCodeForTest(ctx, h.a, id)
+			must(t, err)
+			_, err = h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "bob", Code: code, Password: strongPassword})
 			must(t, err)
 			return "bob@example.com"
 		},
