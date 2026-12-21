@@ -206,7 +206,14 @@ func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) err
 //   - 本地口令也算一种登录方式: Engine 解绑上游时「最后一种不能去掉」算上它; 有口令的账号经上游登录时不被覆盖邮箱
 //   - 注销时清本模块的数据 (Engine.DeleteAccount 的第 4 步 = Deletion.EraseLocalData)
 //   - Engine 绑定、解绑上游之后通知本人 (与 Methods.LinkUpstream / UnlinkUpstream 同样的信: 绑定的不可关, 解绑的可关)
-func (a *Accounts) EngineHooks() account.LocalAccountHooks {
+//
+// 要 Config.PairedWithEngine (否则回配置错误): 接上 Engine 之后注销改由 Engine 编排, 本模块的 Deletion.Delete 与
+// Admin.DeleteAccount 不再可用 —— 从用法 ① 升上来的应用原来调它们的地方要改成 Engine.DeleteAccount / AdminDeleteAccount。
+func (a *Accounts) EngineHooks() (account.LocalAccountHooks, error) {
+	if !a.cfg.PairedWithEngine {
+		return account.LocalAccountHooks{}, configErr("EngineHooks 要 Config.PairedWithEngine (与 Engine 一起内置): " +
+			"注销改由 Engine 编排 (Engine.DeleteAccount、AdminDeleteAccount), 本模块的 Deletion.Delete 与 Admin.DeleteAccount 不再可用")
+	}
 	return account.LocalAccountHooks{
 		SignInMethods: func(ctx context.Context, userID account.UserID) (int, error) {
 			n, _, err := a.localMethods(ctx, userID)
@@ -221,5 +228,5 @@ func (a *Accounts) EngineHooks() account.LocalAccountHooks {
 				a.notifyUser(ctx, userID, messages.NoticeIdentityUnlinked)
 			}
 		},
-	}
+	}, nil
 }

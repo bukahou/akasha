@@ -27,8 +27,8 @@
 // 后端请求发起, 在那个响应上种往返的状态; 回调用 SignIn.SessionUser 核对还是同一个人, 结果交给 SignIn.AfterLink /
 // AfterReauth (这两条往返不建号、不建会话、不改资料)。解绑与列出用 UnlinkUpstream、LinkedUpstreams (最后一种登录方式
 // 不能去掉)。注销用 DeleteAccount / AdminDeleteAccount (account.Deletion 的八步: 停用、本地数据、协议状态、上游撤销、
-// 稳定键进墓碑再删用户)。与本地账号模块 (localaccount) 一起用时, 装配时把 accounts.EngineHooks() 放进
-// AccountPolicy.Local; 上游登录用 SignIn.AfterUpstreamWithIdentity 拿到上游身份, 交给 accounts.SignIn.WithUpstream。
+// 稳定键进墓碑再删用户)。与本地账号模块 (localaccount) 一起用时, 它的 Config 设 PairedWithEngine (注销只走 Engine 的入口),
+// 装配时把 accounts.EngineHooks() 放进 AccountPolicy.Local; 上游登录用 SignIn.AfterUpstreamWithIdentity 拿到上游身份, 交给 accounts.SignIn.WithUpstream。
 //
 // 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事 —— 续跑页与同意界面
 // 不许被别的站点嵌进框架 (CSP frame-ancestors 'none' 或 X-Frame-Options DENY; 透明 iframe 诱导用户点「允许」,

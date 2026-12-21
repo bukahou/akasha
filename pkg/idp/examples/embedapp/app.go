@@ -130,7 +130,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		SourceKey: sourceOf,
 		Events:    a.logEvent,
 		Logger:    cfg.Logger,
+		// 与身份内核一起内置: 注销由身份内核编排 (Engine.DeleteAccount), 本模块的注销入口回配置错误; Eraser 交给 idp.Config.Deletion
+		PairedWithEngine: true,
 	})
+	if err != nil {
+		return nil, err
+	}
+	localHooks, err := a.accounts.EngineHooks()
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +149,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Accounts:   a.members,
 		// 没有用户名; 本地账号模块交来的几样: 口令也算一种登录方式 (解绑时、有口令的成员不被上游覆盖邮箱)、注销时清本地数据、
 		// 绑定与解绑的通知
-		AccountPolicy: account.Policy{Username: account.NoUsername, Local: a.accounts.EngineHooks()},
+		AccountPolicy: account.Policy{Username: account.NoUsername, Local: localHooks},
 		Records:       records,
 		// 绑定、解绑与注销: 成员表管上游身份关联与停用 / 删除; 协议状态表管按用户清理与稳定键的墓碑
 		Identities:               a.members,

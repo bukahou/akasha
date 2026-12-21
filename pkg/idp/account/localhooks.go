@@ -3,7 +3,7 @@ package account
 import "context"
 
 // LocalAccountHooks 用法 ③ (本地账号模块与 Engine 一起内置): 本地账号模块交给账号规则与 Engine 的几样。
-// localaccount.Accounts.EngineHooks() 给出, 装配时放进 Policy.Local。零值 = 没有本地账号模块 (用法 ②、托管形),
+// localaccount.Accounts.EngineHooks() 给出 (要 localaccount.Config.PairedWithEngine), 装配时放进 Policy.Local。零值 = 没有本地账号模块 (用法 ②、托管形),
 // 行为与原来相同。
 type LocalAccountHooks struct {
 	// SignInMethods 账号的本地第一因素凭据有几条 (有口令算 1)。用在两处: 解绑上游时「最后一种登录方式」要算上它;

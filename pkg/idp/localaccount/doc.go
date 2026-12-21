@@ -4,7 +4,8 @@
 // # 怎么用
 //
 // 用法 ① 只用本模块、不嵌 Engine (第三方登录由应用自己当 OIDC 客户端, 经 pkg/idp/rp 接外部的身份服务);
-// 用法 ③ 与 Engine 一起内置 (装配时互接钩子)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
+// 用法 ③ 与 Engine 一起内置 (Config.PairedWithEngine; 装配时把 EngineHooks 交给 Engine, 注销改走 Engine.DeleteAccount /
+// AdminDeleteAccount)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
 //
 // 构造: NewAccounts(Config)。Config 里按开的功能给应用实现的小接口 (UserReader、IdentifierStore、PasswordStore……)
 // 与短期状态的后端 (每一样单独选: memstore、sqlstore、redisstore 或应用自己的)。构造不访问网络、不读写存储。
@@ -24,7 +25,8 @@
 // 放进 ctx。管理员不直接写别人的口令:
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
-// 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
+// 注销 (用法 ①; 用法 ③ 走 Engine 的注销, 这两个入口回配置错误): Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion
+// 的同一个编排; 应用自己删用户的任何路径都要走它们,
 // 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了
 // (拿不到新的近期认证), 账号停在「停用但没删」: 由应用在服务端重试 Admin.DeleteAccount (每一步幂等, 从头走)。
 // 过期数据: RunMaintenance (或自己定时调 PurgeExpired)。

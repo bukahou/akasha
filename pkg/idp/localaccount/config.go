@@ -28,8 +28,16 @@ type Config struct {
 	// Identities 开绑定 / 解绑上游身份、或要在「登录方式」里列出上游时。
 	Identities account.IdentityLinker
 	// Eraser 开注销 (Deletion.Delete、Admin.DeleteAccount) 时: 停用与删除用户。只清库自己那部分的应用
-	// (Deletion.EraseLocalData) 不用给。
+	// (Deletion.EraseLocalData) 不用给。与 Engine 一起内置 (PairedWithEngine) 时不给: 交给 idp.Config.Deletion。
 	Eraser account.Eraser
+
+	// —— 与 Engine 一起内置 ——
+
+	// PairedWithEngine 本模块与 idp.Engine 一起内置 (用法 ③; EngineHooks 只在它为 true 时给出)。这时注销由 Engine 编排
+	// (另要清授权码、refresh、同意记录与 pairwise 映射, 并把稳定键记进墓碑): 自助注销走 Engine.DeleteAccount, 管理员删人走
+	// Engine.AdminDeleteAccount。本模块的 Deletion.Delete 与 Admin.DeleteAccount 回配置错误, Eraser 不能给;
+	// Deletion.EraseLocalData 照旧可用 (Engine 注销的第 4 步调它)。
+	PairedWithEngine bool
 
 	// —— 登录方式的存储 ——
 
@@ -163,6 +171,9 @@ func (c Config) validate(p Policy) error {
 		return configErr("Sessions 与 Revoker 只给一个 (库管会话时由它吊销)")
 	case c.Sessions != nil && c.IssueAccess == nil:
 		return configErr("库管会话要 IssueAccess (签 access 令牌)")
+	case c.PairedWithEngine && c.Eraser != nil:
+		return configErr("与 Engine 一起内置 (PairedWithEngine) 时注销由 Engine 编排: Eraser 交给 idp.Config.Deletion, " +
+			"不给本模块 (自助注销 Engine.DeleteAccount, 管理员删人 Engine.AdminDeleteAccount)")
 	}
 	if c.Codes != nil {
 		if err := c.Keys.Codes.validate("Keys.Codes"); err != nil {
