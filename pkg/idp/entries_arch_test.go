@@ -12,9 +12,45 @@ import (
 )
 
 // localAccountMustNotReach 本地账号模块 (含子包与它下面的独立模块 redisstore) 经任何一层间接引用都不能带进来的包:
-// 它不认识上游身份 (federation、rp), 也不签发 (入口包、op、keys、consent、store、login)。
+// 它不认识上游身份 (federation、rp), 也不签发 (入口包、op、keys、consent、store、login), 与第三方登录入口互不引用。
 // 只看直接依赖的 declaredDeps 管不到间接的一层, 所以按 go list 的闭包查。
-var localAccountMustNotReach = []string{rootPackage, "federation", "rp", "op", "keys", "consent", "store", "login"}
+var localAccountMustNotReach = []string{rootPackage, "federation", "rp", "op", "keys", "consent", "store", "login", "sociallogin"}
+
+// socialLoginMustNotReach 第三方登录入口经任何一层间接引用都不能带进来的包: 它不签发 (入口包、op、keys、consent、
+// client、clientmeta、resource、store、login 与页面文案 i18n、协议状态的建表 sqlschema), 与本地账号模块互不引用。
+var socialLoginMustNotReach = []string{rootPackage, "op", "keys", "consent", "client", "clientmeta", "resource", "store", "login",
+	"i18n", "sqlschema", "localaccount"}
+
+func TestSocialLogin_引用闭包不含签发的包与本地账号模块(t *testing.T) {
+	deps := listDeps(t, ".", "./sociallogin/...")
+	for _, want := range []string{modulePath + "/sociallogin", modulePath + "/federation", modulePath + "/account"} {
+		if !slices.Contains(deps, want) {
+			t.Fatalf("./sociallogin/... 的闭包里没有 %s (%d 个包): 这条检查没在看第三方登录入口", want, len(deps))
+		}
+	}
+	if bad := reachedPackages(deps, socialLoginMustNotReach); len(bad) > 0 {
+		t.Errorf("第三方登录入口的引用闭包里有 %v: 它不签发, 也不认识本地账号", bad)
+	}
+}
+
+// 阳性对照: 整个模块的闭包里这几样都在, 名单里的每一项都认得出来; 名字相近的不误报。
+func TestSocialLogin_引用闭包不含签发的包与本地账号模块_阳性对照(t *testing.T) {
+	got := reachedPackages(listDeps(t, ".", "./..."), socialLoginMustNotReach)
+	for _, name := range socialLoginMustNotReach {
+		want := modulePath + "/" + name
+		if name == rootPackage {
+			want = modulePath
+		}
+		if !slices.Contains(got, want) {
+			t.Errorf("整个模块的闭包里没认出 %s (认出的: %v)", want, got)
+		}
+	}
+	synthetic := []string{modulePath + "/sociallogin", modulePath + "/federation", modulePath + "/localaccount/memstore",
+		modulePath + "/internal/background", modulePath + "/i18nx"}
+	if got := reachedPackages(synthetic, socialLoginMustNotReach); !slices.Equal(got, []string{modulePath + "/localaccount/memstore"}) {
+		t.Errorf("人为的闭包: 得到 %v, 期望只认出 localaccount/memstore", got)
+	}
+}
 
 func TestLocalAccount_引用闭包不含上游与签发的包(t *testing.T) {
 	for dir, pattern := range map[string]string{".": "./localaccount/...", "localaccount/redisstore": "./..."} {
@@ -37,9 +73,10 @@ func TestLocalAccount_引用闭包不含上游与签发的包_阳性对照(t *te
 			t.Errorf("入口包的闭包里没认出 %s (认出的: %v)", want, got)
 		}
 	}
-	synthetic := []string{modulePath + "/localaccount", modulePath + "/store/sqlstore", modulePath + "/rpx", modulePath + "/account"}
-	if got := reachedPackages(synthetic, localAccountMustNotReach); !slices.Equal(got, []string{modulePath + "/store/sqlstore"}) {
-		t.Errorf("人为的闭包: 得到 %v, 期望只认出 store/sqlstore", got)
+	synthetic := []string{modulePath + "/localaccount", modulePath + "/store/sqlstore", modulePath + "/rpx", modulePath + "/account",
+		modulePath + "/sociallogin"}
+	if got := reachedPackages(synthetic, localAccountMustNotReach); !slices.Equal(got, []string{modulePath + "/store/sqlstore", modulePath + "/sociallogin"}) {
+		t.Errorf("人为的闭包: 得到 %v, 期望只认出 store/sqlstore 与 sociallogin", got)
 	}
 }
 
