@@ -90,6 +90,9 @@ type embeddedHost struct {
 	links   []idp.LinkResult
 	reauths []idp.ReauthResult
 	signIns int
+	// passwords 有本地口令的账号 (本地账号模块的替身: AccountPolicy.Local.SignInMethods 数它); notices 收到的通知
+	passwords map[account.UserID]bool
+	notices   []account.MethodChange
 }
 
 // appSession 应用自己的登录状态。
@@ -142,7 +145,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	}
 	h := &embeddedHost{
 		target: target, upstream: upstream, accounts: account.NewMemoryStore(), issuer: issuer,
-		identityKey: upstream.URL, sessions: map[string]*appSession{},
+		identityKey: upstream.URL, sessions: map[string]*appSession{}, passwords: map[account.UserID]bool{},
 	}
 	engine, err := idp.NewEngine(idp.Config{
 		Issuer:     issuer,
@@ -150,10 +153,10 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		SigningKey: key,
 		Secret:     rand.Text() + rand.Text(),
 		Accounts:   h.accounts,
-		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号
+		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号; 本地口令的条数由测试给 (h.passwords)
 		AccountPolicy: account.Policy{Username: account.NoUsername, Admit: func(_ context.Context, id account.UpstreamIdentity) bool {
 			return !strings.HasPrefix(id.Subject, notAdmittedPrefix)
-		}},
+		}, Local: account.LocalAccountHooks{SignInMethods: h.passwordCount, MethodsChanged: h.methodsChanged}},
 		Records:                  store.NewMemory(),
 		Clients:                  clients,
 		TrustedClientURLPrefixes: prefixes,

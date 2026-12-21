@@ -201,3 +201,25 @@ func (p *PasswordSettings) Remove(ctx context.Context, proof Authentication) err
 	a.notifyUser(ctx, user.ID, messages.NoticePasswordRemoved)
 	return nil
 }
+
+// EngineHooks 用法 ③ (与 Engine 一起内置): 交给 idp.Config.AccountPolicy.Local 的几样 ——
+//   - 本地口令也算一种登录方式: Engine 解绑上游时「最后一种不能去掉」算上它; 有口令的账号经上游登录时不被覆盖邮箱
+//   - 注销时清本模块的数据 (Engine.DeleteAccount 的第 4 步 = Deletion.EraseLocalData)
+//   - Engine 绑定、解绑上游之后通知本人 (与 Methods.LinkUpstream / UnlinkUpstream 同样的信: 绑定的不可关, 解绑的可关)
+func (a *Accounts) EngineHooks() account.LocalAccountHooks {
+	return account.LocalAccountHooks{
+		SignInMethods: func(ctx context.Context, userID account.UserID) (int, error) {
+			n, _, err := a.localMethods(ctx, userID)
+			return n, err
+		},
+		EraseLocalData: a.Deletion.EraseLocalData,
+		MethodsChanged: func(ctx context.Context, userID account.UserID, change account.MethodChange) {
+			switch change {
+			case account.UpstreamLinked:
+				a.notifyUser(ctx, userID, messages.NoticeIdentityLinked)
+			case account.UpstreamUnlinked:
+				a.notifyUser(ctx, userID, messages.NoticeIdentityUnlinked)
+			}
+		},
+	}
+}
