@@ -62,6 +62,9 @@ type host struct {
 	db       *sql.DB // 第一次装配时打开的连接 (自查直接读应用的表)
 	cfg      embedapp.Config
 	logs     *logCapture
+	// password 测试用户用邮箱与口令登录 (经本地账号模块), 不经上游; byKey 测试用户的 Key → 成员
+	password bool
+	byKey    map[string]account.UserID
 }
 
 func startHost(t *testing.T) *host {
@@ -218,7 +221,18 @@ func (h *host) signIn(t *testing.T, b *conformance.Browser, login *http.Response
 // signInVia 从应用的登录页 (loginURI 带 return) 经上游登录; 返回上游回调之后的响应 (回到 return)。
 func (h *host) signInVia(t *testing.T, b *conformance.Browser, loginURI string, user conformance.TestUser) *http.Response {
 	t.Helper()
-	start := conformance.MustLocation(t, b.Get(t, h.issuer+loginURI))
+	if h.password {
+		return h.passwordSignInVia(t, b, loginURI, user)
+	}
+	page := conformance.Body(t, b.Get(t, h.issuer+loginURI))
+	m := upstreamLink.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("应用的登录页上没有「用上游登录」: %s", page)
+	}
+	start, err := url.Parse(htmlUnescape(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if start.Path != embedapp.Mount+"/federation/"+upstreamName+"/start" {
 		t.Fatalf("应用的登录页跳到了 %s, 期望身份内核的上游登录入口 (在 %s 下)", start, embedapp.Mount)
 	}
@@ -230,6 +244,9 @@ func (h *host) signInVia(t *testing.T, b *conformance.Browser, loginURI string, 
 	back := conformance.MustLocation(t, b.Get(t, toUpstream.String()))
 	return b.Get(t, back.String())
 }
+
+// upstreamLink 登录页上「用上游登录」的链接。
+var upstreamLink = regexp.MustCompile(`<a href="([^"]+)">用上游登录</a>`)
 
 var hiddenInput = regexp.MustCompile(`<input type="hidden" name="([a-z_]+)" value="([^"]*)">`)
 
@@ -280,6 +297,13 @@ func (h *host) revokeConsent(t *testing.T, b *conformance.Browser, user conforma
 func (h *host) memberOf(t *testing.T, user conformance.TestUser) *account.User {
 	t.Helper()
 	members := h.app.Members()
+	if h.password {
+		u, err := members.GetUserByID(context.Background(), h.byKey[user.Key])
+		if err != nil || u == nil {
+			t.Fatalf("查不到测试用户 %s 的成员: %v", user.Key, err)
+		}
+		return u
+	}
 	fi, err := members.GetIdentity(context.Background(), h.upstream.URL, user.Key)
 	if err != nil || fi == nil {
 		t.Fatalf("查不到测试用户 %s 的登录方式: %v", user.Key, err)

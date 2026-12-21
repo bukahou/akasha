@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	localsql "github.com/bukahou/akasha/pkg/idp/localaccount/sqlstore"
 	"github.com/bukahou/akasha/pkg/idp/store/sqlstore"
 )
 
@@ -44,21 +45,31 @@ CREATE TABLE app_signing_key (
 );
 `
 
-// Migrations 应用的迁移, 按顺序: 第 1 步应用自己的表, 之后是身份内核协议状态表的编号建表步骤 (sqlstore 给的,
-// 每一步原样放进来; 库升级时在后面追加, 已有的步骤不改)。启动时 New 核对版本 (checkSchema)。
+// appSchemaDeleting 应用的第 2 步: 成员加「正在注销」的标记 (注销编排的第一步写它, 之后成员不能再用)。
+const appSchemaDeleting = `ALTER TABLE members ADD COLUMN deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1));`
+
+// Migrations 应用的迁移, 按顺序 (只在后面追加, 已有的步骤不改): 应用自己的表、身份内核协议状态表与本地账号表的编号建表
+// 步骤 (库给的, 每一步原样放进来; 库升级时把新的一步追加在最后)。启动时 New 核对版本 (checkSchema)。
 func Migrations() []string {
-	steps := []string{appSchema}
-	for _, s := range sqlstore.SQLite.Migrations(sqlstore.ComponentRecords) {
-		steps = append(steps, s.Script())
+	records := sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)
+	local := localsql.SQLite.Migrations()
+	return []string{
+		appSchema,
+		records[0].Script(),
+		records[1].Script(), // 稳定键的墓碑 (注销用)
+		appSchemaDeleting,
+		local[0].Script(), // 本地账号: 口令、计数、吊销纪元等
 	}
-	return steps
 }
 
-// checkSchema 协议状态表的结构版本不够就拒绝启动 (迁移没跑)。早先按 RecordsSchema 的整段语句建好表的库:
+// checkSchema 协议状态表与本地账号表的结构版本不够就拒绝启动 (迁移没跑)。早先按 RecordsSchema 的整段语句建好表的库:
 // 先执行 sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords) 给的语句补登版本。
 func checkSchema(ctx context.Context, db *sql.DB) error {
 	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
 		return fmt.Errorf("embedapp: 协议状态表的结构版本不够 (先执行 Migrations): %w", err)
+	}
+	if err := localsql.CheckSchema(ctx, db, localsql.SQLite); err != nil {
+		return fmt.Errorf("embedapp: 本地账号表的结构版本不够 (先执行 Migrations): %w", err)
 	}
 	return nil
 }

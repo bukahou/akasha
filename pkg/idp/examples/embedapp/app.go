@@ -8,10 +8,14 @@
 //   - 端点挂在 /oauth 下 (Config.Mount); 两份发现文档仍在根的 /.well-known/
 //   - 应用自己的登录会话 (sessions.go)、「继续授权」页、自己画的同意界面、「已授权的应用」页 (pages.go);
 //     认人与挡跨站是应用的事, 库信任应用交来的身份
-//   - 上游登录由库构造与处理; 成功后交给应用建会话 (AfterUpstream), 失败交给应用 (UpstreamFailed)
+//   - 本地账号模块与身份内核一起内置 (用法 ③): 邮箱与口令登录 (localaccount; 口令、计数、吊销纪元在库的表里, 成员表实现
+//     找人、建号、上游身份关联、停用与删除, members_local.go); 会话记着认证方式, 交给身份内核写进 id_token 的 amr
+//   - 上游登录由库构造与处理; 成功后汇入本地账号模块的登录出口再建会话 (AfterUpstreamWithIdentity), 失败交给应用 (UpstreamFailed)
+//   - 「登录方式」页: 列出、绑定上游 (BeginLink, 由带 CSRF 令牌的 POST 发起)、解绑; 注销 (DeleteAccount 跑完整的编排)
+//     (account_pages.go)
 //   - 事件通知写进应用的日志
 //
-// 黑盒套件 (conformance) 对它跑一遍 (conformance_test.go)。
+// 黑盒套件 (conformance) 对它跑两遍: 经上游登录 (conformance_test.go)、用口令登录 (password_test.go)。
 package embedapp
 
 import (
@@ -29,6 +33,8 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/keys"
+	"github.com/bukahou/akasha/pkg/idp/localaccount"
+	localsql "github.com/bukahou/akasha/pkg/idp/localaccount/sqlstore"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 	"github.com/bukahou/akasha/pkg/idp/store/sqlstore"
@@ -74,6 +80,7 @@ var DefaultTTL = op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour,
 // App 示例应用。
 type App struct {
 	engine   *idp.Engine
+	accounts *localaccount.Accounts
 	members  *Members
 	sessions *sessions
 	upstream string
@@ -110,6 +117,23 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		members: NewMembers(cfg.DB), sessions: newSessions(), upstream: cfg.Upstream.Name,
 		secure: idp.IssuerIsHTTPS(cfg.Issuer), logger: cfg.Logger, mux: http.NewServeMux(),
 	}
+	// 本地账号模块 (用法 ③): 口令、失败计数、吊销纪元放在库的 localaccount/sqlstore 表里, 成员表由应用实现那几个小接口
+	localStore, err := localsql.NewStore(cfg.DB, localsql.SQLite)
+	if err != nil {
+		return nil, err
+	}
+	a.accounts, err = localaccount.NewAccounts(localaccount.Config{
+		Users: a.members, Identifiers: a.members, Creator: a.members, Identities: a.members,
+		Passwords: localStore, LoginCounters: localStore, Epochs: localStore,
+		// 这个应用用邮箱登录 (没有用户名)
+		Policy:    localaccount.Policy{Identifiers: []localaccount.IdentifierKind{localaccount.IdentifierEmail}},
+		SourceKey: sourceOf,
+		Events:    a.logEvent,
+		Logger:    cfg.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
 	a.engine, err = idp.NewEngine(idp.Config{
 		Issuer:     cfg.Issuer,
 		Mount:      Mount,
@@ -117,19 +141,26 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		PublicKeys: publicKeys,
 		Secret:     cfg.Secret,
 		Accounts:   a.members,
-		// 没有用户名
-		AccountPolicy:            account.Policy{Username: account.NoUsername},
-		Records:                  records,
+		// 没有用户名; 本地账号模块交来的几样: 口令也算一种登录方式 (解绑时、有口令的成员不被上游覆盖邮箱)、注销时清本地数据、
+		// 绑定与解绑的通知
+		AccountPolicy: account.Policy{Username: account.NoUsername, Local: a.accounts.EngineHooks()},
+		Records:       records,
+		// 绑定、解绑与注销: 成员表管上游身份关联与停用 / 删除; 协议状态表管按用户清理与稳定键的墓碑
+		Identities:               a.members,
+		Tombstones:               records,
+		Deletion:                 idp.DeletionConfig{Eraser: a.members, Grants: records},
 		Clients:                  cfg.Clients,
 		TrustedClientURLPrefixes: cfg.TrustedClientURLPrefixes,
 		ClientMetadataTransport:  cfg.ClientMetadataTransport,
 		Resources:                cfg.Resources,
 		Upstreams:                []federation.OIDCUpstream{cfg.Upstream},
 		SignIn: idp.SignIn{
-			ResumeURL:      func(next string) string { return pathContinue + "?next=" + url.QueryEscape(next) },
-			AfterUpstream:  a.afterUpstream,
-			UpstreamFailed: a.upstreamFailed,
-			EndSession:     a.endSession,
+			ResumeURL:                 func(next string) string { return pathContinue + "?next=" + url.QueryEscape(next) },
+			AfterUpstreamWithIdentity: a.afterUpstream,
+			UpstreamFailed:            a.upstreamFailed,
+			EndSession:                a.endSession,
+			SessionUser:               a.sessionUser,
+			AfterLink:                 a.afterLink,
 		},
 		Events:        a.logEvent,
 		TTL:           cfg.TTL,
@@ -146,12 +177,20 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.mux.HandleFunc("POST "+pathConsent, a.decideConsent)
 	a.mux.HandleFunc("GET "+pathApps, a.showApps)
 	a.mux.HandleFunc("POST "+pathRevoke, a.revokeApp)
+	a.mux.HandleFunc("POST "+pathPasswordLogin, a.passwordLogin)
+	a.mux.HandleFunc("GET "+pathMethods, a.showMethods)
+	a.mux.HandleFunc("POST "+pathLink, a.beginLink)
+	a.mux.HandleFunc("POST "+pathUnlink, a.unlink)
+	a.mux.HandleFunc("POST "+pathDelete, a.deleteAccount)
 	a.mux.HandleFunc("GET /readyz", a.ready)
 	return a, nil
 }
 
-// Handler 应用的全部路由 (身份内核的端点 + 应用的页面)。
-func (a *App) Handler() http.Handler { return a.mux }
+// Handler 应用的全部路由 (身份内核的端点 + 应用的页面); 请求的来源 (对端地址) 放进 ctx, 口令登录按来源计数。
+func (a *App) Handler() http.Handler { return withSource(a.mux) }
+
+// Accounts 本地账号模块 (测试与管理功能用)。
+func (a *App) Accounts() *localaccount.Accounts { return a.accounts }
 
 // Engine 身份内核 (测试与管理功能用)。
 func (a *App) Engine() *idp.Engine { return a.engine }
