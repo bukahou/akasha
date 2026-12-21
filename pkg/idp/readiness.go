@@ -3,25 +3,19 @@ package idp
 import (
 	"context"
 	"errors"
+
+	"github.com/bukahou/akasha/pkg/idp/internal/readiness"
 )
 
-// ReadinessCheck 一项就绪检查。Optional 的没通过时实例照样就绪, 只在结果里标明 (只影响部分功能)。
-type ReadinessCheck struct {
-	Name     string
-	Optional bool
-	Probe    func(ctx context.Context) error
-}
+// ReadinessCheck 一项就绪检查 (Name、Optional、Probe)。Optional 的没通过时实例照样就绪, 只在结果里标明 (只影响部分功能)。
+// 与第三方登录入口 (sociallogin) 的就绪检查项是同一个类型。
+type ReadinessCheck = readiness.Check
 
 // Readiness 就绪检查项: 当前签名公钥在公布的公钥集里; 各上游现在能不能用 (非必需项:
 // 上游没就绪只影响用它登录, /token、/jwks、/userinfo 不依赖它)。
 func (e *Engine) Readiness() []ReadinessCheck {
 	checks := []ReadinessCheck{signingKeyCheck(e.signer.Kid(), e.keySet)}
-	for _, p := range e.upstream {
-		checks = append(checks, ReadinessCheck{Name: "upstream-" + p.Name(), Optional: true, Probe: func(context.Context) error {
-			return p.Ready()
-		}})
-	}
-	return checks
+	return append(checks, readiness.UpstreamChecks(e.upstream)...)
 }
 
 // publishedKeys 在用公钥集里查得到哪些 kid (keys.ActiveKeySet)。

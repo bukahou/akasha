@@ -4,14 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
-	"sync"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/internal/background"
 	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/login"
 	"github.com/bukahou/akasha/pkg/idp/op"
@@ -46,7 +45,7 @@ type Engine struct {
 	logger  *slog.Logger
 	events  audit.Observer
 	// taskRestart 后台任务 panic 之后的重启退避 (零值 = 默认; 测试里改小)
-	taskRestart restartBackoff
+	taskRestart background.Backoff
 	// acct 内置形里与账号有关的入口 (绑定、解绑、注销; 见 accountside.go); 托管形为 nil
 	acct *accountSide
 }
@@ -321,39 +320,26 @@ func (e *Engine) Register(mux *http.ServeMux) {
 // (登录页、同意页、上游往返) 都是浏览器顶级导航。
 func (e *Engine) Endpoints() []Endpoint { return op.EndpointsAt(e.mount) }
 
-// discoverer 后台取发现文档的上游 (federation.OIDCProvider)。
-type discoverer interface {
-	RunDiscovery(ctx context.Context)
-}
-
 // Run 后台任务, 阻塞到 ctx 取消且全部任务退出: 定期删除过期的一次性凭证; 定期刷新在用公钥集;
-// 还没取到发现文档的上游接着取 (有退避, 取到即停)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (supervise):
+// 还没取到发现文档的上游接着取 (有退避, 取到即停)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (background.Supervisor):
 // 任务会调宿主给的实现 (Records 等), 那里的 panic 不能带倒宿主进程。重启不设次数上限; 事件 engine.task_panicked
 // 算降级 (日志里带调用栈), 宿主要对它告警: 拦下之后宿主实现里的状态 (没释放的锁等) 不可知。
 func (e *Engine) Run(ctx context.Context) {
-	tasks := []backgroundTask{{name: taskJanitor, run: e.janitor.Run}, {name: taskPublicKeys, run: e.keySet.RunRefresh}}
-	for _, p := range e.upstream {
-		if d, ok := p.(discoverer); ok {
-			tasks = append(tasks, backgroundTask{name: taskUpstreamDiscovery, provider: p.Name(), run: d.RunDiscovery})
-		}
-	}
-	var wg sync.WaitGroup
-	for _, t := range tasks {
-		wg.Go(func() { e.supervise(ctx, t) })
-	}
-	wg.Wait()
+	tasks := []background.Task{{Name: taskJanitor, Run: e.janitor.Run}, {Name: taskPublicKeys, Run: e.keySet.RunRefresh}}
+	tasks = append(tasks, background.UpstreamDiscoveryTasks(e.upstream)...)
+	background.Supervisor{Logger: e.logger, Events: e.events, Backoff: e.taskRestart}.RunAll(ctx, tasks)
 }
 
 // resumeAtLogin 带着停车的请求 (或要回到的页面) 去登录页。登录页的地址只由 login 生成,
 // op、consent、federation 都经注入拿到它 (它们不依赖 login)。
 func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
-// IssuerIsHTTPS issuer 是否 https —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的 Secure 由它决定,
-// 只认小写的 https:// (NewEngine 拒绝别的写法, 所以两者一致),
+// IssuerIsHTTPS issuer 是否 https (同 federation.OriginIsHTTPS) —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的
+// Secure 由它决定, 只认小写的 https:// (NewEngine 拒绝别的写法, 所以两者一致),
 // 宿主的 HSTS 等也该用它, 而不是各自另配一个开关 (两个开关就可能一个开一个关, 而 issuer 本身已经说明了
 // 对外是不是 https)。判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求永远是
 // 明文 HTTP (r.TLS 恒为 nil)。
-func IssuerIsHTTPS(issuer string) bool { return strings.HasPrefix(issuer, "https://") }
+func IssuerIsHTTPS(issuer string) bool { return federation.OriginIsHTTPS(issuer) }
 
 // log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
 func (e *Engine) log() *slog.Logger {

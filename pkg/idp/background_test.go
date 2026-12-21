@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/internal/background"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
@@ -74,7 +75,7 @@ func TestRun_后台任务panic之后重启(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.taskRestart = restartBackoff{min: 10 * time.Millisecond, max: 40 * time.Millisecond}
+	e.taskRestart = background.Backoff{Min: 10 * time.Millisecond, Max: 40 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.Run(ctx); close(done) }()
@@ -99,7 +100,7 @@ func TestRun_退避中取消即返回(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.taskRestart = restartBackoff{min: time.Hour, max: time.Hour}
+	e.taskRestart = background.Backoff{Min: time.Hour, Max: time.Hour}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.Run(ctx); close(done) }()
@@ -146,7 +147,7 @@ func TestRun_后台任务panic的日志带调用栈(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.taskRestart = restartBackoff{min: 10 * time.Millisecond, max: 40 * time.Millisecond}
+	e.taskRestart = background.Backoff{Min: 10 * time.Millisecond, Max: 40 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.Run(ctx); close(done) }()

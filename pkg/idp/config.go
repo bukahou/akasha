@@ -8,9 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -219,22 +216,18 @@ var (
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
 
-// mountShape Mount 的形状: 以 / 开头, 段与段之间一个 /, 只含 URL 路径里不用编码的字符。
-var mountShape = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
-
 // validate 必填项与上游名不重复。
 func (c *Config) validate() error {
 	var errs []error
 	if c.Issuer == "" {
 		errs = append(errs, errNoIssuer)
-	} else if !strings.HasPrefix(c.Issuer, "https://") && !strings.HasPrefix(c.Issuer, "http://") {
+	} else if err := federation.CheckOrigin(c.Issuer); errors.Is(err, federation.ErrOriginScheme) {
 		errs = append(errs, errIssuerScheme)
-	} else if u, err := url.Parse(c.Issuer); err != nil || u.Scheme == "" || u.Host == "" ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+	} else if err != nil {
 		errs = append(errs, errIssuerHasPath)
 	}
 	if c.Mount != "" {
-		if !mountShape.MatchString(c.Mount) || strings.HasPrefix(c.Mount, "/.well-known") {
+		if !federation.ValidMount(c.Mount) {
 			errs = append(errs, errBadMount)
 		} else if !c.SignIn.embedded() {
 			errs = append(errs, errMountNeedsSignIn)
@@ -272,12 +265,8 @@ func (c *Config) validate() error {
 	if c.Clients == nil {
 		errs = append(errs, errNoClients)
 	}
-	seen := map[string]bool{}
-	for _, u := range c.Upstreams {
-		if seen[u.Name] {
-			errs = append(errs, fmt.Errorf("%w: %q", errDupUpstream, u.Name))
-		}
-		seen[u.Name] = true
+	for _, name := range federation.DuplicateUpstreamNames(c.Upstreams) {
+		errs = append(errs, fmt.Errorf("%w: %q", errDupUpstream, name))
 	}
 	return errors.Join(errs...)
 }

@@ -31,7 +31,12 @@ import (
 var declaredDeps = map[string][]string{
 	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
 	// 内置形的句柄与 rp 的默认回跳判据 (只认本站路径) 也在这里
-	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+	// 后台任务的看守与就绪检查项的类型在 internal (与第三方登录入口共用)
+	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "internal", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+
+	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
+	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造
+	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
 	"audit": {"account"},

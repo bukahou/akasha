@@ -30,7 +30,7 @@ var (
 	// ErrAccountDisabled 账号不存在或现在不能用 (Enabled 为 false)
 	ErrAccountDisabled = errors.New("账号不可用")
 	// ErrUnknownUpstream 没有这个名字的上游
-	ErrUnknownUpstream = errors.New("没有这个上游")
+	ErrUnknownUpstream = federation.ErrUnknownUpstream
 	// ErrUpstreamUnavailable 上游暂不可用 (还没取到它的发现文档), 稍后重试
 	ErrUpstreamUnavailable = federation.ErrUpstreamUnavailable
 	// ErrIdentityTaken 要绑的上游身份已属于另一个账号 (不合并)
