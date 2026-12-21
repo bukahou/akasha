@@ -32,7 +32,6 @@ type userRow struct {
 type directory struct {
 	mu       sync.Mutex
 	rows     map[account.UserID]*userRow
-	links    map[account.UserID][]account.FederatedIdentity
 	next     int
 	failFind bool
 	failLoad bool
@@ -46,63 +45,7 @@ type directory struct {
 }
 
 func newDirectory() *directory {
-	return &directory{rows: map[account.UserID]*userRow{}, links: map[account.UserID][]account.FederatedIdentity{}}
-}
-
-// link 给账号绑一个上游身份 (IdentityLinker 的数据)。
-func (d *directory) link(id account.UserID, provider, subject string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.links[id] = append(d.links[id], account.FederatedIdentity{UserID: id, Provider: provider, Subject: subject})
-}
-
-func (d *directory) GetIdentity(_ context.Context, provider, subject string) (*account.FederatedIdentity, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.failFind {
-		return nil, errStoreDown
-	}
-	for _, list := range d.links {
-		for _, fi := range list {
-			if fi.Provider == provider && fi.Subject == subject {
-				return &fi, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
-func (d *directory) ListIdentities(_ context.Context, id account.UserID) ([]account.FederatedIdentity, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return slices.Clone(d.links[id]), nil
-}
-
-// AddIdentity (provider, subject) 全表唯一 (与数据库的唯一约束相当)。
-func (d *directory) AddIdentity(_ context.Context, id account.UserID, fi account.FederatedIdentity) error {
-	d.mu.Lock()
-	if d.failSave {
-		d.mu.Unlock()
-		return errStoreDown
-	}
-	for _, list := range d.links {
-		for _, x := range list {
-			if x.Provider == fi.Provider && x.Subject == fi.Subject {
-				d.mu.Unlock()
-				return account.ErrIdentityTaken
-			}
-		}
-	}
-	d.mu.Unlock()
-	d.link(id, fi.Provider, fi.Subject)
-	return nil
-}
-
-func (d *directory) RemoveIdentity(_ context.Context, id account.UserID, provider, subject string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.links[id] = slices.DeleteFunc(d.links[id], func(fi account.FederatedIdentity) bool { return fi.Provider == provider && fi.Subject == subject })
-	return nil
+	return &directory{rows: map[account.UserID]*userRow{}}
 }
 
 func (d *directory) add(username, email string, verified bool, hash string) account.UserID {
@@ -272,7 +215,7 @@ func (d *directory) MarkDeleting(_ context.Context, id account.UserID) error {
 	return nil
 }
 
-// DeleteUser 删用户行与上游身份 (Eraser); failDelete 时失败一次。
+// DeleteUser 删用户行 (Eraser); failDelete 时失败一次。
 func (d *directory) DeleteUser(_ context.Context, id account.UserID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -281,7 +224,6 @@ func (d *directory) DeleteUser(_ context.Context, id account.UserID) error {
 		return errStoreDown
 	}
 	delete(d.rows, id)
-	delete(d.links, id)
 	return nil
 }
 
@@ -520,7 +462,7 @@ func tryHarness(t *testing.T, mutate ...func(c *localaccount.Config)) (*harness,
 		codes: memstore.NewCodes(), epochs: memstore.NewEpochs(), source: "203.0.113.7"}
 	h.sessions = memstore.NewSessions(memstore.WithClock(h.clk.now))
 	cfg := localaccount.Config{
-		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Identities: h.dir, Profiles: h.dir, Eraser: h.dir,
+		Users: h.dir, Identifiers: h.dir, Creator: h.dir, Passwords: h.dir, Profiles: h.dir, Eraser: h.dir,
 		Flows: memstore.NewFlows(memstore.WithClock(h.clk.now)), LoginCounters: h.counters, Codes: h.codes,
 		Revoker: h.sessions, Epochs: h.epochs, Messages: h.box,
 		Policy: localaccount.Policy{

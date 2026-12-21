@@ -125,16 +125,8 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 `pkg/idp/localaccount`：应用自己的账号（用户名、邮箱、口令）的认证、找回、会话与管理，只给 Go 门面
 （`localaccount.NewAccounts` → `SignIn`、`StepUp`、`Registration`、`Recovery`、`Password`、`Identifiers`、`Methods`、
 `Sessions`、`Deletion`、`Admin`）与应用要实现的小接口，不给页面与 HTTP 处理器。用户模型（表、编号、角色、状态）归应用，
-库只看 `account.User` 的几个字段。两种用法：
-
-- 只用这个模块、不嵌 `Engine`：第三方登录由应用自己当 OIDC 客户端（`pkg/idp/rp`）。
-- 与 `Engine` 一起内置：本地账号与上游登录进同一个账号。本模块的 `Config` 设 `PairedWithEngine`（注销只走 `Engine` 的入口，
-  本模块的 `Deletion.Delete`、`Admin.DeleteAccount` 回配置错误），装配时把 `accounts.EngineHooks()` 放进 `AccountPolicy.Local`
-  （口令也算一种登录方式；有口令的账号经上游登录时不被覆盖邮箱、上游没给的名字与头像不被清空；注销时清本模块的数据；绑定、解绑的通知）；
-  绑定与上游再认证的往返由 `Engine.BeginLink` / `BeginReauth` 走（由应用已认证、防跨站的后端请求发起），解绑与列出用
-  `Engine.UnlinkUpstream` / `LinkedUpstreams`，注销用 `Engine.DeleteAccount` / `AdminDeleteAccount`（八步走完：另清授权码、
-  refresh、同意记录、pairwise 映射，删用户之前把稳定键记进墓碑，同一个上游身份再来登录不会拿回已注销账号的 sub）；
-  会话里的 `Authentication.AMR` 交给 `idp.Authenticated.AMR`，写进 id_token 的 `amr`。
+库只看 `account.User` 的几个字段。不嵌 `Engine`；第三方登录由应用自己当 OIDC 客户端（`pkg/idp/rp`）或另用内置的
+`Engine`，两种账号互不相通（不绑定、不合并，同一个邮箱可以各有一个账号）。
 
 登录与近期认证是流程：每一步说下一步能做什么（只开口令、没有待办时一次调用就走完）。口令新哈希用 argon2id、
 存量 bcrypt 登录时就地升级；内置常用口令表；失败按账号与来源两维计数；各种码只存 HMAC、一次性；

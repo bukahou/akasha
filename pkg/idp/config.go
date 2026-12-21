@@ -141,11 +141,10 @@ type SignIn struct {
 	// AfterLink 给了 = 开绑定 (Engine.BeginLink; 还要 Config.Identities)。绑定往返成功之后调, 应用把浏览器送回 res.Next。
 	// 失败的 (已属别的账号、会话对不上、账号停用……) 交给 UpstreamFailed, Intent 是 federation.IntentLink
 	AfterLink func(w http.ResponseWriter, r *http.Request, res LinkResult)
-	// AfterReauth 给了 = 开上游再认证 (Engine.BeginReauth)。回来的上游身份确认属于这个账号之后调: 用法 ③ 拿 res 喂
-	// accounts.StepUp.WithUpstream; 只嵌 Engine 的应用自己记下再认证的时刻 (res.At)
+	// AfterReauth 给了 = 开上游再认证 (Engine.BeginReauth)。回来的上游身份确认属于这个账号之后调: 应用自己记下再认证的
+	// 时刻 (res.At)
 	AfterReauth func(w http.ResponseWriter, r *http.Request, res ReauthResult)
-	// ReauthWindow 绑定、解绑、注销要的近期认证: 交来的 Authenticated.At 到现在不超过它; 0 = AccountPolicy.Local.ReauthWindow
-	// (用法 ③: 本地账号模块的窗口), 再没有 = DefaultReauthWindow。与 AccountPolicy.Local.ReauthWindow 都给了且不同 → 装配失败
+	// ReauthWindow 绑定、解绑、注销要的近期认证: 交来的 Authenticated.At 到现在不超过它; 0 = DefaultReauthWindow
 	ReauthWindow time.Duration
 
 	// EndSession 可选: RP 发起的登出 (/end_session) 合规时, 让应用结束自己的登录会话。nil = 不调 (库只按规范
@@ -215,12 +214,11 @@ var (
 	errNoClients          = errors.New("Clients 为空")
 	errDupUpstream        = errors.New("Upstreams 里有重名的上游")
 	errSignInHostedOnly   = errors.New("SignIn 的 RequestTTL、AfterUpstream、AfterUpstreamSignIn、UpstreamFailed、SafeNext、EndSession、SessionUser、AfterLink、AfterReauth、ReauthWindow 只在内置形 (ResumeURL 非 nil) 时有意义")
-	errAccountsHostedOnly = errors.New("Identities、Tombstones、Deletion、AccountPolicy.Local 只在内置形有意义 (托管形不开本地账号)")
+	errAccountsHostedOnly = errors.New("Identities、Tombstones、Deletion 只在内置形有意义 (托管形没有这些入口)")
 	errIntentHooks        = errors.New("SignIn.AfterLink 或 AfterReauth 要 SessionUser (回来时核对是同一个用户) 与 UpstreamFailed (失败由应用说明)")
 	errLinkIdentities     = errors.New("SignIn.AfterLink 要 Config.Identities (写上游身份关联)")
 	errDeletionParts      = errors.New("Deletion.Eraser 要 Deletion.Grants (清协议状态) 与 Config.Tombstones (留下稳定键)")
-	errNegativeWindow     = errors.New("SignIn.ReauthWindow 与 AccountPolicy.Local.ReauthWindow 不能为负")
-	errReauthWindows      = errors.New("SignIn.ReauthWindow 与 AccountPolicy.Local.ReauthWindow (本地账号模块的近期认证窗口) 不同: 只给一处, 或给成一样")
+	errNegativeWindow     = errors.New("SignIn.ReauthWindow 不能为负")
 	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 与 AfterUpstreamSignIn 必须给一个")
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
@@ -291,20 +289,15 @@ func (c *Config) validate() error {
 // validateAccountSide 绑定、上游再认证、注销这几样配置是否配齐。
 func (c *Config) validateAccountSide() []error {
 	var errs []error
-	local := c.AccountPolicy.Local
 	if !c.SignIn.embedded() {
-		if c.Identities != nil || c.Tombstones != nil || c.Deletion.configured() ||
-			local.SignInMethods != nil || local.EraseLocalData != nil || local.MethodsChanged != nil || local.ReauthWindow != 0 {
+		if c.Identities != nil || c.Tombstones != nil || c.Deletion.configured() {
 			errs = append(errs, errAccountsHostedOnly)
 		}
 		return errs
 	}
 	s := c.SignIn
-	switch {
-	case s.ReauthWindow < 0 || local.ReauthWindow < 0:
+	if s.ReauthWindow < 0 {
 		errs = append(errs, errNegativeWindow)
-	case s.ReauthWindow > 0 && local.ReauthWindow > 0 && s.ReauthWindow != local.ReauthWindow:
-		errs = append(errs, errReauthWindows)
 	}
 	if (s.AfterLink != nil || s.AfterReauth != nil) && (s.SessionUser == nil || s.UpstreamFailed == nil) {
 		errs = append(errs, errIntentHooks)

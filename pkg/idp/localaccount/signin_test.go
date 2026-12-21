@@ -453,48 +453,6 @@ func TestSignIn_人机验证(t *testing.T) {
 	}
 }
 
-func TestSignIn_上游汇入同一个出口(t *testing.T) {
-	h := newHarness(t, func(c *localaccount.Config) { c.Policy.RequireVerifiedEmail = true })
-	ctx := context.Background()
-	id := h.dir.add("alice", "alice@example.com", true, "")
-	h.dir.link(id, "example", "sub-a")
-	at := h.clk.now().Add(-time.Second)
-	step, err := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-a", At: at, AMR: []string{"pwd"}})
-	auth := mustDone(t, step, err, id)
-	if !slices.Equal(auth.Methods, []localaccount.MethodKind{localaccount.MethodUpstream}) || !slices.Equal(auth.AMR, []string{"pwd"}) || !auth.At.Equal(at) || auth.Level != localaccount.AssuranceAAL1 {
-		t.Fatalf("上游的认证结果: %+v", auth)
-	}
-	step, err = h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-a", AMR: []string{"pwd", "otp", "mfa"}})
-	if auth := mustDone(t, step, err, id); auth.Level != localaccount.AssuranceAAL2 {
-		t.Fatalf("上游声明了多因素应到二级: %+v", auth)
-	}
-	unverified := h.dir.add("bob", "bob@example.com", false, "")
-	h.dir.link(unverified, "example", "sub-b")
-	step, err = h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: unverified, Provider: "example", Subject: "sub-b"})
-	if err != nil || step.State != localaccount.StepNeedAction || !slices.Equal(step.Actions, []localaccount.RequiredAction{localaccount.ActionVerifyEmail}) {
-		t.Fatalf("上游登录同样要做待办: %+v (%v)", step, err)
-	}
-	if _, err := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-b"}); !errors.Is(err, localaccount.CodeInvalidCredentials) {
-		t.Fatalf("别人的上游身份: %v", err)
-	}
-	h.dir.setEnabled(id, false)
-	if _, err := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-a"}); !errors.Is(err, localaccount.CodeAccountDisabled) {
-		t.Fatalf("停用的账号: %v", err)
-	}
-	none := newHarness(t, func(c *localaccount.Config) { c.Identities = nil })
-	if _, err := none.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: "u-404", Provider: "example", Subject: "sub-x"}); !errors.Is(err, localaccount.CodeAccountDisabled) {
-		t.Fatalf("不存在的账号 (应用不给 Identities 时库核对不了绑定): %v", err)
-	}
-	for name, req := range map[string]localaccount.UpstreamSignIn{
-		"缺用户编号": {Provider: "example", Subject: "sub-a"},
-		"缺上游编号": {UserID: id, Provider: "example"},
-	} {
-		if _, err := h.a.SignIn.WithUpstream(ctx, req); !errors.Is(err, localaccount.CodeInvalidRequest) {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-}
-
 func TestSignIn_没配口令(t *testing.T) {
 	a, err := localaccount.NewAccounts(localaccount.Config{Users: newDirectory(), Flows: memstore.NewFlows()})
 	if err != nil {

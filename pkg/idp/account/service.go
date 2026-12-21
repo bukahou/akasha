@@ -60,8 +60,6 @@ type Policy struct {
 	// OnSignIn 经上游登录成功的通知 (created = 这次新建了账号)。在登录的请求里同步调用, 要尽快返回;
 	// panic 会被拦下并记日志, 不影响这次登录。nil = 不通知
 	OnSignIn func(ctx context.Context, u *User, id UpstreamIdentity, created bool)
-	// Local 用法 ③: 本地账号模块交来的几样 (localaccount.Accounts.EngineHooks); 零值 = 没有本地账号模块
-	Local LocalAccountHooks
 }
 
 // ServiceOption 构造 Service 时的可选项。
@@ -238,7 +236,6 @@ const (
 	eventNotAdmitted         = "account.not_admitted"
 	eventOnSignInPanicked    = "account.on_sign_in_panicked"
 	eventStableKeyRandomized = "account.stable_key_randomized"
-	eventLocalMethodsUnknown = "account.local_methods_unknown"
 )
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。

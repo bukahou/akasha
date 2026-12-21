@@ -47,7 +47,6 @@ var (
 type accountSide struct {
 	store      account.Store
 	identities account.IdentityLinker
-	local      account.LocalAccountHooks
 	tombstones account.StableKeyTombstones
 	deletion   DeletionConfig
 	signIn     SignIn
@@ -64,9 +63,6 @@ type accountSide struct {
 func newAccountSide(cfg Config, providers []federation.Provider, failedPage func(http.ResponseWriter, *http.Request, string)) *accountSide {
 	window := cfg.SignIn.ReauthWindow
 	if window <= 0 {
-		window = cfg.AccountPolicy.Local.ReauthWindow
-	}
-	if window <= 0 {
 		window = DefaultReauthWindow
 	}
 	byName := make(map[string]federation.Provider, len(providers))
@@ -74,7 +70,7 @@ func newAccountSide(cfg Config, providers []federation.Provider, failedPage func
 		byName[p.Name()] = p
 	}
 	return &accountSide{
-		store: cfg.Accounts, identities: cfg.Identities, local: cfg.AccountPolicy.Local, tombstones: cfg.Tombstones,
+		store: cfg.Accounts, identities: cfg.Identities, tombstones: cfg.Tombstones,
 		deletion: cfg.Deletion, signIn: cfg.SignIn, window: window,
 		intents:    newIntentCookies(cfg.Secret, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer)),
 		failedPage: failedPage, providers: byName, logger: cfg.Logger, events: cfg.Events, now: time.Now,
@@ -129,29 +125,6 @@ func (a *accountSide) usableUser(ctx context.Context, id account.UserID) (*accou
 	return u, nil
 }
 
-// notifyMethods 绑定、解绑之后通知本人 (用法 ③ 由本地账号模块发信); 它 panic 时拦下并留痕。
-func (a *accountSide) notifyMethods(ctx context.Context, userID account.UserID, change account.MethodChange) {
-	if a.local.MethodsChanged == nil {
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			a.log().ErrorContext(ctx, "登录方式变化的通知 panic, 已忽略", "event", eventNotifyPanicked, "change", string(change))
-		}
-	}()
-	a.local.MethodsChanged(ctx, userID, change)
-}
-
-// localMethods 解绑时数本地凭据的函数 (没有本地账号模块 = 0 条)。
-func (a *accountSide) localMethods(userID account.UserID) account.LocalMethods {
-	return func(ctx context.Context) (int, error) {
-		if a.local.SignInMethods == nil {
-			return 0, nil
-		}
-		return a.local.SignInMethods(ctx, userID)
-	}
-}
-
 // failed 带意图的往返没成功: 发事件, 交给应用的 UpstreamFailed (Intent 已填)。
 func (a *accountSide) failed(w http.ResponseWriter, r *http.Request, f federation.UpstreamFailure, userID account.UserID, detail string) {
 	kind := audit.UpstreamFailed
@@ -170,5 +143,4 @@ func (a *accountSide) failed(w http.ResponseWriter, r *http.Request, f federatio
 const (
 	eventIntentStarted  = "federation.intent_started"
 	eventIntentRejected = "federation.intent_rejected"
-	eventNotifyPanicked = "account.methods_notify_panicked"
 )

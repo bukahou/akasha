@@ -39,16 +39,10 @@ const (
 	NoticePasswordChanged Notice = "password_changed"
 	// NoticePasswordSet 账号加了口令
 	NoticePasswordSet Notice = "password_set"
-	// NoticePasswordRemoved 账号去掉了口令
-	NoticePasswordRemoved Notice = "password_removed"
 	// NoticeRecoveryCompleted 找回完成
 	NoticeRecoveryCompleted Notice = "recovery_completed"
 	// NoticeSetupIssued 管理员发起了重置 (发了设定码)
 	NoticeSetupIssued Notice = "setup_issued"
-	// NoticeIdentityLinked 绑定了一个上游身份
-	NoticeIdentityLinked Notice = "identity_linked"
-	// NoticeIdentityUnlinked 解绑了一个上游身份
-	NoticeIdentityUnlinked Notice = "identity_unlinked"
 	// NoticeAccountDeleted 注销完成
 	NoticeAccountDeleted Notice = "account_deleted"
 
@@ -65,8 +59,8 @@ const (
 // AllNotices 全部通知种类。
 func AllNotices() []Notice {
 	return []Notice{
-		NoticeExistingAccount, NoticeEmailChanged, NoticePasswordChanged, NoticePasswordSet, NoticePasswordRemoved,
-		NoticeRecoveryCompleted, NoticeSetupIssued, NoticeIdentityLinked, NoticeIdentityUnlinked, NoticeAccountDeleted,
+		NoticeExistingAccount, NoticeEmailChanged, NoticePasswordChanged, NoticePasswordSet,
+		NoticeRecoveryCompleted, NoticeSetupIssued, NoticeAccountDeleted,
 		NoticeSecondFactorEnabled, NoticeSecondFactorDisabled, NoticeSecondFactorReset, NoticeRecoveryCodesRegenerated,
 		NoticePasskeyAdded, NoticePasskeyRemoved,
 	}

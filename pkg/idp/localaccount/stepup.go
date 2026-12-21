@@ -45,8 +45,7 @@ type StepUpRequest struct {
 
 // reauthOptions 这个账号此刻能用来再认证的方式:
 //   - 口令: 开了口令、且账号有认得出的口令;
-//   - 邮箱确认码: 开了发码与发信 (此刻可用)、且账号有已验证的邮箱;
-//   - 上游: 配了 Identities、且账号绑了上游身份 (往返由 Engine 或应用的 rp 走, 回来后交 WithUpstream)。
+//   - 邮箱确认码: 开了发码与发信 (此刻可用)、且账号有已验证的邮箱。
 func (a *Accounts) reauthOptions(ctx context.Context, userID account.UserID) ([]flow.Option, error) {
 	var out []flow.Option
 	opt := func(kind MethodKind) flow.Option {
@@ -69,15 +68,6 @@ func (a *Accounts) reauthOptions(ctx context.Context, userID account.UserID) ([]
 		}
 		if email != "" {
 			out = append(out, opt(MethodEmailCode))
-		}
-	}
-	if a.cfg.Identities != nil {
-		ids, err := a.cfg.Identities.ListIdentities(ctx, userID)
-		if err != nil {
-			return nil, wrapError(CodeLookupUnavailable, "读取上游身份失败", err)
-		}
-		if len(ids) > 0 {
-			out = append(out, opt(MethodUpstream))
 		}
 	}
 	return out, nil
@@ -214,35 +204,4 @@ func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*
 		return nil, a.failIfRejected(ctx, handle, st, err)
 	}
 	return a.stepUpPassed(ctx, st, factorOf(MethodEmailCode, a.now()))
-}
-
-// WithUpstream 上游再走一次之后 (往返由 Engine 或应用的 rp 走)。核对: 是同一个账号、回来的上游身份 (Provider, Subject)
-// 绑在这个账号上 (只对上 provider 不够: 偷到会话的人可以用自己的上游账号再认证)、上游认证完成的时刻在这次近期认证
-// 开始之后 (不早于开始那一秒)。不对 → invalid_credentials (句柄照旧可用); 没带 Subject → invalid_request。
-//
-// 多数上游不会真的让用户重输凭据, 上游再认证只证明「上游的会话还在」: 注销这类操作, 页面要再加一步明确的确认。
-func (s *StepUpFlows) WithUpstream(ctx context.Context, handle string, req UpstreamSignIn) (*Step, error) {
-	a := s.a
-	st, err := a.takeStepUp(ctx, handle, MethodUpstream)
-	if err != nil {
-		return nil, err
-	}
-	if req.Provider == "" || req.Subject == "" {
-		return nil, a.restoreStep(ctx, handle, st, newError(CodeInvalidRequest, "上游再认证要带上游名与上游编号"))
-	}
-	at := req.At
-	if at.IsZero() {
-		at = a.now()
-	}
-	if req.UserID != st.UserID || at.Before(st.CreatedAt.Truncate(time.Second)) || at.Sub(a.now()) > clockSkew {
-		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidCredentials, "上游认证的不是这个账号, 或不是这次发起的"))
-	}
-	bound, err := a.upstreamBound(ctx, req)
-	if err != nil {
-		return nil, a.restoreStep(ctx, handle, st, err)
-	}
-	if !bound {
-		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidCredentials, "回来的上游身份没有绑在这个账号上"))
-	}
-	return a.stepUpPassed(ctx, st, upstreamFactor(req.AMR, at))
 }

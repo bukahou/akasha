@@ -116,15 +116,6 @@
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_removed.subject"}}{{template "service" .}}パスワードが削除されました{{end}}
-{{- define "notice.password_removed.text"}}
-アカウントのパスワードが削除されました。今後はパスワードでログインできません。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
 {{- define "notice.recovery_completed.subject"}}{{template "service" .}}パスワードが再設定されました{{end}}
 {{- define "notice.recovery_completed.text"}}
 「パスワードを忘れた」からアカウントのパスワードが再設定されました。
@@ -137,24 +128,6 @@
 {{- define "notice.setup_issued.subject"}}{{template "service" .}}管理者がパスワードの再設定を開始しました{{end}}
 {{- define "notice.setup_issued.text"}}
 管理者があなたのアカウントのパスワード再設定を開始しました。設定コードが別途届きます (または管理者から渡されます)。それを使って新しいパスワードを設定してください。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_linked.subject"}}{{template "service" .}}新しいログイン方法が追加されました{{end}}
-{{- define "notice.identity_linked.text"}}
-アカウントに外部アカウントが連携されました。今後はそれでもログインできます。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_unlinked.subject"}}{{template "service" .}}ログイン方法が削除されました{{end}}
-{{- define "notice.identity_unlinked.text"}}
-アカウントから外部アカウントの連携が解除されました。今後はそれではログインできません。
 
 {{template "not_you" .}}
 

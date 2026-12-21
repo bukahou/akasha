@@ -112,15 +112,6 @@ If this wasn't you, contact help@example.com right away.
 
 — Example
 
-===== notice.password_removed =====
-Subject: [Example] The password of your account was removed
-
-The password of your account was just removed. You can no longer sign in with a password.
-
-If this wasn't you, contact help@example.com right away.
-
-— Example
-
 ===== notice.recovery_completed =====
 Subject: [Example] Your password was reset
 
@@ -134,24 +125,6 @@ If this wasn't you, contact help@example.com right away.
 Subject: [Example] An administrator started a password reset
 
 An administrator started a password reset for your account. You will receive a setup code separately (or the administrator will hand it to you); use it to set a new password.
-
-If this wasn't you, contact help@example.com right away.
-
-— Example
-
-===== notice.identity_linked =====
-Subject: [Example] A new sign-in method was added
-
-An external account was just linked to your account. You can now also sign in with it.
-
-If this wasn't you, contact help@example.com right away.
-
-— Example
-
-===== notice.identity_unlinked =====
-Subject: [Example] A sign-in method was removed
-
-An external account was just unlinked from your account. You can no longer sign in with it.
 
 If this wasn't you, contact help@example.com right away.
 

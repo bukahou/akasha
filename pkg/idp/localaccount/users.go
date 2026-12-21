@@ -33,8 +33,7 @@ type Identifier struct {
 type IdentifierInfo struct {
 	Kind  IdentifierKind
 	Value string
-	// Verified 这个地址是本应用验证过的 (上游给的邮箱只是上游的说法, 不算)。只由本模块的验证流程写 (经 SaveIdentifier、
-	// CreateLocalUser); 与 Engine 一起内置时, 不要映射到上游登录刷新资料的那一列 (account.Profile.EmailVerified), 见 IdentifierStore
+	// Verified 这个地址是本应用验证过的。只由本模块的验证流程写 (经 SaveIdentifier、CreateLocalUser)
 	Verified bool
 }
 
@@ -43,11 +42,6 @@ type IdentifierInfo struct {
 // 比较规则 (大小写、排序规则) 由应用的表定, 库不在 Go 侧另做一份 (两份规则会漂移)。
 // FindByIdentifier 只返回「能交互登录的人」: 服务账号这类由应用挡掉; 不唯一或没验证过的邮箱不要拿来找人。
 // 实现跑一遍 localaccounttest.RunIdentifierStore。
-//
-// 「已验证」(IdentifierInfo.Verified) 是本模块认的: 只由本模块的验证流程写。与 Engine 一起内置 (用法 ③) 时, 上游登录每次
-// 刷新资料会写上游说的 email_verified (account.Store.UpdateProfile) —— 两者要分两列存, 按邮箱找人与 ListIdentifiers
-// 只看本模块那一列。合成一列的两个后果: 只有上游身份的账号, 找回口令的信会发到上游声称的地址; 别的账号的上游声称同一个
-// 已验证邮箱, 按邮箱找人就「不唯一」, 本账号的口令登录与找回都用不了。两列都只描述现在的地址: 一边改了地址, 另一边清零。
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
 	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)

@@ -22,23 +22,20 @@
 // 把 account.NoUsername 当 AccountPolicy.Username。RP 发起的登出合规时交给 SignIn.EndSession (可选), 应用
 // 结束自己的会话 (只能加 Set-Cookie, 回跳由库决定)。
 //
-// 应用把本库用进自己的服务有三种用法 (各包注释里的 ①②③ 指这里): ① 只用本地账号模块 (localaccount)、不嵌 Engine;
-// ② 只嵌 Engine (内置形)、不用本地账号模块 (账号只经上游登录建); ③ 两者都用 (本地账号与上游登录进同一个账号)。
-// 托管形 (akasha 服务) 不在这三种里。
+// 应用把本库用进自己的服务有两种用法 (各包注释里的 ①② 指这里): ① 只用本地账号模块 (localaccount)、不嵌 Engine;
+// ② 只嵌 Engine (内置形)、不用本地账号模块 (账号只经上游登录建)。本地账号与经上游登录的账号互不相通: 本地账号模块
+// 不认识上游身份, Engine 不认识本地凭据。托管形 (akasha 服务) 不在这两种里。
 //
-// 内置形里与账号有关的入口 (托管形一律回 ErrNotEmbedded: akasha 服务不开本地账号): 应用交来的 Authenticated 可以带
-// AMR (认证方式, 写进 id_token 的 amr)。绑定上游与上游再认证的往返 (BeginLink、BeginReauth) 由应用已认证、防跨站的
-// 后端请求发起, 在那个响应上种往返的状态; 回调用 SignIn.SessionUser 核对还是同一个人, 结果交给 SignIn.AfterLink /
-// AfterReauth (这两条往返不建号、不建会话、不改资料)。解绑与列出用 UnlinkUpstream、LinkedUpstreams (最后一种登录方式
-// 不能去掉)。注销用 DeleteAccount / AdminDeleteAccount (account.Deletion 的八步: 停用、本地数据、协议状态、上游撤销、
-// 稳定键进墓碑再删用户)。与本地账号模块 (localaccount) 一起用时, 它的 Config 设 PairedWithEngine (注销只走 Engine 的入口),
-// 装配时把 accounts.EngineHooks() 放进 AccountPolicy.Local; 上游登录用 SignIn.AfterUpstreamSignIn 拿到上游身份 (federation.UpstreamSignIn), 交给
-// accounts.SignIn.WithUpstream。
+// 内置形里与账号有关的入口 (托管形一律回 ErrNotEmbedded): 应用交来的 Authenticated 可以带 AMR (认证方式, 写进
+// id_token 的 amr)。绑定上游与上游再认证的往返 (BeginLink、BeginReauth) 由应用已认证、防跨站的后端请求发起, 在那个
+// 响应上种往返的状态; 回调用 SignIn.SessionUser 核对还是同一个人, 结果交给 SignIn.AfterLink / AfterReauth (这两条往返
+// 不建号、不建会话、不改资料)。解绑与列出用 UnlinkUpstream、LinkedUpstreams (最后一个上游身份不能去掉)。注销用
+// DeleteAccount / AdminDeleteAccount (account.Deletion 的编排: 停用、协议状态、上游撤销、稳定键进墓碑再删用户)。
 //
-// 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事。建会话的提交 (口令登录、
-// 注册后自动登录、设定码登录) 也要挡跨站 (登录 CSRF; 预会话令牌, 或核对 Sec-Fetch-Site / Origin, 如 net/http 的
-// CrossOriginProtection): 否则别的站点能让受害者登进攻击者的账号, 受害者之后发起的绑定 (BeginLink) 把自己的上游身份
-// 交给攻击者 —— 库这一侧的核对 (state、目标用户、意图、会话) 都对得上, 挡不住。续跑页与同意界面
+// 信任边界: 库相信应用传来的身份。认出当前用户、挡跨站请求 (CSRF)、挡点击劫持是应用的事。应用自己建会话的提交也要挡
+// 跨站 (登录 CSRF; 预会话令牌, 或核对 Sec-Fetch-Site / Origin, 如 net/http 的 CrossOriginProtection): 否则别的站点能让
+// 受害者登进攻击者的账号, 受害者之后发起的绑定 (BeginLink) 把自己的上游身份交给攻击者 —— 库这一侧的核对 (state、
+// 目标用户、意图、会话) 都对得上, 挡不住。续跑页与同意界面
 // 不许被别的站点嵌进框架 (CSP frame-ancestors 'none' 或 X-Frame-Options DENY; 透明 iframe 诱导用户点「允许」,
 // 同意凭证挡不住用户本人的点击); 同意界面的 CSP 若限制 form-action, 要放行这次回调的来源 (允许之后会 302 过去,
 // securityheaders.ContentSecurityPolicy 可以直接用)。库保证句柄与同意凭证只能是它签出的、没过期、只对那个用户

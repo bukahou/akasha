@@ -241,8 +241,8 @@ func TestLevel与AMR(t *testing.T) {
 	otp := Factor{Method: "totp", Class: ClassPossession, Level: LevelOne, AMR: []string{"otp"}}
 	passkeyUV := Factor{Method: "passkey", Class: ClassPossession, Level: LevelTwo, AMR: []string{"hwk", "user"}}
 	email := Factor{Method: "email_code", Class: ClassNone, Level: LevelOne}
-	upstream := Factor{Method: "upstream", Class: ClassFederated, Level: LevelOne, AMR: []string{"pwd"}}
-	upstreamMFA := Factor{Method: "upstream", Class: ClassFederated, Level: LevelTwo, AMR: []string{"pwd", "mfa"}}
+	// 单独到二级、自己的 amr 里已带 mfa 的因素 (门面现在没有这种方式; 规则本身不认识具体方式)
+	ownMFA := Factor{Method: "passkey", Class: ClassPossession, Level: LevelTwo, AMR: []string{"hwk", "mfa"}}
 	cases := []struct {
 		name    string
 		factors []Factor
@@ -255,9 +255,7 @@ func TestLevel与AMR(t *testing.T) {
 		{"带用户验证的 passkey 单独到二级", []Factor{passkeyUV}, LevelTwo, []string{"hwk", "user", "mfa"}},
 		{"邮箱验证码只到一级且没有 amr", []Factor{email}, LevelOne, nil},
 		{"口令 + 邮箱验证码 (后者不算因素)", []Factor{pwd, email}, LevelOne, []string{"pwd"}},
-		{"上游没说多因素: 一级", []Factor{upstream}, LevelOne, []string{"pwd"}},
-		{"上游声明了多因素: 二级, 不重复追加 mfa", []Factor{upstreamMFA}, LevelTwo, []string{"pwd", "mfa"}},
-		{"上游 + 口令 (上游不与本地因素凑类别)", []Factor{upstream, pwd}, LevelOne, []string{"pwd"}},
+		{"自带 mfa 的因素: 二级, 不重复追加 mfa", []Factor{ownMFA}, LevelTwo, []string{"hwk", "mfa"}},
 		{"没有因素", nil, LevelNone, nil},
 	}
 	for _, c := range cases {

@@ -113,70 +113,33 @@ func TestStepUp_邮箱确认码(t *testing.T) {
 func TestStepUp_只有给出的方式能用(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	upstreamOnly := h.dir.add("bob", "", false, "")
-	if _, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(upstreamOnly))}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
+	bare := h.dir.add("bob", "", false, "")
+	if _, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(bare))}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("一种方式都没有: %v", err)
 	}
-	h.dir.link(upstreamOnly, "example", "sub-1")
-	step, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(upstreamOnly))})
-	if err != nil || !slices.Equal(step.Offered, []localaccount.MethodKind{localaccount.MethodUpstream}) {
-		t.Fatalf("只有上游: %+v (%v)", step, err)
+	// 只有已验证的邮箱 (没有口令): 只给邮箱确认码
+	emailOnly := h.dir.add("dave", "dave@example.com", true, "")
+	step, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(emailOnly))})
+	if err != nil || !slices.Equal(step.Offered, []localaccount.MethodKind{localaccount.MethodEmailCode}) {
+		t.Fatalf("只有邮箱: %+v (%v)", step, err)
 	}
 	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, "anything at all"); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没给出的方式: %v", err)
 	}
+	// 只有口令 (没有已验证的邮箱): 只给口令
+	passwordOnly := h.user("erin", "", strongPassword)
+	step, err = h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(passwordOnly))})
+	if err != nil || !slices.Equal(step.Offered, []localaccount.MethodKind{localaccount.MethodPassword}) {
+		t.Fatalf("只有口令: %+v (%v)", step, err)
+	}
 	if err := h.a.StepUp.SendEmailCode(ctx, step.Flow); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没给出的方式: %v", err)
-	}
-	signIn, _ := h.a.SignIn.WithUpstream(ctx, localaccount.UpstreamSignIn{UserID: upstreamOnly, Provider: "example", Subject: "sub-1"})
-	if signIn.State != localaccount.StepDone {
-		t.Fatal("准备: 上游登录应直接走完")
 	}
 	// 登录流程的句柄不能拿来走近期认证 (种类不对按过期)
 	h.dir.setMustChange(h.user("carol", "", strongPassword))
 	carol, _ := h.signIn("carol", strongPassword)
 	if _, err := h.a.StepUp.WithPassword(ctx, carol.Flow, strongPassword); !errors.Is(err, localaccount.CodeFlowExpired) {
 		t.Fatalf("登录流程的句柄: %v", err)
-	}
-}
-
-func TestStepUp_上游(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	id := h.dir.add("bob", "", false, "")
-	other := h.dir.add("eve", "", false, "")
-	h.dir.link(id, "example", "sub-1")
-	begin := func(want localaccount.AssuranceLevel) *localaccount.Step {
-		step, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(id)), Want: want})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return step
-	}
-	step := begin(0)
-	h.dir.link(other, "example", "sub-2")
-	for name, req := range map[string]localaccount.UpstreamSignIn{
-		"别的账号":  {UserID: other, Provider: "example", Subject: "sub-2"},
-		"没绑的上游": {UserID: id, Provider: "elsewhere", Subject: "sub-1"},
-		"同一个上游的另一个人 (别人的编号)": {UserID: id, Provider: "example", Subject: "sub-2"},
-		"开始之前的认证":            {UserID: id, Provider: "example", Subject: "sub-1", At: h.clk.now().Add(-time.Minute)},
-	} {
-		if _, err := h.a.StepUp.WithUpstream(ctx, step.Flow, req); !errors.Is(err, localaccount.CodeInvalidCredentials) {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	if _, err := h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example"}); !errors.Is(err, localaccount.CodeInvalidRequest) {
-		t.Fatalf("没带上游编号: %v", err)
-	}
-	done, err := h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-1"})
-	if auth := mustDone(t, done, err, id); !slices.Equal(auth.Methods, []localaccount.MethodKind{localaccount.MethodUpstream}) {
-		t.Fatalf("上游再认证: %+v", auth)
-	}
-	// 要二级: 上游声明了多因素才够
-	step = begin(localaccount.AssuranceAAL2)
-	done, err = h.a.StepUp.WithUpstream(ctx, step.Flow, localaccount.UpstreamSignIn{UserID: id, Provider: "example", Subject: "sub-1", AMR: []string{"pwd", "mfa"}})
-	if auth := mustDone(t, done, err, id); auth.Level != localaccount.AssuranceAAL2 {
-		t.Fatalf("要二级: %+v", auth)
 	}
 }
 

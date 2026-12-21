@@ -116,15 +116,6 @@ A password was just set for your account. You can now also sign in with it.
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_removed.subject"}}{{template "service" .}}The password of your account was removed{{end}}
-{{- define "notice.password_removed.text"}}
-The password of your account was just removed. You can no longer sign in with a password.
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
 {{- define "notice.recovery_completed.subject"}}{{template "service" .}}Your password was reset{{end}}
 {{- define "notice.recovery_completed.text"}}
 The password of your account was just reset with "Forgot password".
@@ -137,24 +128,6 @@ The password of your account was just reset with "Forgot password".
 {{- define "notice.setup_issued.subject"}}{{template "service" .}}An administrator started a password reset{{end}}
 {{- define "notice.setup_issued.text"}}
 An administrator started a password reset for your account. You will receive a setup code separately (or the administrator will hand it to you); use it to set a new password.
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_linked.subject"}}{{template "service" .}}A new sign-in method was added{{end}}
-{{- define "notice.identity_linked.text"}}
-An external account was just linked to your account. You can now also sign in with it.
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_unlinked.subject"}}{{template "service" .}}A sign-in method was removed{{end}}
-{{- define "notice.identity_unlinked.text"}}
-An external account was just unlinked from your account. You can no longer sign in with it.
 
 {{template "not_you" .}}
 

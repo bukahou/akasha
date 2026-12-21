@@ -3,13 +3,8 @@
 //
 // # 怎么用
 //
-// 用法 ① 只用本模块、不嵌 Engine (第三方登录由应用自己当 OIDC 客户端, 经 pkg/idp/rp 接外部的身份服务);
-// 用法 ② 只嵌 Engine、不用本模块 (账号只经上游登录建, 见 pkg/idp 的包说明);
-// 用法 ③ 与 Engine 一起内置 (Config.PairedWithEngine; 装配时把 EngineHooks 交给 Engine, 注销改走 Engine.DeleteAccount /
-// AdminDeleteAccount)。从 ① 走到 ③ 不换本模块。托管形 (akasha 服务) 不启用本模块。
-//
-// 与 Engine 一起内置时, 本模块认的「邮箱已验证」与上游登录刷新的 email_verified 分两列存 (见 IdentifierStore): 本模块那一列
-// 只由本模块的验证流程写。
+// 用法 ① 只用本模块、不嵌 Engine (见 pkg/idp 的包说明)。本模块不认识上游身份: 应用另有第三方登录时, 两种账号互不相通
+// (不绑定、不合并, 同一个邮箱可以各有一个账号)。托管形 (akasha 服务) 不启用本模块。
 //
 // 构造: NewAccounts(Config)。Config 里按开的功能给应用实现的小接口 (UserReader、IdentifierStore、PasswordStore……)
 // 与短期状态的后端 (每一样单独选: memstore、sqlstore、redisstore 或应用自己的)。构造不访问网络、不读写存储。
@@ -29,8 +24,7 @@
 // 放进 ctx。管理员不直接写别人的口令:
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
-// 注销 (用法 ①; 用法 ③ 走 Engine 的注销, 这两个入口回配置错误): Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion
-// 的同一个编排; 应用自己删用户的任何路径都要走它们,
+// 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
 // 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了
 // (拿不到新的近期认证), 账号停在「停用但没删」: 由应用在服务端重试 Admin.DeleteAccount (每一步幂等, 从头走)。
 // 过期数据: RunMaintenance (或自己定时调 PurgeExpired)。
@@ -47,7 +41,7 @@
 //
 // 口令校验只有一个调用点, 用户不存在、认不出的哈希也做等量的工作; 凡与凭据相关的失败对外同一个码;
 // 计数键含提交的原文 (另计找到的账号的存值或大小写折叠之后的键)、各维互相独立; 拒绝不变慢; 各种码只存 HMAC、一次性; refresh 只存哈希, 轮换区分重放与已登出;
-// 不按邮箱认亲; 一个上游身份只属于一个账号; 最后一种登录方式不能去掉; 邮箱验证码不算第二因素;
+// 不按邮箱认亲; 邮箱验证码不算第二因素;
 // 找回不绕过第二因素; 加登录方式与找回一定发通知 (账号有可通知的地址时)。
 //
 // # 从 gokit localauth 换过来
@@ -70,6 +64,6 @@
 //	At                        Time
 //	Detail                    Detail (另有结构化的 Count、Dimension、Reason)
 //
-// 新流程的事件新起名, 不与旧名冲突 (account.created_by_admin、password.rehashed、identity.linked……)。
+// 新流程的事件新起名, 不与旧名冲突 (account.created_by_admin、password.rehashed、account.deleted……)。
 // 没有口令的账号设了口令沿用 password.initialized。
 package localaccount

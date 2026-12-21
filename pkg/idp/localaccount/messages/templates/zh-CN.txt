@@ -116,15 +116,6 @@
 {{template "signature" .}}
 {{end}}
 
-{{- define "notice.password_removed.subject"}}{{template "service" .}}账号已移除密码{{end}}
-{{- define "notice.password_removed.text"}}
-你的账号刚刚移除了密码，以后不能再用密码登录。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
 {{- define "notice.recovery_completed.subject"}}{{template "service" .}}密码已重置{{end}}
 {{- define "notice.recovery_completed.text"}}
 你的账号密码刚刚通过「找回密码」重置。
@@ -137,24 +128,6 @@
 {{- define "notice.setup_issued.subject"}}{{template "service" .}}管理员发起了密码重置{{end}}
 {{- define "notice.setup_issued.text"}}
 管理员为你的账号发起了密码重置。你会另外收到一个设定码（或由管理员转交给你），凭它设置新密码。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_linked.subject"}}{{template "service" .}}账号绑定了新的登录方式{{end}}
-{{- define "notice.identity_linked.text"}}
-你的账号刚刚绑定了一个第三方账号，以后也可以用它登录。
-
-{{template "not_you" .}}
-
-{{template "signature" .}}
-{{end}}
-
-{{- define "notice.identity_unlinked.subject"}}{{template "service" .}}账号解绑了一种登录方式{{end}}
-{{- define "notice.identity_unlinked.text"}}
-你的账号刚刚解绑了一个第三方账号，以后不能再用它登录。
 
 {{template "not_you" .}}
 

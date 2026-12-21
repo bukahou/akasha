@@ -28,13 +28,12 @@ func (e *flakyEpochs) AdvanceEpoch(ctx context.Context, key string, at time.Time
 	return e.Epochs.AdvanceEpoch(ctx, key, at)
 }
 
-// deletable 一个配齐了「要清的东西」的账号: 口令、两条会话、一个待用的设定码、一个上游身份。
+// deletable 一个配齐了「要清的东西」的账号: 口令、两条会话、一个待用的设定码。
 func (h *harness) deletable() (account.UserID, string) {
 	h.t.Helper()
 	id := h.user("alice", "alice@example.com", strongPassword)
 	h.session(id, "one")
 	h.session(id, "two")
-	h.dir.link(id, "up", "s-1")
 	code, err := localaccount.IssueSetupCodeForTest(context.Background(), h.a, id)
 	if err != nil {
 		h.t.Fatal(err)
@@ -82,12 +81,10 @@ func TestDeletion_自助注销(t *testing.T) {
 	if m := h.box.last(t, "alice@example.com"); m.Notice != messages.NoticeAccountDeleted {
 		t.Fatalf("注销完成的通知 (发到注销之前的已验证邮箱): %+v", m)
 	}
-	// 只有第三方登录的账号也能注销 (凭证来自上游)
-	up := h.dir.add("bob", "", false, "")
-	h.dir.link(up, "up", "s-2")
-	proof := localaccount.Authentication{UserID: up, At: h.clk.now(), Methods: []localaccount.MethodKind{localaccount.MethodUpstream}, Level: localaccount.AssuranceAAL1}
-	if _, err := h.a.Deletion.Delete(ctx, proof, localaccount.DeleteHooks{}); err != nil || h.dir.exists(up) {
-		t.Fatalf("只有第三方登录的账号注销: %v", err)
+	// 没有已验证邮箱的账号也能注销: 通知发不出去, 留痕
+	bare := h.dir.add("bob", "", false, "")
+	if _, err := h.a.Deletion.Delete(ctx, h.proof(bare), localaccount.DeleteHooks{}); err != nil || h.dir.exists(bare) {
+		t.Fatalf("没有已验证邮箱的账号注销: %v", err)
 	}
 	if ev, ok := h.ev.find(audit.NotifySkipped); !ok || ev.Reason != string(messages.NoticeAccountDeleted) {
 		t.Fatalf("没有已验证邮箱的账号: 通知留痕 %+v", ev)

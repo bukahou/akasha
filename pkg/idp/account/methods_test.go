@@ -19,10 +19,6 @@ type linkerTable struct {
 	beforeRemove func()
 }
 
-func localCount(n int) account.LocalMethods {
-	return func(context.Context) (int, error) { return n, nil }
-}
-
 var errLinkerDown = errors.New("存储不可用 (测试注入)")
 
 func (l *linkerTable) GetIdentity(_ context.Context, provider, subject string) (*account.FederatedIdentity, error) {
@@ -110,19 +106,17 @@ func TestLinkIdentity_一个上游身份只属于一个账号(t *testing.T) {
 	}
 }
 
-// 「最后一种」在口令与上游的各种组合下: 只有在去掉之后还剩至少一种时才能去掉。
+// 「最后一种」: 只有在去掉之后还剩至少一个上游身份时才能去掉。
 func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		name      string
 		upstreams int
-		local     int
 		want      error
 	}{
-		{"只有一个上游", 1, 0, account.ErrLastSignInMethod},
-		{"一个上游 + 口令", 1, 1, nil},
-		{"两个上游", 2, 0, nil},
-		{"两个上游 + 口令", 2, 1, nil},
+		{"只有一个上游", 1, account.ErrLastSignInMethod},
+		{"两个上游", 2, nil},
+		{"三个上游", 3, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,7 +124,7 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 			for i := range c.upstreams {
 				l.rows = append(l.rows, account.FederatedIdentity{UserID: "u1", Provider: "up", Subject: string(rune('a' + i))})
 			}
-			err := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(c.local))
+			err := account.UnlinkIdentity(ctx, l, "u1", "up", "a")
 			if !errors.Is(err, c.want) {
 				t.Fatalf("err %v, 期望 %v", err, c.want)
 			}
@@ -140,7 +134,7 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 		})
 	}
 	// 没绑在这个账号上 (上游编号不对、身份键不对、是别人的): ErrIdentityNotLinked, 什么都不动
-	l := &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "a"}}}
+	l := &linkerTable{rows: []account.FederatedIdentity{{UserID: "u1", Provider: "up", Subject: "a"}, {UserID: "u1", Provider: "up", Subject: "b"}}}
 	for name, c := range map[string]struct {
 		user              account.UserID
 		provider, subject string
@@ -149,7 +143,7 @@ func TestUnlinkIdentity_最后一种不能去掉(t *testing.T) {
 		"身份键不对 (传了上游名)": {"u1", "up-name", "a"},
 		"别人的身份":         {"u2", "up", "a"},
 	} {
-		if err := account.UnlinkIdentity(ctx, l, c.user, c.provider, c.subject, localCount(1)); !errors.Is(err, account.ErrIdentityNotLinked) || len(l.rows) != 1 {
+		if err := account.UnlinkIdentity(ctx, l, c.user, c.provider, c.subject); !errors.Is(err, account.ErrIdentityNotLinked) || len(l.rows) != 2 {
 			t.Errorf("%s: %v, 期望 ErrIdentityNotLinked 且什么都不动", name, err)
 		}
 	}
@@ -162,9 +156,9 @@ func TestUnlinkIdentity_并发去掉最后两种时至少留下一种(t *testing
 	var second error
 	l.beforeRemove = func() {
 		// 第一个请求数完、动手之前, 另一个请求解绑了 b
-		second = account.UnlinkIdentity(ctx, l, "u1", "up", "b", localCount(0))
+		second = account.UnlinkIdentity(ctx, l, "u1", "up", "b")
 	}
-	first := account.UnlinkIdentity(ctx, l, "u1", "up", "a", localCount(0))
+	first := account.UnlinkIdentity(ctx, l, "u1", "up", "a")
 	if ids, _ := l.ListIdentities(ctx, "u1"); len(ids) == 0 {
 		t.Fatalf("两个都解绑成功了, 账号一种登录方式都不剩 (%v, %v)", first, second)
 	}
@@ -202,9 +196,8 @@ func TestSignInMethodCount(t *testing.T) {
 		removable bool
 	}{
 		{account.SignInMethodCount{}, false},
-		{account.SignInMethodCount{Local: 1}, false},
 		{account.SignInMethodCount{Upstreams: 1}, false},
-		{account.SignInMethodCount{Upstreams: 1, Local: 1}, true},
+		{account.SignInMethodCount{Upstreams: 2}, true},
 		{account.SignInMethodCount{Upstreams: 3}, true},
 	}
 	for _, c := range cases {
@@ -212,7 +205,7 @@ func TestSignInMethodCount(t *testing.T) {
 			t.Errorf("%+v.Removable() = %v", c.c, got)
 		}
 	}
-	if err := (account.SignInMethodCount{Upstreams: 2, Local: 1}).CheckRemoval(3); !errors.Is(err, account.ErrLastSignInMethod) {
+	if err := (account.SignInMethodCount{Upstreams: 3}).CheckRemoval(3); !errors.Is(err, account.ErrLastSignInMethod) {
 		t.Errorf("一次去掉全部三种: %v", err)
 	}
 }

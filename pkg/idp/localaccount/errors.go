@@ -40,12 +40,6 @@ const (
 	CodePasswordRejected Code = "password_rejected"
 	// CodeReauthRequired 敏感操作要近期认证: 交来的认证结果不够新、等级不够或不是同一个人。应用走一遍 StepUp 再来。
 	CodeReauthRequired Code = "reauth_required"
-	// CodeLastSignInMethod 这是账号仅剩的一种登录方式, 不能去掉。
-	CodeLastSignInMethod Code = "last_sign_in_method"
-	// CodeIdentityTaken 这个上游身份已经属于另一个账号 (不合并)。
-	CodeIdentityTaken Code = "identity_taken"
-	// CodeIdentityNotLinked 要解绑的上游身份没有绑在这个账号上 (provider 要的是身份键)
-	CodeIdentityNotLinked Code = "identity_not_linked"
 	// CodeMethodNotAllowed 策略不允许这种方式或这个操作 (如注册关闭、近期认证的这一步不能用这种方式)。
 	CodeMethodNotAllowed Code = "method_not_allowed"
 	// CodeFlowExpired 流程句柄无效: 不存在、已走过、已过期、失败次数到了上限。应用从头开始。
@@ -75,7 +69,7 @@ func AllCodes() []Code {
 	return []Code{
 		CodeInvalidCredentials, CodeThrottled, CodeAccountDisabled, CodeLookupUnavailable, CodeAdmissionDenied,
 		CodeMisconfigured, CodeInvalidCode, CodeUsernameTaken, CodeEmailTaken, CodePasswordRejected,
-		CodeReauthRequired, CodeLastSignInMethod, CodeIdentityTaken, CodeIdentityNotLinked, CodeMethodNotAllowed, CodeFlowExpired,
+		CodeReauthRequired, CodeMethodNotAllowed, CodeFlowExpired,
 		CodeActionRequired, CodeSecondFactorRequired, CodeDeliveryUnavailable, CodeDeliveryFailed, CodeChallengeFailed,
 		CodeUserNotFound, CodeInvalidRequest, CodeInvalidUsername, CodeInvalidEmail,
 	}
@@ -96,9 +90,6 @@ var httpStatus = map[Code]int{
 	CodeEmailTaken:           http.StatusConflict,
 	CodePasswordRejected:     http.StatusUnprocessableEntity,
 	CodeReauthRequired:       http.StatusUnauthorized,
-	CodeLastSignInMethod:     http.StatusConflict,
-	CodeIdentityTaken:        http.StatusConflict,
-	CodeIdentityNotLinked:    http.StatusNotFound,
 	CodeMethodNotAllowed:     http.StatusForbidden,
 	CodeFlowExpired:          http.StatusBadRequest,
 	CodeActionRequired:       http.StatusForbidden,

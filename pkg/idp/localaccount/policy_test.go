@@ -57,7 +57,7 @@ func TestPolicy_不合法的设置在构造时报错(t *testing.T) {
 		"口令最短低于 8":    {Password: PasswordPolicy{MinLength: 7}},
 		"不可关的通知被关掉":   {Notify: NotifyPolicy{Off: []messages.Notice{messages.NoticeRecoveryCompleted}}},
 		"关掉旧地址的改邮箱通知": {Notify: NotifyPolicy{Off: []messages.Notice{messages.NoticeEmailChanged}}},
-		"绑定通知不可关":     {Notify: NotifyPolicy{Off: []messages.Notice{messages.NoticeIdentityLinked}}},
+		"设了口令的通知不可关":  {Notify: NotifyPolicy{Off: []messages.Notice{messages.NoticePasswordSet}}},
 		"不认识的通知":      {Notify: NotifyPolicy{Off: []messages.Notice{"nope"}}},
 		"只用用户名却不必填":   {Identifiers: []IdentifierKind{IdentifierUsername}},
 		"空的标识清单":      {Identifiers: []IdentifierKind{}},
@@ -81,12 +81,12 @@ func TestPolicy_不合法的设置在构造时报错(t *testing.T) {
 }
 
 func TestNoticeMandatory(t *testing.T) {
-	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasswordSet, messages.NoticePasskeyAdded, messages.NoticeSecondFactorEnabled} {
+	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticePasswordSet, messages.NoticePasskeyAdded, messages.NoticeSecondFactorEnabled} {
 		if !NoticeMandatory(n) {
 			t.Errorf("%s 应不可关", n)
 		}
 	}
-	for _, n := range []messages.Notice{messages.NoticePasswordChanged, messages.NoticeIdentityUnlinked, messages.NoticeAccountDeleted} {
+	for _, n := range []messages.Notice{messages.NoticePasswordChanged, messages.NoticeSetupIssued, messages.NoticeAccountDeleted} {
 		if NoticeMandatory(n) {
 			t.Errorf("%s 应可关", n)
 		}

@@ -25,8 +25,6 @@ const (
 	ClassKnowledge Class = "knowledge"
 	// ClassPossession 持有的 (TOTP、恢复码、passkey)。
 	ClassPossession Class = "possession"
-	// ClassFederated 上游身份: 上游做过的认证, 等级由上游给的信息决定 (Factor.Level)。
-	ClassFederated Class = "federated"
 )
 
 // 保证等级。只用到两级。
@@ -35,7 +33,7 @@ const (
 	LevelNone = 0
 	// LevelOne 任何一种方式。
 	LevelOne = 1
-	// LevelTwo 两种不同类别的因素, 或一种单独就到二级的方式 (带用户验证的 passkey、上游声明了多因素)。
+	// LevelTwo 两种不同类别的因素, 或一种单独就到二级的方式 (带用户验证的 passkey)。
 	LevelTwo = 2
 )
 
@@ -65,7 +63,7 @@ func Level(factors []Factor) int {
 		if f.Level > level {
 			level = f.Level
 		}
-		if f.Class != ClassNone && f.Class != ClassFederated {
+		if f.Class != ClassNone {
 			classes[f.Class] = true
 		}
 	}

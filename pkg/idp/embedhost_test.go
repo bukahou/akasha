@@ -90,9 +90,6 @@ type embeddedHost struct {
 	links   []idp.LinkResult
 	reauths []idp.ReauthResult
 	signIns int
-	// passwords 有本地口令的账号 (本地账号模块的替身: AccountPolicy.Local.SignInMethods 数它); notices 收到的通知
-	passwords map[account.UserID]bool
-	notices   []account.MethodChange
 	// records 协议状态 (也是墓碑); failStep 注销时让这一步失败 (account.DeletionStep 的值; 空 = 不出错);
 	// revoked 上游撤销收到的身份
 	records  *store.Memory
@@ -151,7 +148,7 @@ func startEmbeddedHost(t *testing.T, configure ...func(h *embeddedHost, c *idp.C
 	}
 	h := &embeddedHost{
 		target: target, upstream: upstream, accounts: account.NewMemoryStore(), issuer: issuer,
-		identityKey: upstream.URL, sessions: map[string]*appSession{}, passwords: map[account.UserID]bool{},
+		identityKey: upstream.URL, sessions: map[string]*appSession{},
 		records: store.NewMemory(),
 	}
 	cfg := idp.Config{
@@ -160,10 +157,10 @@ func startEmbeddedHost(t *testing.T, configure ...func(h *embeddedHost, c *idp.C
 		SigningKey: key,
 		Secret:     rand.Text() + rand.Text(),
 		Accounts:   h.accounts,
-		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号; 本地口令的条数由测试给 (h.passwords)
+		// 这个应用不用用户名; 上游编号以 notAdmittedPrefix 开头的新身份不准建号
 		AccountPolicy: account.Policy{Username: account.NoUsername, Admit: func(_ context.Context, id account.UpstreamIdentity) bool {
 			return !strings.HasPrefix(id.Subject, notAdmittedPrefix)
-		}, Local: account.LocalAccountHooks{SignInMethods: h.passwordCount, MethodsChanged: h.methodsChanged, EraseLocalData: h.eraseLocal}},
+		}},
 		Records:                  h.records,
 		Clients:                  clients,
 		TrustedClientURLPrefixes: prefixes,

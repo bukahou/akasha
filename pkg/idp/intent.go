@@ -40,8 +40,8 @@ type ReauthResult struct {
 // SignIn.AfterLink, 失败交给 SignIn.UpstreamFailed (Intent = federation.IntentLink)。绑定往返不建号、不建会话、不改资料。
 //
 // ⚠️ 只在应用已认证、已防跨站请求伪造的后端请求 (如带 CSRF 令牌的 POST) 里调, 在【这个请求的响应】上种 cookie:
-// 一个能直接打开的绑定链接会被用来把受害者的上游身份绑到攻击者的账号上。同理, 应用建会话的提交 (口令登录等) 要挡登录
-// CSRF: 受害者被登进攻击者的账号之后自己点「绑定」, 绑上的也是攻击者的账号; 绑定成功的页面宜写明绑到了哪个账号。
+// 一个能直接打开的绑定链接会被用来把受害者的上游身份绑到攻击者的账号上。同理, 应用自己建会话的提交要挡登录 CSRF:
+// 受害者被登进攻击者的账号之后自己点「绑定」, 绑上的也是攻击者的账号; 绑定成功的页面宜写明绑到了哪个账号。
 //
 // 要近期认证: who.At 到现在不超过 SignIn.ReauthWindow, 否则 ErrReauthenticate。账号不可用 → ErrAccountDisabled;
 // 没开绑定 (SignIn.AfterLink、Config.Identities) → ErrNotConfigured; 托管形 → ErrNotEmbedded。
@@ -50,7 +50,7 @@ func (e *Engine) BeginLink(w http.ResponseWriter, r *http.Request, provider stri
 }
 
 // BeginReauth 已登录的 who 经上游再认证一次 (近期认证的一种方式): 与 BeginLink 同一套往返。回调核对回来的上游身份
-// 属于这个账号, 交给 SignIn.AfterReauth (用法 ③ 拿去喂 accounts.StepUp.WithUpstream); 不属于 → UpstreamFailed
+// 属于这个账号, 交给 SignIn.AfterReauth (应用自己记下再认证的时刻); 不属于 → UpstreamFailed
 // (原因 wrong_identity)。不要求 who 是近期登录的 (这一趟就是为了补上它)。
 //
 // 多数上游不会真的让用户重输凭据 (只证明上游的会话还在): 注销这类操作, 应用页面要再加一步明确的确认。
@@ -177,7 +177,6 @@ func (a *accountSide) handleIntent(w http.ResponseWriter, r *http.Request, provi
 	}
 	if added {
 		a.emit(ctx, audit.Event{Kind: audit.IdentityLinked, UserID: userID, Provider: id.Provider})
-		a.notifyMethods(ctx, userID, account.UpstreamLinked)
 	}
 	a.signIn.AfterLink(w, r, LinkResult{UserID: userID, Upstream: provider, Identity: id, Added: added, Next: next})
 	return true

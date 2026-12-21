@@ -30,8 +30,6 @@ func TestAuthenticationOf(t *testing.T) {
 	}{
 		{"口令", []flow.Factor{factorOf(MethodPassword, at)}, AssuranceAAL1, []string{"pwd"}, []MethodKind{MethodPassword}},
 		{"邮箱验证码: 一级、不进 amr", []flow.Factor{factorOf(MethodEmailCode, at)}, AssuranceAAL1, nil, []MethodKind{MethodEmailCode}},
-		{"上游没说多因素", []flow.Factor{upstreamFactor([]string{"pwd"}, at)}, AssuranceAAL1, []string{"pwd"}, []MethodKind{MethodUpstream}},
-		{"上游声明了多因素", []flow.Factor{upstreamFactor([]string{"pwd", "otp", "mfa"}, at)}, AssuranceAAL2, []string{"pwd", "otp", "mfa"}, []MethodKind{MethodUpstream}},
 		{"口令 + TOTP", []flow.Factor{factorOf(MethodPassword, at), factorOf(MethodTOTP, at.Add(time.Minute))}, AssuranceAAL2, []string{"pwd", "otp", "mfa"}, []MethodKind{MethodPassword, MethodTOTP}},
 	}
 	for _, c := range cases {

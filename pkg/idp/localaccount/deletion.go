@@ -11,7 +11,7 @@ import (
 )
 
 // 注销: 编排在 account.Deletion (自助注销与管理员删人共用一份顺序), 这里给它装上本模块的那一步 (本地数据)、
-// 近期认证、事件与通知。只用账号模块的应用跑第 2、3、4、7、8 步 (没有协议状态与上游授权要清)。
+// 近期认证、事件与通知。本模块跑第 2、3、4、7、8 步 (没有协议状态与上游授权要清)。
 //
 // 库的表没有外键连应用的用户表: 应用自己删用户的任何路径都要走 Delete / Admin.DeleteAccount, 或至少调 EraseLocalData,
 // 否则口令、会话、待用的码会留下。
@@ -25,37 +25,20 @@ type (
 	DeletionError = account.DeletionError
 )
 
-// Delete 自助注销: 要近期认证 —— 任何一种登录方式的都行 (只有第三方登录的账号也必须能注销)。多数上游不会真的让用户
-// 重输凭据, 应用的页面要再加一步明确的确认。与 Engine 一起内置 (Config.PairedWithEngine) 时回配置错误: 走 Engine.DeleteAccount。
+// Delete 自助注销: 要近期认证 (任何一种方式的都行)。
 func (d *AccountDeletion) Delete(ctx context.Context, proof Authentication, hooks DeleteHooks) (*DeletionReport, error) {
-	if err := d.a.deletionByEngine("自助注销走 Engine.DeleteAccount"); err != nil {
-		return nil, err
-	}
 	if err := d.a.checkProof(proof, "", AssuranceAAL1); err != nil {
 		return nil, err
 	}
 	return d.a.deleteAccount(ctx, proof.UserID, hooks)
 }
 
-// DeleteAccount 管理员删人: 与自助注销同一个编排, 免近期认证。与 Engine 一起内置 (Config.PairedWithEngine) 时回配置错误:
-// 走 Engine.AdminDeleteAccount。
+// DeleteAccount 管理员删人: 与自助注销同一个编排, 免近期认证。
 func (o *AdminOperations) DeleteAccount(ctx context.Context, userID account.UserID, hooks DeleteHooks) (*DeletionReport, error) {
-	if err := o.a.deletionByEngine("管理员删人走 Engine.AdminDeleteAccount"); err != nil {
-		return nil, err
-	}
 	if userID == "" {
 		return nil, newError(CodeInvalidRequest, "要带用户编号")
 	}
 	return o.a.deleteAccount(ctx, userID, hooks)
-}
-
-// deletionByEngine 与 Engine 一起内置时, 本模块的注销入口不可用: 它只清本模块的数据, 不清协议状态、不留稳定键的墓碑
-// (同一个上游身份再来登录会拿回已注销账号的 sub)。
-func (a *Accounts) deletionByEngine(instead string) error {
-	if !a.cfg.PairedWithEngine {
-		return nil
-	}
-	return configErr("与 Engine 一起内置 (PairedWithEngine) 时注销由 Engine 编排: %s", instead)
 }
 
 // EraseLocalData 只清库自己管的那部分 (编排的第 4 步本身): 删掉库管的会话 (自己管会话的应用: 经 Revoker 吊销) 并推进

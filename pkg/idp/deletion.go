@@ -28,11 +28,11 @@ func (d DeletionConfig) configured() bool {
 	return d.Eraser != nil || d.Grants != nil || d.RevokeUpstream != nil
 }
 
-// DeleteAccount 自助注销: proof 是应用会话里的认证 (任何一种方式的都行 —— 只有第三方登录的账号也必须能注销), 要近期认证
-// (不够回 ErrReauthenticate)。多数上游不会真的让用户重输凭据, 应用的页面要再加一步明确的确认。
+// DeleteAccount 自助注销: proof 是应用会话里的认证 (经上游登录的), 要近期认证 (不够回 ErrReauthenticate)。多数上游不会
+// 真的让用户重输凭据, 应用的页面要再加一步明确的确认。
 //
-// 跑注销编排的全部八步 (account.Deletion): ① 近期认证 → ② hooks.Before (返回错误即否决, 什么都不动) → ③ 停用
-// (Deletion.Eraser.MarkDeleting; 之后把稳定键记进墓碑) → ④ 本地数据 (用法 ③: AccountPolicy.Local.EraseLocalData) → ⑤ 协议状态 (授权码、refresh、
+// 跑注销编排 (account.Deletion; 没有本地数据那一步: 账号只经上游登录建): ① 近期认证 → ② hooks.Before (返回错误即否决,
+// 什么都不动) → ③ 停用 (Deletion.Eraser.MarkDeleting; 之后把稳定键记进墓碑) → ⑤ 协议状态 (授权码、refresh、
 // 同意记录、pairwise 映射; Deletion.Grants) → ⑥ 上游撤销 (Deletion.RevokeUpstream, 可选) → ⑦ 删用户
 // (Deletion.Eraser.DeleteUser) → ⑧ hooks.After (应用删业务数据)。每一步幂等; 某一步失败就停, 返回 *account.DeletionError
 // (errors.As 取 Step) 并发 account.deletion_failed; 再调一次从头走。第 ③ 步最先动数据, 所以中途失败的账号也已经不能用了:
@@ -73,9 +73,8 @@ func (e *Engine) AdminDeleteAccount(ctx context.Context, userID account.UserID, 
 // deleteAccount 装上各步, 跑编排, 发事件。Before 否决时它的错误原样交还。
 func (a *accountSide) deleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
 	d := account.Deletion{
-		Eraser:    buryingEraser{a: a},
-		LocalData: a.local.EraseLocalData,
-		Grants:    a.deletion.Grants.EraseUserGrants,
+		Eraser: buryingEraser{a: a},
+		Grants: a.deletion.Grants.EraseUserGrants,
 		Progress: func(ctx context.Context, step account.DeletionStep) {
 			if step == account.DeletionDisable {
 				a.emit(ctx, audit.Event{Kind: audit.AccountDeletionStarted, UserID: userID})

@@ -11,7 +11,6 @@ type MethodKind string
 
 const (
 	MethodPassword     MethodKind = "password"
-	MethodUpstream     MethodKind = "upstream"
 	MethodEmailCode    MethodKind = "email_code"
 	MethodTOTP         MethodKind = "totp"          // 第二阶段
 	MethodRecoveryCode MethodKind = "recovery_code" // 第二阶段
@@ -20,7 +19,7 @@ const (
 
 // AllMethodKinds 全部认证方式。
 func AllMethodKinds() []MethodKind {
-	return []MethodKind{MethodPassword, MethodUpstream, MethodEmailCode, MethodTOTP, MethodRecoveryCode, MethodPasskey}
+	return []MethodKind{MethodPassword, MethodEmailCode, MethodTOTP, MethodRecoveryCode, MethodPasskey}
 }
 
 // AssuranceLevel 保证等级 (借 NIST 的 AAL, 只用到两级)。零值 = 没有认证。
@@ -31,7 +30,7 @@ const (
 	AssuranceNone AssuranceLevel = 0
 	// AssuranceAAL1 任何一种方式
 	AssuranceAAL1 AssuranceLevel = 1
-	// AssuranceAAL2 两种不同类别的因素, 或一种单独就到二级的方式 (带用户验证的 passkey, 声明了多因素的上游)
+	// AssuranceAAL2 两种不同类别的因素, 或一种单独就到二级的方式 (带用户验证的 passkey)
 	AssuranceAAL2 AssuranceLevel = 2
 )
 
@@ -100,11 +99,9 @@ type Step struct {
 // SignInMethod 一个账号的一种登录方式 (给「登录方式」页与管理面)。
 type SignInMethod struct {
 	Kind MethodKind
-	// ID passkey 的凭据编号、上游的 "provider:subject" (给页面当键); 口令与 TOTP 为空
+	// ID passkey 的凭据编号 (给页面当键); 口令与 TOTP 为空
 	ID string
-	// Provider、Subject 上游身份 (Kind 为 upstream 时; 解绑时原样交回 UnlinkUpstream)
-	Provider, Subject string
-	// Label passkey 的名字、上游的展示名
+	// Label passkey 的名字
 	Label                 string
 	CreatedAt, LastUsedAt time.Time
 	// Removable 去掉它之后还有没有别的登录方式

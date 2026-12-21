@@ -9,7 +9,7 @@ import (
 
 // Policy 可换的策略。字段的零值 = 默认值 (DefaultPolicy 给出全部默认值); 布尔开关都取「零值 = 安全或默认的一边」。
 // 不可换的规则 (口令校验只有一个调用点、凭据相关失败对外同一个码、计数键是原文且维度互相独立、
-// 码只存 HMAC 且一次性、不按邮箱认亲、最后一种登录方式不能去掉……) 不在这里, 也没有开关。
+// 码只存 HMAC 且一次性、不按邮箱认亲……) 不在这里, 也没有开关。
 type Policy struct {
 	// Identifiers 允许哪些标识登录。nil = 只用用户名。
 	Identifiers []IdentifierKind
@@ -200,7 +200,7 @@ const (
 )
 
 // NotifyPolicy 通知 (账号有可通知的地址、配了发信时发)。默认全发; Off 里列出不发的种类。
-// 找回完成、邮箱改了 (发旧地址), 以及「加了一种登录方式」的 (绑定了上游身份、设了口令, 第二阶段的开了第二因素、加了
+// 找回完成、邮箱改了 (发旧地址), 以及「加了一种登录方式」的 (凭设定码设了第一个口令, 第二阶段的开了第二因素、加了
 // passkey) 不可关: 偷到会话的人悄悄加一种自己知道的登录方式, 本人只能从这封信知道。
 type NotifyPolicy struct {
 	Off []messages.Notice
@@ -208,7 +208,7 @@ type NotifyPolicy struct {
 
 // mandatoryNotices 不可关的通知。
 var mandatoryNotices = []messages.Notice{
-	messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasswordSet,
+	messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticePasswordSet,
 	messages.NoticeSecondFactorEnabled, messages.NoticePasskeyAdded,
 }
 

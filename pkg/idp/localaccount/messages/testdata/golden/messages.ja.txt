@@ -112,15 +112,6 @@ Subject: [Example] パスワードが設定されました
 
 —— Example
 
-===== notice.password_removed =====
-Subject: [Example] パスワードが削除されました
-
-アカウントのパスワードが削除されました。今後はパスワードでログインできません。
-
-お心当たりがない場合は、すぐに help@example.com までご連絡ください。
-
-—— Example
-
 ===== notice.recovery_completed =====
 Subject: [Example] パスワードが再設定されました
 
@@ -134,24 +125,6 @@ Subject: [Example] パスワードが再設定されました
 Subject: [Example] 管理者がパスワードの再設定を開始しました
 
 管理者があなたのアカウントのパスワード再設定を開始しました。設定コードが別途届きます (または管理者から渡されます)。それを使って新しいパスワードを設定してください。
-
-お心当たりがない場合は、すぐに help@example.com までご連絡ください。
-
-—— Example
-
-===== notice.identity_linked =====
-Subject: [Example] 新しいログイン方法が追加されました
-
-アカウントに外部アカウントが連携されました。今後はそれでもログインできます。
-
-お心当たりがない場合は、すぐに help@example.com までご連絡ください。
-
-—— Example
-
-===== notice.identity_unlinked =====
-Subject: [Example] ログイン方法が削除されました
-
-アカウントから外部アカウントの連携が解除されました。今後はそれではログインできません。
 
 お心当たりがない場合は、すぐに help@example.com までご連絡ください。
 

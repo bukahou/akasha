@@ -57,8 +57,9 @@ func (f faultyGrants) EraseUserGrants(ctx context.Context, userID account.UserID
 	return f.h.records.EraseUserGrants(ctx, userID)
 }
 
-func (h *embeddedHost) eraseLocal(context.Context, account.UserID) error {
-	return h.fault(account.DeletionLocalData)
+// engineDeletionSteps Engine 的注销跑的步骤 (账号只经上游登录建, 没有本地数据那一步)。
+func engineDeletionSteps() []account.DeletionStep {
+	return slices.DeleteFunc(account.AllDeletionSteps(), func(s account.DeletionStep) bool { return s == account.DeletionLocalData })
 }
 
 func (h *embeddedHost) revokeUpstream(_ context.Context, _ account.UserID, ids []account.FederatedIdentity) error {
@@ -88,7 +89,7 @@ func TestEmbedded_注销(t *testing.T) {
 	h := startEmbeddedHost(t)
 	ctx := t.Context()
 
-	t.Run("注销: 八步走完; 协议状态清掉、稳定键进墓碑; 再用同一个上游登录 sub 不同", func(t *testing.T) {
+	t.Run("注销: 各步走完; 协议状态清掉、稳定键进墓碑; 再用同一个上游登录 sub 不同", func(t *testing.T) {
 		dave := testUser("dave")
 		h.signInAs(t, newJarBrowser(t), dave)
 		daveID := h.ownerOf(t, dave.Key)
@@ -102,8 +103,8 @@ func TestEmbedded_注销(t *testing.T) {
 		if err != nil {
 			t.Fatalf("注销: %v", err)
 		}
-		if want := account.AllDeletionSteps(); !slices.Equal(report.Completed, want) {
-			t.Errorf("做完的步骤 %v, 期望全部 %v", report.Completed, want)
+		if want := engineDeletionSteps(); !slices.Equal(report.Completed, want) {
+			t.Errorf("做完的步骤 %v, 期望 %v", report.Completed, want)
 		}
 		if got, _ := h.accounts.GetUserByID(ctx, daveID); got != nil {
 			t.Error("用户还在")
@@ -138,7 +139,7 @@ func TestEmbedded_注销(t *testing.T) {
 	})
 
 	t.Run("注销: 每一步失败之后再调一次都能走完", func(t *testing.T) {
-		for _, step := range account.AllDeletionSteps() {
+		for _, step := range engineDeletionSteps() {
 			erin := testUser("erin-" + string(step))
 			h.signInAs(t, newJarBrowser(t), erin)
 			id := h.ownerOf(t, erin.Key)

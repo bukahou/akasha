@@ -27,7 +27,7 @@ func TestNotify_能关的关得掉_不可关的关不掉(t *testing.T) {
 	if n := len(h.box.all()); n != 0 {
 		t.Fatalf("关掉的通知不该发, 发了 %d 封", n)
 	}
-	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticeIdentityLinked, messages.NoticePasswordSet} {
+	for _, n := range []messages.Notice{messages.NoticeRecoveryCompleted, messages.NoticeEmailChanged, messages.NoticePasswordSet} {
 		cfg := localaccount.Config{Users: newDirectory(), Policy: localaccount.Policy{Notify: localaccount.NotifyPolicy{Off: []messages.Notice{n}}}}
 		if _, err := localaccount.NewAccounts(cfg); !errors.Is(err, localaccount.CodeMisconfigured) {
 			t.Errorf("%s 不可关: %v", n, err)

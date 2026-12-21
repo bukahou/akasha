@@ -112,15 +112,6 @@ Subject: [Example] 账号已设置密码
 
 —— Example
 
-===== notice.password_removed =====
-Subject: [Example] 账号已移除密码
-
-你的账号刚刚移除了密码，以后不能再用密码登录。
-
-如果这不是你本人的操作，请立即联系 help@example.com。
-
-—— Example
-
 ===== notice.recovery_completed =====
 Subject: [Example] 密码已重置
 
@@ -134,24 +125,6 @@ Subject: [Example] 密码已重置
 Subject: [Example] 管理员发起了密码重置
 
 管理员为你的账号发起了密码重置。你会另外收到一个设定码（或由管理员转交给你），凭它设置新密码。
-
-如果这不是你本人的操作，请立即联系 help@example.com。
-
-—— Example
-
-===== notice.identity_linked =====
-Subject: [Example] 账号绑定了新的登录方式
-
-你的账号刚刚绑定了一个第三方账号，以后也可以用它登录。
-
-如果这不是你本人的操作，请立即联系 help@example.com。
-
-—— Example
-
-===== notice.identity_unlinked =====
-Subject: [Example] 账号解绑了一种登录方式
-
-你的账号刚刚解绑了一个第三方账号，以后不能再用它登录。
 
 如果这不是你本人的操作，请立即联系 help@example.com。
 
