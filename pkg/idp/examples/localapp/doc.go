@@ -1,5 +1,6 @@
-// Package localapp 示例应用: 只用本地账号模块 (pkg/idp/localaccount), 不嵌 idp.Engine (用法 ①)。
-// 第三方登录不在这个示例里 (要的话应用自己当 OIDC 客户端, 用 pkg/idp/rp); 要给别的应用签令牌, 见 embedapp。
+// Package localapp 示例应用: 只用本地注册入口 (pkg/idp/localaccount) 的 JSON 接口应用。
+// 第三方登录不在这个示例里: 要的话用第三方登录入口 (pkg/idp/sociallogin), 两个入口并排的样子见 signinapp ——
+// 两种账号不互通; 放一张用户表时, 交给本地注册入口的读取只看本地账号 (localaccounttest.RunLocalView 核对)。
 //
 // 它演示应用要做的全部事情:
 //   - 用户模型是应用自己的表 (users.go: 编号、用户名、只对验证过的邮箱唯一、角色、状态), 实现库要的几个小接口;
