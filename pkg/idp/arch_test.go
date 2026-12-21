@@ -93,6 +93,10 @@ var declaredDeps = map[string][]string{
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
 	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema
 	"localaccount": {"account", "audit", "i18n", "sqlschema"},
+
+	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,
+	// 后台任务的看守与就绪检查项的类型在 internal (与 Engine 共用), 注销的事件经 audit 通知 (引用闭包另见 entries_arch_test.go)
+	"sociallogin": {"account", "audit", "federation", "internal", "rp"},
 }
 
 // modulePath 本模块的路径。
