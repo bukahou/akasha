@@ -280,8 +280,8 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 - `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQL 驱动只在它的依赖里。
   它的带库测试与 Redis 的测试同一个规矩：没配连接就失败，只有 `-short` 才跳过；MySQL / TiDB 上每次测试另建
   `akasha_scratch_` 开头的临时库，结束时删掉。
-- `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
-  表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
+- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB）。连接串里的那个库不读也不写：测试都在自己新建的、
+  名字以 `akasha_scratch_` 开头的临时库里跑（表结构由程序里的迁移建出），结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
   有意改了页面之后用 `(cd pkg/idp && AKASHA_UPDATE_GOLDEN=1 go test ./<包> -run TestPages_基准)` 重写，再看 `git diff`。

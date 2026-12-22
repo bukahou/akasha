@@ -102,7 +102,7 @@ func TestReadActivePublicKeys_坏行跳过(t *testing.T) {
 }
 
 // TestRegisterPublicKey_多个实例同时用同一把新密钥启动 都要成功, 表里只有一行。
-// 先查后插时, 后到的会撞唯一索引起不来。共用的开发库: 只动这把测试密钥自己的行。
+// 先查后插时, 后到的会撞唯一索引起不来。本包共用的临时库: 只动这把测试密钥自己的行。
 func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *testing.T) {
 	db := storagetest.Open(t)
 	priv := newRSAKey(t)
@@ -153,7 +153,7 @@ func TestRegisterPublicKey_多个实例同时用同一把新密钥启动(t *test
 
 // TestOpen_登记失败 库能读、但当前公钥登记不进去 (例如账号没有写权限): 以数据库为准与比对模式
 // 不启动 —— /jwks 里会没有正在签名的那把; 只认挂载的照常启动, 只留痕。
-// 共用的开发库, 插入在发出之前就被拦下, 什么都不写。
+// 本包共用的临时库, 插入在发出之前就被拦下, 什么都不写。
 func TestOpen_登记失败(t *testing.T) {
 	db := storagetest.Open(t)
 	if err := db.Callback().Create().Before("gorm:create").Register("test:refuse_insert", func(tx *gorm.DB) {

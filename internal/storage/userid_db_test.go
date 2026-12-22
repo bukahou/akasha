@@ -15,7 +15,7 @@ import (
 
 // TestUserID_库传来不是本服务格式的编号 编号只以整数参数进入查询: 查询按查不到处理,
 // 写入与修改返回 ErrInvalidUserID 且什么都不写; 不 panic, 也不会被拼进语句。
-// 用真实数据库 (dev 库, 行带测试标记)。
+// 用真实数据库 (本包共用的临时库, 行带测试标记)。
 func TestUserID_库传来不是本服务格式的编号(t *testing.T) {
 	db := storagetest.Open(t)
 	ctx := t.Context()

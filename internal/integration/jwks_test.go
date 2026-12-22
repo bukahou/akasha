@@ -237,7 +237,7 @@ var foreignKeyCreatedAt = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 // 就能这么做)。以挂载的为准时 /jwks 里没有它、它签的令牌验不过; 以数据库为准时它出现、
 // 也验得过 —— 证明这条测试看得见两种模式的差别; 比对模式行为同数据库为准, 并记下告警。
 //
-// 共用的开发库: 只动测试自己的两行 (陌生公钥一行, 测试的当前公钥一行), 结束时按 kid 删掉。
+// 本包测试共用的临时库: 只动测试自己的两行 (陌生公钥一行, 测试的当前公钥一行), 结束时按 kid 删掉。
 func TestSigningKeys_数据库里的陌生公钥(t *testing.T) {
 	db := storagetest.Open(t)
 	foreign, err := rsa.GenerateKey(rand.Reader, 2048)
