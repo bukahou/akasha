@@ -52,6 +52,7 @@ func TestSetupCode_同一来源照样被限_验证码照旧限次(t *testing.T) 
 	if e := wantCode(t, err, localaccount.CodeThrottled); e.Dimension != localaccount.DimensionSource {
 		t.Fatalf("应是来源维度: %+v", e)
 	}
+	h.wait() // 发设定码的通知先送到, 下面取的才是找回码
 	h.source = "203.0.113.50"
 	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
 		t.Fatal(err)
@@ -98,6 +99,12 @@ func TestLookups_申请之后交错码的往返次数(t *testing.T) {
 			},
 		},
 	}
+	// 占位的键一天以前就有人用过, 真的那个今天才头一次错码 (累计按段计: 段不同, 要写的键数不同)
+	for _, f := range flows {
+		f.complete("alice@example.com")
+		f.complete("nobody@example.com")
+	}
+	h.clk.advance(25 * time.Hour)
 	for name, f := range flows {
 		for round := range 3 { // 隔一个累计窗口再来
 			got := map[string][]int32{}

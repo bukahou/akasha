@@ -156,13 +156,14 @@ func TestRefreshReuse_宽限期内照样核对(t *testing.T) {
 	}
 }
 
-// overdueSessions 查会话时不看过期 (存储交出了过期的会话: 总时长要由门面自己核对)。
+// overdueSessions 存的过期时刻比门面给的晚 (存储没照着存): 总时长要由门面自己核对。
 type overdueSessions struct{ localaccount.SessionStore }
 
-func (s overdueSessions) FindSessionByHash(ctx context.Context, hash []byte) (localaccount.SessionRecord, bool, error) {
-	rec, found, err := s.SessionStore.FindSessionByHash(ctx, hash)
-	if err == nil && found {
-		rec.ExpiresAt = rec.ExpiresAt.Add(time.Hour)
-	}
-	return rec, found, err
+func (s overdueSessions) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refresh localaccount.RefreshHashes) (localaccount.SessionRecord, error) {
+	rec.ExpiresAt = rec.ExpiresAt.Add(time.Hour)
+	return s.SessionStore.CreateSession(ctx, rec, refresh)
+}
+
+func (s overdueSessions) RotateSession(ctx context.Context, old, next localaccount.RefreshHashes, exp, at time.Time, d localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+	return s.SessionStore.RotateSession(ctx, old, next, exp.Add(time.Hour), at, d)
 }

@@ -54,7 +54,7 @@ const (
 	VerificationIPUnavailable Kind = "verification.ip_unavailable"
 	// VerificationSendFailed 异步投递失败 (找回、注册的唯一失败信号: 用户那边看不到; Reason = 码的用途)
 	VerificationSendFailed Kind = "verification.send_failed"
-	// VerificationCodeMismatch 码不对 (已计次)
+	// VerificationCodeMismatch 码不对 (已计次); 带 Detail 的是码对、但它发往的地址已不是账号现在的邮箱
 	VerificationCodeMismatch Kind = "verification.code_mismatch"
 	// VerificationExhausted 码试到了上限 (在线猜码的信号)
 	VerificationExhausted Kind = "verification.exhausted"

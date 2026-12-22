@@ -66,10 +66,10 @@ func TestSignIn_换域名写法不绕过账号维度(t *testing.T) {
 				_, err := h.signIn(v, strongPassword)
 				wantCode(t, err, localaccount.CodeThrottled)
 			}
-			if err := h.a.Admin.Unlock(context.Background(), localaccount.Identifier{Kind: localaccount.IdentifierEmail, Value: variants[1]}); err != nil {
+			if err := h.a.Admin.Unlock(context.Background(), localaccount.Identifier{Kind: localaccount.IdentifierEmail, Value: variants[0]}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.signIn(variants[2], strongPassword); localaccount.CodeOf(err) == localaccount.CodeThrottled {
+			if _, err := h.signIn(variants[3], strongPassword); localaccount.CodeOf(err) == localaccount.CodeThrottled {
 				t.Error("解锁之后换一种写法仍被限")
 			}
 		})
