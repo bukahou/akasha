@@ -42,3 +42,6 @@ func IssueSetupCodeToForTest(ctx context.Context, a *Accounts, userID account.Us
 func SignInWithoutPasswordForTest(ctx context.Context, a *Accounts, user *account.User) (*Step, error) {
 	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodEmailCode, a.now())}})
 }
+
+// OnKnownDeviceForTest 被限的是登录过的设备自己时, login.locked 的 Detail。
+const OnKnownDeviceForTest = detailOnKnownDevice

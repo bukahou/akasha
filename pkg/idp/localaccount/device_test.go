@@ -275,7 +275,7 @@ func TestDevice_走完登录的每条路都给(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if step, err = h.a.StepUp.WithPassword(ctx, step.Flow, "the changed passphrase"); err != nil || step.State != localaccount.StepDone || step.Device != "" {
+	if step, err = h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: "the changed passphrase"}); err != nil || step.State != localaccount.StepDone || step.Device != "" {
 		t.Errorf("近期认证不给设备凭据: %+v, %v", step, err)
 	}
 }

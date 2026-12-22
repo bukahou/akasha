@@ -52,7 +52,7 @@ func TestFlow_中途停用的账号走不完(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.dir.setEnabled(id, false)
-	if _, err := h.a.StepUp.WithPassword(ctx, su.Flow, strongPassword); localaccount.CodeOf(err) != localaccount.CodeAccountDisabled {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: su.Flow, Password: strongPassword}); localaccount.CodeOf(err) != localaccount.CodeAccountDisabled {
 		t.Fatalf("封禁之后完成近期认证: %v", err)
 	}
 }

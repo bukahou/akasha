@@ -145,7 +145,7 @@ func (a *App) elevate(w http.ResponseWriter, r *http.Request) {
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	step, err := a.accounts.StepUp.WithPassword(r.Context(), req.Flow, req.Password)
+	step, err := a.accounts.StepUp.WithPassword(r.Context(), localaccount.PasswordStepUp{Flow: req.Flow, Password: req.Password, Device: a.heldDevice(r)})
 	if err != nil {
 		a.writeError(w, r, err)
 		return

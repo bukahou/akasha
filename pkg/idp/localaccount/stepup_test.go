@@ -36,11 +36,11 @@ func TestStepUp_口令(t *testing.T) {
 		!slices.Equal(step.Offered, []localaccount.MethodKind{localaccount.MethodPassword, localaccount.MethodEmailCode}) {
 		t.Fatalf("不够新时要再认证一次, 给出账号能用的方式: %+v (%v)", step, err)
 	}
-	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, "wrong password!"); !errors.Is(err, localaccount.CodeInvalidCredentials) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: "wrong password!"}); !errors.Is(err, localaccount.CodeInvalidCredentials) {
 		t.Fatalf("口令不对: %v", err)
 	}
 	h.clk.advance(time.Second)
-	done, err := h.a.StepUp.WithPassword(ctx, step.Flow, strongPassword)
+	done, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: strongPassword})
 	auth := mustDone(t, done, err, id)
 	if !auth.At.Equal(h.clk.now()) || !slices.Equal(auth.Methods, []localaccount.MethodKind{localaccount.MethodPassword}) {
 		t.Fatalf("新的认证结果应是现在、用的是口令: %+v", auth)
@@ -48,7 +48,7 @@ func TestStepUp_口令(t *testing.T) {
 	if ev, ok := h.ev.find(audit.StepUpCompleted); !ok || ev.UserID != id || ev.Method != "password" {
 		t.Fatalf("stepup.completed: %+v", ev)
 	}
-	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, strongPassword); !errors.Is(err, localaccount.CodeFlowExpired) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: strongPassword}); !errors.Is(err, localaccount.CodeFlowExpired) {
 		t.Fatalf("走完的句柄不能再用: %v", err)
 	}
 }
@@ -63,12 +63,12 @@ func TestStepUp_口令与登录共用计数(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, "wrong password!"); !errors.Is(err, localaccount.CodeInvalidCredentials) {
+		if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: "wrong password!"}); !errors.Is(err, localaccount.CodeInvalidCredentials) {
 			t.Fatalf("第 %d 次: %v", i+1, err)
 		}
 	}
 	step, _ := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(id))})
-	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, strongPassword); !errors.Is(err, localaccount.CodeThrottled) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: strongPassword}); !errors.Is(err, localaccount.CodeThrottled) {
 		t.Fatalf("锁住之后口令对也拒绝: %v", err)
 	}
 	for _, name := range []string{"alice", "alice@example.com"} {
@@ -123,7 +123,7 @@ func TestStepUp_只有给出的方式能用(t *testing.T) {
 	if err != nil || !slices.Equal(step.Offered, []localaccount.MethodKind{localaccount.MethodEmailCode}) {
 		t.Fatalf("只有邮箱: %+v (%v)", step, err)
 	}
-	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, "anything at all"); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: "anything at all"}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没给出的方式: %v", err)
 	}
 	// 只有口令 (没有已验证的邮箱): 只给口令
@@ -138,7 +138,7 @@ func TestStepUp_只有给出的方式能用(t *testing.T) {
 	// 登录流程的句柄不能拿来走近期认证 (种类不对按过期)
 	h.dir.setMustChange(h.user("carol", "", strongPassword))
 	carol, _ := h.signIn("carol", strongPassword)
-	if _, err := h.a.StepUp.WithPassword(ctx, carol.Flow, strongPassword); !errors.Is(err, localaccount.CodeFlowExpired) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: carol.Flow, Password: strongPassword}); !errors.Is(err, localaccount.CodeFlowExpired) {
 		t.Fatalf("登录流程的句柄: %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestStepUp_到不了要的等级(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.a.StepUp.WithPassword(ctx, step.Flow, strongPassword); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
+	if _, err := h.a.StepUp.WithPassword(ctx, localaccount.PasswordStepUp{Flow: step.Flow, Password: strongPassword}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("口令一种到不了二级: %v", err)
 	}
 	if _, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{}); !errors.Is(err, localaccount.CodeInvalidRequest) {

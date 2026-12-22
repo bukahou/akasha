@@ -55,10 +55,11 @@ func throttledError(msg string, dim Dimension, wait time.Duration) *Error {
 	return e
 }
 
-// reverifyPassword 已登录的人再交一次口令 (近期认证、改口令)。与登录共用账号维度的计数 (accountCounterKeys:
+// reverifyPassword 已登录的人再交一次口令 (近期认证、改口令)。带着有效的设备凭据时与登录一样, 只看、只计这台设备自己的键: 别人在
+// 别处输错锁不住已经登录的本人。否则与登录共用账号维度的计数 (accountCounterKeys:
 // 这个账号能用来登录的每个标识), 被锁时口令对也拒绝 (策略), 先做完等量的哈希; 不看来源维度 (它挡的是
 // 「一个来源撞很多账号」, 这里的人已经认证过)。错误: invalid_credentials、throttled、lookup_unavailable。
-func (a *Accounts) reverifyPassword(ctx context.Context, userID account.UserID, plain string) (PasswordRecord, passwordhash.Verdict, error) {
+func (a *Accounts) reverifyPassword(ctx context.Context, userID account.UserID, plain string, held DeviceCredentials) (PasswordRecord, passwordhash.Verdict, error) {
 	ids, err := a.listIdentifiers(ctx, userID)
 	if err != nil {
 		return PasswordRecord{}, passwordhash.Verdict{}, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -67,7 +68,10 @@ func (a *Accounts) reverifyPassword(ctx context.Context, userID account.UserID, 
 	if err != nil {
 		return PasswordRecord{}, passwordhash.Verdict{}, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
-	keys := accountCounterKeys(a.policy, userID, ids)
+	keys, detail := accountCounterKeys(a.policy, userID, ids), ""
+	if known, ok := a.knownDevice(held, userID, rec.ChangedAt); ok {
+		keys, detail = []string{deviceKey(known)}, detailOnKnownDevice
+	}
 	rules := a.login
 	rules.SourceOff = true
 	now := a.now()
@@ -104,7 +108,7 @@ func (a *Accounts) reverifyPassword(ctx context.Context, userID account.UserID, 
 	a.emitLoginDegraded(ctx, userID, "", false, storeErrs)
 	switch verdict {
 	case attempts.VerdictThrottled:
-		a.emit(ctx, audit.Event{Kind: audit.LoginLocked, UserID: userID, Method: string(MethodPassword), Reason: reasonReverify})
+		a.emit(ctx, audit.Event{Kind: audit.LoginLocked, UserID: userID, Method: string(MethodPassword), Reason: reasonReverify, Detail: detail})
 		return rec, v, throttledError("连续失败次数过多, 暂时锁定", DimensionAccount, wait)
 	case attempts.VerdictAllowed:
 		return rec, v, nil

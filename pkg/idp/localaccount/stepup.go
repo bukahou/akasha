@@ -156,15 +156,25 @@ func (a *Accounts) stepUpPassed(ctx context.Context, st flow.State, f flow.Facto
 	return step, err
 }
 
+// PasswordStepUp 用口令再认证的一步。
+type PasswordStepUp struct {
+	// Flow Begin 给的流程句柄
+	Flow     string
+	Password string
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials): 有效时次数计在这台设备上。近期认证不发新的
+	Device DeviceCredentials
+}
+
 // WithPassword 用口令再认证。口令不对 → invalid_credentials (句柄照旧可用, 计一次流程失败); 与登录共用账号维度的
-// 计数, 被锁时口令对也回 throttled。
-func (s *StepUpFlows) WithPassword(ctx context.Context, handle, password string) (*Step, error) {
+// 计数, 被锁时口令对也回 throttled; 登录过的设备计在它自己的键上, 别人把账号锁住了也不受影响。
+func (s *StepUpFlows) WithPassword(ctx context.Context, req PasswordStepUp) (*Step, error) {
 	a := s.a
+	handle := req.Flow
 	st, err := a.takeStepUp(ctx, handle, MethodPassword)
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := a.reverifyPassword(ctx, st.UserID, password); err != nil {
+	if _, _, err := a.reverifyPassword(ctx, st.UserID, req.Password, req.Device); err != nil {
 		return nil, a.failIfRejected(ctx, handle, st, err)
 	}
 	return a.stepUpPassed(ctx, st, factorOf(MethodPassword, a.now()))
