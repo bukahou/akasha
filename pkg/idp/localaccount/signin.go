@@ -78,19 +78,21 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 		a.emit(ctx, ev)
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
+	stored := rec.Hash
 	if verdict.Rehash {
-		a.rehash(ctx, userID, rec, req.Password)
+		stored = a.rehash(ctx, userID, rec, req.Password)
 	}
 	// 提交的登录名原文只进失败与被限的事件
 	ev.Kind, ev.Attempted = audit.LoginAllowed, ""
 	a.emit(ctx, ev)
-	return a.completeSignIn(ctx, user, []flow.Factor{factorOf(MethodPassword, now)}, rec.MustChange, nil)
+	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: stored, mustChange: rec.MustChange})
 }
 
 // rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 只在存的仍是这次核对过的
 // 那一个哈希时写 (MustChange、修改时刻不动: 不是改口令)。这期间口令被改了 / 去掉了 → 不写 (旧口令不能被写回去),
 // 发 password.rehash_failed (Reason = password_changed)。失败只发事件, 不挡登录 (下次登录再试)。
-func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec PasswordRecord, plain string) {
+// 返回这次登录凭的那份口令现在的哈希: 换成了是新的, 没换是原来的。
+func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec PasswordRecord, plain string) string {
 	hash, err := a.hasher.Hash(ctx, plain)
 	upgraded := false
 	if err == nil {
@@ -103,7 +105,9 @@ func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec Passwo
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashFailed, UserID: userID, Reason: reasonPasswordChanged})
 	default:
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashed, UserID: userID})
+		return hash
 	}
+	return rec.Hash
 }
 
 // reasonPasswordChanged 就地升级没写: 校验之后口令已被改了或去掉了。

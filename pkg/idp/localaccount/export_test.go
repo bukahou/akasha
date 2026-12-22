@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -32,4 +33,9 @@ func IssueSetupCodeToForTest(ctx context.Context, a *Accounts, userID account.Us
 		return "", err
 	}
 	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), setupPayload(reason, mark, to))
+}
+
+// SignInWithoutPasswordForTest 一次不凭口令的登录认证通过了 (现在没有这样的登录方式): 走登录的后半段 (待办、建流程)。
+func SignInWithoutPasswordForTest(ctx context.Context, a *Accounts, user *account.User) (*Step, error) {
+	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodEmailCode, a.now())}})
 }

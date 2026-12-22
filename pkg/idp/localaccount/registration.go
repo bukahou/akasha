@@ -151,7 +151,7 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号已建好, 但应用把它算成不可用")
 	}
-	step, err := a.completeSignIn(ctx, user, []flow.Factor{factorOf(MethodPassword, now)}, false, advice)
+	step, err := a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: hash, advice: advice})
 	if err != nil {
 		return nil, err
 	}

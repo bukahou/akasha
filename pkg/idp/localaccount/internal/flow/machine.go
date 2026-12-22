@@ -26,6 +26,9 @@ const (
 type State struct {
 	Kind   Kind           `json:"k"`
 	UserID account.UserID `json:"u"`
+	// PasswordMark 这次登录认证通过之后, 账号存着的那份口令的指纹 (空 = 没有口令)。往前走的每一步都拿它与此刻的比, 不同
+	// 就作废整条流程。只有登录的流程有: 近期认证的每一步都要重新交凭据, 光有句柄做不到什么
+	PasswordMark string `json:"m,omitempty"`
 	// Factors 已经做过的认证
 	Factors []Factor `json:"f,omitempty"`
 	// Want 要到的等级 (近期认证、提升等级)

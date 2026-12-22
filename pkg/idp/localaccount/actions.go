@@ -34,8 +34,8 @@ func ActionCompleted(action RequiredAction) ActionResult { return ActionResult{a
 // libraryActions 库自己完成的待办: 应用不能用 ActionCompleted 跳过它们。
 var libraryActions = []RequiredAction{ActionChangePassword, ActionVerifyEmail, ActionEnableSecondFactor}
 
-// ResolveAction 完成登录流程里的一项待办; 全部完成之后 StepDone。账号在流程中途被停用 → account_disabled (流程作废,
-// 什么都不写)。
+// ResolveAction 完成登录流程里的一项待办; 全部完成之后 StepDone。账号在流程中途被停用 → account_disabled; 登录之后口令在
+// 别处换过或被去掉 → flow_expired (两种都是流程作废、什么都不写; 本人用新口令重新登录)。
 //
 // 失败 (新口令不过规则、码不对、交的待办不在流程里) 计一次流程的失败, 句柄照旧可用; 失败到了上限流程作废
 // (flow_expired, 从登录重新开始)。
@@ -52,6 +52,11 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 		}
 		return nil, a.restoreStep(ctx, handle, st, err)
 	}
+	// 口令换过 (或被去掉) 的: 凭旧口令走到一半的登录就此作废, 同样什么都不写
+	stored, err := a.flowPassword(ctx, st)
+	if err != nil {
+		return nil, a.failIfRejected(ctx, handle, st, err)
+	}
 	if r.action == "" || (r.password == "" && r.code == "" && containsAction(libraryActions, r.action)) {
 		return nil, a.failStep(ctx, handle, st, newError(CodeInvalidRequest, "库自己的待办要交对应的内容 (NewPassword、EmailCode)"))
 	}
@@ -62,9 +67,11 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 	var advice *PasswordAdvice
 	switch r.action {
 	case ActionChangePassword:
-		if advice, err = a.resolveNewPassword(ctx, st, r.password); err != nil {
+		var changed string
+		if changed, advice, err = a.resolveNewPassword(ctx, st, stored, r.password); err != nil {
 			return nil, a.failIfRejected(ctx, handle, st, err)
 		}
+		next.PasswordMark = passwordMark(changed) // 本人在这条流程里自己换的: 剩下的待办接着走
 	case ActionVerifyEmail:
 		if err := a.resolveEmailCode(ctx, st, r.code); err != nil {
 			return nil, a.failIfRejected(ctx, handle, st, err)
@@ -88,7 +95,7 @@ func containsAction(list []RequiredAction, a RequiredAction) bool {
 }
 
 // failIfRejected 用户交错了 (口令不对、新口令不过规则、码不对、地址已被占) 计一次流程失败;
-// 流程已作废 (口令被别人换了) 不放回; 别的错误 (被限、存储故障) 原样放回不计。
+// 流程已作废 (口令换过了) 不放回; 别的错误 (被限、存储故障) 原样放回不计。
 func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.State, err error) error {
 	switch CodeOf(err) {
 	case CodeInvalidCredentials, CodePasswordRejected, CodeInvalidCode, CodeEmailTaken:
@@ -102,32 +109,32 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 
 // resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知)。
 // 吊销全部: 拿旧口令登进来的其它会话一并踢掉。口令泄露时不靠这项待办 (见 PasswordRecord.MustChange)。
-func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain string) (*PasswordAdvice, error) {
+// stored 是比对时读到的那一份。返回存进去的新哈希。
+func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored, plain string) (string, *PasswordAdvice, error) {
 	if a.hasher == nil {
-		return nil, configErr("没有配置口令 (Passwords)")
+		return "", nil, configErr("没有配置口令 (Passwords)")
 	}
-	rec, err := a.cfg.Passwords.LoadPassword(ctx, st.UserID)
-	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
-	}
-	out, err := a.replacePassword(ctx, st.UserID, rec.Hash, plain, "")
+	out, hash, err := a.replacePassword(ctx, st.UserID, stored, plain, "")
 	if errors.Is(err, errPasswordMoved) {
-		return nil, newError(CodeFlowExpired, "口令换过了, 流程已作废")
+		return "", nil, newError(CodeFlowExpired, "口令换过了, 流程已作废")
 	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	return out.Advice, nil
+	return hash, out.Advice, nil
 }
 
 // SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: 账号有邮箱时就是它 (address 要空着,
 // 给了别的地址 → invalid_request), 账号还没有邮箱时是 address (要加上的地址)。码在请求之外签发与投递 (失败只发事件); 句柄照旧可用。
-// 用户收到后用 ResolveAction(flow, EmailCode(码)) 完成。
+// 用户收到后用 ResolveAction(flow, EmailCode(码)) 完成。登录之后口令换过 → flow_expired, 不发码 (同 ResolveAction)。
 func (s *SignInFlows) SendVerificationCode(ctx context.Context, handle, address string) error {
 	a := s.a
 	st, err := a.takeFlow(ctx, handle, flow.KindSignIn)
 	if err != nil {
 		return err
+	}
+	if _, err := a.flowPassword(ctx, st); err != nil {
+		return a.failIfRejected(ctx, handle, st, err)
 	}
 	if !containsAction(actionsOf(st), ActionVerifyEmail) {
 		return a.restoreStep(ctx, handle, st, newError(CodeInvalidRequest, "这条流程没有「必须验邮箱」这项待办"))

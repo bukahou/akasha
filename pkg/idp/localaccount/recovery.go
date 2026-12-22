@@ -252,5 +252,5 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		a.emit(ctx, audit.Event{Kind: kindEvent, UserID: user.ID})
 		a.notifyUser(ctx, user.ID, notice)
 	}
-	return a.completeSignIn(ctx, user, []flow.Factor{factorOf(method, at)}, false, advice)
+	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(method, at)}, passwordHash: hash, advice: advice})
 }

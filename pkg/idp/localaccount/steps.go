@@ -50,18 +50,29 @@ func (a *Accounts) pendingActions(ctx context.Context, user *account.User, facto
 	return out, nil
 }
 
+// passedSignIn 登录的认证通过之后得到的。
+type passedSignIn struct {
+	user    *account.User
+	factors []flow.Factor
+	// passwordHash 此刻存着的口令哈希 (空 = 没有口令): 登录时就地升级过的是升级之后的那一份, 刚设的是新的那一份。
+	// 流程记下它的指纹, 之后口令一换就作废 (见 flowPassword)
+	passwordHash string
+	mustChange   bool
+	advice       *PasswordAdvice
+}
+
 // completeSignIn 登录的认证通过之后: 有待办就建一条登录流程 (StepNeedAction), 没有就直接完成。
-func (a *Accounts) completeSignIn(ctx context.Context, user *account.User, factors []flow.Factor, mustChange bool, advice *PasswordAdvice) (*Step, error) {
-	pending, err := a.pendingActions(ctx, user, factors, mustChange)
+func (a *Accounts) completeSignIn(ctx context.Context, p passedSignIn) (*Step, error) {
+	pending, err := a.pendingActions(ctx, p.user, p.factors, p.mustChange)
 	if err != nil {
 		return nil, err
 	}
-	st := flow.State{Kind: flow.KindSignIn, UserID: user.ID, Factors: factors, Pending: pending}
+	st := flow.State{Kind: flow.KindSignIn, UserID: p.user.ID, PasswordMark: passwordMark(p.passwordHash), Factors: p.factors, Pending: pending}
 	step, err := a.advance(ctx, st, true, nil)
 	if err != nil {
 		return nil, err
 	}
-	step.Advice = advice
+	step.Advice = p.advice
 	return step, nil
 }
 
@@ -73,6 +84,12 @@ func (a *Accounts) advance(ctx context.Context, st flow.State, start bool, offer
 		// 流程的有效期里账号可能被停用了 (封禁): 交出认证结果之前再核对一次, 应用据它建会话
 		if err := a.stillUsable(ctx, st); err != nil {
 			return nil, err
+		}
+		// 接着走的流程同样再比对一次口令。没有待办、一次就走完的登录不比: 口令是这一次请求里刚核对过的
+		if !start {
+			if _, err := a.flowPassword(ctx, st); err != nil {
+				return nil, err
+			}
 		}
 		res, err := flow.Complete(st)
 		if err != nil {
@@ -125,6 +142,22 @@ func (a *Accounts) stillUsable(ctx context.Context, st flow.State) error {
 		return newError(CodeAccountDisabled, "账号不可用")
 	}
 	return nil
+}
+
+// flowPassword 登录的流程走到这一步, 口令还是不是建流程时的那一份: 是 → 返回存着的哈希; 换过了或去掉了 → flow_expired,
+// 流程作废 (调用方不放回句柄); 查不了 → lookup_unavailable。没配口令的应用不比。
+func (a *Accounts) flowPassword(ctx context.Context, st flow.State) (string, error) {
+	if st.Kind != flow.KindSignIn || a.hasher == nil {
+		return "", nil
+	}
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, st.UserID)
+	if err != nil {
+		return "", wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	if passwordMark(rec.Hash) != st.PasswordMark {
+		return "", newError(CodeFlowExpired, "口令换过了, 流程已作废")
+	}
+	return rec.Hash, nil
 }
 
 // flowError 流程状态机的错误 → 对外的错误。
