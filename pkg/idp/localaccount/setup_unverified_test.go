@@ -96,13 +96,13 @@ func TestAdmin_只用邮箱时Bootstrap建的管理员找得到(t *testing.T) {
 	h := newHarness(t, emailOnly)
 	ctx := context.Background()
 	req := localaccount.BootstrapAccount{Email: "admin@example.com", Password: strongPassword, SkipMustChange: true}
-	id1, err := h.a.Admin.Bootstrap(ctx, req)
+	first, err := h.a.Admin.Bootstrap(ctx, req)
 	if err != nil {
 		t.Fatalf("第一次启动: %v", err)
 	}
 	step, err := h.signIn("admin@example.com", strongPassword)
-	mustDone(t, step, err, id1)
-	if id2, err := h.a.Admin.Bootstrap(ctx, req); err != nil || id2 != id1 {
-		t.Fatalf("第二次启动没有认出已有的管理员 (%q, %v)", id2, err)
+	mustDone(t, step, err, first.UserID)
+	if second, err := h.a.Admin.Bootstrap(ctx, req); err != nil || second.UserID != first.UserID || second.Created {
+		t.Fatalf("第二次启动没有认出已有的管理员 (%+v, %v)", second, err)
 	}
 }

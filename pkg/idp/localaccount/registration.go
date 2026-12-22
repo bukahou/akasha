@@ -136,11 +136,11 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err := a.claimCode(ctx, a.codes, proof, ""); err != nil {
 		return nil, err
 	}
-	userID, err := a.cfg.Creator.CreateLocalUser(ctx, NewLocalUser{
+	userID, err := a.createLocal(ctx, NewLocalUser{
 		Username: username, Email: email, EmailVerified: true, Name: req.Name, AppData: req.AppData,
 	})
 	if err != nil {
-		return nil, creatorError(err)
+		return nil, err
 	}
 	now := a.now()
 	if err := a.saveFirstPassword(ctx, userID, PasswordRecord{Hash: hash, ChangedAt: now}); err != nil {

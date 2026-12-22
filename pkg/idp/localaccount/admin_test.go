@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
@@ -152,13 +153,13 @@ func TestAdmin_Bootstrap(t *testing.T) {
 	if _, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "root", Password: "password1"}); !errors.Is(err, localaccount.CodePasswordRejected) {
 		t.Fatalf("常用口令: %v", err)
 	}
-	id, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "root", Password: strongPassword})
-	if err != nil || !h.ev.has(audit.AccountBootstrapped) {
-		t.Fatalf("建第一个管理员: %v", err)
+	first, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "root", Password: strongPassword})
+	if err != nil || !first.Created || first.UserID == "" || !h.ev.has(audit.AccountBootstrapped) {
+		t.Fatalf("建第一个管理员: %+v (%v)", first, err)
 	}
 	again, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "root", Password: "something else entirely"})
-	if err != nil || again != id {
-		t.Fatalf("已存在就什么都不做: %s %v", again, err)
+	if err != nil || again.UserID != first.UserID || again.Created {
+		t.Fatalf("已存在就什么都不做: %+v %v", again, err)
 	}
 	step, err := h.signIn("root", strongPassword)
 	if err != nil || step.State != localaccount.StepNeedAction || step.Actions[0] != localaccount.ActionChangePassword {
@@ -173,7 +174,25 @@ func TestAdmin_Bootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	step, err = noFlows.signIn("root", strongPassword)
-	mustDone(t, step, err, skip)
+	mustDone(t, step, err, skip.UserID)
+	// 名字已被普通用户占用: 交回的是他, 标明不是这一次建的 (应用不能据此授予管理员)
+	taken := newHarness(t)
+	alice := taken.user("alice", "alice@example.com", strongPassword)
+	if out, err := taken.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "alice", Password: "something else entirely"}); err != nil || out.Created || out.UserID != alice {
+		t.Fatalf("同名的普通用户: %+v (%v)", out, err)
+	}
+	// 建好了号、口令没写进去: 报错, 同时交回编号 (管理员凭它发设定码)
+	half := newHarness(t, func(c *localaccount.Config) { c.Passwords = brokenSaves{c.Passwords} })
+	if out, err := half.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "root", Password: strongPassword}); err == nil || !out.Created || !half.dir.exists(out.UserID) {
+		t.Fatalf("口令没写进去: %+v (%v)", out, err)
+	}
+}
+
+// brokenSaves 写口令时存储故障。
+type brokenSaves struct{ localaccount.PasswordStore }
+
+func (brokenSaves) SavePassword(context.Context, account.UserID, string, localaccount.PasswordRecord) (bool, error) {
+	return false, errStoreDown
 }
 
 func TestAdmin_踢人与登出所有人(t *testing.T) {

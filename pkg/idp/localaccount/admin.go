@@ -84,7 +84,8 @@ func (a *Accounts) adminIdentifiers(rawUsername, rawEmail string) (username, ema
 	return username, email, nil
 }
 
-// createLocal 建一个本地账号。
+// createLocal 建一个本地账号: 每条建号的路都经这里。应用没交回编号时报配置错误 —— 拿空编号往下走, 会按「没有这个账号」的
+// 那条约定读写。
 func (a *Accounts) createLocal(ctx context.Context, u NewLocalUser) (account.UserID, error) {
 	id, err := a.cfg.Creator.CreateLocalUser(ctx, u)
 	if err != nil {
@@ -104,29 +105,42 @@ type BootstrapAccount struct {
 	Name     string
 	// SkipMustChange 首次登录不要求改口令。默认要求 (启动参数里的口令不该一直用下去; 要 Config.Flows)
 	SkipMustChange bool
-	// AppData 应用自己的数据 (如管理员角色), 原样交给 CreateLocalUser
+	// AppData 应用自己的数据 (管理员的角色放这里), 原样交给 CreateLocalUser
 	AppData any
 }
 
-// Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 返回它的编号; 否则口令过完整的策略
+// Bootstrapped 启动时建号的结果。
+type Bootstrapped struct {
+	UserID account.UserID
+	// Created 这一次新建的。false = 这个用户名 (或邮箱) 本来就有人用, 什么都没做: 那不一定是之前启动时建的管理员, 也可能是
+	// 一个同名的普通用户
+	Created bool
+}
+
+// Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 交回它的编号 (Created 为 false); 否则口令过完整的策略
 // (过不了 → password_rejected, 应用应据此拒绝启动), 建号 (给了邮箱时记为已验证)、写口令。不受注册方式限制。
-// 只给部署者给自己建号用。建号成功而写口令失败时返回错误, 账号留下、没有口令: 下次启动按「已存在」处理, 找回也不给没有口令的
+// 只给部署者给自己建号用。
+//
+// ⚠️ 管理员的角色经 BootstrapAccount.AppData 给 (CreateLocalUser 在建号的同一个事务里写), 不要按交回的编号事后授权:
+// 名字已被普通用户占用时, 交回的是他的编号。要在建好之后做的事只在 Created 时做。
+//
+// 建号成功而写口令失败时返回错误 (连同编号), 账号留下、没有口令: 下次启动按「已存在」处理, 找回也不给没有口令的
 // 账号发信, 用 IssueSetupCode{Delivery: SetupReturn} 设一个。
 //
 // 首次登录默认要改口令 (SkipMustChange 关掉): 启动参数里的口令不该一直用下去。「必须改口令」这项待办只给这里用 ——
 // 有证据表明某个账号的口令已泄露时, 用 IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效,
 // 只有收到码的本人能设新口令); 「下次登录必须改」挡不住已经拿到旧口令的人: 谁先登录谁就设成了自己的口令。
-func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (account.UserID, error) {
+func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (Bootstrapped, error) {
 	a := o.a
 	if a.cfg.Creator == nil || a.hasher == nil {
-		return "", configErr("启动时建号要 Creator 与 Passwords")
+		return Bootstrapped{}, configErr("启动时建号要 Creator 与 Passwords")
 	}
 	if !req.SkipMustChange && a.flows == nil {
-		return "", configErr("首次登录必须改口令要 Flows (或设 SkipMustChange)")
+		return Bootstrapped{}, configErr("首次登录必须改口令要 Flows (或设 SkipMustChange)")
 	}
 	username, email, err := a.adminIdentifiers(req.Username, req.Email)
 	if err != nil {
-		return "", err
+		return Bootstrapped{}, err
 	}
 	key := Identifier{Kind: IdentifierUsername, Value: username}
 	if username == "" {
@@ -134,26 +148,27 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	}
 	existing, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, key)
 	if err != nil {
-		return "", wrapError(CodeLookupUnavailable, "查询账号失败", err)
+		return Bootstrapped{}, wrapError(CodeLookupUnavailable, "查询账号失败", err)
 	}
 	if found {
-		return existing, nil
+		return Bootstrapped{UserID: existing}, nil
 	}
 	hash, _, err := a.hashNewPassword(ctx, "", req.Password, []string{username, email})
 	if err != nil {
-		return "", err
+		return Bootstrapped{}, err
 	}
 	// 邮箱由部署者在启动参数里给出 (给自己建号): 记为已验证, 否则只用邮箱登录的应用找不到这个管理员
 	// (没验证过的邮箱不拿来找人), 下次启动也认不出它已经存在
 	id, err := a.createLocal(ctx, NewLocalUser{Username: username, Email: email, EmailVerified: email != "", Name: req.Name, AppData: req.AppData})
 	if err != nil {
-		return "", err
+		return Bootstrapped{}, err
 	}
+	out := Bootstrapped{UserID: id, Created: true}
 	if err := a.saveFirstPassword(ctx, id, PasswordRecord{Hash: hash, MustChange: !req.SkipMustChange, ChangedAt: a.now()}); err != nil {
-		return "", err
+		return out, err
 	}
 	a.emit(ctx, audit.Event{Kind: audit.AccountBootstrapped, UserID: id})
-	return id, nil
+	return out, nil
 }
 
 // RevokeSessions 踢掉一个人的全部会话并推进吊销纪元 (封禁时用: 应用先把账号状态改掉, 再调它)。返回吊销的条数。
