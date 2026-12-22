@@ -28,7 +28,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /signout", a.signOut)
 	mux.HandleFunc("GET /account/delete", a.deleteConfirm)
 	mux.HandleFunc("POST /account/delete", a.deleteAccount)
-	return http.NewCrossOriginProtection().Handler(mux)
+	return withSource(http.NewCrossOriginProtection().Handler(mux))
 }
 
 // signedIn 请求带的会话与它的账号 (按会话里记着的种类, 经那一种的适配层读)。账号读不到或不能用了 (停用、正在注销)

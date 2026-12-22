@@ -108,8 +108,6 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 		UsernameRequired: true,
 		Registration:     localaccount.RegistrationOpen,
 		Password:         cfg.Password,
-		// 来源维度 (按请求来源计失败) 要可信的来源地址, 这个示例不解析 (做法见 examples/localapp 的 SourcePolicy): 只按账号计
-		Login: localaccount.LoginPolicy{SourceDimension: localaccount.SourceDimensionOff},
 	}
 	if cfg.Mail == nil {
 		policy.Registration = localaccount.RegistrationAdminOnly
@@ -122,9 +120,11 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 		Messages: cfg.Mail,
 		Policy:   policy,
 		Keys:     localaccount.KeyRing{Codes: localaccount.KeySet{Current: codeKey}},
-		Events:   a.observe,
-		Logger:   cfg.Logger,
-		Clock:    cfg.Clock,
+		// 按请求来源计登录失败与发码次数; ⚠️ 应用在反向代理后面时要改来源的取法 (见 source.go)
+		SourceKey: sourceFromContext,
+		Events:    a.observe,
+		Logger:    cfg.Logger,
+		Clock:     cfg.Clock,
 	})
 }
 
@@ -237,7 +237,7 @@ func (a *App) observe(ctx context.Context, e audit.Event) {
 		level = slog.LevelWarn
 	}
 	a.logger.Log(ctx, level, "账号事件", "kind", string(e.Kind), "user", string(e.UserID), "provider", e.Provider,
-		"reason", e.Reason, "created", e.Created, "actor", string(e.Actor))
+		"reason", e.Reason, "created", e.Created, "actor", string(e.Actor), "source", e.Source)
 	if a.cfg.Events != nil {
 		a.cfg.Events(ctx, e)
 	}
