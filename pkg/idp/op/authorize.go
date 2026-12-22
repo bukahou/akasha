@@ -283,17 +283,17 @@ func skipsConsent(c *client.Client, res *resource.Resource) bool {
 // errNoConsentGate 要看同意、却没有装配同意 (HandlerDeps.Consent 为 nil)。
 var errNoConsentGate = errors.New("这次授权要求同意, 但没有装配同意页")
 
-// refreshConsent 续期时要不要核对同意: 与授权时同一条规则 (见 skipsConsent), 免问的返回 nil。
+// grantConsent 兑换授权码与续期时要不要核对同意: 与授权时同一条规则 (见 skipsConsent), 免问的返回 nil。
 // 回调到本机、每次都问的客户端, 每次允许也都记下了同意, 同样按记录核对。
-func (h *Handler) refreshConsent(c *client.Client, res *resource.Resource) RefreshConsentCheck {
+func (h *Handler) grantConsent(c *client.Client, res *resource.Resource) ConsentCheck {
 	if skipsConsent(c, res) {
 		return nil
 	}
-	return func(ctx context.Context, rt *RefreshToken) (bool, error) {
+	return func(ctx context.Context, userID account.UserID, clientID, resource, scope string) (bool, error) {
 		if h.consent == nil {
 			return false, errNoConsentGate
 		}
-		return h.consent.Granted(ctx, rt.UserID, rt.ClientID, rt.Resource, rt.Scope)
+		return h.consent.Granted(ctx, userID, clientID, resource, scope)
 	}
 }
 

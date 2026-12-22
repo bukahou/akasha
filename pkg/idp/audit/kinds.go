@@ -153,6 +153,7 @@ const (
 func AllKinds() []Kind {
 	return []Kind{
 		UpstreamSignedIn, UpstreamFailed, ConsentGranted, ConsentDenied, ConsentRevoked, SessionEnded, TokenIssued,
+		TokenCodeReplayDetected, TokenRefreshReplayDetected,
 		BackgroundTaskPanicked,
 
 		LoginAllowed, LoginDenied, LoginLocked, LoginIPBlocked,

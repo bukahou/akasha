@@ -37,6 +37,12 @@ const (
 	SessionEnded Kind = "session.ended"
 	// TokenIssued 签出了令牌 (UserID、ClientID、Resource、Scope; Grant = authorization_code 或 refresh_token)
 	TokenIssued Kind = "token.issued"
+	// TokenCodeReplayDetected 用过的授权码又被拿来兑换: 由它签出的 refresh 已整组作废 (ClientID = 它签给的那个客户端、
+	// Resource、Count = 作废条数)。不带 UserID。偶尔一条多半是客户端重试, 成批出现就是授权码泄漏了
+	TokenCodeReplayDetected Kind = "token.code_replay_detected"
+	// TokenRefreshReplayDetected 用过的 refresh 又被拿来续期, 整组已作废; 字段同 TokenCodeReplayDetected。
+	// 同一张同时续两次、没收到响应就重试也会触发 (没开重用宽限时)
+	TokenRefreshReplayDetected Kind = "token.refresh_replay_detected"
 	// BackgroundTaskPanicked Engine.Run 的一个后台任务 panic 了, 已拦下、退避之后重启 (Reason = 任务: janitor、
 	// public_keys、upstream_discovery; 上游发现的任务带 Provider)。多半是宿主给的实现 (Records 等) 里的缺陷。
 	// 算降级 (Degraded); 调用栈只在日志里

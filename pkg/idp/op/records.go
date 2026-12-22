@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -71,8 +72,10 @@ var (
 	ErrCodeReplayed    = errors.New("授权码重放")
 	ErrRefreshInvalid  = errors.New("refresh token 无效或已使用")
 	ErrRefreshReplayed = errors.New("refresh token 重放")
-	// ErrConsentWithdrawn 续期时用户已撤销同意。对外与 ErrRefreshInvalid 同一句说明 (撤销时没作废掉的才走到这里)
+	// ErrConsentWithdrawn 兑换或续期时用户已撤销同意。对外与「无效」同一句说明 (撤销时没作废掉的才走到这里)
 	ErrConsentWithdrawn = errors.New("用户已撤销对这个客户端的同意")
+	// errCodeConsentWithdrawn 同上, 兑换授权码时: 只为了对外说的是授权码
+	errCodeConsentWithdrawn = fmt.Errorf("%w (兑换授权码)", ErrConsentWithdrawn)
 )
 
 // HashOpaque 凭证明文 (授权码、refresh) → 存储里的键: SHA-256 的十六进制。

@@ -18,8 +18,9 @@ import (
 //
 // 只签, 不登记令牌: next 是要登记的 refresh 记录 (这次不签 refresh 时为 nil), 由调用方在最后一步连同作废旧凭证一起写进去
 // (Grants.SettleCode、SettleRefresh)。唯一写库的是 pairwise 反查映射 —— 同一个人在同一个 client 里永远是同一条, 之后没换成也不碍事。
+// scope 是这次签进令牌的范围 (g.Scope 的全部或一部分, 见 narrowScope); 续期令牌记的始终是 g.Scope。
 // refresh 是这次要签的 refresh 明文。
-func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.Resource, refresh string) (ts *TokenSet, next *RefreshToken, err error) {
+func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, res *resource.Resource, refresh string) (ts *TokenSet, next *RefreshToken, err error) {
 	userID, clientID := g.UserID, g.ClientID
 	u, err := s.users.GetUserByID(ctx, userID)
 	if err != nil {
@@ -41,10 +42,12 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 		return nil, nil, errors.New("签发依据的资源与传入的资源不一致")
 	}
 	if res != nil {
-		return s.issueResourceTokens(g, u, res, refresh)
+		return s.issueResourceTokens(g, scope, u, res, refresh)
 	}
 
 	now := time.Now()
+	issued := g
+	issued.Scope = scope
 	// 登录时 sector 就是这个 client
 	sub := PairwiseSub(clientID, u.InternalID, s.pairwiseSalt)
 	// 登记反查映射: sub 是单向哈希, /userinfo 拿到它无法反推用户。
@@ -69,21 +72,24 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 		return nil, nil, err
 	}
 	accessToken, err := s.signer.SignClaims(typAccessToken,
-		accessTokenClaims(base, g, s.issuer, jti, now.Add(s.ttl.AccessToken)))
+		accessTokenClaims(base, issued, s.issuer, jti, now.Add(s.ttl.AccessToken)))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	idClaims := idTokenClaims(base, u, g, now.Add(s.ttl.IDToken))
+	idClaims := idTokenClaims(base, u, issued, now.Add(s.ttl.IDToken))
 	// at_hash 是唯一无法在纯函数里算出的 claim —— 它依赖已签好的 access_token 字符串,
 	// 所以只能留在这里。其余 id_token claims 全在 idTokenClaims 内。
 	// 作用: 让 RP 验证"这两张票是同一次签发的"; 缺它时 AppAuth-iOS / Nimbus
 	// 等严格实现会直接判 id_token 非法。
 	idClaims["at_hash"] = accessTokenHash(accessToken)
 
-	idToken, err := s.signer.SignClaims(typIDToken, idClaims)
-	if err != nil {
-		return nil, nil, err
+	// 续期时明说了不要 openid 的, 只要访问令牌
+	var idToken string
+	if hasScope(scope, "openid") {
+		if idToken, err = s.signer.SignClaims(typIDToken, idClaims); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	ts = &TokenSet{
@@ -91,7 +97,8 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   int64(s.ttl.AccessToken.Seconds()),
-		issued:      issuedGrant{userID: u.ID, clientID: g.ClientID, scope: g.Scope},
+		Scope:       scope,
+		issued:      issuedGrant{userID: u.ID, clientID: g.ClientID, scope: scope},
 	}
 	// refresh 只发给申请了 offline_access 的授权 (OIDC Core §11)。刷新时 scope 原样继承,
 	// 所以一条链一旦开始, 滚动时照样续发。
@@ -111,9 +118,11 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, res *resource.R
 //   - aud 是资源地址, 时长按资源登记; 令牌里没有任何用户资料
 //   - 范围按资源现在的登记收窄一次 (登记里删掉的范围不再签进去), 响应里回实际给的范围
 //   - refresh 一律签, 不要求 offline_access: 外部程序代用户长期调接口, 本来就要续期
-func (s *Service) issueResourceTokens(g tokenGrant, u *account.User, res *resource.Resource, refresh string) (*TokenSet, *RefreshToken, error) {
+func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.User, res *resource.Resource, refresh string) (*TokenSet, *RefreshToken, error) {
 	now := time.Now()
 	g.Scope = res.RetainScope(g.Scope)
+	issued := g
+	issued.Scope = res.RetainScope(scope)
 	base := jwt.MapClaims{
 		"iss": s.issuer,
 		"sub": PairwiseSub(res.Sector, u.InternalID, s.pairwiseSalt),
@@ -124,7 +133,7 @@ func (s *Service) issueResourceTokens(g tokenGrant, u *account.User, res *resour
 		return nil, nil, err
 	}
 	accessToken, err := s.signer.SignClaims(typAccessToken,
-		accessTokenClaims(base, g, res.URI, jti, now.Add(res.AccessTokenTTL)))
+		accessTokenClaims(base, issued, res.URI, jti, now.Add(res.AccessTokenTTL)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -137,8 +146,8 @@ func (s *Service) issueResourceTokens(g tokenGrant, u *account.User, res *resour
 		RefreshToken: refresh,
 		TokenType:    "Bearer",
 		ExpiresIn:    int64(res.AccessTokenTTL.Seconds()),
-		Scope:        g.Scope,
-		issued:       issuedGrant{userID: u.ID, clientID: g.ClientID, resource: res.URI, scope: g.Scope},
+		Scope:        issued.Scope,
+		issued:       issuedGrant{userID: u.ID, clientID: g.ClientID, resource: res.URI, scope: issued.Scope},
 	}
 	return ts, next, nil
 }

@@ -16,6 +16,7 @@ import (
 // resource 另算: 出现多次时是 invalid_target (见 tokenResource)。
 var tokenParams = []string{
 	"grant_type", "code", "redirect_uri", "code_verifier", "refresh_token", "client_id", "client_secret",
+	"scope",
 }
 
 // token 后信道: client 认证 → code 兑换 / refresh 滚动。
@@ -62,9 +63,10 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 			r.PostFormValue("code_verifier"),
 			r.PostFormValue("redirect_uri"),
 			res,
+			h.grantConsent(c, res),
 		)
 	case "refresh_token":
-		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"), res, h.refreshConsent(c, res))
+		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"), r.PostFormValue("scope"), res, h.grantConsent(c, res))
 	case "":
 		writeTokenError(w, http.StatusBadRequest, "invalid_request", "missing required parameter: grant_type")
 		return
@@ -134,7 +136,9 @@ var grantErrors = []struct {
 	{ErrPKCEMismatch, "invalid_grant", "code_verifier does not match the code_challenge"},
 	{ErrRefreshInvalid, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrRefreshReplayed, "invalid_grant", "refresh token is invalid, expired, or already used"},
+	{errCodeConsentWithdrawn, "invalid_grant", "authorization code is invalid, expired, or already used"},
 	{ErrConsentWithdrawn, "invalid_grant", "refresh token is invalid, expired, or already used"},
+	{ErrScopeExceeded, ErrCodeInvalidScope, "the requested scope exceeds the scope originally granted"},
 	{ErrUserUnavailable, "invalid_grant", "the user account is not available"},
 	{ErrRefreshExpired, "invalid_grant", "refresh token has reached its maximum lifetime; sign in again"},
 	{ErrResourceMismatch, ErrCodeInvalidTarget, "resource does not match the authorization grant"},

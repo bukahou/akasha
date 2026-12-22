@@ -1,6 +1,10 @@
 package op
 
-import "log/slog"
+import (
+	"log/slog"
+
+	"github.com/bukahou/akasha/pkg/idp/audit"
+)
 
 // Option 构造 Service、Grants、Janitor 时的可选项。
 type Option func(*options)
@@ -8,7 +12,11 @@ type Option func(*options)
 type options struct {
 	logger *slog.Logger
 	reuse  RefreshReuse
+	events audit.Observer
 }
+
+// WithEvents 判出重放时通知 o (audit.TokenCodeReplayDetected、audit.TokenRefreshReplayDetected)。用于 NewService 与 NewGrants。
+func WithEvents(o audit.Observer) Option { return func(opts *options) { opts.events = o } }
 
 // WithLogger 日志写进 l。不给 (或给 nil) 时用写日志那一刻的 slog.Default()。
 func WithLogger(l *slog.Logger) Option {

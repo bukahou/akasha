@@ -35,13 +35,12 @@ func isValidVerifier(v string) bool {
 	return true
 }
 
-// IssueCode 签发一次性授权码。由 CompleteAuthorize 在上游认证成功后立即调用,
-// 所以"现在"就是用户完成认证的时刻 (auth_time)。
+// IssueCode 签发一次性授权码, 用户就是刚刚完成认证的 (auth_time 是现在)。
 func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID account.UserID) (string, error) {
 	return s.IssueCodeAt(ctx, req, userID, time.Now())
 }
 
-// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 内置时是应用确认的登录时刻。
+// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 中间可能隔着同意页, 内置时是应用确认的登录时刻。
 func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID account.UserID, authenticatedAt time.Time) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
@@ -72,7 +71,11 @@ func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID
 //
 // res 是这次请求带的资源 (handler 已确认登记过), 没带为 nil。它必须与授权时的一致:
 // 授权时带了而兑换时没带、或反过来, 都是 ErrResourceMismatch (RFC 8707 §2.2)。
-func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string, res *resource.Resource) (*TokenSet, error) {
+//
+// consented 在签发之前核对用户的同意还在 (nil = 这个客户端不用同意): 撤销同意时已让没兑换的授权码过期, 这里再看一次 ——
+// 撤销正好夹在签码与兑换之间、没被作废掉的那张, 不能再换出令牌。
+func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string, res *resource.Resource,
+	consented ConsentCheck) (*TokenSet, error) {
 	// 必填参数与 verifier 的形状先于一切: 不合规的请求不碰存储 (RFC 6749 §4.1.3, RFC 7636 §4.5)。
 	// 授权请求一律带 redirect_uri 与 PKCE, 所以兑换时这两项都必填。
 	for _, p := range []struct{ name, value string }{
@@ -111,11 +114,20 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if err != nil {
 		return nil, err
 	}
+	if consented != nil {
+		ok, err := consented(ctx, ac.UserID, ac.ClientID, ac.Resource, ac.Scope)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, s.grants.codeConsentWithdrawn(ctx, ac)
+		}
+	}
 	refresh, err := randomOpaque()
 	if err != nil {
 		return nil, err
 	}
-	ts, next, err := s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), res, refresh)
+	ts, next, err := s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), ac.Scope, res, refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -134,19 +146,23 @@ func resourceURI(res *resource.Resource) string {
 	return res.URI
 }
 
-// RefreshConsentCheck 续期时核对同意还在不在: rt 是交来的那一张的记录。返回 false 时拒绝并作废这一组。
-type RefreshConsentCheck func(ctx context.Context, rt *RefreshToken) (bool, error)
+// ConsentCheck 签令牌之前核对用户的同意还在不在 (兑换与续期同一个)。返回 false 时拒绝, 并让交来的凭证那一组作废。
+type ConsentCheck func(ctx context.Context, userID account.UserID, clientID, resource, scope string) (bool, error)
 
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
 // res 与 ExchangeCode 同理: 必须与这条链授权时的资源一致。
 //
 // consented 在签发之前核对用户的同意还在 (nil = 这个客户端不用同意)。撤销同意时已让它签出的 refresh 过期, 这里再看一次:
 // 撤销的那一刻正在途中、没被作废掉的, 用户在「已授权的应用」页上已经看不到、点不着了, 不能让它一直续下去。
-func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string, res *resource.Resource, consented RefreshConsentCheck) (*TokenSet, error) {
+//
+// scope 是这次要的范围 (RFC 6749 §6): 空 = 原来授权的全部; 带了只能是其中一部分, 只影响这次签出的令牌, 续期令牌仍记着
+// 原来的全部。超出时返回 ErrScopeExceeded, 旧的那张没动 (宽限内再来的也一样, 不算重放)。
+func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, scope string, res *resource.Resource, consented ConsentCheck) (*TokenSet, error) {
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
 	}
-	// 归属与总寿命在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
+	// 归属与总寿命在换掉它之前核对: 还没用过的一张, 别的 client 拿来只会被拒, 不会顺带烧掉主人手里这张。
+	// 已经用过的一张不同: 不论谁拿来都算重放, 整组作废 (见 Grants.CheckRefresh)
 	now := time.Now()
 	rt, err := s.grants.CheckRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
 		if rt.ClientID != clientID {
@@ -165,8 +181,12 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if err != nil {
 		return nil, err
 	}
+	narrowed, err := narrowScope(rt.Scope, scope)
+	if err != nil {
+		return nil, err
+	}
 	if consented != nil {
-		ok, err := consented(ctx, rt)
+		ok, err := consented(ctx, rt.UserID, rt.ClientID, rt.Resource, rt.Scope)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +198,7 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if err != nil {
 		return nil, err
 	}
-	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), res, refresh)
+	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), narrowed, res, refresh)
 	if err != nil {
 		return nil, err
 	}

@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // TTLConfig token 生命周期配置 (config 注入)。
@@ -20,6 +22,37 @@ type TTLConfig struct {
 
 	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起, 滚动不续。
 	RefreshMaxLifetime time.Duration
+}
+
+// 时长的边界。
+const (
+	// MinTTL 每一项的下限: 令牌与记录里的时刻只到秒, 更短的签出来就是过期的
+	MinTTL = resource.MinAccessTokenTTL
+	// MaxAuthCodeTTL 授权码的上限 (RFC 6749 §4.1.2 的建议): 它在浏览器地址栏与历史里走一遍, 正常几秒内就兑换掉
+	MaxAuthCodeTTL = 10 * time.Minute
+	// MaxAccessTokenTTL 访问令牌的上限, 与资源登记里的是同一个: 签出去收不回, 撤销之后要等它到期
+	MaxAccessTokenTTL = resource.MaxAccessTokenTTL
+)
+
+// Validate 每一项都不小于 MinTTL, 授权码与访问令牌不超过各自的上限。多半是单位写错了 (把分钟写成小时), 所以不放行。
+func (c TTLConfig) Validate() error {
+	var errs []error
+	for _, item := range []struct {
+		name  string
+		value time.Duration
+		max   time.Duration // 0 = 没有上限
+	}{
+		{"IDToken", c.IDToken, 0}, {"AccessToken", c.AccessToken, MaxAccessTokenTTL}, {"Refresh", c.Refresh, 0},
+		{"AuthCode", c.AuthCode, MaxAuthCodeTTL}, {"RefreshMaxLifetime", c.RefreshMaxLifetime, 0},
+	} {
+		switch {
+		case item.value < MinTTL:
+			errs = append(errs, fmt.Errorf("%s 是 %s, 至少要 %s", item.name, item.value, MinTTL))
+		case item.max > 0 && item.value > item.max:
+			errs = append(errs, fmt.Errorf("%s 是 %s, 最多 %s", item.name, item.value, item.max))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // scopeOfflineAccess 申请 refresh 令牌的 scope (OIDC Core §11)。
@@ -34,9 +67,9 @@ type TokenSet struct {
 	RefreshToken string `json:"refresh_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
-	// Scope 给资源的授权实际给了哪些范围 (RFC 6749 §5.1: 与请求的不同时必须回)。
-	// 登录响应不带这个字段 (范围就是请求的)。
-	Scope string `json:"scope,omitempty"`
+	// Scope 实际给了哪些范围 (RFC 6749 §5.1: 与请求的不同时必须回)。不去比较「同不同」, 一律写出来 (空的也写):
+	// 没带 scope 的登录给的是默认范围, 认不得的会被忽略, 资源的登记也可能变了, 客户端只看这一项就知道
+	Scope string `json:"scope"`
 
 	// issued 这次签给了谁、什么授权 (事件通知用; 不进响应)
 	issued issuedGrant
@@ -58,6 +91,7 @@ var (
 	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
 	ErrRefreshExpired      = errors.New("refresh 令牌链已超过总寿命")
 	ErrResourceMismatch    = errors.New("请求的资源与授权时的不一致")
+	ErrScopeExceeded       = errors.New("续期要的范围超出了原来授权的")
 )
 
 // MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。
@@ -90,7 +124,7 @@ type Service struct {
 	logger       *slog.Logger
 }
 
-// NewService opts 有 WithLogger 与 WithRefreshReuse (都同时用于它内部的 Grants)。
+// NewService opts 有 WithLogger、WithRefreshReuse 与 WithEvents (都同时用于它内部的 Grants)。
 func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig, opts ...Option) *Service {
 	o := collectOptions(opts)
 	return &Service{

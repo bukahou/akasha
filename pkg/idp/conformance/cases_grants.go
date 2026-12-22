@@ -3,6 +3,7 @@ package conformance
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,23 @@ func (s *suite) testRefresh(t *testing.T) {
 		mustLoginTokens(t, s.refresh(t, other.RefreshToken, login, ""), "另一组的 refresh")
 	})
 
+	t.Run("只要一部分范围", func(t *testing.T) {
+		ts, _ := s.loginAndExchange(t, login, fullScope, user)
+		if !slices.Equal(scopeSet(ts.Scope), scopeSet(fullScope)) {
+			t.Errorf("响应的 scope = %q, 期望 %q", ts.Scope, fullScope)
+		}
+		mustTokenError(t, s.refreshScoped(t, ts.RefreshToken, login, fullScope+" conformance:admin"), http.StatusBadRequest, "invalid_scope", "要更大的范围")
+		narrow := mustTokens(t, s.refreshScoped(t, ts.RefreshToken, login, "openid email"), "只要一部分")
+		at := s.verifyJWT(t, "access_token", narrow.AccessToken)
+		if !slices.Equal(scopeSet(narrow.Scope), scopeSet("openid email")) || !slices.Equal(scopeSet(at.str("scope")), scopeSet("openid email")) {
+			t.Errorf("响应的 scope = %q, 令牌的 = %q", narrow.Scope, at.str("scope"))
+		}
+		full := mustLoginTokens(t, s.refresh(t, narrow.RefreshToken, login, ""), "下一次不带范围")
+		if !slices.Equal(scopeSet(full.Scope), scopeSet(fullScope)) {
+			t.Errorf("之后续期的 scope = %q, 期望回到 %q", full.Scope, fullScope)
+		}
+	})
+
 	t.Run("请求不合规", func(t *testing.T) {
 		mustTokenError(t, s.post(t, s.endpoints.token, url.Values{"refresh_token": {"x"}}, login, authDefault),
 			http.StatusBadRequest, "invalid_request", "缺 grant_type")
@@ -142,11 +160,16 @@ func (s *suite) testRevoke(t *testing.T) {
 	mustLoginTokens(t, s.refresh(t, other.RefreshToken, login, ""), "另一组的 refresh")
 
 	for name, token := range map[string]string{
-		"再撤销一次": rotated.RefreshToken, "查不到的串": "conformance-not-a-token", "access_token": other.AccessToken,
+		"再撤销一次": rotated.RefreshToken, "查不到的串": "conformance-not-a-token",
 	} {
 		if r := s.revoke(t, token, login, authDefault); r.status != http.StatusOK {
 			t.Errorf("撤销%s 返回 %d, 期望 200 (RFC 7009 §2.2)", name, r.status)
 		}
+	}
+	// 访问令牌收不回: 对主人照实说, 别的客户端拿来时什么都不说
+	mustTokenError(t, s.revoke(t, other.AccessToken, login, authDefault), http.StatusBadRequest, "unsupported_token_type", "撤销自己的 access_token")
+	if r := s.revoke(t, other.AccessToken, s.target.OtherLogin, authDefault); r.status != http.StatusOK {
+		t.Errorf("撤销别的客户端的 access_token 返回 %d, 期望 200", r.status)
 	}
 }
 

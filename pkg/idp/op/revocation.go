@@ -1,17 +1,20 @@
 package op
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // # 撤销接口 (RFC 7009)
 //
 // 客户端主动作废自己手里的令牌, 例如用户在客户端那边断开连接。只认 refresh:
 // 访问令牌是自包含的 JWT, 资源服务器离线验签, 签出去就收不回, 到期为止。
-// 交来的是访问令牌或查不到的串时, 按 §2.2 照样回 200 —— 规范规定无效的令牌不算错误,
-// 客户端也不必知道它交来的是哪一种。
+// 交来的是签给它自己、还有效的访问令牌时, 照实回 unsupported_token_type (§2.2.1): 回 200 的话, 它会以为已经撤销了。
+// 查不到的串按 §2.2 照样回 200 —— 规范规定无效的令牌不算错误。
 //
 // 作废的是这张 refresh 所在的整个家族 (同一次授权滚动出来的全部 refresh):
 // §2.1 写明撤销 refresh 时应当一并作废同一授权的其他令牌。
@@ -23,6 +26,23 @@ import (
 var revocationParams = []string{"token", "token_type_hint", "client_id", "client_secret"}
 
 var errNotTokenOwner = errors.New("令牌不属于这个 client")
+
+// errCodeUnsupportedTokenType RFC 7009 §2.2.1: 不支持撤销这种令牌。
+const errCodeUnsupportedTokenType = "unsupported_token_type"
+
+// isOwnAccessToken token 是不是本服务签给 clientID、还没过期的访问令牌 (登录的或给资源的)。
+// 返回错误 = 这会儿验不了, 说不清。
+func (h *Handler) isOwnAccessToken(ctx context.Context, token, clientID string) (bool, error) {
+	tok, err := h.verifier.VerifyToken(ctx, token, jwt.WithIssuer(h.issuer))
+	if errors.Is(err, ErrVerificationUnavailable) {
+		return false, err
+	}
+	if err != nil {
+		return false, nil
+	}
+	holder, _, reason := accessTokenSubject(tok)
+	return reason == "" && holder == clientID, nil
+}
 
 // revoke POST /revoke。
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +83,18 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 	}, time.Now())
 	switch {
 	case errors.Is(err, ErrRefreshInvalid):
-		// 查不到: 访问令牌、已清理的 refresh 或随便一个串 —— 规范要求照样回 200 (§2.2)
+		own, verr := h.isOwnAccessToken(r.Context(), token, c.ClientID)
+		if verr != nil {
+			h.log().ErrorContext(r.Context(), "撤销时暂时验不了交来的令牌", "err", verr, "client_id", c.ClientID)
+			writeTokenError(w, http.StatusServiceUnavailable, "server_error", "the token could not be revoked; try again")
+			return
+		}
+		if own {
+			writeTokenError(w, http.StatusBadRequest, errCodeUnsupportedTokenType, "access tokens cannot be revoked; they stay valid until they expire")
+			return
+		}
+		// 查不到: 已清理的 refresh、过期的访问令牌、别的客户端的访问令牌或随便一个串 —— 规范要求照样回 200 (§2.2),
+		// 也不告诉它那是什么
 		setNoStore(w)
 		w.WriteHeader(http.StatusOK)
 		return

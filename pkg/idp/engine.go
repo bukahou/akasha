@@ -113,7 +113,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 		return nil, setupFailed(stepConfig, err)
 	}
 	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL,
-		op.WithLogger(logger), op.WithRefreshReuse(reuse))
+		op.WithLogger(logger), op.WithRefreshReuse(reuse), op.WithEvents(cfg.Events))
 
 	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
 	// 凭证 cookie 的密钥由 Secret 派生, Secure 跟着 issuer 走

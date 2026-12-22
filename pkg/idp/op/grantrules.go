@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // Grants 授权记录的判定, 架在 GrantRecords (只管存取) 之上: 授权码只能用一次、
@@ -20,12 +22,13 @@ type Grants struct {
 	records GrantRecords
 	reuse   RefreshReuse
 	logger  *slog.Logger
+	events  audit.Observer
 }
 
-// NewGrants opts 有 WithLogger 与 WithRefreshReuse。
+// NewGrants opts 有 WithLogger、WithRefreshReuse 与 WithEvents。
 func NewGrants(records GrantRecords, opts ...Option) *Grants {
 	o := collectOptions(opts)
-	return &Grants{records: records, reuse: o.reuse, logger: o.logger}
+	return &Grants{records: records, reuse: o.reuse, logger: o.logger, events: o.events}
 }
 
 // CheckCode 核对一张授权码, 返回签发时的记录; 不消费它 (见 SettleCode)。
@@ -37,7 +40,8 @@ func NewGrants(records GrantRecords, opts ...Option) *Grants {
 //	code 已过期   → 迟到的正常请求
 //
 // 重放触发 RFC 6819 §5.2.1.1 的要求: 撤销由这张 code 签发的全部 token。
-// 只拒绝这一次是不够的 —— 攻击者手上那套已经换到的 token 仍然有效。重放的凭证不交给 verify。
+// 只拒绝这一次是不够的 —— 攻击者手上那套已经换到的 token 仍然有效。重放的凭证不交给 verify: 不论哪个客户端拿来都一样作废
+// 原主的整组 —— 用过的凭证出现在别处, 就是泄漏了。
 // 不存在或已过期返回 ErrCodeInvalid, 不撤销任何东西。
 //
 // verify 核对归属、PKCE 等; 它返回的错误原样返回, 授权码不被消费 —— 核对没通过的请求
@@ -100,13 +104,57 @@ func (g *Grants) findCode(ctx context.Context, hash string) (*AuthCode, error) {
 // codeReplayed 已消费的授权码又出现: 撤销它签出的整条 refresh 链, 记安全事件。
 // 组号就是这张 code 的 hash。
 func (g *Grants) codeReplayed(ctx context.Context, ac *AuthCode) error {
-	revoked, err := g.revokeFamily(ctx, ac.CodeHash)
+	return g.replayed(ctx, replay{
+		kind: audit.TokenCodeReplayDetected, msg: "检测到授权码重放, 已撤销该家族全部 refresh token",
+		family: ac.CodeHash, clientID: ac.ClientID, resource: ac.Resource, err: ErrCodeReplayed,
+	})
+}
+
+// replay 一次判出来的重放: 要作废哪一组, 怎么留痕, 返回哪个错误。
+type replay struct {
+	kind                            audit.Kind
+	msg, family, clientID, resource string
+	err                             error
+}
+
+// replayed 作废整组, 留痕并通知。只带客户端 (凭证原来签给的那个)、资源与作废的条数, 不带是哪个用户。
+func (g *Grants) replayed(ctx context.Context, r replay) error {
+	ctx, cancel := revocationContext(ctx)
+	defer cancel()
+	revoked, err := g.revokeFamily(ctx, r.family)
 	if err != nil {
 		return err
 	}
-	g.log().WarnContext(ctx, "检测到授权码重放, 已撤销该家族全部 refresh token",
-		"client_id", ac.ClientID, "revoked_count", revoked)
-	return ErrCodeReplayed
+	g.log().WarnContext(ctx, r.msg, "event", string(r.kind), "client_id", r.clientID, "resource", r.resource, "revoked_count", revoked)
+	audit.Notify(ctx, g.logger, g.events, audit.Event{Kind: r.kind, ClientID: r.clientID, Resource: r.resource, Count: int(revoked)})
+	return r.err
+}
+
+// revocationTimeout 判出要作废一组之后, 作废最多做多久。
+const revocationTimeout = 10 * time.Second
+
+// revocationContext 作废一组用的 ctx: 不随请求取消 —— 判出重放的那个请求多半就是对方发的, 他发完就断开, 不能让作废做到一半
+// 就停下; 有时限, 存储卡住时不会一直等。
+func revocationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), revocationTimeout)
+}
+
+// codeConsentWithdrawn 兑换时发现同意已撤销: 让这次授权没兑换的码与 refresh 立即过期 (与撤销同意时做的是同一件事),
+// 返回的错误含 ErrConsentWithdrawn。不当成重放: 用户收回同意之后客户端才来兑换, 不是安全事件。
+func (g *Grants) codeConsentWithdrawn(ctx context.Context, ac *AuthCode) error {
+	ctx, cancel := revocationContext(ctx)
+	defer cancel()
+	expired, err := g.records.ExpireGrant(ctx, ac.UserID, ac.ClientID, ac.Resource, time.Now())
+	if err != nil {
+		return err
+	}
+	g.logConsentWithdrawn(ctx, "兑换授权码时同意已撤销, 拒绝并作废", ac.ClientID, ac.Resource, expired)
+	return errCodeConsentWithdrawn
+}
+
+func (g *Grants) logConsentWithdrawn(ctx context.Context, msg, clientID, resource string, expired int64) {
+	g.log().InfoContext(ctx, msg, "event", eventTokenRejected, "client_id", clientID,
+		"resource", resource, "reason", "consent_withdrawn", "refresh_expired", expired)
 }
 
 // revokeFamily 撤销一个令牌家族中所有仍然有效的 refresh, 返回撤销条数。

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 )
 
@@ -44,7 +45,7 @@ func WithRefreshReuse(r RefreshReuse) Option { return func(o *options) { o.reuse
 //
 // 与 CheckCode 同序同理, "已吊销的 token 又被使用"是重放信号 —— 而且是最典型的
 // 泄漏形态: 攻击者窃得 refresh 抢先用掉, 合法用户随后使用被拒。若只是拒绝,
-// 系统等于"挡住了受害者、放过了攻击者", 且无人察觉。所以撤销整个令牌家族。
+// 系统等于"挡住了受害者、放过了攻击者", 且无人察觉。所以撤销整个令牌家族。是哪个客户端拿来的不影响结论 (同 CheckCode)。
 //
 // ⚠️ 已知取舍: 客户端并发刷新或网络重试也会撞上这条判定, 导致整条链被撤销、
 // 用户需要重新登录。RFC 9700 讨论过这个误报, 结论是宁可误伤 —— 无法从服务端
@@ -151,13 +152,10 @@ func (g *Grants) findRefresh(ctx context.Context, hash string) (*RefreshToken, e
 
 // refreshReplayed 已吊销的 refresh 又出现: 撤销整个令牌家族, 记安全事件。
 func (g *Grants) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
-	revoked, err := g.revokeFamily(ctx, rt.FamilyID)
-	if err != nil {
-		return err
-	}
-	g.log().WarnContext(ctx, "检测到 refresh token 重放, 已撤销整个令牌家族",
-		"client_id", rt.ClientID, "revoked_count", revoked)
-	return ErrRefreshReplayed
+	return g.replayed(ctx, replay{
+		kind: audit.TokenRefreshReplayDetected, msg: "检测到 refresh token 重放, 已撤销整个令牌家族",
+		family: rt.FamilyID, clientID: rt.ClientID, resource: rt.Resource, err: ErrRefreshReplayed,
+	})
 }
 
 // RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
@@ -177,12 +175,13 @@ func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify f
 
 // consentWithdrawn 续期时发现同意已撤销: 让这一组立即过期, 返回 ErrConsentWithdrawn。
 func (g *Grants) consentWithdrawn(ctx context.Context, rt *RefreshToken) error {
+	ctx, cancel := revocationContext(ctx)
+	defer cancel()
 	expired, err := g.expireChain(ctx, rt, time.Now())
 	if err != nil {
 		return err
 	}
-	g.log().InfoContext(ctx, "续期时同意已撤销, 拒绝并作废这一组", "event", eventTokenRejected, "client_id", rt.ClientID,
-		"resource", rt.Resource, "reason", "consent_withdrawn", "refresh_expired", expired)
+	g.logConsentWithdrawn(ctx, "续期时同意已撤销, 拒绝并作废这一组", rt.ClientID, rt.Resource, expired)
 	return ErrConsentWithdrawn
 }
 

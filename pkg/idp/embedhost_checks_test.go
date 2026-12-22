@@ -56,6 +56,13 @@ func (h *embeddedHost) checkEvents(t *testing.T) {
 				}
 			}
 		}
+		// 判出重放的不说是谁的 (只带客户端、资源与条数)
+		if e.Kind == audit.TokenCodeReplayDetected || e.Kind == audit.TokenRefreshReplayDetected {
+			if e.UserID != "" || e.ClientID == "" {
+				t.Errorf("事件 %s: %+v", e.Kind, e)
+			}
+			continue
+		}
 		// 上游登录失败时不知道是谁; 登出时 id_token_hint 认不出 (或没给) 也不知道
 		if e.Kind != audit.UpstreamFailed && e.Kind != audit.SessionEnded && e.UserID == "" {
 			t.Errorf("事件 %s 没有用户编号", e.Kind)

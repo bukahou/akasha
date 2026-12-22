@@ -59,6 +59,9 @@ func TestNewEngine_配置不完整(t *testing.T) {
 		"issuer 的协议大小写混用":   {func(c *Config) { c.Issuer = "Https://idp.example.test" }, errIssuerScheme},
 		"issuer 不是 http(s)": {func(c *Config) { c.Issuer = "ftp://idp.example.test" }, errIssuerScheme},
 		"授权码时长为零":           {func(c *Config) { c.TTL.AuthCode = 0 }, errBadTTL},
+		"授权码超过 10 分钟":       {func(c *Config) { c.TTL.AuthCode = 11 * time.Minute }, errBadTTL},
+		"access_token 超过一天": {func(c *Config) { c.TTL.AccessToken = 25 * time.Hour }, errBadTTL},
+		"id_token 不到 1 秒":   {func(c *Config) { c.TTL.IDToken = time.Millisecond }, errBadTTL},
 		"access_token 时长为负": {func(c *Config) { c.TTL.AccessToken = -time.Second }, errBadTTL},
 		"refresh 链总寿命为零":    {func(c *Config) { c.TTL.RefreshMaxLifetime = 0 }, errBadTTL},
 		"签名私钥模长不足": {func(c *Config) {
