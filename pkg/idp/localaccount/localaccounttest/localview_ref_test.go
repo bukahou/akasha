@@ -2,6 +2,7 @@ package localaccounttest
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -88,9 +89,36 @@ func (r *refUserTable) ListIdentifiers(_ context.Context, id account.UserID) ([]
 	return out, nil
 }
 
+// FindUsersByUnverifiedEmail 按邮箱找 (看得见的) 账号, 没验证的也算。
+func (r *refUserTable) FindUsersByUnverifiedEmail(_ context.Context, email string) ([]account.UserID, error) {
+	return r.usersByEmail(email, r.visible), nil
+}
+
+func (r *refUserTable) usersByEmail(email string, visible func(refUserRow) bool) []account.UserID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []account.UserID
+	for _, row := range r.rows {
+		if row.email == email && visible(row) {
+			out = append(out, row.id)
+		}
+	}
+	return out
+}
+
 func (r *refUserTable) SaveIdentifier(context.Context, account.UserID, localaccount.IdentifierInfo) error {
 	return nil
 }
+
+// leakyUnverifiedEmail 前面三样读取都按种类过滤, 只有按没验证的邮箱找人那一样漏了。
+type leakyUnverifiedEmail struct{ *refUserTable }
+
+func (l leakyUnverifiedEmail) FindUsersByUnverifiedEmail(_ context.Context, email string) ([]account.UserID, error) {
+	return l.usersByEmail(email, func(refUserRow) bool { return true }), nil
+}
+
+// withoutUnverifiedEmail 没有实现 UnverifiedEmailFinder 的标识存储 (它是可选的)。
+type withoutUnverifiedEmail struct{ localaccount.IdentifierStore }
 
 func localViewOf(r *refUserTable) LocalViewFixture {
 	return LocalViewFixture{Users: r, Identifiers: r, SeedLocal: r.seed(false), SeedThirdParty: r.seed(true)}
@@ -111,5 +139,32 @@ func TestLocalView_阳性对照(t *testing.T) {
 	c := find(localViewCases, "本地账号读得到、按邮箱与用户名找得到 (对照)")
 	if err := c.run(context.Background(), localViewOf(&refUserTable{unfiltered: true}), NewClock()); err != nil {
 		t.Errorf("对照在没过滤的实现上也该过: %v", err)
+	}
+}
+
+// 只有「按没验证的邮箱找人」那一样漏了过滤: 有判红的用例, 判红的都是查它的那几条。没实现它的标识存储照样过全部用例。
+func TestLocalView_阳性对照_按没验证的邮箱找人漏了过滤(t *testing.T) {
+	var red []string
+	for _, c := range localViewCases {
+		r := &refUserTable{}
+		f := localViewOf(r)
+		f.Identifiers = leakyUnverifiedEmail{r}
+		if err := c.run(context.Background(), f, NewClock()); err != nil {
+			red = append(red, c.name)
+		}
+		r = &refUserTable{}
+		f = localViewOf(r)
+		f.Identifiers = withoutUnverifiedEmail{r}
+		if err := c.run(context.Background(), f, NewClock()); err != nil {
+			t.Errorf("没有实现 UnverifiedEmailFinder 时 %q 不该判红: %v", c.name, err)
+		}
+	}
+	want := []string{
+		"UnverifiedEmailFinder (实现了时): 找不到第三方账号 (上游说邮箱已验证)",
+		"UnverifiedEmailFinder (实现了时): 找不到第三方账号 (上游没说邮箱已验证)",
+		"UnverifiedEmailFinder (实现了时): 同一个没验证的邮箱各有一个账号, 找到的只有本地那个",
+	}
+	if !slices.Equal(red, want) {
+		t.Errorf("判红的用例 %q, 期望 %q", red, want)
 	}
 }
