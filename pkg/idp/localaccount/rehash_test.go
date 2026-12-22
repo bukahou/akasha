@@ -63,3 +63,56 @@ func TestSignIn_就地升级不覆盖并发的改口令(t *testing.T) {
 		t.Fatal("存量 bcrypt 应升级")
 	}
 }
+
+// upgradeRace 包一层 PasswordStore: 就地升级之前先等 n 个登录都读过口令 (两次登录都凭升级之前的那一份)。
+type upgradeRace struct {
+	localaccount.PasswordStore
+	both sync.WaitGroup
+}
+
+func (u *upgradeRace) UpgradePasswordHash(ctx context.Context, id account.UserID, oldHash, newHash string) (bool, error) {
+	u.both.Done()
+	u.both.Wait()
+	return u.PasswordStore.UpgradePasswordHash(ctx, id, oldHash, newHash)
+}
+
+// 存量哈希的账号同时登录两次 (连点): 只有一次升级写得进去, 但两次的口令都对、口令也没换过 —— 两次都走得完、都建得了会话。
+func TestSignIn_存量哈希同时登录两次(t *testing.T) {
+	legacy, err := bcrypt.GenerateFromPassword([]byte(strongPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	race := &upgradeRace{}
+	h, _ := newSessionHarness(t, func(c *localaccount.Config) {
+		race.PasswordStore, c.Passwords = c.Passwords, race
+		c.Hooks.RequiredActions = func(context.Context, *account.User, localaccount.Authentication) ([]localaccount.RequiredAction, error) {
+			return []localaccount.RequiredAction{acceptTerms}, nil
+		}
+	})
+	id := h.dir.add("bob", "bob@example.com", true, string(legacy))
+	race.both.Add(2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			step, err := h.signIn("bob", strongPassword)
+			if err != nil || step.State != localaccount.StepNeedAction {
+				t.Errorf("登录: %+v (%v)", step, err)
+				return
+			}
+			if step, err = h.resolve(step.Flow, localaccount.ActionCompleted(acceptTerms)); err != nil {
+				t.Errorf("待办走不完: %v", err)
+				return
+			}
+			if _, err := h.a.Sessions.Start(context.Background(), localaccount.SessionStart{Auth: *step.Done}); err != nil {
+				t.Errorf("建不了会话: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if h.dir.password(id).Hash == string(legacy) {
+		t.Fatal("存量哈希应已升级 (这条测试的前提)")
+	}
+	if h.ev.has("password.rehash_failed") {
+		t.Error("另一次登录已经升级过, 不是口令换了: 不该报升级失败")
+	}
+}

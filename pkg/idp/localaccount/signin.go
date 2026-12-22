@@ -91,7 +91,7 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 // rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 只在存的仍是这次核对过的
 // 那一个哈希时写 (MustChange、修改时刻不动: 不是改口令)。这期间口令被改了 / 去掉了 → 不写 (旧口令不能被写回去),
 // 发 password.rehash_failed (Reason = password_changed)。失败只发事件, 不挡登录 (下次登录再试)。
-// 返回这次登录凭的那份口令现在的哈希: 换成了是新的, 没换是原来的。
+// 返回这次登录凭的那份口令现在的哈希: 换成了是新的 (同一个人同时登录两次、另一次先换成了的也是), 没换是原来的。
 func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec PasswordRecord, plain string) string {
 	hash, err := a.hasher.Hash(ctx, plain)
 	upgraded := false
@@ -102,12 +102,25 @@ func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec Passwo
 	case err != nil:
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashFailed, UserID: userID, Detail: err.Error()})
 	case !upgraded:
+		if current, ok := a.upgradedElsewhere(ctx, userID, plain); ok {
+			return current
+		}
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashFailed, UserID: userID, Reason: reasonPasswordChanged})
 	default:
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRehashed, UserID: userID})
 		return hash
 	}
 	return rec.Hash
+}
+
+// upgradedElsewhere 就地升级没写时, 存着的那份与这次提交的口令对得上吗: 对得上 = 口令没换, 是同时的另一次登录先升级了。
+func (a *Accounts) upgradedElsewhere(ctx context.Context, userID account.UserID, plain string) (string, bool) {
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return "", false
+	}
+	v, err := a.hasher.Verify(ctx, rec.Hash, plain)
+	return rec.Hash, err == nil && v.OK
 }
 
 // reasonPasswordChanged 就地升级没写: 校验之后口令已被改了或去掉了。
