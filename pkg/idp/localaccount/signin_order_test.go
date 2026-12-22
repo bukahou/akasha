@@ -49,8 +49,9 @@ func (g *gatedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount
 	return g.IdentifierStore.FindByIdentifier(ctx, id)
 }
 
-// 同一时刻到达的一批猜测 (计数都在校验之前读过): 只有阈值内的得到「凭据无效」的评估; 同一批里的正确口令在
-// 这些失败都计上之后才判定 ⇒ 被限 (退避期间口令对也拒绝)。
+// 同一时刻到达的一批猜测 (计数都在校验之前读过): 得到「凭据无效」的评估不超过阈值; 同一批里的正确口令在
+// 这些失败都计上之后才判定 ⇒ 被限 (退避期间口令对也拒绝)。阈值是上限而不是定数: 一次登录计两个键 (提交的写法、存值),
+// 各自自增、结论取严的那个, 交错时两个键上排第几不一样, 得到评估的就少于阈值。
 func TestSignIn_一批并发的猜测(t *testing.T) {
 	const wrong = 30
 	var gate *gatedIdentifiers
@@ -84,8 +85,9 @@ func TestSignIn_一批并发的猜测(t *testing.T) {
 		got[c]++
 	}
 	threshold := h.a.ThrottleRules().Threshold
-	if got[localaccount.CodeInvalidCredentials] != threshold || got[localaccount.CodeThrottled] != wrong-threshold {
-		t.Fatalf("阈值 %d, %d 次并发的猜测得到 %v", threshold, wrong, got)
+	evaluated := got[localaccount.CodeInvalidCredentials]
+	if evaluated == 0 || evaluated > threshold || evaluated+got[localaccount.CodeThrottled] != wrong {
+		t.Fatalf("阈值 %d, %d 次并发的猜测得到 %v, 期望得到评估的在 1 与阈值之间、其余被限", threshold, wrong, got)
 	}
 	if err := <-correct; !errors.Is(err, localaccount.CodeThrottled) {
 		t.Fatalf("同一批里的正确口令在失败都计上之后才判定, 应被限, 得到 %v", err)
