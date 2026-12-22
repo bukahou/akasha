@@ -44,13 +44,13 @@ func TestSignIn_就地升级不覆盖并发的改口令(t *testing.T) {
 	ip.then = func() {
 		h.dir.setPassword(id, localaccount.PasswordRecord{Hash: newHash, ChangedAt: h.clk.now()})
 	}
-	step, err := h.signIn("alice", "old leaked passphrase")
-	mustDone(t, step, err, id)
+	_, err = h.signIn("alice", "old leaked passphrase")
+	wantCode(t, err, localaccount.CodeInvalidCredentials) // 核对期间换掉的口令也不算数
 	if ev, ok := h.ev.find(audit.PasswordRehashFailed); !ok || ev.Reason != "password_changed" {
 		t.Fatalf("没写的升级应发 password.rehash_failed (password_changed): %+v", ev)
 	}
 	ip.then = nil
-	step, err = h.signIn("alice", strongPassword)
+	step, err := h.signIn("alice", strongPassword)
 	mustDone(t, step, err, id)
 	if _, err := h.signIn("alice", "old leaked passphrase"); localaccount.CodeOf(err) != localaccount.CodeInvalidCredentials {
 		t.Fatalf("旧口令复活了: %v", err)

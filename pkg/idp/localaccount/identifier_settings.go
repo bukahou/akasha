@@ -150,7 +150,7 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 		return nil, err
 	}
 	out := &EmailChanged{OldAddress: old, NewAddress: newAddr}
-	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, user.ID, req.KeepSession, a.now())
+	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, user.ID, req.KeepSession)
 	a.emit(ctx, audit.Event{Kind: audit.EmailChanged, UserID: user.ID, Count: out.RevokedSessions})
 	if old != "" {
 		a.notifyAddress(ctx, user.ID, old, messages.NoticeEmailChanged, newAddr)

@@ -249,7 +249,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		}
 		return nil, err
 	}
-	revoked, _ := a.kickSessions(ctx, user.ID, "", at)
+	revoked, _ := a.kickSessions(ctx, user.ID, "")
 	a.resetAccountCounters(ctx, user.ID, ids, submitted)
 
 	method := MethodEmailCode

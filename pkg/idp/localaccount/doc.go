@@ -31,7 +31,9 @@
 //
 // 口令一换 (不论从哪条路) 或被去掉, 之前的凭证全部作废, 与凭证本身无效同一个回答, 各留一个事件
 // (audit.PasswordStaleCredentialRejected): 还没用的找回码与设定码要重新申请、由管理员重发 (口令被去掉时设定码仍可用: 它正是
-// 用来设新口令的); 停在待办上的登录要重新登录。两方同时设口令时先写的一方赢 (PasswordStore.SavePassword 是带条件的写)。
+// 用来设新口令的); 停在待办上的、正在核对口令的、走完了还没建会话的登录都要重新登录。最后一种只在用库的会话
+// (Accounts.Sessions)、并把 Step.Done 原样交给 Start 时才拦得住; 应用自己管会话的, 拿到结果就要马上建。
+// 两方同时设口令时先写的一方赢 (PasswordStore.SavePassword 是带条件的写)。
 //
 // 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
 // 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了

@@ -85,17 +85,23 @@ func (a *Accounts) advance(ctx context.Context, st flow.State, start bool, offer
 		if err := a.stillUsable(ctx, st); err != nil {
 			return nil, err
 		}
-		// 接着走的流程同样再比对一次口令。没有待办、一次就走完的登录不比: 口令是这一次请求里刚核对过的
-		if !start {
-			if _, err := a.flowPassword(ctx, st); err != nil {
-				return nil, err
-			}
+		// 同样再比对一次口令: 核对过之后隔着一次哈希 (或几项待办), 这期间口令可能换过
+		check := a.flowPassword
+		if start {
+			check = a.signInPassword
+		}
+		if _, err := check(ctx, st); err != nil {
+			return nil, err
 		}
 		res, err := flow.Complete(st)
 		if err != nil {
 			return nil, wrapError(CodeMisconfigured, "流程状态不一致", err)
 		}
-		return &Step{State: StepDone, Done: authenticationOf(res)}, nil
+		done := authenticationOf(res)
+		if a.comparesPassword(st) {
+			done.passwordMark = &st.PasswordMark
+		}
+		return &Step{State: StepDone, Done: done}, nil
 	}
 	if a.flows == nil {
 		// 只有口令记录的 MustChange 会走到这里 (别的待办在构造时就要求了 Flows): 数据里有待办, 配置却接不住
@@ -144,20 +150,26 @@ func (a *Accounts) stillUsable(ctx context.Context, st flow.State) error {
 	return nil
 }
 
+// comparesPassword 这条流程要不要随口令作废: 只有登录的要, 没配口令的应用不比。
+func (a *Accounts) comparesPassword(st flow.State) bool {
+	return st.Kind == flow.KindSignIn && a.hasher != nil
+}
+
 // flowPassword 登录的流程走到这一步, 口令还是不是建流程时的那一份: 是 → 返回存着的哈希; 换过了或去掉了 → flow_expired,
-// 流程作废 (调用方不放回句柄); 查不了 → lookup_unavailable。没配口令的应用不比。
+// 流程作废 (调用方不放回句柄); 查不了 → lookup_unavailable。
 func (a *Accounts) flowPassword(ctx context.Context, st flow.State) (string, error) {
-	if st.Kind != flow.KindSignIn || a.hasher == nil {
+	if !a.comparesPassword(st) {
 		return "", nil
 	}
-	rec, err := a.cfg.Passwords.LoadPassword(ctx, st.UserID)
-	if err != nil {
-		return "", wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	return a.samePassword(ctx, st.UserID, st.PasswordMark, staleSignInFlow, newError(CodeFlowExpired, "流程已过期或无效"))
+}
+
+// signInPassword 没有待办、一次就走完的登录, 交出结果之前的同一个比对: 换过了与口令不对同一个回答。
+func (a *Accounts) signInPassword(ctx context.Context, st flow.State) (string, error) {
+	if !a.comparesPassword(st) {
+		return "", nil
 	}
-	if passwordMark(rec.Hash) != st.PasswordMark {
-		return "", a.staleCredential(ctx, st.UserID, staleSignInFlow, newError(CodeFlowExpired, "流程已过期或无效"))
-	}
-	return rec.Hash, nil
+	return a.samePassword(ctx, st.UserID, st.PasswordMark, staleSignIn, newError(CodeInvalidCredentials, "凭据无效"))
 }
 
 // flowError 流程状态机的错误 → 对外的错误。

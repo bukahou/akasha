@@ -115,7 +115,9 @@ func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, oldH
 
 // 口令换过之后还拿着之前的凭证来的, 是哪一种 (audit.PasswordStaleCredentialRejected 的 Reason; 两种码用各自的用途)。
 const (
+	staleSignIn         = "sign_in"
 	staleSignInFlow     = "sign_in_flow"
+	staleSessionStart   = "session_start"
 	staleChangePassword = "change_password"
 )
 
@@ -124,6 +126,19 @@ const (
 func (a *Accounts) staleCredential(ctx context.Context, userID account.UserID, reason string, answer *Error) error {
 	a.emit(ctx, audit.Event{Kind: audit.PasswordStaleCredentialRejected, UserID: userID, Reason: reason})
 	return answer
+}
+
+// samePassword 存着的口令还是指纹为 mark 的那一份吗: 是 → 返回存着的哈希; 换过了或去掉了 → 留一个事件, 返回 answer;
+// 查不了 → lookup_unavailable。
+func (a *Accounts) samePassword(ctx context.Context, userID account.UserID, mark, reason string, answer *Error) (string, error) {
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return "", wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	if passwordMark(rec.Hash) != mark {
+		return "", a.staleCredential(ctx, userID, reason, answer)
+	}
+	return rec.Hash, nil
 }
 
 // saveFirstPassword 给刚建好的账号写第一个口令。它不该已经有口令 (建号的实现自己写了口令列): 按配置错误报。
@@ -146,10 +161,11 @@ func (a *Accounts) revoker() SessionRevoker {
 	return a.cfg.Revoker
 }
 
-// kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到 changedAt 的下一秒起点。
+// kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到此刻的下一秒起点。
+// 「此刻」在踢掉会话之后才取: 写口令与踢会话期间, 还没被踢的会话照样签得出令牌, 取早了它们会晚于纪元而幸存。
 // 失败不回滚口令 (已经改了), 只发事件。返回吊销的条数, 与给留下的会话重签 access 令牌时要用的签发时刻
 // (纪元就推到这一刻: 早于它签发的令牌一律失效, 等于它的不受影响)。
-func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep string, changedAt time.Time) (int, time.Time) {
+func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep string) (int, time.Time) {
 	revoked := 0
 	if r := a.revoker(); r != nil {
 		var err error
@@ -162,10 +178,11 @@ func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep
 			a.emit(ctx, audit.Event{Kind: audit.PasswordRevokeFailed, UserID: userID, Detail: err.Error()})
 		}
 	}
+	at := a.now()
 	if a.cfg.Epochs != nil {
-		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), changedAt); err != nil {
+		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), at); err != nil {
 			a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: userID, Detail: err.Error()})
 		}
 	}
-	return revoked, session.ReissueAt(changedAt)
+	return revoked, session.ReissueAt(at)
 }

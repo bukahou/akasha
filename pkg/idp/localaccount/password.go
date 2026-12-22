@@ -73,12 +73,11 @@ func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, o
 	if err != nil {
 		return nil, "", err
 	}
-	at := a.now()
-	if err := a.savePassword(ctx, userID, oldHash, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
+	if err := a.savePassword(ctx, userID, oldHash, PasswordRecord{Hash: hash, ChangedAt: a.now()}); err != nil {
 		return nil, "", err
 	}
 	out := &PasswordChanged{Advice: advice}
-	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, userID, keep, at)
+	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, userID, keep)
 	a.emit(ctx, audit.Event{Kind: audit.PasswordChanged, UserID: userID, Count: out.RevokedSessions})
 	a.notifyUser(ctx, userID, messages.NoticePasswordChanged)
 	return out, hash, nil

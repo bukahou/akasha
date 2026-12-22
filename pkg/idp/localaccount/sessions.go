@@ -42,7 +42,7 @@ type SessionTokens struct {
 
 // SessionStart 认证走完之后建会话。
 type SessionStart struct {
-	// Auth 流程走完得到的认证结果 (要够新)
+	// Auth 流程走完得到的认证结果 (要够新)。把 Step.Done 原样交进来: 存取过一遍 (如转成 JSON) 的认不出登录之后口令换过
 	Auth   Authentication
 	Device Device
 }
@@ -77,7 +77,8 @@ const (
 )
 
 // Start 建一条会话并签第一张 access 令牌。认证结果要够新 (近期认证的窗口内)、账号可用。
-// 签不出 access 时刚建的会话立即作废, 返回错误 (应用拿着认证结果重来)。
+// 登录走完之后口令换过或被去掉 → invalid_credentials (重新登录)。
+// 被拒或签不出 access 时刚建的会话立即作废, 返回错误 (签不出的, 应用拿着认证结果重来)。
 func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionTokens, error) {
 	a := s.a
 	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
@@ -103,7 +104,7 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 	if rec.ID == "" {
 		return nil, configErr("SessionStore.CreateSession 没有返回会话编号 (access 令牌的 sid 会是空的)")
 	}
-	out, err := a.signSession(ctx, rec, token, now, a.loadEpochs(ctx, user.ID))
+	out, err := a.signFirst(ctx, rec, token, now, req.Auth)
 	if err != nil {
 		if rerr := a.cfg.Sessions.RevokeSessionByHash(ctx, hash); rerr != nil {
 			return nil, errors.Join(err, wrapError(CodeLookupUnavailable, "作废签不出令牌的会话失败", rerr))
@@ -111,6 +112,21 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 		return nil, err
 	}
 	return out, nil
+}
+
+// signFirst 会话写进去之后: 比对口令, 签第一张 access。
+//
+// 换口令的一方先写口令、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下用得了的东西:
+//   - 会话写进去之后才比对: 比对时口令还没换的, 换的一方踢会话时这一条已经在了;
+//   - 纪元在比对之前读: 比对之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 epochPair.issuedAt), 签出的令牌早于它而失效。
+func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh string, now time.Time, auth Authentication) (*SessionTokens, error) {
+	ep := a.loadEpochs(ctx, rec.UserID)
+	if auth.passwordMark != nil {
+		if _, err := a.samePassword(ctx, rec.UserID, *auth.passwordMark, staleSessionStart, newError(CodeInvalidCredentials, "凭据无效")); err != nil {
+			return nil, err
+		}
+	}
+	return a.signSession(ctx, rec, refresh, now, ep)
 }
 
 // Refresh 续期: 交旧的 refresh, 得到新的一对令牌。

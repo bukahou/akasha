@@ -23,7 +23,8 @@ type PasswordSignIn struct {
 //
 // 顺序: 人机验证 (要求时) → 按登录名找人、列出它的标识、读口令 (找不到也用空编号各调一次) → 读计数 (来源维度; 账号维度按
 // 提交的原文与另一个键, 见 signInLookup) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
-// 结算计数 (按各键里最严的) → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办。
+// 结算计数 (按各键里最严的) → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办 → (没有待办时) 再比对一次口令: 核对期间
+// 换过或被去掉了 → 与口令不对同一个回答。
 //
 // 对外: 「登录名不存在」「口令不对」「账号没有口令」都是 invalid_credentials, 耗时相同; 被限 (任一维度处于退避中)
 // 是 throttled + RetryAfter (取整到分钟) + Dimension —— 账号维度被限时口令对也拒绝 (Policy.Login), 且回答之前同样
@@ -90,7 +91,8 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 
 // rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 只在存的仍是这次核对过的
 // 那一个哈希时写 (MustChange、修改时刻不动: 不是改口令)。这期间口令被改了 / 去掉了 → 不写 (旧口令不能被写回去),
-// 发 password.rehash_failed (Reason = password_changed)。失败只发事件, 不挡登录 (下次登录再试)。
+// 发 password.rehash_failed (Reason = password_changed), 这次登录也随之不成立 (见 signInPassword)。
+// 存储或哈希失败只发事件, 不挡登录 (下次登录再试)。
 // 返回这次登录凭的那份口令现在的哈希: 换成了是新的 (同一个人同时登录两次、另一次先换成了的也是), 没换是原来的。
 func (a *Accounts) rehash(ctx context.Context, userID account.UserID, rec PasswordRecord, plain string) string {
 	hash, err := a.hasher.Hash(ctx, plain)

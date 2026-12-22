@@ -44,6 +44,9 @@ type Authentication struct {
 	// AMR RFC 8176 的值 (给 OIDC 令牌)
 	AMR   []string
 	Level AssuranceLevel
+	// passwordMark 登录走完那一刻存着的口令的指纹; nil = 不比对 (近期认证、没配口令、应用自己拼的或存取过一遍的)。
+	// 建会话时用它再比对一次 (见 SessionService.Start)
+	passwordMark *string
 }
 
 // StepState 流程的一步走到了哪里 (字符串值稳定)。

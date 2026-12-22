@@ -92,6 +92,7 @@ const (
 	PasswordStoredParamsRejected Kind = "password.stored_params_rejected"
 	// PasswordStaleCredentialRejected 口令换过 (或被去掉) 之后, 拿着之前的凭证来的被拒, 什么都没写。对外与凭证无效同一个回答,
 	// 查「码为什么不对」靠它。Reason: recover_password (找回码)、setup_password (设定码)、sign_in_flow (停在待办上的登录)、
+	// sign_in (登录核对口令的期间; 前面已有一条 login.allowed)、session_start (登录走完、建会话之前)、
 	// change_password (旧口令核对通过, 写入之前被别处先换了)
 	PasswordStaleCredentialRejected Kind = "password.stale_credential_rejected"
 	// UsernameChanged 改了用户名

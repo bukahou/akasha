@@ -188,7 +188,7 @@ func (a *Accounts) revokeForSetup(ctx context.Context, userID account.UserID) (i
 		}
 		a.emit(ctx, audit.Event{Kind: audit.PasswordRemoved, UserID: userID, Actor: actorOf(ctx)})
 	}
-	n, _ := a.kickSessions(ctx, userID, "", a.now())
+	n, _ := a.kickSessions(ctx, userID, "")
 	a.emit(ctx, audit.Event{Kind: audit.SessionRevoked, UserID: userID, Reason: "setup_revoke_now", Count: n, Actor: actorOf(ctx)})
 	return n, nil
 }
