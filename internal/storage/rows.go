@@ -120,6 +120,7 @@ type refreshTokenRow struct {
 	Scope           string     `gorm:"column:scope"`
 	ExpiresAt       time.Time  `gorm:"column:expires_at"`
 	Revoked         bool       `gorm:"column:revoked"`
+	ReplacedAt      *time.Time `gorm:"column:replaced_at"`
 	AuthTime        *time.Time `gorm:"column:auth_time"`
 	FamilyStartedAt *time.Time `gorm:"column:family_started_at"`
 	Resource        string     `gorm:"column:resource"`
@@ -198,7 +199,7 @@ func refreshTokenRowFrom(rt *op.RefreshToken) (refreshTokenRow, error) {
 	}
 	return refreshTokenRow{
 		ID: rt.ID, TokenHash: rt.TokenHash, FamilyID: rt.FamilyID, UserID: uid, ClientID: rt.ClientID,
-		Scope: rt.Scope, ExpiresAt: rt.ExpiresAt, Revoked: rt.Revoked, AuthTime: rt.AuthTime,
+		Scope: rt.Scope, ExpiresAt: rt.ExpiresAt, Revoked: rt.Revoked, ReplacedAt: rt.ReplacedAt, AuthTime: rt.AuthTime,
 		FamilyStartedAt: rt.FamilyStartedAt, Resource: rt.Resource,
 	}, nil
 }
@@ -206,7 +207,7 @@ func refreshTokenRowFrom(rt *op.RefreshToken) (refreshTokenRow, error) {
 func (r *refreshTokenRow) toRefreshToken() *op.RefreshToken {
 	return &op.RefreshToken{
 		ID: r.ID, TokenHash: r.TokenHash, FamilyID: r.FamilyID, UserID: userIDOf(r.UserID), ClientID: r.ClientID,
-		Scope: r.Scope, ExpiresAt: r.ExpiresAt, Revoked: r.Revoked, AuthTime: r.AuthTime,
+		Scope: r.Scope, ExpiresAt: r.ExpiresAt, Revoked: r.Revoked, ReplacedAt: r.ReplacedAt, AuthTime: r.AuthTime,
 		FamilyStartedAt: r.FamilyStartedAt, Resource: r.Resource,
 	}
 }

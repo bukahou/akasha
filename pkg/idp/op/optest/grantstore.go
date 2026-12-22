@@ -1,7 +1,8 @@
 // Package optest 协议核心 (op) 的授权记录契约测试, 只给测试用。
 //
 // 测的是"判定 (op.Grants) + 存储"合起来的语义: 授权码一次性、重放作废整组、过期无效、
-// 核对不通过不消费、并发时恰好一个成功。存储 (op.GrantRecords 与 op.PairwiseSubStore) 的
+// 核对不通过不消费、并发时恰好一个成功 (grantstore.go); 作废旧的与登记新的是一个动作、
+// 与重放和撤销同时发生时一张都不漏 (settle.go); 续期的重用宽限 (reuse.go)。存储 (op.GrantRecords 与 op.PairwiseSubStore) 的
 // 任何实现都架上同一套判定跑同一组断言 (Run): 库里的测试用内存实现跑, akasha 外壳用它的数据库实现
 // 对着真实数据库跑。存储接口本身逐个方法的契约另在 store/storetest。
 //
@@ -31,11 +32,58 @@ type Records interface {
 	op.PairwiseSubStore
 }
 
-// Store 被测对象: 协议核心实际走的判定 (op.Grants: ConsumeCode、ConsumeRefresh、RevokeRefreshFamily)
+// Store 被测对象: 协议核心实际走的判定 (op.Grants: 核对、落定与 RevokeRefreshFamily)
 // 架在被测存储上, 存储自己的方法 (InsertCode、ExpireGrant、RecordPairwiseSub 等) 直接可用。
 type Store struct {
 	*op.Grants
 	Records
+}
+
+// ConsumeCode 核对并落定, 不签 refresh: 一次只消费的兑换。
+func (s Store) ConsumeCode(ctx context.Context, code string, verify func(*op.AuthCode) error) (*op.AuthCode, error) {
+	ac, err := s.CheckCode(ctx, code, verify)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.SettleCode(ctx, ac, nil); err != nil {
+		return nil, err
+	}
+	return ac, nil
+}
+
+// ConsumeRefresh 核对并落定, 不登记下一张。
+func (s Store) ConsumeRefresh(ctx context.Context, token string, verify func(*op.RefreshToken) error) (*op.RefreshToken, error) {
+	rt, err := s.CheckRefresh(ctx, token, verify)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.SettleRefresh(ctx, rt, nil); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+// InsertRefresh 见 SeedRefresh。
+func (s Store) InsertRefresh(ctx context.Context, rt *op.RefreshToken) error {
+	return SeedRefresh(ctx, s.Records, rt)
+}
+
+// SeedRefresh 给用例登记一张 refresh (任意状态)。存储没有单独登记 refresh 的方法, 所以经一张用完即弃的授权码换进去;
+// 那张授权码的 client_id 与用户同 rt, 一小时后过期。
+func SeedRefresh(ctx context.Context, records op.GrantRecords, rt *op.RefreshToken) error {
+	now := time.Now()
+	code := &op.AuthCode{
+		CodeHash: op.HashOpaque("seed-" + rt.TokenHash), ClientID: rt.ClientID, UserID: rt.UserID,
+		RedirectURI: "https://app.example.test/cb", Scope: "openid", PKCEChallenge: "seed", ExpiresAt: now.Add(time.Hour), Resource: rt.Resource,
+	}
+	if err := records.InsertCode(ctx, code); err != nil {
+		return fmt.Errorf("登记换 refresh 用的授权码: %w", err)
+	}
+	won, err := records.ExchangeCode(ctx, code.CodeHash, now, rt)
+	if err == nil && !won {
+		err = errors.New("刚登记的授权码没换成")
+	}
+	return err
 }
 
 // NewStore 把判定架到被测存储上。
@@ -251,7 +299,7 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		family := e.InsertRefresh(t, "f", op.HashOpaque(code), later())
 		_, err := e.Store.ConsumeCode(ctx, code, func(*op.AuthCode) error {
 			// 另一个请求在核对与消费之间用掉了它 (走存储自己的原子标记)
-			won, err := e.Store.ConsumeCodeIfFresh(ctx, op.HashOpaque(code), time.Now())
+			won, err := e.Store.ExchangeCode(ctx, op.HashOpaque(code), time.Now(), nil)
 			if err == nil && !won {
 				err = errors.New("装置不对: 抢先的那一次没能标上")
 			}
@@ -406,7 +454,7 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		r1 := e.InsertRefresh(t, "r1", "family-"+e.Tag, later())
 		r2 := e.InsertRefresh(t, "r2", "family-"+e.Tag, later())
 		_, err := e.Store.ConsumeRefresh(ctx, r1, func(*op.RefreshToken) error {
-			won, err := e.Store.RevokeRefreshIfActive(ctx, op.HashOpaque(r1), time.Now())
+			won, err := e.Store.RotateRefresh(ctx, op.HashOpaque(r1), time.Now(), nil)
 			if err == nil && !won {
 				err = errors.New("装置不对: 抢先的那一次没能标上")
 			}
@@ -633,6 +681,9 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		}
 		e.MustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")
 	})
+
+	runSettle(t, newEnv)
+	runReuse(t, newEnv)
 }
 
 // ResourceOf 授权码记下的资源; 记录为 nil 时返回 "<nil>" (失败提示用)。

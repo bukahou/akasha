@@ -85,9 +85,9 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if !isValidVerifier(verifier) {
 		return nil, ErrPKCEMalformed
 	}
-	// 归属与 PKCE 在消费之前核对 (见 Grants.ConsumeCode): 核对没通过不消费授权码,
+	// 归属与 PKCE 在消费之前核对 (见 Grants.CheckCode): 核对没通过不消费授权码,
 	// 合法客户端带对参数重试不会被当成重放。
-	ac, err := s.grants.ConsumeCode(ctx, code, func(ac *AuthCode) error {
+	ac, err := s.grants.CheckCode(ctx, code, func(ac *AuthCode) error {
 		// 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
 		if ac.ClientID != clientID {
 			return ErrCodeInvalid
@@ -111,7 +111,19 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), res)
+	refresh, err := randomOpaque()
+	if err != nil {
+		return nil, err
+	}
+	ts, next, err := s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), res, refresh)
+	if err != nil {
+		return nil, err
+	}
+	// 最后一步才写库: 之前哪一步失败, 这张码都没动, 客户端拿它重试照样成
+	if err := s.grants.SettleCode(ctx, ac, next); err != nil {
+		return nil, err
+	}
+	return ts, nil
 }
 
 // resourceURI 资源的地址; 没有资源 (普通登录) 为空串, 与库里不带资源的记录一致。
@@ -122,15 +134,21 @@ func resourceURI(res *resource.Resource) string {
 	return res.URI
 }
 
+// RefreshConsentCheck 续期时核对同意还在不在: rt 是交来的那一张的记录。返回 false 时拒绝并作废这一组。
+type RefreshConsentCheck func(ctx context.Context, rt *RefreshToken) (bool, error)
+
 // RefreshTokens 滚动刷新 (旧 refresh 作废, 全套新发)。
 // res 与 ExchangeCode 同理: 必须与这条链授权时的资源一致。
-func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string, res *resource.Resource) (*TokenSet, error) {
+//
+// consented 在签发之前核对用户的同意还在 (nil = 这个客户端不用同意)。撤销同意时已让它签出的 refresh 过期, 这里再看一次:
+// 撤销的那一刻正在途中、没被作废掉的, 用户在「已授权的应用」页上已经看不到、点不着了, 不能让它一直续下去。
+func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken string, res *resource.Resource, consented RefreshConsentCheck) (*TokenSet, error) {
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
 	}
 	// 归属与总寿命在吊销之前核对: 别的 client 拿来刷新被拒, 不会顺带烧掉主人手里这张
 	now := time.Now()
-	rt, err := s.grants.ConsumeRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
+	rt, err := s.grants.CheckRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
 		if rt.ClientID != clientID {
 			return ErrRefreshInvalid
 		}
@@ -147,7 +165,28 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken stri
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, grantFromRefresh(rt), res)
+	if consented != nil {
+		ok, err := consented(ctx, rt)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, s.grants.consentWithdrawn(ctx, rt)
+		}
+	}
+	refresh, err := s.grants.NextRefreshToken(refreshToken)
+	if err != nil {
+		return nil, err
+	}
+	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), res, refresh)
+	if err != nil {
+		return nil, err
+	}
+	// 同兑换: 最后一步才换掉旧的
+	if err := s.grants.SettleRefresh(ctx, rt, next); err != nil {
+		return nil, err
+	}
+	return ts, nil
 }
 
 // grantFromCode / grantFromRefresh 把持久化的授权记录翻译成一次签发的依据。

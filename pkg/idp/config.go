@@ -44,7 +44,8 @@ type Config struct {
 	// Run 定期刷新它。nil = 只有 SigningKey 的公钥。
 	PublicKeys *keys.ActiveKeySet
 	// Secret 至少 MinSecretBytes 字节: 算 pairwise sub 的密钥, 也是库里各种凭证密钥的派生源 (经 HKDF,
-	// 各用途一把): 上游往返的状态 cookie、托管形的同意页与「已授权的应用」页凭证、内置形的请求句柄与同意凭证。
+	// 各用途一把): 上游往返的状态 cookie、托管形的同意页与「已授权的应用」页凭证、内置形的请求句柄与同意凭证、
+	// 开着续期重用宽限时的下一张 refresh。
 	// 丢了 = 每个客户端看到的 sub 全变 (无法恢复), 与签名私钥同级保管
 	Secret string
 
@@ -102,6 +103,11 @@ type Config struct {
 
 	// TTL 授权码与三种令牌的时长
 	TTL op.TTLConfig
+	// RefreshReuseGrace 续期的重用宽限: 刚换掉的那一张 refresh 在这段时间内又来, 交回已经发过的同一张 (另签访问令牌),
+	// 不当重放。给「没收到响应就重试」与「几个请求同时拿同一张来续」用; 下一张被用过、过了这段时间, 照旧是重放
+	// (作废整组, 用户重新授权)。0 = 不开 (默认); 开着时 1 秒到 op.MaxRefreshReuseGrace, 建议 10 秒上下: 这段时间里
+	// 偷到旧令牌的人来续不会当场被发现, 要到其中一方下一次续期时才发现。时刻存成整秒, 实际最多短一秒
+	RefreshReuseGrace time.Duration
 	// ClientLimiter /token、/revoke 按 client_id 限流; nil = 不限
 	ClientLimiter ratelimit.Limiter
 	// SourceKey 这次请求的来源, 给「取客户端说明文档」按来源限量用; nil = 只按全体限量
@@ -237,6 +243,7 @@ var (
 	errDeletionParts      = errors.New("Deletion.Eraser 要 Deletion.Grants (清协议状态) 与 Config.Tombstones (留下稳定键)")
 	errNegativeWindow     = errors.New("SignIn.ReauthWindow 不能为负")
 	errNoAfterUpstream    = errors.New("内置形有上游时 SignIn.AfterUpstream 必填")
+	errRefreshReuseGrace  = fmt.Errorf("RefreshReuseGrace 要么是 0 (不开), 要么在 1 秒到 %v 之间", op.MaxRefreshReuseGrace)
 	errNegativeRequestTTL = errors.New("SignIn.RequestTTL 不能为负")
 )
 
@@ -276,6 +283,9 @@ func (c *Config) validate() error {
 	}
 	if t := c.TTL; t.IDToken <= 0 || t.AccessToken <= 0 || t.Refresh <= 0 || t.AuthCode <= 0 || t.RefreshMaxLifetime <= 0 {
 		errs = append(errs, errBadTTL)
+	}
+	if op.CheckRefreshReuseGrace(c.RefreshReuseGrace) != nil {
+		errs = append(errs, errRefreshReuseGrace)
 	}
 	if len(c.Secret) < MinSecretBytes {
 		errs = append(errs, errShortSecret)

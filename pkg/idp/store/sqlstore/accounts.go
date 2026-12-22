@@ -15,22 +15,17 @@ import (
 //
 // 给没有自己用户表的应用。用户编号是随机 UUID (v4) 的字符串; 没有用户名的账号 (账号策略的 Username
 // 返回空串) 存 NULL。注销用的 account.Eraser 也在它上面 (见 erasure.go)。已有用户表的应用自己实现 account.Store, 不用它。
-type Accounts struct {
-	db *sql.DB
-	d  Dialect
-}
+type Accounts struct{ conn }
 
 var _ account.Store = (*Accounts)(nil)
 
 // NewAccounts db 是应用打开的连接 (表已由应用的迁移建好)。
 func NewAccounts(db *sql.DB, d Dialect) (*Accounts, error) {
-	if db == nil {
-		return nil, errNoDB
-	}
-	if err := d.check(); err != nil {
+	c, err := newConn(db, d)
+	if err != nil {
 		return nil, err
 	}
-	return &Accounts{db: db, d: d}, nil
+	return &Accounts{c}, nil
 }
 
 func (a *Accounts) GetIdentity(ctx context.Context, provider, subject string) (*account.FederatedIdentity, error) {
@@ -100,27 +95,25 @@ func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, 
 // createInTx CreateUserWithIdentity 的事务本身。
 func (a *Accounts) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := newUUID()
-	now := time.Now()
-	sec := unixFloor(now)
-	tx, err := a.db.BeginTx(ctx, nil)
+	sec := unixFloor(time.Now())
+	var identityID int64
+	err := a.inTx(ctx, func(tx *sql.Tx) error {
+		// 第一条就是写: SQLite 在事务开头拿写锁时会按 busy_timeout 排队 (先读后写的事务拿不到这个保证)
+		if _, err := a.execIn(ctx, tx, `INSERT INTO idp_users
+			(id, internal_id, username, email, email_verified, name, avatar_url, enabled, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, u.InternalID, nullableString(u.Username), nullableString(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL,
+			boolInt(u.Enabled), sec, sec); err != nil {
+			return fmt.Errorf("建用户: %w", err)
+		}
+		var err error
+		if identityID, err = a.d.insertID(ctx, tx, `INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
+			VALUES (?, ?, ?, ?, ?)`, id, fi.Provider, fi.Subject, nullableString(fi.Email), sec); err != nil {
+			return fmt.Errorf("建上游身份关联: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("sqlstore: 建号: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	// 第一条就是写: SQLite 在事务开头拿写锁时会按 busy_timeout 排队 (先读后写的事务拿不到这个保证)
-	if _, err := tx.ExecContext(ctx, a.d.bind(`INSERT INTO idp_users
-		(id, internal_id, username, email, email_verified, name, avatar_url, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		id, u.InternalID, nullableString(u.Username), nullableString(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL,
-		boolInt(u.Enabled), sec, sec); err != nil {
-		return fmt.Errorf("sqlstore: 建用户: %w", err)
-	}
-	identityID, err := a.d.insertID(ctx, tx, `INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
-		VALUES (?, ?, ?, ?, ?)`, id, fi.Provider, fi.Subject, nullableString(fi.Email), sec)
-	if err != nil {
-		return fmt.Errorf("sqlstore: 建上游身份关联: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlstore: 建号: %w", err)
 	}
 	u.ID = account.UserID(id)
@@ -144,8 +137,8 @@ func (a *Accounts) classifyCreateError(ctx context.Context, internalID string, e
 
 // UpdateProfile 用户名与能否使用不动。
 func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p account.Profile) error {
-	if _, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET email = ?, email_verified = ?, name = ?, avatar_url = ?,
-		updated_at = ? WHERE id = ?`),
+	if _, err := a.exec(ctx, `UPDATE idp_users SET email = ?, email_verified = ?, name = ?, avatar_url = ?,
+		updated_at = ? WHERE id = ?`,
 		nullableString(p.Email), boolInt(p.EmailVerified), p.Name, p.AvatarURL, unixFloor(time.Now()), string(userID)); err != nil {
 		return fmt.Errorf("sqlstore: 改资料: %w", err)
 	}
@@ -159,12 +152,8 @@ func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p a
 // 受影响 0 行不等于没有这个账号: MySQL / TiDB 默认按「实际改变的行数」回报, 账号本来就是这个状态、更新时刻又落在
 // 同一秒时一列都没变。0 行时再查一次这个编号在不在。
 func (a *Accounts) SetEnabled(ctx context.Context, userID account.UserID, enabled bool) error {
-	res, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET enabled = ?, updated_at = ? WHERE id = ?`),
+	n, err := a.exec(ctx, `UPDATE idp_users SET enabled = ?, updated_at = ? WHERE id = ?`,
 		boolInt(enabled), unixFloor(time.Now()), string(userID))
-	if err != nil {
-		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
-	}
-	n, err := res.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
 	}

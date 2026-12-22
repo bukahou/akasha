@@ -90,7 +90,7 @@ type Service struct {
 	logger       *slog.Logger
 }
 
-// NewService opts 目前只有 WithLogger (同时用于它内部的 Grants)。
+// NewService opts 有 WithLogger 与 WithRefreshReuse (都同时用于它内部的 Grants)。
 func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner, users UserReader, issuer, pairwiseSalt string, ttl TTLConfig, opts ...Option) *Service {
 	o := collectOptions(opts)
 	return &Service{

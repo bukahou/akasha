@@ -26,7 +26,7 @@ var (
 // (用户行与上游身份都还在, 应用在 DeleteHooks 里删掉的东西回不来)。所以注销没做完的账号要接着重跑, 不要重新启用; 要把两种状态
 // 分开的应用自己实现 account.Store 与 account.Eraser。
 func (a *Accounts) MarkDeleting(ctx context.Context, userID account.UserID) error {
-	if _, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET enabled = 0, updated_at = ? WHERE id = ?`),
+	if _, err := a.exec(ctx, `UPDATE idp_users SET enabled = 0, updated_at = ? WHERE id = ?`,
 		unixFloor(time.Now()), string(userID)); err != nil {
 		return fmt.Errorf("sqlstore: 注销时停用账号: %w", err)
 	}
@@ -35,24 +35,21 @@ func (a *Accounts) MarkDeleting(ctx context.Context, userID account.UserID) erro
 
 // DeleteUser 用户的全部上游身份与用户行在一个事务里删: 要么都删, 要么都在。账号不存在时返回 nil。
 func (a *Accounts) DeleteUser(ctx context.Context, userID account.UserID) error {
-	tx, err := a.db.BeginTx(ctx, nil)
+	err := a.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := a.execIn(ctx, tx, `DELETE FROM idp_identities WHERE user_id = ?`, string(userID)); err != nil {
+			return fmt.Errorf("上游身份: %w", err)
+		}
+		_, err := a.execIn(ctx, tx, `DELETE FROM idp_users WHERE id = ?`, string(userID))
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("sqlstore: 删用户: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	if _, err := tx.ExecContext(ctx, a.d.bind(`DELETE FROM idp_identities WHERE user_id = ?`), string(userID)); err != nil {
-		return fmt.Errorf("sqlstore: 删用户的上游身份: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, a.d.bind(`DELETE FROM idp_users WHERE id = ?`), string(userID)); err != nil {
-		return fmt.Errorf("sqlstore: 删用户: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("sqlstore: 删用户: %w", err)
 	}
 	return nil
 }
 
 // userGrantTables 按用户编号删行的表 (每张表在 user_id 上都有索引)。同意记录平时不删行, 注销是唯一的例外。
+// 顺序与 ExpireGrant 一致, 也是全仓锁表的顺序 (见 op.GrantRecords): 反过来, 撤销与注销会互相死锁。
 var userGrantTables = []string{"idp_auth_codes", "idp_refresh_tokens", "idp_consents", "idp_pairwise_subs"}
 
 // EraseUserGrants 四张表的 DELETE 放在一个事务里: 要么全删, 要么一行不动 (失败之后注销从头再跑)。
@@ -60,17 +57,15 @@ func (r *Records) EraseUserGrants(ctx context.Context, userID account.UserID) er
 	if userID == "" {
 		return errEmptyUserID
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("sqlstore: 清除用户的协议状态: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	for _, table := range userGrantTables {
-		if _, err := tx.ExecContext(ctx, r.d.bind(`DELETE FROM `+table+` WHERE user_id = ?`), string(userID)); err != nil {
-			return fmt.Errorf("sqlstore: 清除用户的协议状态 (%s): %w", table, err)
+	err := r.inTx(ctx, func(tx *sql.Tx) error {
+		for _, table := range userGrantTables {
+			if _, err := r.execIn(ctx, tx, `DELETE FROM `+table+` WHERE user_id = ?`, string(userID)); err != nil {
+				return fmt.Errorf("%s: %w", table, err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("sqlstore: 清除用户的协议状态: %w", err)
 	}
 	return nil

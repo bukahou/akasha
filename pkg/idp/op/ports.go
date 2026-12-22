@@ -46,29 +46,40 @@ type KeySetPublisher interface {
 
 // GrantRecords 授权记录的存放: 一次性授权码与 refresh 令牌家族。
 //
-// 只管存取, 每个方法对应一条语句 (ExpireGrant 两条)。判定 —— 授权码只能用一次、
-// 已用过的凭证再出现即重放 (作废整组)、过期即无效、核对不通过不消费 —— 在协议核心里
-// (Grants), 实现方不用各写一遍。
+// 只管存取, 不做判定。判定 —— 授权码只能用一次、已用过的凭证再出现即重放 (作废整组)、过期即无效、
+// 核对不通过不消费 —— 在协议核心里 (Grants), 实现方不用各写一遍。
 //
-// 键是凭证明文的哈希 (HashOpaque), 实现方从不经手明文。判断"过期没有"的时刻都由调用方传入。
+// 除 ExchangeCode、RotateRefresh、ExpireGrant 外, 每个方法对应一条语句。那三个动不止一行, 各放在一个事务里,
+// 锁表的顺序全仓统一: 授权码 → refresh → 同意记录 → pairwise 映射 (按用户清除也是这个顺序)。
+// 方向不能反: 兑换在一个事务里先动授权码、再登记 refresh; 撤销先动授权码, 才会等到进行中的兑换做完、
+// 再看到它登记的那一张。先动 refresh 的话, 扫过去时新的那一张还没有, 等授权码那一步看到「已用过」, 它已经漏掉了。
+//
+// 会互相等待的数据库 (MySQL、TiDB) 上, 写被选成死锁的牺牲者时整个事务重来一次 (store.RetryOnDeadlock);
+// 仍失败就返回错误, 不能当成做完了 —— 撤销没做成而报成功, 令牌就还能用。
+//
+// 键是凭证明文的哈希 (HashOpaque), 实现方从不经手明文。判断"过期没有"的时刻都由调用方传入;
+// 作废与换掉的时刻 (at、now) 存成整秒时往早里截: 进位的话, 作废了的凭证还能用不到一秒, 重用宽限也长了。
 // 查询本身出错时返回那个错误; "没有" 不是错误 (返回 nil 与 nil)。
 type GrantRecords interface {
 	// InsertCode 登记一张授权码。同一 CodeHash 已存在时返回错误。
 	InsertCode(ctx context.Context, ac *AuthCode) error
 	// FindCode 按哈希取授权码 (不论是否已用、是否过期); 没有返回 nil 与 nil。
 	FindCode(ctx context.Context, codeHash string) (*AuthCode, error)
-	// ConsumeCodeIfFresh 只在这张授权码未用过、且到 now 仍未过期时把它标成已用, 返回是否标上了。
-	// 判断与标记是同一个原子动作: 并发调用时恰好一个得到 true。
-	ConsumeCodeIfFresh(ctx context.Context, codeHash string, now time.Time) (bool, error)
+	// ExchangeCode 兑换: 只在这张授权码未用过、且到 now 仍未过期时把它标成已用, 并登记 next
+	// (这次授权签出的第一张 refresh, 每一项原样存; nil = 不签 refresh, 只标记), 返回是否标上了。
+	//
+	// 标记与登记是同一个原子动作: 要么都写了, 要么 (返回 false 或错误时) 一行都没动, 旧的那张仍可用。
+	// 并发调用时恰好一个得到 true; 别的调用得到 false 时, 那一个登记的 next 已经看得见 ——
+	// 判出重放之后作废整组, 靠的就是这一点。next 的 TokenHash 已存在时返回错误。
+	ExchangeCode(ctx context.Context, codeHash string, now time.Time, next *RefreshToken) (bool, error)
 
-	// InsertRefresh 登记一张 refresh。同一 TokenHash 已存在时返回错误。
-	InsertRefresh(ctx context.Context, rt *RefreshToken) error
 	// FindRefresh 按哈希取 refresh (不论是否已吊销、是否过期); 没有返回 nil 与 nil。
 	FindRefresh(ctx context.Context, tokenHash string) (*RefreshToken, error)
-	// RevokeRefreshIfActive 只在这张 refresh 未吊销、且到 now 仍未过期时把它标成已吊销
-	// (滚动刷新时消费旧的一张), 返回是否标上了。并发调用时恰好一个得到 true。
-	RevokeRefreshIfActive(ctx context.Context, tokenHash string, now time.Time) (bool, error)
+	// RotateRefresh 滚动刷新: 只在旧的这张未吊销、且到 now 仍未过期时把它标成已吊销、记下换掉的时刻
+	// (ReplacedAt = now), 并登记取代它的 next (nil = 不再续发), 返回是否换上了。原子性同 ExchangeCode。
+	RotateRefresh(ctx context.Context, oldHash string, now time.Time, next *RefreshToken) (bool, error)
 	// RevokeFamily 把这一组里还没吊销的 refresh 全部标成已吊销 (发现重放时), 返回条数。
+	// 不写 ReplacedAt: 它们不是被续期换掉的, 没有重用宽限。
 	// familyID 为空时什么都不做、返回 0: 空组号不是一个组, 不能变成"吊销所有没有组号的行"。
 	RevokeFamily(ctx context.Context, familyID string) (int64, error)
 	// ExpireFamily 让这一组里未吊销、到 at 仍未过期的 refresh 在 at 过期 (客户端经撤销接口作废时),
@@ -77,8 +88,9 @@ type GrantRecords interface {
 	// ExpireRefresh 同 ExpireFamily, 只针对这一张 (没有组号的旧记录)。
 	ExpireRefresh(ctx context.Context, tokenHash string, at time.Time) (int64, error)
 
-	// ExpireGrant 撤销同意时用: (用户, client, 资源) 仍有效的 refresh 与未兑换的授权码
-	// 立即过期, 返回 refresh 的条数。资源为空串时也认存储里没有资源的旧记录。
+	// ExpireGrant 撤销同意时用: (用户, client, 资源) 仍有效的未兑换授权码与 refresh
+	// 立即过期, 返回 refresh 的条数。先授权码、后 refresh (理由见类型说明)。
+	// 资源为空串时也认存储里没有资源的旧记录。
 	//
 	// 让它们过期而不是标成已吊销: 已吊销的 refresh 再出现会被当成重放, 用户撤销之后
 	// 客户端来刷新是正常的事, 不该记成安全事件。

@@ -266,7 +266,7 @@ func TestRecords_时刻存成整数秒(t *testing.T) {
 		t.Errorf("读回 %v, 期望 UTC 的 %v", ac.ExpiresAt, expires.Truncate(time.Second).UTC())
 	}
 	// 不足一秒的 now: 过期时刻 E 与 now 比较的结果与拿完整时刻比相同
-	if ok, err := r.ConsumeCodeIfFresh(ctx, op.HashOpaque("t"), expires.Truncate(time.Second).Add(-time.Nanosecond)); err != nil || !ok {
+	if ok, err := r.ExchangeCode(ctx, op.HashOpaque("t"), expires.Truncate(time.Second).Add(-time.Nanosecond), nil); err != nil || !ok {
 		t.Errorf("过期前 1 纳秒: (%v, %v), 期望标上", ok, err)
 	}
 }
@@ -283,7 +283,7 @@ func TestRecords_清理按截止时刻(t *testing.T) {
 		}
 	}
 	// 截止时刻 = base + 0.5 秒: "同一秒" (base) 早于它, 要删; "晚一秒" 不删
-	codes, _, err := r.PurgeExpired(ctx, base.Add(500*time.Millisecond), time.Time{})
+	codes, _, err := r.PurgeExpired(ctx, op.PurgeCutoffs{CodesExpired: base.Add(500 * time.Millisecond)})
 	if err != nil || codes != 2 {
 		t.Fatalf("删了 %d 条 (%v), 期望 2", codes, err)
 	}
@@ -395,7 +395,7 @@ func TestConnection_写锁被占时排队(t *testing.T) {
 		_, err := holder.ExecContext(ctx, "COMMIT")
 		released <- err
 	}()
-	ok, err := r.ConsumeCodeIfFresh(ctx, op.HashOpaque("busy"), time.Now())
+	ok, err := r.ExchangeCode(ctx, op.HashOpaque("busy"), time.Now(), nil)
 	if err := <-released; err != nil {
 		t.Fatal(err)
 	}

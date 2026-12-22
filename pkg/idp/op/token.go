@@ -64,7 +64,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 			res,
 		)
 	case "refresh_token":
-		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"), res)
+		ts, err = h.svc.RefreshTokens(r.Context(), c.ClientID, r.PostFormValue("refresh_token"), res, h.refreshConsent(c, res))
 	case "":
 		writeTokenError(w, http.StatusBadRequest, "invalid_request", "missing required parameter: grant_type")
 		return
@@ -134,6 +134,7 @@ var grantErrors = []struct {
 	{ErrPKCEMismatch, "invalid_grant", "code_verifier does not match the code_challenge"},
 	{ErrRefreshInvalid, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrRefreshReplayed, "invalid_grant", "refresh token is invalid, expired, or already used"},
+	{ErrConsentWithdrawn, "invalid_grant", "refresh token is invalid, expired, or already used"},
 	{ErrUserUnavailable, "invalid_grant", "the user account is not available"},
 	{ErrRefreshExpired, "invalid_grant", "refresh token has reached its maximum lifetime; sign in again"},
 	{ErrResourceMismatch, ErrCodeInvalidTarget, "resource does not match the authorization grant"},

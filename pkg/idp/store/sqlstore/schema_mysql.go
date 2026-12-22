@@ -1,6 +1,7 @@
 package sqlstore
 
-// MySQL 8.0 / TiDB 的表, 与 schema/sqlite_*.sql 一一对应。每项一条语句 (驱动默认不收一次多条)。
+// MySQL 8.0 / TiDB 的表, 与 SQLite 执行完全部步骤之后的表一一对应 (SQLite 第 2 步补的列与索引, 这里直接在建表语句里)。
+// 每项一条语句 (驱动默认不收一次多条)。
 //
 // 编号、client_id、scope 等按字节限长 (VARBINARY, 逐字节比较, 与 SQLite 的 TEXT 相同); 账号的资料按字符限长
 // (VARCHAR utf8mb4, 排序规则 utf8mb4_bin: 用户名的唯一约束按二进制比较, 但尾部空格不计 —— PAD SPACE, 'bob' 与 'bob '
@@ -39,13 +40,14 @@ var mysqlRecordsTables = []string{
   scope             VARBINARY(255) NOT NULL,
   expires_at        BIGINT         NOT NULL,
   revoked           TINYINT        NOT NULL DEFAULT 0,
+  replaced_at       BIGINT         NULL,
   auth_time         BIGINT         NULL,
   family_started_at BIGINT         NULL,
   resource          VARBINARY(512) NOT NULL DEFAULT '',
   UNIQUE KEY idp_refresh_tokens_hash (token_hash),
   KEY idp_refresh_tokens_family (family_id),
   KEY idp_refresh_tokens_grant (user_id, client_id),
-  KEY idp_refresh_tokens_expires (expires_at),
+  KEY idp_refresh_tokens_purge (family_started_at, expires_at),
   CHECK (LENGTH(user_id) >= 1),
   CHECK (revoked IN (0, 1))
 )` + mysqlTableOptions,
@@ -55,6 +57,7 @@ var mysqlRecordsTables = []string{
   user_id    VARBINARY(128) NOT NULL,
   created_at BIGINT         NOT NULL,
   PRIMARY KEY (client_id, sub),
+  KEY idp_pairwise_subs_user (user_id),
   CHECK (LENGTH(user_id) >= 1)
 )` + mysqlTableOptions,
 	`CREATE TABLE idp_consents (

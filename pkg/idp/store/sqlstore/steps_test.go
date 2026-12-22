@@ -15,12 +15,12 @@ import (
 var frozen = map[string]map[string]string{
 	"sqlite": {
 		"records/1":  "cf92131a63759e04c592376b5b64e7c7cd88c8b2f8e30fcc2c7f438bce27d7a2",
-		"records/2":  "7c9a6d253695b410524ac6392b3d49ba0e97a5f0be1b6a8a2297cac677f4a0d3",
+		"records/2":  "dc7d763b3c42b84881ad2d8d03eae58610384dc80522e408dd72eb220e628904",
 		"accounts/1": "1dfdc3790d915a0f2f19e335e241414660fd45dadcda42650c5fdb2fad5a4994",
 	},
 	"mysql": {
-		"records/1":  "9406c888c35c07a7bcb265a95a2de14eb9c9a5963110ace8f0f513b40d9c8956",
-		"records/2":  "61aa080eb128784e840ada626c6dfd4c56e995ae6fd9866f78acb7028e104693",
+		"records/1":  "7e2b5b447b978f84bea83aa65c3290aafa5083a6c645882ee36db6b7b51ec4b3",
+		"records/2":  "c3a21b694119bd02b0590f8a42c47019646eeab0c970434815afd9b402a1b263",
 		"accounts/1": "c169c2a798699f67a4a57e6c8f5cfe76ed32b00937df73580f92f010b6d36c29",
 	},
 }

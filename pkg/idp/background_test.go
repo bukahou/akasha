@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/internal/background"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
@@ -23,11 +24,11 @@ type panickyRecords struct {
 	panics int32
 }
 
-func (p panickyRecords) PurgeExpired(ctx context.Context, codesBefore, refreshesBefore time.Time) (int64, int64, error) {
+func (p panickyRecords) PurgeExpired(ctx context.Context, before op.PurgeCutoffs) (int64, int64, error) {
 	if n := p.calls.Add(1); n <= p.panics {
 		panic("宿主实现里的缺陷")
 	}
-	return p.Records.PurgeExpired(ctx, codesBefore, refreshesBefore)
+	return p.Records.PurgeExpired(ctx, before)
 }
 
 type eventLog struct {

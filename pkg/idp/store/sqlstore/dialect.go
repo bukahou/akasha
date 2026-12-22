@@ -69,7 +69,8 @@ var sqliteAccountsSchema string
 // Name 方言的名字 ("sqlite"、"mysql")。
 func (d Dialect) Name() string { return d.name }
 
-// RecordsSchema Records 要的建表语句 (授权码、refresh、pairwise 映射、同意记录), 一段脚本。
+// RecordsSchema 建表步骤第 1 步的建表语句 (授权码、refresh、pairwise 映射、同意记录), 一段脚本。SQLite 的这一段早已发布、
+// 不再变, Records 还要第 2 步补的列: 用它建的表再执行 AdoptExistingSchema 给的语句与 Migrations 的第 2 步起。
 // 由应用放进自己的迁移执行; 库不建表。新的应用改用 Migrations (编号的步骤, 带版本登记; MySQL / TiDB 的一段脚本
 // 要连接开了多语句才能一次执行, 步骤则每项一条)。
 func (d Dialect) RecordsSchema() string { return d.recordsSchema }

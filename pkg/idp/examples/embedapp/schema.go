@@ -54,7 +54,7 @@ func Migrations() []string {
 	return []string{
 		appSchema,
 		records[0].Script(),
-		records[1].Script(), // 稳定键的墓碑 (注销用)
+		records[1].Script(), // 稳定键的墓碑 (注销用)、续期换掉的时刻、清理用的索引
 		appSchemaDeleting,
 	}
 }

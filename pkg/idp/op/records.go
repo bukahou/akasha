@@ -46,6 +46,9 @@ type RefreshToken struct {
 	Scope     string
 	ExpiresAt time.Time
 	Revoked   bool
+	// ReplacedAt 续期把它换掉的时刻 (RotateRefresh 写)。重用宽限从它算起。
+	// nil = 不是续期换掉的 (还在用、被整组吊销), 或存储记录这一项之前换掉的。
+	ReplacedAt *time.Time
 	// AuthTime 这条链最初那次认证的时刻, 滚动刷新时原样继承 (OIDC Core §12.2)。
 	// nil = 时刻未知。
 	AuthTime *time.Time
@@ -68,6 +71,8 @@ var (
 	ErrCodeReplayed    = errors.New("授权码重放")
 	ErrRefreshInvalid  = errors.New("refresh token 无效或已使用")
 	ErrRefreshReplayed = errors.New("refresh token 重放")
+	// ErrConsentWithdrawn 续期时用户已撤销同意。对外与 ErrRefreshInvalid 同一句说明 (撤销时没作废掉的才走到这里)
+	ErrConsentWithdrawn = errors.New("用户已撤销对这个客户端的同意")
 )
 
 // HashOpaque 凭证明文 (授权码、refresh) → 存储里的键: SHA-256 的十六进制。

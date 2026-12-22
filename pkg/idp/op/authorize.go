@@ -217,11 +217,11 @@ func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next 
 //
 // 没有装配同意 (ConsentGate 为 nil) 时, 需要问的授权一律报错 —— 宁可授权失败, 也不跳过同意。
 func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID account.UserID) (bool, error) {
-	if skipsConsent(a) {
+	if skipsConsent(a.client, a.res) {
 		return false, nil
 	}
 	if h.consent == nil {
-		return false, errors.New("这次授权要求同意, 但没有装配同意页")
+		return false, errNoConsentGate
 	}
 	if client.IsLocalRedirect(a.req.RedirectURI) || hasPrompt(a.req.Prompt, promptConsent) {
 		return true, nil
@@ -241,11 +241,28 @@ func (h *Handler) needsConsent(ctx context.Context, a *authorization, userID acc
 //
 // 申请别的应用的资源时不免问: 签出的访问令牌里是这个人在那个应用里的 sub, 免问就等于
 // 不经用户同意把两个应用里的同一个人对上 —— 能这样关联的只应是用户亲手授权过的客户端。
-func skipsConsent(a *authorization) bool {
-	if !a.client.SkipConsent {
+func skipsConsent(c *client.Client, res *resource.Resource) bool {
+	if !c.SkipConsent {
 		return false
 	}
-	return a.res == nil || a.res.Sector == a.client.ClientID
+	return res == nil || res.Sector == c.ClientID
+}
+
+// errNoConsentGate 要看同意、却没有装配同意 (HandlerDeps.Consent 为 nil)。
+var errNoConsentGate = errors.New("这次授权要求同意, 但没有装配同意页")
+
+// refreshConsent 续期时要不要核对同意: 与授权时同一条规则 (见 skipsConsent), 免问的返回 nil。
+// 回调到本机、每次都问的客户端, 每次允许也都记下了同意, 同样按记录核对。
+func (h *Handler) refreshConsent(c *client.Client, res *resource.Resource) RefreshConsentCheck {
+	if skipsConsent(c, res) {
+		return nil
+	}
+	return func(ctx context.Context, rt *RefreshToken) (bool, error) {
+		if h.consent == nil {
+			return false, errNoConsentGate
+		}
+		return h.consent.Granted(ctx, rt.UserID, rt.ClientID, rt.Resource, rt.Scope)
+	}
 }
 
 // issueCode 签授权码并回跳 RP。

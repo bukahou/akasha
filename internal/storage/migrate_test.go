@@ -5,12 +5,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
 // 表结构迁移的测试都在临时库里跑 (storagetest.OpenScratchDatabase):
@@ -146,7 +149,7 @@ func TestMigrate_已有表的库只登记基线(t *testing.T) {
 }
 
 // TestMigrate_删掉停用的clients表 迁移到上一版的库 (有 clients 表, 里面可能还有旧行) 执行 up:
-// 只执行删表这一个迁移, 别的表与数据不动。表已经被手动删掉的库上同样能执行。
+// 从删表这一个迁移做起, 别的表与数据不动。表已经被手动删掉的库上同样能执行。
 func TestMigrate_删掉停用的clients表(t *testing.T) {
 	for _, alreadyDropped := range []bool{false, true} {
 		db := storagetest.OpenScratchDatabase(t)
@@ -174,8 +177,8 @@ func TestMigrate_删掉停用的clients表(t *testing.T) {
 		if err != nil {
 			t.Fatalf("表已手动删过=%v: up 失败: %v", alreadyDropped, err)
 		}
-		if len(applied) != 1 || applied[0].Version != dropClientsVersion {
-			t.Errorf("up 执行了 %+v, 期望只有版本 %d", applied, dropClientsVersion)
+		if want := int(requiredVersion(t, db) - dropClientsVersion + 1); len(applied) != want || applied[0].Version != dropClientsVersion {
+			t.Errorf("up 执行了 %+v, 期望从版本 %d 起的 %d 个", applied, dropClientsVersion, want)
 		}
 		if tableExists(t, db, "clients") {
 			t.Error("up 之后 clients 表还在")
@@ -187,6 +190,88 @@ func TestMigrate_删掉停用的clients表(t *testing.T) {
 		if err := storage.CheckSchemaVersion(ctx, db); err != nil {
 			t.Errorf("up 之后的版本核对不通过: %v", err)
 		}
+	}
+}
+
+// beforeRefreshReuse 加「续期换掉的时刻」与清理用的索引 (迁移 13–15) 之前的版本。
+const beforeRefreshReuse = 12
+
+// undoRefreshReuse 把库的结构退回 beforeRefreshReuse 的语句 (要退回时由人执行)。平常不需要: 换回旧镜像即可,
+// 旧代码不读新列, 索引只影响快慢 —— 见 TestMigrate_旧版本写的行照常能用。
+var undoRefreshReuse = []string{
+	"ALTER TABLE auth_codes DROP INDEX idx_expires",
+	"ALTER TABLE refresh_tokens DROP INDEX idx_family_started",
+	"ALTER TABLE refresh_tokens DROP COLUMN replaced_at",
+	"DELETE FROM goose_db_version WHERE version_id > 12",
+}
+
+// TestMigrate_旧版本写的行照常能用 库在上一版时写进去的授权码与 refresh (没有 replaced_at), 迁移之后新代码照常兑换、续期、
+// 判重放; 迁移之后旧代码写的行 (不写这一列) 同样。
+func TestMigrate_旧版本写的行照常能用(t *testing.T) {
+	db := storagetest.OpenScratchDatabase(t)
+	ctx := t.Context()
+	if err := storage.MigrateUpTo(ctx, db, beforeRefreshReuse); err != nil {
+		t.Fatal(err)
+	}
+	// 旧代码的 INSERT (列清单里没有 replaced_at)
+	writeOld := func(name string) {
+		t.Helper()
+		later := time.Now().Add(time.Hour)
+		if err := db.Exec("INSERT INTO auth_codes (code_hash, client_id, user_id, redirect_uri, scope, nonce, pkce_challenge, expires_at, consumed, auth_time, resource) VALUES (?, 'c', 1, 'https://app.example.test/cb', 'openid offline_access', '', 'x', ?, 0, NULL, '')",
+			op.HashOpaque("code-"+name), later).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("INSERT INTO refresh_tokens (token_hash, family_id, user_id, client_id, scope, expires_at, revoked, auth_time, family_started_at, resource) VALUES (?, ?, 1, 'c', 'openid offline_access', ?, 0, NULL, ?, '')",
+			op.HashOpaque("refresh-"+name), "family-"+name, later, time.Now()).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeOld("before")
+	applied, err := storage.MigrateUp(ctx, db)
+	if err != nil || len(applied) != int(requiredVersion(t, db)-beforeRefreshReuse) {
+		t.Fatalf("up 执行了 %+v (%v)", applied, err)
+	}
+	writeOld("after")
+
+	s := optest.NewStore(storage.NewGrantStore(db))
+	for _, name := range []string{"before", "after"} {
+		if _, err := s.ConsumeCode(ctx, "code-"+name, optest.AcceptCode); err != nil {
+			t.Errorf("%s: 兑换: %v", name, err)
+		}
+		if _, err := s.ConsumeRefresh(ctx, "refresh-"+name, optest.AcceptRefresh); err != nil {
+			t.Errorf("%s: 续期: %v", name, err)
+		}
+		if _, err := s.ConsumeRefresh(ctx, "refresh-"+name, optest.AcceptRefresh); !errors.Is(err, op.ErrRefreshReplayed) {
+			t.Errorf("%s: 用过的再来: %v, 期望重放", name, err)
+		}
+	}
+}
+
+// TestMigrate_退回上一版的语句 undoRefreshReuse 执行之后, 结构与只迁移到上一版时逐列、逐索引相同; 再 up 又回到最新。
+func TestMigrate_退回上一版的语句(t *testing.T) {
+	ctx := t.Context()
+	previous := storagetest.OpenScratchDatabase(t)
+	if err := storage.MigrateUpTo(ctx, previous, beforeRefreshReuse); err != nil {
+		t.Fatal(err)
+	}
+	db := storagetest.OpenMigratedScratchDatabase(t)
+	latest := describeSchema(t, db)
+	for _, stmt := range undoRefreshReuse {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if got, want := strings.Join(describeSchema(t, db), "\n"), strings.Join(describeSchema(t, previous), "\n"); got != want {
+		t.Errorf("退回之后的结构与上一版不同\n--- 得到\n%s\n--- 期望\n%s", got, want)
+	}
+	if v, err := storage.SchemaVersion(ctx, db); err != nil || v != beforeRefreshReuse {
+		t.Errorf("退回之后的版本 = (%d, %v), 期望 %d", v, err, beforeRefreshReuse)
+	}
+	if _, err := storage.MigrateUp(ctx, db); err != nil {
+		t.Fatalf("退回之后再 up: %v", err)
+	}
+	if got := strings.Join(describeSchema(t, db), "\n"); got != strings.Join(latest, "\n") {
+		t.Errorf("退回再 up 之后的结构与直接迁移到最新的不同:\n%s", got)
 	}
 }
 

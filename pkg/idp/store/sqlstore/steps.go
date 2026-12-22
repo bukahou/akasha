@@ -53,19 +53,26 @@ var (
 	}}
 )
 
-// recordsStep2Name Records 第 2 步: 注销用的稳定键墓碑, 与按用户删 pairwise 映射用的索引。
-const recordsStep2Name = "稳定键的墓碑、pairwise 映射按用户的索引"
+// recordsStep2Name Records 第 2 步: 稳定键的墓碑 (注销用), 以及第 1 步发布之后才要的列与索引。
+const recordsStep2Name = "稳定键的墓碑; 续期换掉的时刻; 清理与按用户清除用的索引"
 
+// sqliteRecordsStep2 SQLite 的第 1 步早已发布, 后来要的列与索引只能在这里补。先建表、后动已有的表。
 var sqliteRecordsStep2 = []string{
-	`CREATE INDEX idp_pairwise_subs_user ON idp_pairwise_subs (user_id)`,
 	`CREATE TABLE idp_stable_key_tombstones (
   key_digest TEXT    PRIMARY KEY CHECK (length(key_digest) = 64), -- account.StableKeyDigest (不存稳定键本身); 只增不删
   buried_at  INTEGER NOT NULL
 )`,
+	// 续期把它换掉的时刻 (重用宽限从它算起); NULL = 不是续期换掉的
+	`ALTER TABLE idp_refresh_tokens ADD COLUMN replaced_at INTEGER`,
+	`CREATE INDEX idp_refresh_tokens_purge ON idp_refresh_tokens (family_started_at, expires_at)`,
+	// 清理改按链的起点, 只按过期时刻的那个索引没有用处了
+	`DROP INDEX idp_refresh_tokens_expires`,
+	`CREATE INDEX idp_pairwise_subs_user ON idp_pairwise_subs (user_id)`,
 }
 
+// mysqlRecordsStep2 只有一张新表: 那些列与索引在第 1 步的建表语句里。MySQL / TiDB 的 DDL 不在事务里, 一步里不动已有的表,
+// 做到一半断掉就只需要删掉这张还空着的新表再来。
 var mysqlRecordsStep2 = []string{
-	`CREATE INDEX idp_pairwise_subs_user ON idp_pairwise_subs (user_id)`,
 	`CREATE TABLE idp_stable_key_tombstones (
   key_digest VARBINARY(64) NOT NULL PRIMARY KEY,
   buried_at  BIGINT        NOT NULL

@@ -39,6 +39,8 @@ var (
 const (
 	parkedHandleInfo  = "idp-parked-request-v1"
 	consentTicketInfo = "idp-consent-ticket-v1"
+	// refreshReuseInfo 续期重用宽限: 由交来的 refresh 算下一张的密钥 (不是句柄, 与上面两种一样由 Secret 派生)
+	refreshReuseInfo = "idp-refresh-reuse-v1"
 	// consentTicketTTL 同意凭证从交给应用到用户决定的时限 (与库的同意页相同)
 	consentTicketTTL = 5 * time.Minute
 )

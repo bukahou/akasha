@@ -36,7 +36,8 @@ var declaredDeps = map[string][]string{
 
 	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
 	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造。
-	// 另有两个 database/sql 实现共用的死锁重试 (internal/deadlock), 只用标准库
+	// 另有两个只用标准库的: database/sql 实现共用的死锁重试 (internal/deadlock)、签发与本地账号共用的续期重用宽限
+	// (internal/refreshreuse)
 	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
@@ -62,8 +63,8 @@ var declaredDeps = map[string][]string{
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
 	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	// 签发令牌的事件经 audit 通知
-	"op": {"account", "audit", "client", "consent", "keys", "ratelimit", "resource", "rp"},
+	// 签发令牌的事件经 audit 通知; 续期重用宽限的规则在 internal/refreshreuse (与本地账号共用)
+	"op": {"account", "audit", "client", "consent", "internal", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
 	// 同意、拒绝、撤销的事件经 audit 通知
@@ -80,8 +81,8 @@ var declaredDeps = map[string][]string{
 
 	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent。
 	// 现成的 database/sql 实现 (sqlstore) 也在这里: 同样只依赖这几个包, 不引入任何 SQL 驱动 (见 forbiddenModules)
-	// 编号的建表步骤与版本核对用 sqlschema
-	"store": {"account", "consent", "op", "sqlschema"},
+	// 编号的建表步骤与版本核对用 sqlschema; 死锁的重试用 internal/deadlock, 并经 store.RetryOnDeadlock 给自己写存储的应用
+	"store": {"account", "consent", "internal", "op", "sqlschema"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
 	"conformance": {},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // 存储出故障、或核对与消费之间被别的请求抢先时的行为。
@@ -19,7 +20,7 @@ var errInjected = errors.New("注入的数据库故障")
 // 读取凭证的那一步出错。
 type faultyGrantStore struct {
 	*MemoryRecords
-	consumeErr, insertRefreshErr error
+	consumeErr, settleErr error
 }
 
 func (f *faultyGrantStore) FindCode(ctx context.Context, codeHash string) (*AuthCode, error) {
@@ -36,11 +37,11 @@ func (f *faultyGrantStore) FindRefresh(ctx context.Context, tokenHash string) (*
 	return f.MemoryRecords.FindRefresh(ctx, tokenHash)
 }
 
-func (f *faultyGrantStore) InsertRefresh(ctx context.Context, rt *RefreshToken) error {
-	if f.insertRefreshErr != nil {
-		return f.insertRefreshErr
+func (f *faultyGrantStore) ExchangeCode(ctx context.Context, codeHash string, now time.Time, next *RefreshToken) (bool, error) {
+	if f.settleErr != nil {
+		return false, f.settleErr
 	}
-	return f.MemoryRecords.InsertRefresh(ctx, rt)
+	return f.MemoryRecords.ExchangeCode(ctx, codeHash, now, next)
 }
 
 // TestToken_存储故障回500 存储出错是服务端故障: 500 server_error, 不是 400 invalid_grant
@@ -55,6 +56,6 @@ func TestToken_存储故障回500(t *testing.T) {
 	mustTokenError(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA), http.StatusInternalServerError, "server_error", "兑换时读存储出错")
 	mustTokenError(t, f.token(refreshForm(ts.RefreshToken), &appA), http.StatusInternalServerError, "server_error", "刷新时读存储出错")
 
-	store.consumeErr, store.insertRefreshErr = nil, errInjected
-	mustTokenError(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA), http.StatusInternalServerError, "server_error", "写 refresh 出错")
+	store.consumeErr, store.settleErr = nil, errInjected
+	mustTokenError(t, f.token(exchangeForm(code, verifierA, appA.redirect()), &appA), http.StatusInternalServerError, "server_error", "落定 (写 refresh) 出错")
 }

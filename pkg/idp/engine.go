@@ -104,7 +104,12 @@ func NewEngine(cfg Config) (*Engine, error) {
 	accountSvc := account.NewService(cfg.Accounts, accountOpts...)
 
 	// op: 协议核心。Records 同时充当授权记录与 pairwise 映射两种存储
-	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL, op.WithLogger(logger))
+	reuse, err := op.NewRefreshReuse(cfg.RefreshReuseGrace, deriveKey(cfg.Secret, refreshReuseInfo))
+	if err != nil {
+		return nil, setupFailed(stepConfig, err)
+	}
+	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL,
+		op.WithLogger(logger), op.WithRefreshReuse(reuse))
 
 	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
 	// 凭证 cookie 的密钥由 Secret 派生, Secure 跟着 issuer 走
@@ -128,7 +133,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 	e := &Engine{
 		signer:   signer,
 		keySet:   keySet,
-		janitor:  op.NewJanitor(cfg.Records, op.WithLogger(logger)),
+		janitor:  op.NewJanitor(cfg.Records, cfg.TTL.RefreshMaxLifetime, op.WithLogger(logger)),
 		mount:    cfg.Mount,
 		consent:  consentGate,
 		logger:   logger,

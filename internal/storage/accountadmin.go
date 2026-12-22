@@ -19,17 +19,18 @@ import (
 // ErrUserNotFound 按表内主键找不到这个账号。
 var ErrUserNotFound = errors.New("账号不存在")
 
-// userDataTables 带 user_id 列、要随账号一起删掉的表 (users 自己除外), 删除的先后即此顺序。
+// userDataTables 带 user_id 列、要随账号一起删掉的表 (users 自己除外), 删除的先后即此顺序:
+// 授权码 → refresh → 同意 → 反查映射, 与撤销、兑换锁表的先后相同 (见 op.GrantRecords), 反过来会互相死锁。
 //
 // 这张清单以迁移文件为准: 测试拿迁移到最新的库的 information_schema 比对,
 // 哪张表新加了 user_id 列而这里没列, 测试就会红 —— 删账号漏一张表, 那张表里这个人的
 // 数据就留下了, 而且没有任何症状。
 var userDataTables = []string{
 	"federated_identities", // 上游身份关联
-	"pairwise_subs",        // /userinfo 的反查映射
 	"auth_codes",           // 授权码 (含已过期、已消费的)
 	"refresh_tokens",       // refresh 令牌 (同上)
 	"consents",             // 同意记录
+	"pairwise_subs",        // /userinfo 的反查映射
 }
 
 // usersTable 账号本身所在的表。
@@ -102,7 +103,7 @@ func (a *AccountAdmin) CountUserData(ctx context.Context, userID int64) ([]Table
 // 的 sub 也与删除前相同, 只是 akasha 这边重新建号。
 func (a *AccountAdmin) DeleteUser(ctx context.Context, userID int64) ([]TableRows, error) {
 	var out []TableRows
-	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := inTx(ctx, a.db, func(tx *gorm.DB) error {
 		if err := requireUser(tx, userID); err != nil {
 			return err
 		}

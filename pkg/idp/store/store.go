@@ -3,7 +3,7 @@
 //
 // 各接口定义在用它的包里 (op.GrantRecords、op.PairwiseSubStore、consent.Store), 本包只把它们
 // 合成一个 (Records), 另给一份内存实现 (NewMemory) 与逐个方法的契约测试 (storetest)。
-// 接口只管存取, 每个方法一条语句; 授权码只能用一次、重放作废整组、过期无效这些判定在 op 里,
+// 接口只管存取, 每个方法一条语句或一个事务; 授权码只能用一次、重放作废整组、过期无效这些判定在 op 里,
 // 不随存储实现变。
 //
 // 账号 (account.Store) 与公钥登记簿 (keys.KeyRegistry) 不在其中: 前者是应用自己的用户模型,

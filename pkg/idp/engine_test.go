@@ -67,6 +67,9 @@ func TestNewEngine_配置不完整(t *testing.T) {
 			}
 			c.SigningKey = small
 		}, errWeakSigningKey},
+		"重用宽限太长":   {func(c *Config) { c.RefreshReuseGrace = op.MaxRefreshReuseGrace + time.Second }, errRefreshReuseGrace},
+		"重用宽限为负":   {func(c *Config) { c.RefreshReuseGrace = -time.Second }, errRefreshReuseGrace},
+		"重用宽限不足一秒": {func(c *Config) { c.RefreshReuseGrace = 10 * time.Millisecond }, errRefreshReuseGrace},
 		"上游重名": {func(c *Config) {
 			c.Upstreams = []federation.OIDCUpstream{testUpstream("same"), testUpstream("same")}
 		}, errDupUpstream},

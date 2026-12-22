@@ -7,6 +7,7 @@ type Option func(*options)
 
 type options struct {
 	logger *slog.Logger
+	reuse  RefreshReuse
 }
 
 // WithLogger 日志写进 l。不给 (或给 nil) 时用写日志那一刻的 slog.Default()。
