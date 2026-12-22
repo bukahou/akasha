@@ -10,7 +10,7 @@
 //	steps := sqlstore.MySQL.Migrations(sqlstore.ComponentRecords)
 //	if err := sqlstore.CheckSchema(ctx, db, sqlstore.MySQL, sqlstore.ComponentRecords); err != nil { … 拒绝启动 }
 //	records, _ := sqlstore.NewRecords(db, sqlstore.MySQL)   // → idp.Config.Records
-//	accounts, _ := sqlstore.NewAccounts(db, sqlstore.MySQL) // → idp.Config.Accounts (可选)
+//	accounts, _ := sqlstore.NewAccounts(db, sqlstore.MySQL) // → sociallogin.Config.Accounts 与它的 Deletion.Eraser
 //
 // 早先按 SQLite.RecordsSchema / AccountsSchema (一段完整的建表语句) 建好表的库: 那一段就是第 1 步的建表部分,
 // 执行 Dialect.AdoptExistingSchema 给的语句补登版本, 之后照常迁移。

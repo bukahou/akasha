@@ -82,9 +82,11 @@ func TestContracts(t *testing.T) {
 				})
 			})
 			t.Run("accounts", func(t *testing.T) {
-				accounttest.Run(t, func(*testing.T) accounttest.Env {
+				newEnv := func(*testing.T) accounttest.Env {
 					return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
-				})
+				}
+				accounttest.Run(t, newEnv)
+				accounttest.RunEraser(t, newEnv)
 			})
 		})
 	}

@@ -65,7 +65,8 @@ const MinSecretBytes = 32
 // DeletionConfig 注销 (DeleteAccount、AdminDeleteAccount) 要的。
 type DeletionConfig struct {
 	// Eraser 应用实现: 停用 (MarkDeleting, 之后这个账号 Enabled 恒为 false) 与删用户 (用户行 + 它的上游身份, 一个事务)。
-	// 两个方法都要幂等。给了它就开注销
+	// 两个方法都要幂等 (契约: account/accounttest.RunEraser)。Accounts 用现成的 store/sqlstore 时直接交它的 Accounts。
+	// 给了它就开注销
 	Eraser account.Eraser
 	// ReauthWindow 自助注销要的「刚登录过」: SignedIn.At 到现在不超过它; 0 = DefaultReauthWindow。只在给了 Eraser 时有意义
 	ReauthWindow time.Duration

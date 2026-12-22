@@ -40,6 +40,7 @@ func AllDeletionSteps() []DeletionStep {
 }
 
 // Eraser 应用实现: 注销时停用与删除用户。两个方法都必须幂等 (用户已不存在时返回 nil): 编排失败后会从头再跑。
+// 实现跑一遍 accounttest.RunEraser。用现成的 store/sqlstore 的应用直接交它的 Accounts。
 type Eraser interface {
 	// MarkDeleting 把账号标成「正在注销」: 之后 GetUserByID 给出的 Enabled 恒为 false。
 	MarkDeleting(ctx context.Context, userID UserID) error

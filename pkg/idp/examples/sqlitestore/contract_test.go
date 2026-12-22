@@ -123,9 +123,33 @@ func TestGrantContract_SQLite(t *testing.T) {
 
 func TestAccountsContract_SQLite(t *testing.T) {
 	accounts := newAccounts(t, openDB(t))
-	accounttest.Run(t, func(*testing.T) accounttest.Env {
+	newEnv := func(*testing.T) accounttest.Env {
 		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
-	})
+	}
+	accounttest.Run(t, newEnv)
+	accounttest.RunEraser(t, newEnv)
+}
+
+// 注销的删用户那一步: 上游身份与用户行在一个事务里删 —— 删用户行失败时上游身份也还在 (只删掉上游身份的话, 这个人再登录
+// 会另建一个账号, 原来那一行谁也进不去)。
+func TestAccounts_删用户失败时什么都没删(t *testing.T) {
+	ctx := t.Context()
+	db := openDB(t)
+	accounts := newAccounts(t, db)
+	u := &account.User{InternalID: account.DeriveInternalID("https://upstream.example.test", "atomic"), Enabled: true}
+	fi := &account.FederatedIdentity{Provider: "https://upstream.example.test", Subject: "atomic"}
+	if err := accounts.CreateUserWithIdentity(ctx, u, fi); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER refuse_user_delete BEFORE DELETE ON idp_users BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.DeleteUser(ctx, u.ID); err == nil {
+		t.Fatal("删用户行被拒绝, DeleteUser 却返回了 nil")
+	}
+	if got, err := accounts.GetIdentity(ctx, fi.Provider, fi.Subject); err != nil || got == nil {
+		t.Fatalf("删用户失败之后上游身份 (%+v, %v), 期望还在", got, err)
+	}
 }
 
 // TestRecords_列宽按字节 client_id 512、scope 255、用户编号 128 字节, 按 UTF-8 字节数算 (不是字符数)。

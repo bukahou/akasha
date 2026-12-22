@@ -11,13 +11,46 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
-// 注销用的两样: 按用户清协议状态 (store.UserGrantEraser)、稳定键的墓碑 (account.StableKeyTombstones)。
-// 表与索引在 Records 的第 2 步。
+// 注销用的三样: 停用与删用户 (account.Eraser, 在 Accounts 上); 按用户清协议状态 (store.UserGrantEraser)、稳定键的墓碑
+// (account.StableKeyTombstones), 在 Records 上, 表与索引在 Records 的第 2 步。
 
 var (
+	_ account.Eraser              = (*Accounts)(nil)
 	_ store.UserGrantEraser       = (*Records)(nil)
 	_ account.StableKeyTombstones = (*Records)(nil)
 )
+
+// MarkDeleting 注销的第一步: 停用这个账号 (之后 GetUserByID 给出的 Enabled 为 false)。账号不存在时返回 nil (注销重跑会走到这里)。
+//
+// 与 SetEnabled 共用 enabled 一列, 「正在注销」与「停用」分不开: 注销停在后面某一步时, 应用的管理功能把它重新启用, 它就又能用了
+// (用户行与上游身份都还在, 应用在 DeleteHooks 里删掉的东西回不来)。所以注销没做完的账号要接着重跑, 不要重新启用; 要把两种状态
+// 分开的应用自己实现 account.Store 与 account.Eraser。
+func (a *Accounts) MarkDeleting(ctx context.Context, userID account.UserID) error {
+	if _, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET enabled = 0, updated_at = ? WHERE id = ?`),
+		unixFloor(time.Now()), string(userID)); err != nil {
+		return fmt.Errorf("sqlstore: 注销时停用账号: %w", err)
+	}
+	return nil
+}
+
+// DeleteUser 用户的全部上游身份与用户行在一个事务里删: 要么都删, 要么都在。账号不存在时返回 nil。
+func (a *Accounts) DeleteUser(ctx context.Context, userID account.UserID) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlstore: 删用户: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
+	if _, err := tx.ExecContext(ctx, a.d.bind(`DELETE FROM idp_identities WHERE user_id = ?`), string(userID)); err != nil {
+		return fmt.Errorf("sqlstore: 删用户的上游身份: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, a.d.bind(`DELETE FROM idp_users WHERE id = ?`), string(userID)); err != nil {
+		return fmt.Errorf("sqlstore: 删用户: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlstore: 删用户: %w", err)
+	}
+	return nil
+}
 
 // userGrantTables 按用户编号删行的表 (每张表在 user_id 上都有索引)。同意记录平时不删行, 注销是唯一的例外。
 var userGrantTables = []string{"idp_auth_codes", "idp_refresh_tokens", "idp_consents", "idp_pairwise_subs"}

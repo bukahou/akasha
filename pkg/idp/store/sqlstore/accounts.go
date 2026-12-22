@@ -14,7 +14,7 @@ import (
 // Accounts account.Store 的 database/sql 实现: 用户与上游身份关联 (表见 Dialect.AccountsSchema)。
 //
 // 给没有自己用户表的应用。用户编号是随机 UUID (v4) 的字符串; 没有用户名的账号 (账号策略的 Username
-// 返回空串) 存 NULL。已有用户表的应用自己实现 account.Store, 不用它。
+// 返回空串) 存 NULL。注销用的 account.Eraser 也在它上面 (见 erasure.go)。已有用户表的应用自己实现 account.Store, 不用它。
 type Accounts struct {
 	db *sql.DB
 	d  Dialect
@@ -153,6 +153,7 @@ func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p a
 }
 
 // SetEnabled 启用或停用一个账号 (应用的管理功能用; 不在 account.Store 里)。账号不存在时返回 ErrNoSuchUser。
+// 注销没做完的账号也是停用状态, 不要用它重新启用 (见 MarkDeleting)。
 // 停用之后, 库下一次读这个账号 (登录、续跑、换令牌、/userinfo) 就拒绝它。
 //
 // 受影响 0 行不等于没有这个账号: MySQL / TiDB 默认按「实际改变的行数」回报, 账号本来就是这个状态、更新时刻又落在

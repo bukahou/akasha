@@ -35,6 +35,12 @@ func TestSocialAccounts_账号存储契约(t *testing.T) {
 	})
 }
 
+func TestSocialAccounts_停用与删除契约(t *testing.T) {
+	accounttest.RunEraser(t, func(t *testing.T) accounttest.Env {
+		return accounttest.Env{Store: newTable(t).Social(), Tag: "t" + rand.Text()[:8], NoUsernames: true}
+	})
+}
+
 func TestLocalUsers_标识存储契约(t *testing.T) {
 	localaccounttest.RunIdentifierStore(t, func(t *testing.T) localaccounttest.IdentifierFixture {
 		local := newTable(t).Local()
