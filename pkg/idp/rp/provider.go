@@ -21,9 +21,20 @@ const upstreamTimeout = 10 * time.Second
 //
 // 它是本包唯一跟外部网络说话的地方 —— 其余部分都是本地计算。
 type provider struct {
+	metadata providerMetadata
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
+}
+
+// providerMetadata 发现文档里用到的内容 (别的内容变了不影响登录)。
+type providerMetadata struct {
+	Issuer                string   `json:"issuer"`
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	JWKSURI               string   `json:"jwks_uri"`
+	UserinfoEndpoint      string   `json:"userinfo_endpoint"` // 可以没有
+	SigningAlgs           []string `json:"id_token_signing_alg_values_supported"`
 }
 
 // newProvider 拉取 discovery 文档并组装。
@@ -39,8 +50,14 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 		return nil, fmt.Errorf("拉取 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
 	}
 
+	var metadata providerMetadata
+	if err := oidcProvider.Claims(&metadata); err != nil {
+		return nil, fmt.Errorf("解析 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
+	}
+
 	return &provider{
-		client: client,
+		metadata: metadata,
+		client:   client,
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
 			ClientSecret: cfg.ClientSecret,

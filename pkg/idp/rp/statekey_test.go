@@ -9,7 +9,7 @@ import (
 // 往返状态 cookie 的密钥是固定值: 标签或算法一变, 发版那一刻正在上游登录的人回来都会失败。
 // 期望值按 RFC 5869 另行算出, 不借用被测代码。
 func TestNewStateKeeper_密钥固定(t *testing.T) {
-	k, err := newStateKeeper("0123456789abcdef0123456789abcdef", time.Minute, "p", "/", true)
+	k, err := newStateKeeper("0123456789abcdef0123456789abcdef", time.Minute, "p", "/", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,8 @@ type fakeUpstream struct {
 	// discoveryDown 为真时发现文档回 503
 	discoveryDown bool
 	discoveryHits int
+	// discovery 改发现文档的内容; nil = 不改
+	discovery func(doc map[string]any)
 	// tokenFails 为真时令牌端点回 400 (在核对完 PKCE 之后)
 	tokenFails bool
 	// wrongNonce 为真时 id_token 里放一个对不上的 nonce
@@ -62,13 +64,13 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		u.mu.Lock()
 		u.discoveryHits++
-		down := u.discoveryDown
+		down, change := u.discoveryDown, u.discovery
 		u.mu.Unlock()
 		if down {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		writeFakeJSON(t, w, map[string]any{
+		doc := map[string]any{
 			"issuer":                                u.srv.URL,
 			"authorization_endpoint":                u.srv.URL + "/auth",
 			"token_endpoint":                        u.srv.URL + "/token",
@@ -76,7 +78,11 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
+		}
+		if change != nil {
+			change(doc)
+		}
+		writeFakeJSON(t, w, doc)
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		writeFakeJSON(t, w, map[string]any{"keys": []map[string]string{{
@@ -213,3 +219,10 @@ func newTestProvider(t *testing.T, up *fakeUpstream, safeNext func(string) bool,
 	}
 	return p
 }
+
+// discardResponse 只为拿到 Begin 的返回值: 响应头丢掉。
+type discardResponse struct{}
+
+func (discardResponse) Header() http.Header         { return http.Header{} }
+func (discardResponse) Write(b []byte) (int, error) { return len(b), nil }
+func (discardResponse) WriteHeader(int)             {}

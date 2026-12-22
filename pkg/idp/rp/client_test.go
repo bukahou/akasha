@@ -117,7 +117,7 @@ func TestClient_Complete(t *testing.T) {
 		}
 	})
 
-	t.Run("用户取消: 不消费状态", func(t *testing.T) {
+	t.Run("用户取消: 状态同样只用一次", func(t *testing.T) {
 		q, callback := beginClient(t, c, fi, "/app/home", AuthOptions{})
 		w := httptest.NewRecorder()
 		_, err := c.Complete(w, callback(url.Values{"state": {q.Get("state")}, "error": {"access_denied"}}))
@@ -125,12 +125,8 @@ func TestClient_Complete(t *testing.T) {
 		if !errors.As(err, &ce) || ce.Reason != ReasonCancelled || ce.Next != "/app/home" {
 			t.Fatalf("err = %v", err)
 		}
-		if len(w.Result().Cookies()) != 0 {
-			t.Error("取消时动了状态 cookie (应当留着自然过期)")
-		}
-		// 状态还在: 用户在上游退回去继续, 同一个 state 照样能完成
-		if _, err := c.Complete(httptest.NewRecorder(), callback(url.Values{"state": {q.Get("state")}, "code": {"c"}})); err != nil {
-			t.Errorf("取消之后同一个流程没能继续: %v", err)
+		if !clearsCookie(w) {
+			t.Error("取消之后没有清除状态 cookie")
 		}
 	})
 

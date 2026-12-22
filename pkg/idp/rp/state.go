@@ -74,11 +74,15 @@ import (
 // 先发起的那个回调时就找不到自己的状态了。
 const cookieNameStateLen = 8
 
+// maxCookieBytes 浏览器对单个 cookie (名字 + 值) 的上限; 超过的整个丢掉, 不报错 (RFC 6265bis §5.7)。
+const maxCookieBytes = 4096
+
 var (
 	errStateMissing  = errors.New("登录状态 cookie 缺失或已过期")
 	errStateBadSig   = errors.New("登录状态签名校验失败")
 	errStateMismatch = errors.New("state 与 cookie 不匹配")
 	errStateExpired  = errors.New("登录流程已超时, 请重新登录")
+	errStateUpstream = errors.New("回来的不是出发时的那个 provider")
 )
 
 // flowState 一次登录流程需要跨越 provider 往返的全部状态。
@@ -97,6 +101,8 @@ type flowState struct {
 	Verifier string `json:"v"`
 	Next     string `json:"x"`
 	Exp      int64  `json:"e"`
+	// Upstream 从哪个 provider 出发 (Config.Upstream)。空 = 没有记 (不带这一项的旧状态), 不核对
+	Upstream string `json:"u,omitempty"`
 }
 
 // stateKeeper 用签名 cookie 保管往返状态。不导出 —— 本包对外只有 Flow 与 Client。
@@ -106,6 +112,8 @@ type stateKeeper struct {
 	cookiePrefix string
 	cookiePath   string
 	cookieSecure bool
+	// upstream 记进状态、回来时核对的 provider 名 (Config.Upstream)
+	upstream string
 }
 
 // newStateKeeper 构造保管器。
@@ -113,7 +121,7 @@ type stateKeeper struct {
 // key 由调用方给的 secret 经 HKDF 派生而非直接使用 —— 同一密钥服务于两个不同
 // 密码学用途时, 对一方的分析可能削弱另一方 (调用方很可能拿它同时干别的)。
 // 派生后两者数学上独立, 且 HKDF 单向: 即便 cookie 密钥泄漏也反推不回原 secret。
-func newStateKeeper(secret string, ttl time.Duration, prefix, path string, secure bool) (*stateKeeper, error) {
+func newStateKeeper(secret string, ttl time.Duration, prefix, path string, secure bool, upstream string) (*stateKeeper, error) {
 	if secret == "" {
 		return nil, errors.New("cookie 签名密钥不能为空")
 	}
@@ -125,11 +133,14 @@ func newStateKeeper(secret string, ttl time.Duration, prefix, path string, secur
 	}
 	return &stateKeeper{
 		key: key, ttl: ttl,
-		cookiePrefix: prefix, cookiePath: path, cookieSecure: secure,
+		cookiePrefix: prefix, cookiePath: path, cookieSecure: secure, upstream: upstream,
 	}, nil
 }
 
 // begin 生成一次流程的状态并写入签名 cookie。
+//
+// next 太长、cookie 会超过浏览器的上限时, 丢掉 next (交回的 Next 为空): 登录之后回默认页, 好过 cookie 被浏览器丢掉、
+// 用户在 provider 那边登录完回来才失败。
 func (k *stateKeeper) begin(w http.ResponseWriter, next string) (*flowState, error) {
 	state, err := randomToken()
 	if err != nil {
@@ -147,15 +158,23 @@ func (k *stateKeeper) begin(w http.ResponseWriter, next string) (*flowState, err
 		Verifier: oauth2.GenerateVerifier(),
 		Next:     next,
 		Exp:      time.Now().Add(k.ttl).Unix(),
+		Upstream: k.upstream,
 	}
-	payload, err := json.Marshal(fs)
+	value, err := k.seal(fs)
 	if err != nil {
 		return nil, err
 	}
+	name := k.cookieName(state)
+	if len(name)+len(value) > maxCookieBytes {
+		fs.Next = ""
+		if value, err = k.seal(fs); err != nil {
+			return nil, err
+		}
+	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     k.cookieName(state),
-		Value:    k.sign(payload),
+		Name:     name,
+		Value:    value,
 		Path:     k.cookiePath,
 		MaxAge:   int(k.ttl.Seconds()),
 		HttpOnly: true,
@@ -165,6 +184,15 @@ func (k *stateKeeper) begin(w http.ResponseWriter, next string) (*flowState, err
 		SameSite: http.SameSiteLaxMode,
 	})
 	return fs, nil
+}
+
+// seal 状态 → 签过名的 cookie 值。
+func (k *stateKeeper) seal(fs *flowState) (string, error) {
+	payload, err := json.Marshal(fs)
+	if err != nil {
+		return "", err
+	}
+	return k.sign(payload), nil
 }
 
 // finish 校验回调带回的 state 并取出保管的内容, 随后清除 cookie。
@@ -193,39 +221,12 @@ func (k *stateKeeper) finish(w http.ResponseWriter, r *http.Request, state strin
 	if subtle.ConstantTimeCompare([]byte(fs.State), []byte(state)) != 1 {
 		return nil, errStateMismatch
 	}
+	if fs.Upstream != "" && fs.Upstream != k.upstream {
+		return nil, errStateUpstream
+	}
 	// cookie 的 MaxAge 由浏览器执行, 不能信 —— 服务端自己再判一次
 	if time.Now().Unix() > fs.Exp {
 		return nil, errStateExpired
-	}
-	return &fs, nil
-}
-
-// peek 只读取流程状态, 【不】清除 cookie、【不】校验是否过期。
-//
-// 存在的唯一理由: 用户在上游点取消时, 我们需要知道"他原本要回哪去"才能把他
-// 送回原处 (原生客户端尤其需要 —— 送错地方就等于让 App 的登录会话悬在那里)。
-// 而那条路径的设计是【不消费 state】, 让用户能直接再试一次。
-//
-// 仍然验签: 它决定一次重定向的目标, 不验就是开放重定向。
-// 不判过期: 拿它只为知道回跳目标, 一个过期流程的目标依然是那个目标。
-func (k *stateKeeper) peek(r *http.Request, state string) (*flowState, error) {
-	if state == "" {
-		return nil, errStateMissing
-	}
-	c, err := r.Cookie(k.cookieName(state))
-	if err != nil || c.Value == "" {
-		return nil, errStateMissing
-	}
-	payload, err := k.verify(c.Value)
-	if err != nil {
-		return nil, err
-	}
-	var fs flowState
-	if err := json.Unmarshal(payload, &fs); err != nil {
-		return nil, errStateBadSig
-	}
-	if subtle.ConstantTimeCompare([]byte(fs.State), []byte(state)) != 1 {
-		return nil, errStateMismatch
 	}
 	return &fs, nil
 }

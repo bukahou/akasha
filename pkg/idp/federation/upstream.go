@@ -191,6 +191,7 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 		identityKey: s.identityKey,
 		cfg: rp.Config{
 			IssuerURL:    s.issuerURL,
+			Upstream:     s.name,
 			ClientID:     s.clientID,
 			ClientSecret: s.clientSecret,
 			RedirectURL:  s.redirectURL,
