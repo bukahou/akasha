@@ -121,6 +121,9 @@ func (a *App) refresh(w http.ResponseWriter, r *http.Request) {
 	tokens, err := a.accounts.Sessions.Refresh(r.Context(), localaccount.SessionRefresh{RefreshToken: refreshTokenOf(r), Device: device(r)})
 	if err != nil {
 		if localaccount.CodeOf(err) == localaccount.CodeInvalidCredentials {
+			// 这里没开重用宽限, 被拒就是这条会话没了, 直接删没有损失。开了宽限的不能照抄: 几个标签页共用 cookie 时, 一个标签页
+			// 刚提升完, 另一个拿提升之前的那张来续只是被拒, 会话还在 —— 这里一删, 删掉的是提升刚换上的那张。提升与续期要排队做,
+			// 或让页面带着此刻的 cookie 再续一次, 还是不行才删
 			a.clearRefreshCookie(w)
 		}
 		a.writeError(w, r, err)
