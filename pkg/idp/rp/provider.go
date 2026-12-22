@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -26,6 +27,10 @@ type provider struct {
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
+	log      *slog.Logger
+
+	userinfoClient  *http.Client
+	userinfoTimeout time.Duration
 }
 
 // providerMetadata 发现文档里用到的内容 (别的内容变了不影响登录)。
@@ -59,6 +64,7 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 	return &provider{
 		metadata: metadata,
 		client:   client,
+		log:      cfg.Logger,
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
 			ClientSecret: cfg.ClientSecret,
@@ -67,7 +73,9 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 			Scopes:       cfg.Scopes,
 		},
 		// verifier 校验签名 / iss / aud / exp; nonce、azp、at_hash 需要在 exchange 里另行比对
-		verifier: oidcProvider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		verifier:        oidcProvider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		userinfoClient:  newUserinfoClient(),
+		userinfoTimeout: userinfoTimeout,
 	}, nil
 }
 
@@ -116,7 +124,7 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 		return zero, errors.New("id_token 的 nonce 与本次流程不匹配")
 	}
 
-	// at_hash 有就核对 (OIDC Core §3.1.3.8): access token 要是同一次签出来的那张
+	// at_hash 有就核对 (OIDC Core §3.1.3.8): access token 要是同一次签出来的那张 —— 下面拿它去取 /userinfo
 	if idToken.AccessTokenHash != "" {
 		if err := idToken.VerifyAccessToken(token.AccessToken); err != nil {
 			return zero, fmt.Errorf("access token 与 id_token 对不上: %w", err)
@@ -136,6 +144,14 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 	}
 
 	profile := profileClaimsOf(raw)
+	if profile.missing() && p.metadata.UserinfoEndpoint != "" {
+		more, err := p.fetchUserinfo(ctx, token, idToken.Subject)
+		if err != nil {
+			// 资料只用来展示: 取不到就当没给, 登录照常
+			p.log.WarnContext(ctx, "取上游的 userinfo 失败, 没有的资料当没给", "err", err)
+		}
+		profile = profile.filledFrom(more)
+	}
 	return Identity{
 		Subject:           idToken.Subject,
 		Email:             profile.email,
