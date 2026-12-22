@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,9 +62,15 @@ func (a *aliceOnly) RemovePassword(context.Context, account.UserID) error {
 	return nil
 }
 
-type lastMail struct{ m messages.Message }
+// lastMail 最后一封找回信。几封信会同时投递, 写时加锁; 读之前要先 WaitDeliveries。
+type lastMail struct {
+	mu sync.Mutex
+	m  messages.Message
+}
 
 func (l *lastMail) SendMessage(_ context.Context, m messages.Message) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if m.Purpose == messages.PurposeRecoverPassword {
 		l.m = m
 	}
