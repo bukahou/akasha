@@ -2,6 +2,7 @@ package localaccount_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,6 +80,25 @@ func TestRecoveryDevice_名额单独一份(t *testing.T) {
 	if step.Device == "" {
 		t.Error("找回走完应给出新的凭据")
 	}
+}
+
+// 共用出口的别人把这个来源的发信名额用光: 登录过的设备照样申请得到。
+func TestRecoveryDevice_不看来源的发信名额(t *testing.T) {
+	h := newHarness(t, withDevices)
+	h.user("alice", aliceMail, strongPassword)
+	held := h.device("alice", strongPassword)
+	for i := range h.a.Policy().Send.PerSource.Limit {
+		if err := h.startOn("", fmt.Sprintf("nobody-%d@example.com", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := wantCode(t, h.startOn("", aliceMail), localaccount.CodeThrottled); e.Dimension != localaccount.DimensionSource {
+		t.Fatalf("对照: %+v", e)
+	}
+	if err := h.startOn(held, aliceMail); err != nil {
+		t.Error(err)
+	}
+	h.codeFor(aliceMail)
 }
 
 // 设备自己的名额与按地址的相同: 有间隔、有上限; 全站的发信总量照样计。

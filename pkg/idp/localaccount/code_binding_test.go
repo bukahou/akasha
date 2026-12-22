@@ -51,7 +51,7 @@ func TestSignIn_验邮箱时账号另有验证过的(t *testing.T) {
 	code := h.codeFor("first@example.com")
 	id := account.UserID("u-1")
 	h.dir.addIdentifier(id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "second@example.com", Verified: true})
-	h.dir.addIdentifier(id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "third@example.com"})
+	h.dir.addIdentifier(id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "first@example.com"})
 	_, err = h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.EmailCode(code))
 	wantCode(t, err, localaccount.CodeInvalidCode)
 }

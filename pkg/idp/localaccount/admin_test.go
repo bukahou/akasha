@@ -130,6 +130,7 @@ func TestAdmin_IssueSetupCode_发信与立即作废(t *testing.T) {
 	if _, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: noMail, Reason: localaccount.SetupReset, Delivery: localaccount.SetupSend}); !errors.Is(err, localaccount.CodeMethodNotAllowed) {
 		t.Fatalf("没有已验证的邮箱: %v", err)
 	}
+	h.wait() // 上面设完口令的通知还在请求之外投递
 	h.box.fail = true
 	if _, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: id, Reason: localaccount.SetupReset, Delivery: localaccount.SetupSend}); !errors.Is(err, localaccount.CodeDeliveryFailed) {
 		t.Fatalf("投递失败: %v", err)

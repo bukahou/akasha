@@ -27,6 +27,12 @@ type tracedStore struct {
 
 func (s *tracedStore) IssueCode(ctx context.Context, rec Record, hash []byte) (string, error) {
 	s.calls = append(s.calls, "issue")
+	// 与各个后端相同: 一个 (用途, 主体) 只留一行, 旧编号就此查无此码
+	for id, r := range s.rows {
+		if r.rec.Purpose == rec.Purpose && r.rec.Subject == rec.Subject {
+			delete(s.rows, id)
+		}
+	}
 	return s.fakeStore.IssueCode(ctx, rec, hash)
 }
 
