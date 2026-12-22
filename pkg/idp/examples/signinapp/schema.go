@@ -15,6 +15,7 @@ import (
 //   - 用户名只有本地账号有, 在本地账号之间唯一; 第三方账号没有 (表约束管着, 页面显示名字或邮箱)。原因: 库默认按上游邮箱的
 //     前缀起用户名, 谁都能弄一个前缀与某个本地用户名相同的邮箱, 两个账号在页面上就分不清
 //   - 邮箱: 本地账号验证过的邮箱在本地账号之间唯一 (找回、邮箱登录只认它); 第三方账号的邮箱只是上游的说法, 不加约束
+//   - approval: 只有第三方账号有 (先建、再审), 必填, 没有默认值: 建号的语句漏写它就建不出来
 //   - internal_id: 只有第三方账号有 (account.Store 的约定: 库按上游身份派生, 要唯一)。这个应用不签发令牌, 存了不用
 //   - app_sign_in_log: 应用自己的业务数据 (这里是登录记录), 注销时由应用删 (DeleteHooks.After)
 const appSchema = `
@@ -27,10 +28,11 @@ CREATE TABLE app_users (
   display_name   TEXT    NOT NULL DEFAULT '',
   avatar_url     TEXT    NOT NULL DEFAULT '',
   internal_id    TEXT    UNIQUE,
+  approval       TEXT    CHECK (approval IN ('approved', 'pending')),
   state          TEXT    NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'suspended', 'deleting')),
   created_at     INTEGER NOT NULL,
   CHECK (kind = 'social' OR (username IS NOT NULL AND internal_id IS NULL)),
-  CHECK (kind = 'local' OR (username IS NULL AND internal_id IS NOT NULL))
+  CHECK (kind = 'local' OR (username IS NULL AND internal_id IS NOT NULL AND approval IS NOT NULL))
 );
 
 CREATE UNIQUE INDEX app_users_local_username ON app_users (username) WHERE kind = 'local';

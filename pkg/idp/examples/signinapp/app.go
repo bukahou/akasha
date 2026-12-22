@@ -35,6 +35,9 @@ type Config struct {
 	Upstreams []federation.OIDCUpstream
 	// AdmitSocial 新的上游身份准不准建号 (第一次用它登录时问; nil = 都准)。不准的那次登录什么都不建
 	AdmitSocial func(ctx context.Context, id account.UpstreamIdentity) bool
+	// SocialNeedsApproval 第三方账号先建、再审: 第一次登录时照样建号, 状态是「待审批」, 批准 (UserTable.ApproveSocial) 之前不给会话。
+	// false = 建好就能用。与 AdmitSocial 可以同时用 (那边不准的, 什么都不建)
+	SocialNeedsApproval bool
 	// SocialDeleteReauthWindow 第三方账号自助注销要的「刚登录过」; 0 = 库的默认 (10 分钟)
 	SocialDeleteReauthWindow time.Duration
 	// Mail 发信; nil = 没配发信: 自助注册与找回关闭 (本地账号只能由管理员建、发设定码交回给管理员转交)
@@ -133,6 +136,9 @@ func (a *App) newSocialLogin() (*sociallogin.SocialLogin, error) {
 		return nil, err
 	}
 	social := a.users.Social()
+	if cfg.SocialNeedsApproval {
+		social = a.users.SocialNeedingApproval()
+	}
 	return sociallogin.NewSocialLogin(sociallogin.Config{
 		PublicURL:   cfg.BaseURL,
 		Mount:       SocialMount,

@@ -169,6 +169,12 @@ var buttonRE = regexp.MustCompile(`href="(/auth/federation/` + upstreamName + `/
 // socialSignIn 在登录页点「用 fake 登录」: 出发 → 假上游 (登录的人是 user) → 回调。返回回调的响应。
 func (b *browser) socialSignIn(user conformance.TestUser) page {
 	b.t.Helper()
+	return b.get(b.socialCallback(user))
+}
+
+// socialCallback 同 socialSignIn, 停在回调之前: 返回上游把浏览器送回来的那个回调地址 (还没打开)。
+func (b *browser) socialCallback(user conformance.TestUser) string {
+	b.t.Helper()
 	login := b.get("/login").want(b.t, http.StatusOK)
 	m := buttonRE.FindStringSubmatch(login.Body)
 	if m == nil {
@@ -180,8 +186,7 @@ func (b *browser) socialSignIn(user conformance.TestUser) page {
 		b.t.Fatalf("按钮没有把人送去上游: %q (%v)", toUpstream.Location, err)
 	}
 	b.ta.up.Approve(authorize.Query().Get("state"), user)
-	back := b.get(toUpstream.Location).want(b.t, http.StatusFound)
-	return b.get(back.Location)
+	return b.get(toUpstream.Location).want(b.t, http.StatusFound).Location
 }
 
 // signedInAs 首页上显示的已登录的人 (没登录时为空串)。

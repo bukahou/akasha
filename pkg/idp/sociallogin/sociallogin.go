@@ -39,7 +39,8 @@ type Config struct {
 	SafeNext func(next string) bool
 
 	// AfterSignIn 必填: 上游登录成功、账号可用之后调。应用建自己的登录会话 (记下 s.User.ID 与 s.At), 再把浏览器
-	// 送回 s.Next (空串时送回应用的默认页)。s.Created = 这次新建了账号
+	// 送回 s.Next (空串时送回应用的默认页)。s.Created = 这次新建了账号, 只用来提示与通知; 给不给会话看应用自己记的状态
+	// (见包注释「批不批准」)
 	AfterSignIn func(w http.ResponseWriter, r *http.Request, s federation.UpstreamSignIn)
 	// Failed 必填: 没成功时调 (f.Reason 是 federation.Reason* 之一: cancelled、state、upstream、unavailable、banned、
 	// not_admitted、internal)。应用自己画提示; f.Next 还拿得到时可以让用户重试。f.Handle 与 f.Intent 在这个入口里恒为空

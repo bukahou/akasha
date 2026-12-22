@@ -32,6 +32,13 @@ const (
 	stateDeleting  = "deleting"
 )
 
+// 第三方账号的审批状态 (approval 一列, 先建、再审)。与 state 分开: 待审批的账号不是停用的 —— 它的登录走到 AfterSignIn,
+// 由应用说明「等批准」, 而不是以 banned 失败。
+const (
+	approvalApproved = "approved"
+	approvalPending  = "pending"
+)
+
 var (
 	// ErrWrongAccountKind 交来的编号是另一种账号的 (例如把本地账号交给了第三方登录入口的注销)。什么都没动
 	ErrWrongAccountKind = errors.New("signinapp: 这个编号是另一种账号的")
@@ -56,8 +63,15 @@ func NewUserTable(db *sql.DB, now func() time.Time) *UserTable {
 // Local 交给本地注册入口的适配层 (只看本地账号)。
 func (t *UserTable) Local() *LocalUsers { return &LocalUsers{t: t} }
 
-// Social 交给第三方登录入口的适配层 (只看第三方账号)。
-func (t *UserTable) Social() *SocialAccounts { return &SocialAccounts{t: t} }
+// Social 交给第三方登录入口的适配层 (只看第三方账号)。新账号建好就能用。
+func (t *UserTable) Social() *SocialAccounts {
+	return &SocialAccounts{t: t, newApproval: approvalApproved}
+}
+
+// SocialNeedingApproval 同 Social, 新账号的审批状态是「待审批」(与账号同一条插入写进去, 见 SocialAccounts.createInTx)。
+func (t *UserTable) SocialNeedingApproval() *SocialAccounts {
+	return &SocialAccounts{t: t, newApproval: approvalPending}
+}
 
 // KindOf 账号是哪一种; 没有这个账号 → ErrNoSuchUser。
 func (t *UserTable) KindOf(ctx context.Context, id account.UserID) (string, error) {
@@ -89,6 +103,35 @@ func (t *UserTable) Suspend(ctx context.Context, id account.UserID) error {
 		}
 	}
 	return nil
+}
+
+// ApproveSocial 管理员批准一个待审批的第三方账号: 下一次登录起给会话。已批准的照旧。没有这个第三方账号 → ErrNoSuchUser。
+func (t *UserTable) ApproveSocial(ctx context.Context, id account.UserID) error {
+	res, err := t.db.ExecContext(ctx, `UPDATE app_users SET approval = ? WHERE id = ? AND kind = 'social'`, approvalApproved, string(id))
+	if err != nil {
+		return fmt.Errorf("signinapp: 批准账号: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("signinapp: 批准账号: %w", err)
+	}
+	if n == 0 {
+		return ErrNoSuchUser
+	}
+	return nil
+}
+
+// socialApproved 第三方账号批准了没有。没有这个第三方账号 → ErrNoSuchUser。
+func (t *UserTable) socialApproved(ctx context.Context, id account.UserID) (bool, error) {
+	var approval string
+	err := t.db.QueryRowContext(ctx, `SELECT approval FROM app_users WHERE id = ? AND kind = 'social'`, string(id)).Scan(&approval)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNoSuchUser
+	}
+	if err != nil {
+		return false, fmt.Errorf("signinapp: 读审批状态: %w", err)
+	}
+	return approval == approvalApproved, nil
 }
 
 // markDeleting 注销的第一步 (两个适配层的 MarkDeleting): 只动 kind 这一种。账号是另一种 → ErrWrongAccountKind, 什么都不动;

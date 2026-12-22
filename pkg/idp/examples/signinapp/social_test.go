@@ -108,6 +108,69 @@ func TestSignInApp_第三方登录_准入不放行什么都不建(t *testing.T) 
 	}
 }
 
+// 先建、再审 (Config.SocialNeedsApproval): 第一次登录建好账号 (待审批) 但不给会话; 批准之前再登录 —— 这次不是新建的 ——
+// 照样不给; 批准之后给。看的是应用自己记的审批状态, 不是「这次新建了账号」。
+func TestSignInApp_先建再审_批准之前没有会话(t *testing.T) {
+	ta := newTestApp(t, func(c *signinapp.Config) { c.SocialNeedsApproval = true })
+	user := newUpstreamUser("ruth-")
+	for _, attempt := range []string{"第一次登录 (新建)", "第二次登录 (不是新建)"} {
+		b := ta.newBrowser()
+		b.socialSignIn(user).want(t, http.StatusForbidden)
+		if got := b.signedInAs(); got != "" {
+			t.Fatalf("%s: 还没批准就登录了 %q", attempt, got)
+		}
+	}
+	id := ta.userIDByEmail(signinapp.KindSocial, user.Email)
+	if n, err := ta.app.Users().SignInCount(context.Background(), id); id == "" || err != nil || n != 0 {
+		t.Fatalf("账号 %q 批准之前的登录记录 (%d, %v), 期望账号已建、0 条", id, n, err)
+	}
+	if err := ta.app.Users().ApproveSocial(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	b := ta.newBrowser()
+	b.socialSignIn(user).want(t, http.StatusSeeOther)
+	if got := b.signedInAs(); got != user.Name {
+		t.Fatalf("批准之后登录进了 %q, 期望 %q", got, user.Name)
+	}
+}
+
+// 先建、再审: 同一个新的上游身份在两个浏览器里同时回来, 只有一个报告「新建了账号」, 另一个复用它建好的账号 —— 两个都不给会话。
+func TestSignInApp_先建再审_并发首登都没有会话(t *testing.T) {
+	ta := newTestApp(t, func(c *signinapp.Config) { c.SocialNeedsApproval = true })
+	user := newUpstreamUser("saul-")
+	browsers := []*browser{ta.newBrowser(), ta.newBrowser()}
+	statuses := make(chan int, len(browsers))
+	callbacks := make([]string, len(browsers))
+	for i, b := range browsers {
+		callbacks[i] = b.socialCallback(user)
+	}
+	for i, b := range browsers {
+		go func() {
+			resp, err := b.client.Get(callbacks[i])
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	for range browsers {
+		if got := <-statuses; got != http.StatusForbidden {
+			t.Errorf("回调得到 %d, 期望 403 (待审批)", got)
+		}
+	}
+	for _, b := range browsers {
+		if got := b.signedInAs(); got != "" {
+			t.Errorf("还没批准就登录了 %q", got)
+		}
+	}
+	signedIn := ta.ev.find(audit.UpstreamSignedIn)
+	if len(signedIn) != 2 || signedIn[0].Created == signedIn[1].Created {
+		t.Fatalf("两次登录里应恰有一次报告新建了账号, 得到 %+v", signedIn)
+	}
+}
+
 // 停用: 已有的会话在下一次请求时失效; 再登录以 banned 失败。
 func TestSignInApp_第三方登录_停用的账号进不来(t *testing.T) {
 	ta := newTestApp(t)

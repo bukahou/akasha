@@ -14,7 +14,10 @@ import (
 // SocialAccounts 交给第三方登录入口的适配层: 用户与上游身份 (account.Store)、注销时停用与删除 (account.Eraser)。
 // 每条语句都带 kind = 'social': 本地账号对第三方登录入口不存在 (按编号读不到)。第三方账号没有用户名 (表约束管着;
 // 第三方登录入口的账号策略用 account.NoUsername)。
-type SocialAccounts struct{ t *UserTable }
+type SocialAccounts struct {
+	t           *UserTable
+	newApproval string // 新账号的审批状态
+}
 
 var (
 	_ account.Store  = (*SocialAccounts)(nil)
@@ -85,6 +88,8 @@ func (s *SocialAccounts) CreateUserWithIdentity(ctx context.Context, u *account.
 	}
 }
 
+// createInTx 审批状态与账号在同一条插入里写: 先建号、再另外记「待审批」的话, 中间失败或进程退出就留下一个没有记号的账号,
+// 下一次登录时它看起来与批准过的一样。
 func (s *SocialAccounts) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := rand.Text()
 	now := s.t.now().Unix()
@@ -95,9 +100,9 @@ func (s *SocialAccounts) createInTx(ctx context.Context, u *account.User, fi *ac
 	var identityID int64
 	err := s.t.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_users
-			(id, kind, username, email, email_verified, display_name, avatar_url, internal_id, state, created_at)
-			VALUES (?, 'social', ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, nullable(u.Username), nullable(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL, u.InternalID, state, now); err != nil {
+			(id, kind, username, email, email_verified, display_name, avatar_url, internal_id, approval, state, created_at)
+			VALUES (?, 'social', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, nullable(u.Username), nullable(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL, u.InternalID, s.newApproval, state, now); err != nil {
 			return fmt.Errorf("signinapp: 建第三方账号: %w", err)
 		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO app_social_identities (user_id, provider, subject, email, created_at)

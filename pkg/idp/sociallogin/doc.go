@@ -37,7 +37,10 @@
 // # 批不批准
 //
 // 两种做法都行: 建号之前拦 —— Config.Policy.Admit 返回 false 时这次登录以 not_admitted 交给 Failed, 什么都不建;
-// 先建、再审 —— AfterSignIn 收到 s.Created 为 true 时由应用在自己的表里记「待审批」, 审批之前不给会话或只给受限的会话。
+// 先建、再审 —— 审批状态由应用的账号存储在建号的同一条插入里写好 (「待审批」; 用现成的 store/sqlstore 时
+// 另放一张应用自己的表, 没有批准记录就当没批准), AfterSignIn 每次都看它决定给不给会话。
+// 不要拿 s.Created 当审批的依据 (它只适合提示、通知): 它为 true 的那一次, 应用还没记下「待审批」就出错或退出了, 下一次登录它是
+// false, 这个账号就像批准过的一样; 同一个新身份并发登录时, 也只有一次为 true。示例: examples/signinapp 的 SocialNeedsApproval。
 // 停用一个账号: 让账号存储给出的 User.Enabled 为 false, 之后它的登录以 banned 交给 Failed。
 //
 // 身份键是 (上游身份键, 上游给的编号), 一个上游身份一个账号, 不按邮箱认亲。每次登录按上游这次给的刷新邮箱、名字、头像

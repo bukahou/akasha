@@ -130,7 +130,8 @@ type UpstreamSignIn struct {
 	Upstream string
 	// Identity 上游给的身份: Provider 是身份键 (OIDCUpstream.IdentityKey), Email 只是上游的说法
 	Identity account.UpstreamIdentity
-	// Created 这次登录新建了账号 (第一次用这个上游身份登录)
+	// Created 这次登录新建了账号 (第一次用这个上游身份登录)。同一个新身份并发登录时, 只有建号的那一次为 true, 其余复用它建好的
+	// 账号、为 false。只适合提示与通知, 不能当「还没批准」的依据 (做法见 sociallogin 的包注释「批不批准」)
 	Created bool
 	// At 库核完这次回调、裁决完账号的时刻 (UTC)。应用把它记进自己的会话; 要「刚登录过」的操作 (第三方登录入口的注销)
 	// 交回它
