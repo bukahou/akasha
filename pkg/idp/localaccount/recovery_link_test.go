@@ -10,6 +10,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/memstore"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -256,5 +257,36 @@ func TestRecoveryLink_不露在别处(t *testing.T) {
 	printed := fmt.Sprintf("%v %+v %#v %q %s %+v %v", link, req, req, link, log.String(), h.ev.list, reused)
 	if strings.Contains(printed, string(link)) || !strings.Contains(printed, "找回链接") {
 		t.Error("随机串露在了打印、事件或错误里")
+	}
+}
+
+// 链接有效期长, 与设定码同一个存储 (LongCodes); 6 位码照旧在 Codes。
+func TestRecoveryLink_写进有效期长的存储(t *testing.T) {
+	short, long := &savedCodes{}, &savedCodes{CodeStore: memstore.NewCodes()}
+	h := newHarness(t, withLinks, func(c *localaccount.Config) { short.CodeStore, c.Codes, c.LongCodes = c.Codes, short, long })
+	id := h.user("alice", aliceMail, strongPassword)
+	link := h.mailedLink(aliceMail)
+	if len(short.recs) != 1 || short.recs[0].Purpose != string(messages.PurposeRecoverPassword) || len(long.recs) != 1 || long.recs[0].Purpose == short.recs[0].Purpose {
+		t.Errorf("Codes 里 %+v; LongCodes 里 %+v", short.recs, long.recs)
+	}
+	step, err := h.recoverByLink(link, freshPassword)
+	mustDone(t, step, err, id)
+}
+
+// 随机串不对: 不去查泄露库 (可能是一次外部请求, 而这条路不因来源被限而拒绝)。
+func TestRecoveryLink_不对的不查泄露库(t *testing.T) {
+	leak := &leakedPrefix{}
+	h := newHarness(t, withLinks, func(c *localaccount.Config) { c.Policy.Password.Breach = leak })
+	h.user("alice", aliceMail, strongPassword)
+	link := h.mailedLink(aliceMail)
+	for _, bad := range []localaccount.RecoveryLinkToken{"junk", localaccount.RecoveryLinkToken(strings.Repeat("A", len(link)))} {
+		_, err := h.recoverByLink(bad, freshPassword)
+		wantCode(t, err, localaccount.CodeInvalidCode)
+	}
+	if n := leak.checks.Load(); n != 0 {
+		t.Errorf("查了 %d 次", n)
+	}
+	if _, err := h.recoverByLink(link, freshPassword); err != nil || leak.checks.Load() != 1 {
+		t.Errorf("对照: 对的链接查一次: %v, 共 %d 次", err, leak.checks.Load())
 	}
 }

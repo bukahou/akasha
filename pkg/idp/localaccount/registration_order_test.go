@@ -204,3 +204,40 @@ func TestRegistration_第二步按来源限次(t *testing.T) {
 		t.Errorf("换一个来源照样注册得成: %v", err)
 	}
 }
+
+// lateFailures 取码的那一刻, 同一来源别处的失败正好把来源维度计满。
+type lateFailures struct {
+	localaccount.CodeStore
+	fill func()
+}
+
+func (s *lateFailures) FindPendingCode(ctx context.Context, purpose, subject string) (localaccount.CodeRecord, []byte, bool, error) {
+	s.fill()
+	return s.CodeStore.FindPendingCode(ctx, purpose, subject)
+}
+
+// 码是对的, 判定之前来源刚好到了门槛: 被限, 不建号, 码还在; 换一个来源照样注册得成。
+func TestRegistration_核对期间来源到了门槛(t *testing.T) {
+	ctx := context.Background()
+	late := &lateFailures{fill: func() {}}
+	h := newHarness(t, func(c *localaccount.Config) { late.CodeStore, c.Codes = c.Codes, late })
+	if err := h.register("carol", "carol@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	req := localaccount.Registration{Username: "carol", Email: "carol@example.com", Code: h.codeFor("carol@example.com"), Password: strongPassword}
+	late.fill = func() {
+		for range h.a.ThrottleRules().SourceThreshold {
+			if err := bump(h, localaccount.CounterLoginSource, "203.0.113.7"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out, err := h.a.Registration.Complete(ctx, req)
+	if e := wantCode(t, err, localaccount.CodeThrottled); out != nil || e.Dimension != localaccount.DimensionSource || len(h.dir.allIdentifiers()) != 0 {
+		t.Errorf("被限时不建号: %+v, %+v, 标识 %v", out, e, h.dir.allIdentifiers())
+	}
+	late.fill, h.source = func() {}, "203.0.113.200"
+	if _, err := h.a.Registration.Complete(ctx, req); err != nil {
+		t.Errorf("码应还在: %v", err)
+	}
+}
