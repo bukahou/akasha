@@ -46,6 +46,9 @@ func renderAll(t *testing.T, c *Catalog, locale string) string {
 	for _, p := range AllPurposes() {
 		write("code."+string(p), sample(Message{Purpose: p}, locale))
 	}
+	withLink := sample(Message{Purpose: PurposeRecoverPassword}, locale)
+	withLink.Link, withLink.LinkValidFor = "https://app.example.com/recover?token=sample-token", 24*time.Hour
+	write("code.recover_password (link)", withLink)
 	for _, n := range AllNotices() {
 		write("notice."+string(n), sample(Message{Notice: n}, locale))
 	}

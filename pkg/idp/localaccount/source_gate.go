@@ -29,11 +29,24 @@ type sourceGate struct {
 	pre    attempts.LoginPre
 }
 
-// openSourceGate 在任何账号查找之前: 这个来源已处于退避中 → throttled (与账号无关)。
-func (a *Accounts) openSourceGate(ctx context.Context, reason string) (*sourceGate, error) {
+// readSourceGate 读一次来源维度 (不计数、不判)。
+func (a *Accounts) readSourceGate(ctx context.Context, reason string) *sourceGate {
 	g := &sourceGate{a: a, rules: a.login, source: a.source(ctx), reason: reason}
 	g.rules.AccountOff = true
 	g.pre = g.rules.Pre(ctx, a.cfg.LoginCounters, "", g.source, a.now())
+	return g
+}
+
+// countSourceFailure 只计一次来源维度 (已处于退避中时不再计), 不据此拒绝: 猜不中的凭据用 (见 completeByLink)。
+func (a *Accounts) countSourceFailure(ctx context.Context) {
+	g := a.readSourceGate(ctx, "")
+	res := g.rules.Settle(ctx, a.cfg.LoginCounters, g.pre, "", g.source, false, a.now())
+	a.emitLoginDegraded(ctx, "", g.source, res.SourceSkipped, res.StoreErrs)
+}
+
+// openSourceGate 在任何账号查找之前: 这个来源已处于退避中 → throttled (与账号无关)。
+func (a *Accounts) openSourceGate(ctx context.Context, reason string) (*sourceGate, error) {
+	g := a.readSourceGate(ctx, reason)
 	if g.pre.SourceBlocked {
 		return nil, g.throttled(ctx, g.pre.SourceRetryAfter)
 	}
@@ -41,8 +54,11 @@ func (a *Accounts) openSourceGate(ctx context.Context, reason string) (*sourceGa
 }
 
 // settle 码核对完之后结算: ok = 码对。码不对时计一次、这一次之前已到门槛 → throttled; 码对时判定前再读一次,
-// 到了门槛 → throttled (不认领、不写)。没被限时返回 nil。
+// 到了门槛 → throttled (不认领、不写)。没被限时返回 nil。g 为 nil = 这一次不看来源维度 (带着有效的设备凭据)。
 func (g *sourceGate) settle(ctx context.Context, ok bool) error {
+	if g == nil {
+		return nil
+	}
 	res := g.rules.Settle(ctx, g.a.cfg.LoginCounters, g.pre, "", g.source, ok, g.a.now())
 	g.a.emitLoginDegraded(ctx, "", g.source, res.SourceSkipped, res.StoreErrs)
 	if res.Verdict == attempts.VerdictThrottled {

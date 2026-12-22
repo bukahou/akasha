@@ -2,7 +2,9 @@
 
 {{- define "service"}}{{with .Operator.Name}}[{{.}}] {{end}}{{end}}
 
-{{- define "validity"}}{{if ge (hours .ValidFor) 1}}{{hours .ValidFor}} 時間{{else}}{{minutes .ValidFor}} 分{{end}}{{end}}
+{{- define "duration"}}{{if ge (hours .) 1}}{{hours .}} 時間{{else}}{{minutes .}} 分{{end}}{{end}}
+
+{{- define "validity"}}{{template "duration" .ValidFor}}{{end}}
 
 {{- define "signature"}}—— {{with .Operator.Name}}{{.}}{{else}}アカウントサービス{{end}}{{end}}
 
@@ -27,7 +29,18 @@
 
 {{- define "code.recover_password.subject"}}{{template "service" .}}パスワード再設定の確認コード{{end}}
 {{- define "code.recover_password.text"}}
-このメールアドレスのアカウントについて、パスワードの再設定が申請されました。確認コードは次のとおりです。
+このメールアドレスのアカウントについて、パスワードの再設定が申請されました。
+{{- if .Link}}次のどちらかの方法で再設定してください。
+
+このリンクを開いて、新しいパスワードを設定する：
+
+    {{.Link}}
+
+リンクの有効期限は {{template "duration" .LinkValidFor}}で、一度だけ使えます。パスワードを変更すると無効になります。
+
+または、再設定を申請した画面でこの確認コードを入力する：
+{{- else}}確認コードは次のとおりです。
+{{- end}}
 
 {{template "code" .}}
 

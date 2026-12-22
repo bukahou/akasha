@@ -2,7 +2,9 @@
 
 {{- define "service"}}{{with .Operator.Name}}[{{.}}] {{end}}{{end}}
 
-{{- define "validity"}}{{if ge (hours .ValidFor) 1}}{{hours .ValidFor}} 小时{{else}}{{minutes .ValidFor}} 分钟{{end}}{{end}}
+{{- define "duration"}}{{if ge (hours .) 1}}{{hours .}} 小时{{else}}{{minutes .}} 分钟{{end}}{{end}}
+
+{{- define "validity"}}{{template "duration" .ValidFor}}{{end}}
 
 {{- define "signature"}}—— {{with .Operator.Name}}{{.}}{{else}}账号服务{{end}}{{end}}
 
@@ -27,7 +29,18 @@
 
 {{- define "code.recover_password.subject"}}{{template "service" .}}重置密码验证码{{end}}
 {{- define "code.recover_password.text"}}
-有人申请重置这个邮箱所绑定账号的密码。验证码是：
+有人申请重置这个邮箱所绑定账号的密码。
+{{- if .Link}}下面两种办法任用其一。
+
+打开这个链接设置新密码：
+
+    {{.Link}}
+
+链接在 {{template "duration" .LinkValidFor}}内有效，只能用一次；密码改过之后就失效。
+
+或者，在申请重置的页面上填这个验证码：
+{{- else}}验证码是：
+{{- end}}
 
 {{template "code" .}}
 

@@ -43,9 +43,15 @@ func GenerateSetupCode() (string, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b), nil
 }
 
-// canonical 核对前统一码的写法: 设定码不分大小写、去掉空格与连字符; 数字码原样。
+// canonical 核对前统一码的写法: 设定码不分大小写、去掉空格与连字符; 链接的随机串不像样的当成空串 (不去查库); 数字码原样。
 func (c *Codes) canonical(code string) string {
-	if c.o.Format != FormatSetup {
+	switch c.o.Format {
+	case FormatLink:
+		if !linkTokenShape(code) {
+			return ""
+		}
+		return code
+	case FormatDigits:
 		return code
 	}
 	return strings.Map(func(r rune) rune {
@@ -60,8 +66,12 @@ func (c *Codes) canonical(code string) string {
 }
 
 func (c *Codes) generate() (string, error) {
-	if c.o.Format == FormatSetup {
+	switch c.o.Format {
+	case FormatSetup:
 		return GenerateSetupCode()
+	case FormatDigits:
+		return GenerateCode()
+	default:
+		return "", fmt.Errorf("%w: 链接的随机串用 IssueLink 写入", ErrConfig)
 	}
-	return GenerateCode()
 }

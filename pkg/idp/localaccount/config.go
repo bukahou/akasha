@@ -46,7 +46,7 @@ type Config struct {
 	SendCounters CounterStore
 	// Codes 验证码 (给了 = 开发码的流程: 要 Keys.Codes 与一个计数存储)。
 	Codes CodeStore
-	// LongCodes 设定码 (有效期长, 默认 24 小时, 要放持久的后端: 经常发布的应用不能放内存); nil = 与 Codes 同一个。
+	// LongCodes 设定码与找回信里的链接 (有效期长, 24 小时, 要放持久的后端: 经常发布的应用不能放内存); nil = 与 Codes 同一个。
 	LongCodes CodeStore
 	// Sessions 库管的会话; nil = 应用自己管会话。给了就要 IssueAccess。
 	Sessions SessionStore
@@ -64,6 +64,19 @@ type Config struct {
 	// Templates 信件模板; nil = 库自带的三语模板 (不带部署者信息: 要署名与联系邮箱就用
 	// messages.DefaultCatalog(messages.CatalogOptions{Operator: …}) 建一份传进来)。
 	Templates *messages.Catalog
+
+	// RecoveryLink 把随机串拼成应用自己「设新口令」页面的地址, 放进找回的信里 (信里另有 6 位码, 任用其一)。nil = 不放链接。
+	// 建议给: 6 位码能被别人试废, 每天的发信名额能被别人用光, 链接两样都不怕 —— 没有设备凭据的新设备只有它总走得通。
+	//
+	// 随机串只有字母、数字、- 与 _, 原样放进查询参数或片段。交回的要是 https 的绝对地址 (本机可以 http); 不合规则时那封信只放码,
+	// 并发 recovery.link_invalid。域名取自部署的配置, ⛔ 不要取自请求的 Host: 那是申请的人随便写的, 本人点开就把随机串交给了他。
+	//
+	// 那个页面要做到:
+	//   - ⛔ 打开链接只显示填新口令的表单, 提交时才调 Recovery.Complete: 邮箱的安全扫描会预先打开信里的链接, 一打开就用掉的话本人
+	//     就用不了了;
+	//   - 收到之后先把随机串从地址栏去掉 (history.replaceState, 或存进短期 cookie 再跳转一次), 响应带 Referrer-Policy: no-referrer;
+	//   - 这个地址的查询串不写进访问日志。
+	RecoveryLink func(token string) string
 
 	// —— 策略与钩子 ——
 

@@ -26,11 +26,11 @@ func NewCodes(o Options) (*Codes, error) {
 		return nil, fmt.Errorf("%w: HMAC 密钥至少 %d 字节", ErrConfig, minKeyBytes)
 	case o.TTL <= 0:
 		return nil, fmt.Errorf("%w: 有效期必须为正", ErrConfig)
-	case o.MaxAttempts < 0 || o.MaxAttempts == 0 && o.Format != FormatSetup:
-		return nil, fmt.Errorf("%w: 尝试上限必须为正 (只有设定码可以不限)", ErrConfig)
+	case o.MaxAttempts < 0 || o.MaxAttempts == 0 && o.Format == FormatDigits:
+		return nil, fmt.Errorf("%w: 尝试上限必须为正 (只有设定码与链接可以不限)", ErrConfig)
 	case o.Failures != nil && o.FailureLimit <= 0:
 		return nil, fmt.Errorf("%w: 跨重发累计的失败上限必须为正", ErrConfig)
-	case o.Format != FormatDigits && o.Format != FormatSetup:
+	case o.Format != FormatDigits && o.Format != FormatSetup && o.Format != FormatLink:
 		return nil, fmt.Errorf("%w: 未知的码格式", ErrConfig)
 	case o.Now == nil:
 		return nil, fmt.Errorf("%w: 没有时钟", ErrConfig)
@@ -53,11 +53,27 @@ func (c *Codes) Issue(ctx context.Context, purpose, subject, payload string) (st
 	if err != nil {
 		return "", err
 	}
-	rec := Record{Purpose: purpose, Subject: subject, Payload: payload, ExpiresAt: c.o.Now().Add(c.o.TTL)}
-	if _, err := c.o.Store.IssueCode(ctx, rec, Hash(c.o.Current, purpose, subject, code)); err != nil {
-		return "", fmt.Errorf("%w: 写入: %w", ErrStore, err)
+	if err := c.write(ctx, purpose, subject, payload, code); err != nil {
+		return "", err
 	}
 	return code, nil
+}
+
+func (c *Codes) write(ctx context.Context, purpose, subject, payload, code string) error {
+	rec := Record{Purpose: purpose, Subject: subject, Payload: payload, ExpiresAt: c.o.Now().Add(c.o.TTL)}
+	if _, err := c.o.Store.IssueCode(ctx, rec, Hash(c.o.Current, purpose, subject, code)); err != nil {
+		return fmt.Errorf("%w: 写入: %w", ErrStore, err)
+	}
+	return nil
+}
+
+// Pending 这个 (用途, 主体) 此刻有没有待用的码 (没过期的)。只读, 不计次。
+func (c *Codes) Pending(ctx context.Context, purpose, subject string) (bool, error) {
+	rec, _, found, err := c.o.Store.FindPendingCode(ctx, purpose, subject)
+	if err != nil {
+		return false, fmt.Errorf("%w: 查询: %w", ErrStore, err)
+	}
+	return found && c.o.Now().Before(rec.ExpiresAt), nil
 }
 
 // FailureKey 跨重发累计失败的键 (用途 + 主体)。

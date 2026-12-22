@@ -105,6 +105,8 @@ const (
 	// FormatSetup 设定码 (邀请、管理员发起的重置): 128 位随机数的 base32 (26 个字符)。有效期长、
 	// 可能经人手转交, 所以不能是 6 位数字。核对时不分大小写、忽略空格与连字符 (转抄时常带上)。
 	FormatSetup
+	// FormatLink 链接里的随机串 (见 link.go): 用 IssueLink 写入。
+	FormatLink
 )
 
 // FailureCounter 跨重发累计的失败计数 (按 用途 + 主体 一个键)。重发新码不清零: 否则每重发一次,
@@ -125,7 +127,7 @@ type Options struct {
 	Previous [][]byte
 	Format   Format
 	TTL      time.Duration
-	// MaxAttempts 一个码最多试几次 (按行计, 与试了几把密钥无关)。0 = 不限, 只给设定码 (FormatSetup): 128 位随机数猜不中,
+	// MaxAttempts 一个码最多试几次 (按行计, 与试了几把密钥无关)。0 = 不限, 只给设定码与链接: 128 位以上的随机数猜不中,
 	// 按码限次只会让别人把本人手里的码试废。
 	MaxAttempts int
 	// Failures 跨重发累计的失败计数; nil = 只按行计。

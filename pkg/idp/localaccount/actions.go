@@ -9,6 +9,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/verification"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
@@ -259,7 +260,18 @@ func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code str
 // allowSend 发码限量 (地址 → 地址每天 → 来源 → 全站); 被拒 → throttled; 留痕降级。地址按小写计: 邮箱服务大多不分大小写,
 // 换着大小写写同一个邮箱不能得到新的名额。
 func (a *Accounts) allowSend(ctx context.Context, purpose messages.Purpose, address string) error {
-	d := attempts.AllowSend(ctx, a.cfg.sendCounters(), a.send, string(purpose), strings.ToLower(address), a.source(ctx), a.now())
+	return a.countSend(ctx, a.send, purpose, strings.ToLower(address))
+}
+
+// allowSendOnDevice 带着有效的设备凭据: 名额 (次数、间隔、每天合计) 与按地址的相同, 但这台设备单独一份; 不看来源; 全站的照样计。
+func (a *Accounts) allowSendOnDevice(ctx context.Context, purpose messages.Purpose, c device.Credential) error {
+	limits := a.send
+	limits.PerSource = attempts.Window{}
+	return a.countSend(ctx, limits, purpose, deviceKey(c))
+}
+
+func (a *Accounts) countSend(ctx context.Context, limits attempts.SendLimits, purpose messages.Purpose, address string) error {
+	d := attempts.AllowSend(ctx, a.cfg.sendCounters(), limits, string(purpose), address, a.source(ctx), a.now())
 	a.emitSendDegraded(ctx, d)
 	if d.Allowed {
 		return nil

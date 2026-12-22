@@ -17,6 +17,8 @@ type RecoveryStart struct {
 	Address string
 	// Challenge 页面交上来的人机验证结果
 	Challenge string
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	Device DeviceCredentials
 }
 
 // Start 申请找回。对外永远成功 (nil), 例外只有与账号无关的几种: 没配发信或此刻不可用 (在任何查找之前判断)、
@@ -27,10 +29,13 @@ type RecoveryStart struct {
 // 不能给账号添上一个口令。
 //
 // 码只寄到账号存着的地址, 不寄到提交的写法那里: 应用的表按忽略大小写、忽略重音的规则找人时, 一个形近的邮箱 (别人的信箱)
-// 也找得到这个账号。
+// 也找得到这个账号。配了 Config.RecoveryLink 时同一封信里另放一个链接, 与码任用其一。
 //
 // 「地址不是任何账号的已验证邮箱」「账号停用」「账号没有口令」「存储故障」都返回 nil: 请求路径上只做一次按地址的查找,
 // 签发与投递 (以及只在找到时才做的检查) 都在请求之外, 响应与耗时都不泄露这个地址有没有账号。存储故障发事件留痕。
+//
+// 带着形状对的设备凭据时, 查找提到发码限量之前 (要先知道是谁才认得出凭据), 同样只查一次; 凭据有效的, 名额与码都是这台设备
+// 单独一份 (见 recovery_device.go), 无效的与没带一样。
 func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	a := r.a
 	if a.codes == nil || a.hasher == nil {
@@ -46,34 +51,36 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	if err != nil {
 		return nil
 	}
-	if err := a.allowSend(ctx, messages.PurposeRecoverPassword, address); err != nil {
+	var userID account.UserID
+	var findErr error
+	lookedUp := a.plausibleDevice(req.Device)
+	if lookedUp {
+		userID, findErr = a.recoveryOwner(ctx, address)
+	}
+	known, onKnownDevice := a.knownDevice(req.Device, userID)
+	if onKnownDevice {
+		err = a.allowSendOnDevice(ctx, messages.PurposeRecoverPassword, known)
+	} else {
+		err = a.allowSend(ctx, messages.PurposeRecoverPassword, address)
+	}
+	if err != nil {
 		return err
 	}
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
-	if err != nil {
-		a.emit(ctx, audit.Event{Kind: audit.VerificationSendFailed, Reason: string(messages.PurposeRecoverPassword), Detail: "按地址找人失败: " + err.Error()})
+	if !lookedUp {
+		userID, findErr = a.recoveryOwner(ctx, address)
+	}
+	if findErr != nil {
+		a.emit(ctx, audit.Event{Kind: audit.VerificationSendFailed, Reason: string(messages.PurposeRecoverPassword), Detail: findErr.Error()})
 		return nil
 	}
-	if !found || !owner.Verified {
+	if userID == "" {
 		return nil
 	}
-	userID := owner.UserID
-	locale := a.locale(ctx)
-	a.background(ctx, audit.Event{Kind: audit.VerificationSendFailed, UserID: userID, Reason: string(messages.PurposeRecoverPassword)}, func(ctx context.Context) error {
-		mark, err := a.recoverable(ctx, userID)
-		if err != nil || mark == "" {
-			return err
-		}
-		stored, err := a.verifiedEmail(ctx, userID)
-		if err != nil || stored == "" {
-			return err
-		}
-		code, err := a.codes.Issue(ctx, string(messages.PurposeRecoverPassword), string(userID), recoveryPayload(mark, stored))
-		if err != nil {
-			return err
-		}
-		return a.deliver(ctx, messages.Message{Purpose: messages.PurposeRecoverPassword, To: stored, Code: code, ValidFor: a.policy.Codes.TTL, Locale: locale})
-	})
+	slot := func(stored string) recoverySlot { return accountSlot(userID, stored) }
+	if onKnownDevice {
+		slot = func(stored string) recoverySlot { return deviceSlot(known, stored) }
+	}
+	a.mailRecovery(ctx, userID, slot)
 	return nil
 }
 
@@ -87,7 +94,7 @@ func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (stri
 	return a.currentPasswordMark(ctx, userID)
 }
 
-// recoveryPayload 找回码里记着的: 发码时那份口令的指纹, 与发往的地址。两样都不含空白。
+// recoveryPayload 找回码里记着的: 发码时那份口令的指纹, 与发往的地址 (见 recoverySlot)。两样都不含空白。
 func recoveryPayload(mark, address string) string { return mark + " " + address }
 
 // parseRecoveryPayload 只有一个地址、没有指纹的是 gokit localauth 签的码 (换过来时还在途的): 指纹为空, 不按它判。
@@ -102,14 +109,16 @@ func parseRecoveryPayload(p string) (mark, address string) {
 // RecoveryCompletion 完成找回。
 type RecoveryCompletion struct {
 	// Address 申请找回时填的地址, 或收到码的那个地址: 只用来找人
-	Address     string
-	Code        string
+	Address string
+	Code    string
+	// Link 信里链接带着的随机串: 给了就只凭它 (Address 与 Code 不看)
+	Link        RecoveryLinkToken
 	NewPassword string
-	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)。申请时带了有效凭据的, 完成时也要带: 6 位码记在那台设备上
 	Device DeviceCredentials
 }
 
-// Complete 验码并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
+// Complete 验码 (或凭链接, 见 completeByLink) 并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
 //
 // 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符、与提交的地址相同; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于
 // 退避中 → throttled → 泄露检查 (被拒时同样不碰码) → 按地址找人、列出它的标识 (找不到、没有已验证的邮箱时拿一个不存在的主体照样查一次码:
@@ -117,10 +126,16 @@ type RecoveryCompletion struct {
 // 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻的口令仍是发码时的那一份吗 (发码之后换过、或被管理员
 // 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 新口令与账号的标识相同 → 认领码 →
 // 写口令 (上面读到的那一份仍在才写) → 吊销全部会话并推进纪元 → 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
+//
+// 带着形状对的设备凭据时, 按地址找人提到来源维度之前 (同样只找一次); 凭据有效的不看、不计来源维度, 核对的是这台设备自己的那张码
+// (见 slotOnDevice), 无效的与没带一样。
 func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*Step, error) {
 	a := r.a
 	if a.codes == nil || a.hasher == nil {
 		return nil, configErr("找回要 Codes 与 Passwords")
+	}
+	if req.Link != "" {
+		return r.completeByLink(ctx, req)
 	}
 	invalid := newError(CodeInvalidCode, "码无效或已过期")
 	address, err := normalizeEmail(req.Address)
@@ -130,40 +145,48 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if err := a.precheckNewPassword(req.NewPassword, address); err != nil {
 		return nil, err
 	}
-	gate, err := a.openSourceGate(ctx, string(messages.PurposeRecoverPassword))
-	if err != nil {
-		return nil, err
+	var target recoveryTarget
+	lookedUp := a.plausibleDevice(req.Device)
+	if lookedUp {
+		if target, err = a.findRecoveryTarget(ctx, address); err != nil {
+			return nil, err
+		}
+	}
+	known, onKnownDevice := a.knownDevice(req.Device, target.userID)
+	var gate *sourceGate // nil = 不看来源维度
+	if !onKnownDevice {
+		if gate, err = a.openSourceGate(ctx, string(messages.PurposeRecoverPassword)); err != nil {
+			return nil, err
+		}
 	}
 	advice, err := a.checkBreach(ctx, "", req.NewPassword)
 	if err != nil {
 		return nil, err
 	}
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
-	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "按地址找人失败", err)
+	if !lookedUp {
+		if target, err = a.findRecoveryTarget(ctx, address); err != nil {
+			return nil, err
+		}
 	}
-	var userID account.UserID
-	if found && owner.Verified {
-		userID = owner.UserID
+	slot := accountSlot(target.userID, target.stored)
+	switch {
+	case target.userID == "":
+		slot.subject = noAccountSubject(address)
+	case onKnownDevice:
+		if slot, err = a.slotOnDevice(ctx, known, target); err != nil {
+			return nil, err
+		}
 	}
-	// 找不到人时用空编号照样查一次
-	stored, err := a.verifiedEmail(ctx, userID)
-	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
-	}
-	subject := noAccountSubject(address)
-	if userID != "" && stored != "" {
-		subject = string(userID)
-	}
-	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeRecoverPassword, subject, req.Code)
+	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeRecoverPassword, slot.subject, req.Code)
 	if err != nil {
 		return nil, gate.failed(ctx, err)
 	}
 	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
+	userID := target.userID
 	mark, sentTo := parseRecoveryPayload(proof.Payload)
-	if sentTo != stored {
+	if sentTo != slot.sentTo {
 		a.emit(ctx, audit.Event{Kind: audit.RecoveryAddressChanged, UserID: userID})
 		return nil, invalid
 	}

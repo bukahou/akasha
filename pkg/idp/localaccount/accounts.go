@@ -51,7 +51,9 @@ type Accounts struct {
 	send       attempts.SendLimits
 	codes      *verification.Codes
 	setupCodes *verification.Codes
-	flows      *flow.Machine
+	// links 找回链接里的随机串 (与设定码同一个存储: 有效期长)
+	links *verification.Codes
+	flows *flow.Machine
 	// devices 登录过的设备凭据的密钥 (没给 Keys.Devices 时关着)
 	devices device.Keys
 }
@@ -125,6 +127,13 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		})
 		if err != nil {
 			return nil, wrapError(CodeMisconfigured, "设定码的参数不合法", err)
+		}
+		a.links, err = verification.NewCodes(verification.Options{
+			Store: cfg.longCodes(), Current: cfg.Keys.Codes.Current, Previous: cfg.Keys.Codes.Previous,
+			Format: verification.FormatLink, TTL: recoveryLinkTTL, Now: now,
+		})
+		if err != nil {
+			return nil, wrapError(CodeMisconfigured, "找回链接的参数不合法", err)
 		}
 	}
 	if cfg.Messages != nil {

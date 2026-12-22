@@ -91,6 +91,27 @@ Subject: [Example] 登录验证码
 
 —— Example
 
+===== code.recover_password (link) =====
+Subject: [Example] 重置密码验证码
+
+有人申请重置这个邮箱所绑定账号的密码。下面两种办法任用其一。
+
+打开这个链接设置新密码：
+
+    https://app.example.com/recover?token=sample-token
+
+链接在 24 小时内有效，只能用一次；密码改过之后就失效。
+
+或者，在申请重置的页面上填这个验证码：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人申请的，忽略这封信即可，密码不会改变。
+
+—— Example
+
 ===== notice.existing_account =====
 Subject: [Example] 有人用你的邮箱尝试注册
 

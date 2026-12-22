@@ -39,6 +39,9 @@ type TemplateData struct {
 	To string
 	// Code 码 (发码的信)
 	Code string
+	// Link、LinkValidFor 设新口令的链接与它的有效期 (只有找回的信可能有; 空 = 没有链接, 只放码)
+	Link         string
+	LinkValidFor time.Duration
 	// Identifier 设口令时要报的登录名 (只有设定码的信有)
 	Identifier string
 	// NewAddress 改邮箱时的新地址
@@ -176,7 +179,7 @@ func (c *Catalog) Render(m Message) (Message, error) {
 		return m, err
 	}
 	m.Locale = c.Locale(m.Locale)
-	data := TemplateData{To: m.To, Code: m.Code, Identifier: m.Identifier, NewAddress: m.NewAddress, ValidFor: m.ValidFor, Operator: c.opts.Operator, Support: c.opts.Support}
+	data := TemplateData{To: m.To, Code: m.Code, Link: m.Link, LinkValidFor: m.LinkValidFor, Identifier: m.Identifier, NewAddress: m.NewAddress, ValidFor: m.ValidFor, Operator: c.opts.Operator, Support: c.opts.Support}
 	t := c.text[m.Locale]
 	subject, err := execText(t, prefix+".subject", data)
 	if err != nil {

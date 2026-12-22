@@ -66,6 +66,8 @@ const (
 	AccountRegistered Kind = "account.registered"
 	// RecoveryAddressChanged 找回完成时, 码发往的地址已不是当前的已验证地址 (拒绝)
 	RecoveryAddressChanged Kind = "recovery.address_changed"
+	// RecoveryLinkInvalid 应用拼出来的找回链接不合规则, 那封信只放了验证码 (Detail 是哪里不对, 不带地址; 降级)
+	RecoveryLinkInvalid Kind = "recovery.link_invalid"
 	// EmailChanged 邮箱已改
 	EmailChanged Kind = "email.changed"
 	// EmailNotifyFailed 一封通知没投递出去 (Reason = 通知种类; 改邮箱时是没能通知旧地址)
@@ -161,7 +163,7 @@ func AllKinds() []Kind {
 		PasswordRevokeFailed, PasswordReset,
 		VerificationThrottled, VerificationThrottleUnavailable, VerificationIPUnavailable, VerificationSendFailed,
 		VerificationCodeMismatch, VerificationExhausted, VerificationConsumeFailed,
-		AccountRegistered, RecoveryAddressChanged, EmailChanged, EmailNotifyFailed,
+		AccountRegistered, RecoveryAddressChanged, RecoveryLinkInvalid, EmailChanged, EmailNotifyFailed,
 
 		AccountCreatedByAdmin, AccountBootstrapped, AccountUnlocked, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
 		PasswordLegacyCostAboveTarget, PasswordStoredParamsRejected, PasswordStaleCredentialRejected,
@@ -185,7 +187,7 @@ func (k Kind) Degraded() bool {
 		LoginIPSourceUnavailable, LoginIPStoreUnavailable, LoginAccountStoreUnavailable,
 		SessionRevocationCheckUnavailable, SessionRevocationWriteFailed,
 		PasswordBreachCheckUnavailable, PasswordLegacyCostAboveTarget,
-		VerificationThrottleUnavailable, VerificationIPUnavailable,
+		VerificationThrottleUnavailable, VerificationIPUnavailable, RecoveryLinkInvalid,
 		ChallengeUnavailable:
 		return true
 	}

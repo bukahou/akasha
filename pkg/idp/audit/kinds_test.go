@@ -83,7 +83,7 @@ func TestKinds_Degraded(t *testing.T) {
 		LoginIPSourceUnavailable: true, LoginIPStoreUnavailable: true, LoginAccountStoreUnavailable: true,
 		SessionRevocationCheckUnavailable: true, SessionRevocationWriteFailed: true,
 		PasswordBreachCheckUnavailable: true, PasswordLegacyCostAboveTarget: true,
-		VerificationThrottleUnavailable: true, VerificationIPUnavailable: true,
+		VerificationThrottleUnavailable: true, VerificationIPUnavailable: true, RecoveryLinkInvalid: true,
 		ChallengeUnavailable: true, BackgroundTaskPanicked: true,
 	}
 	for _, k := range AllKinds() {

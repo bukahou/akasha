@@ -91,6 +91,27 @@ If this wasn't you, contact help@example.com right away.
 
 — Example
 
+===== code.recover_password (link) =====
+Subject: [Example] Your password reset code
+
+Someone asked to reset the password of the account that uses this email address. Use either of the following.
+
+Open this link to set a new password:
+
+    https://app.example.com/recover?token=sample-token
+
+The link is valid for 24 hours and can be used only once. It stops working once the password is changed.
+
+Or enter this code on the page where you asked for the reset:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If you didn't ask for this, you can ignore this email; your password won't change.
+
+— Example
+
 ===== notice.existing_account =====
 Subject: [Example] Someone tried to sign up with your email
 

@@ -84,6 +84,10 @@ type Message struct {
 	Channel string
 	// Code 码 (发码时)。只交给投递, 不进日志
 	Code string
+	// Link 找回的信里另放的链接 (配了 Config.RecoveryLink 时), 与码任用其一。里面有随机串, 与码同级: 只交给投递, 不进日志
+	Link string
+	// LinkValidFor 链接的有效期 (比码长)
+	LinkValidFor time.Duration
 	// Identifier 设定码的信: 本人设口令时要报的登录名 (不一定是收件地址: 只用用户名登录的应用里, 报收件地址会被拒)
 	Identifier string
 	// NewAddress 改邮箱时的新地址
