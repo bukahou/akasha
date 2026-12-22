@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -70,6 +71,22 @@ func (h *Handler) describe(a *authorization, u *account.User) *consent.Prompt {
 
 // identityScopes 登录请求里有意义的范围 (决定 id_token 与 /userinfo 给哪些资料, 以及签不签 refresh)。
 var identityScopes = map[string]bool{"openid": true, "email": true, "profile": true, scopeOfflineAccess: true}
+
+// retainLoginScopes 登录请求的范围里认得的那些 (去掉重复的, 先后不变)。
+func retainLoginScopes(scope string) string {
+	return joinScopes(scope, func(name string) bool { return identityScopes[name] })
+}
+
+// joinScopes scope 里 keep 认的那些, 去掉重复的, 用空格连起来 (先后不变)。
+func joinScopes(scope string, keep func(name string) bool) string {
+	var kept []string
+	for _, name := range strings.Fields(scope) {
+		if keep(name) && !slices.Contains(kept, name) {
+			kept = append(kept, name)
+		}
+	}
+	return strings.Join(kept, " ")
+}
 
 // accountLabel 同意页与「已授权的应用」页上「当前账号」那一行: 名字与邮箱。
 // 不用用户名与任何内部标识。

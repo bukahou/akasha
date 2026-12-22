@@ -48,9 +48,9 @@ func (g *Gate) Granted(ctx context.Context, userID account.UserID, clientID, res
 	return false, nil
 }
 
-// Ask 把人送去同意页: 停车的请求与用户编号加密进 cookie, 302 到 /consent?ticket=编号。
+// Ask 把人送去同意页: 停车的请求、用户编号与登录完成的时刻加密进 cookie, 302 到 /consent?ticket=编号。
 // 返回错误时什么都还没写, 调用方自己回错误。
-func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) error {
+func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID, signedInAt time.Time) error {
 	if err := checkTicketUser(userID); err != nil {
 		return err
 	}
@@ -62,7 +62,8 @@ func (g *Gate) Ask(w http.ResponseWriter, r *http.Request, next string, userID a
 	if err != nil {
 		return err
 	}
-	ticket := consentTicket{UserID: ticketUserID(userID), Next: next, CSRF: csrf, Exp: time.Now().Add(consentTTL).Unix()}
+	ticket := consentTicket{UserID: ticketUserID(userID), Next: next, CSRF: csrf, Exp: time.Now().Add(consentTTL).Unix(),
+		SignedInAt: signedInAt.Unix()}
 	if err := g.tickets.set(w, consentCookiePrefix+id, ticket); err != nil {
 		return err
 	}

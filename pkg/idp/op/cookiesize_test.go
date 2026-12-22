@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
@@ -35,7 +36,7 @@ func TestParkedRequestFitsInConsentCookie_最长的用户编号(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	longest := account.UserID(strings.Repeat("u", account.MaxUserIDBytes))
-	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), "/authorize?"+q.Encode(), longest); err != nil {
+	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), "/authorize?"+q.Encode(), longest, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	cookies := w.Result().Cookies()

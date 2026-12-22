@@ -177,6 +177,11 @@ func (s *suite) testAuthorizeErrors(t *testing.T) {
 			{"PKCE 方法是 plain", "invalid_request", func(q url.Values) { q.Set("code_challenge_method", "plain") }},
 			{"code_challenge 不是 43 个字符", "invalid_request", func(q url.Values) { q.Set("code_challenge", q.Get("code_challenge")[:42]) }},
 			{"response_type 不是 code", "unsupported_response_type", func(q url.Values) { q.Set("response_type", "token") }},
+			{"缺 response_type", "invalid_request", func(q url.Values) { q.Del("response_type") }},
+			{"response_mode 不是 query", "invalid_request", func(q url.Values) { q.Set("response_mode", "form_post") }},
+			{"max_age 不是数", "invalid_request", func(q url.Values) { q.Set("max_age", "soon") }},
+			{"id_token_hint 不是 id_token", "invalid_request", func(q url.Values) { q.Set("id_token_hint", "conformance-not-a-token") }},
+			{"nonce 太长", "invalid_request", func(q url.Values) { q.Set("nonce", strings.Repeat("n", 256)) }},
 			{"scope 不含 openid", "invalid_scope", func(q url.Values) { q.Set("scope", "email profile") }},
 			{"state 重复", "invalid_request", func(q url.Values) { q.Add("state", "x") }},
 			{"带请求对象 request", "request_not_supported", func(q url.Values) { q.Set("request", "eyJhbGciOiJub25lIn0.e30.") }},
@@ -195,6 +200,36 @@ func (s *suite) testAuthorizeErrors(t *testing.T) {
 			})
 		}
 	})
+}
+
+// testAuthorizePOST 授权请求也收表单 POST (OIDC Core §3.1.2.1); 解不开的键值对不悄悄丢掉再继续。
+func (s *suite) testAuthorizePOST(t *testing.T) {
+	req := s.loginRequest(t, s.target.Login, "openid email")
+	b, user := s.newBrowser(t), s.newUser("post")
+	resp := b.PostForm(t, s.endpoints.authorize, req.query())
+	if loc := MustLocation(t, resp); !sameOrigin(loc, s.issuer) {
+		t.Fatalf("POST 的授权请求跳到了 %s", loc)
+	}
+	code := s.mustCode(t, s.settle(t, b, s.target.SignIn(t, b, resp, user), req.redirect()), req)
+	mustTokens(t, s.exchange(t, code, req, authDefault), "POST 的授权请求换令牌")
+
+	bad := b.Get(t, s.endpoints.authorize+"?"+req.query().Encode()+"&prompt=none;x")
+	s.mustCallbackError(t, MustLocation(t, bad), req, "invalid_request")
+}
+
+// testIDTokenHint 应用经 id_token_hint 指定了是谁: 回来的是别人就不签 (OIDC Core §3.1.2.2)。
+func (s *suite) testIDTokenHint(t *testing.T) {
+	user, other := s.newUser("hint"), s.newUser("hint-other")
+	ts, _ := s.loginAndExchange(t, s.target.Login, "openid", user)
+	hinted := func(u TestUser) (landing, authRequest) {
+		req := s.loginRequest(t, s.target.Login, "openid")
+		req.mutate = func(q url.Values) { q.Set("id_token_hint", ts.IDToken) }
+		return s.authorize(t, s.newBrowser(t), req, u), req
+	}
+	same, req := hinted(user)
+	s.mustCode(t, same, req)
+	switched, req := hinted(other)
+	s.mustCallbackError(t, switched.callback, req, "login_required")
 }
 
 // testPromptNone prompt=none 要求不与用户交互; 不保留登录状态的服务永远满足不了, 按规范回投

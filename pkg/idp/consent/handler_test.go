@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +22,11 @@ const testSalt = "consent-test-salt-not-a-secret-000000000000"
 
 // fakeOP 协议核心的替身: Describe 给固定内容, Approve / Deny 记下被调用。
 type fakeOP struct {
-	prompt   Prompt
-	err      error
-	approved []string
-	denied   []string
+	prompt     Prompt
+	err        error
+	approved   []string
+	signedInAt []time.Time
+	denied     []string
 	// users Describe 与 Approve 拿到的用户编号, 按调用先后
 	users []account.UserID
 }
@@ -39,8 +41,9 @@ func (f *fakeOP) bridge() OPBridge {
 			p := f.prompt
 			return &p, nil
 		},
-		Approve: func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
+		Approve: func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID, signedInAt time.Time) {
 			f.users = append(f.users, userID)
+			f.signedInAt = append(f.signedInAt, signedInAt)
 			f.approved = append(f.approved, next)
 			http.Redirect(w, r, "https://tp.example.test/cb?code=x", http.StatusFound)
 		},
@@ -124,13 +127,16 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// testSignedInAt 用户登录完成的时刻 (到同意页之前)。
+var testSignedInAt = time.Unix(1_800_000_000, 0)
+
 const testNext = "/authorize?client_id=tp&resource=https%3A%2F%2Fapi.example.test%2Fmcp"
 
 // ask 协议核心把人送去同意页, 返回同意编号与 cookie。
 func (f *fixture) ask(t *testing.T, userID account.UserID) (string, *http.Cookie) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	if err := f.gate.Ask(w, httptest.NewRequest(http.MethodGet, "/federation/x/callback", nil), testNext, userID); err != nil {
+	if err := f.gate.Ask(w, httptest.NewRequest(http.MethodGet, "/federation/x/callback", nil), testNext, userID, testSignedInAt); err != nil {
 		t.Fatal(err)
 	}
 	loc, _ := url.Parse(w.Header().Get("Location"))
@@ -329,15 +335,16 @@ func TestConsent_两种凭证的密钥互相独立(t *testing.T) {
 	}
 }
 
-// TestConsent_请求已失效与存储出错 停车的请求失效 → 说明页, 不签; 记不下同意 → 500, 不签。
+// TestConsent_请求已失效与存储出错 停车的请求失效 → 说明页, 不签; 记不下同意 → 不签,
+// 照规范回投 server_error (客户端与回调刚核对过), 不把人留在本站。
 func TestConsent_请求已失效与存储出错(t *testing.T) {
 	f := newFixture(t)
 	id, c := f.ask(t, "42")
 	csrf := csrfOf(t, f.show(id, "", c).Body.String())
 
 	f.store.err = errors.New("注入的数据库故障")
-	if w := f.submit(url.Values{"ticket": {id}, "csrf": {csrf}, "decision": {"allow"}}, c); w.Code != http.StatusInternalServerError {
-		t.Errorf("记不下同意时返回 %d, 期望 500", w.Code)
+	if w := f.submit(url.Values{"ticket": {id}, "csrf": {csrf}, "decision": {"allow"}}, c); w.Code != http.StatusFound || !slices.Equal(f.op.denied, []string{"server_error"}) {
+		t.Errorf("记不下同意时返回 %d、回投 %v, 期望回投 server_error", w.Code, f.op.denied)
 	}
 	if len(f.op.approved) != 0 {
 		t.Error("没记下同意就签了码")
@@ -493,5 +500,27 @@ func TestNewHandler_登录页地址必填(t *testing.T) {
 	}
 	if _, err := NewHandler(full); err != nil {
 		t.Errorf("给全了却建不起来: %v", err)
+	}
+}
+
+// 登录完成的时刻跟着凭证走, 不论在同意页上停留多久、有没有重新显示过; 加上这一项之前发的凭证照样认, 时刻交零值。
+func TestConsent_登录时刻原样带到签码(t *testing.T) {
+	f := newFixture(t)
+	id, c := f.ask(t, "42")
+	allow := func(id string, c *http.Cookie) *httptest.ResponseRecorder {
+		return f.submit(url.Values{"ticket": {id}, "csrf": {csrfOf(t, f.show(id, "", c).Body.String())}, "decision": {"allow"}}, c)
+	}
+	allow(id, c)
+	if len(f.op.signedInAt) != 1 || !f.op.signedInAt[0].Equal(testSignedInAt) {
+		t.Errorf("签码时的登录时刻 = %v, 期望 %v", f.op.signedInAt, testSignedInAt)
+	}
+	value, err := f.h.consents.sealer.seal(map[string]any{"u": "42", "n": testNext, "c": strings.Repeat("a", 64), "e": time.Now().Add(time.Minute).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = "0123456789abcdef"
+	allow(id, &http.Cookie{Name: consentCookiePrefix + id, Value: value})
+	if len(f.op.signedInAt) != 2 || !f.op.signedInAt[1].IsZero() {
+		t.Errorf("之前的凭证: %v", f.op.signedInAt)
 	}
 }

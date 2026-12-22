@@ -125,6 +125,8 @@ func Run(t *testing.T, target Target) {
 	t.Run("发现文档与公钥集", s.testDiscovery)
 	t.Run("授权请求的错误", s.testAuthorizeErrors)
 	t.Run("prompt=none", s.testPromptNone)
+	t.Run("授权请求用POST", s.testAuthorizePOST)
+	t.Run("id_token_hint", s.testIDTokenHint)
 	t.Run("授权码与PKCE", s.testCodeFlow)
 	t.Run("换令牌时的客户端认证", s.testClientAuth)
 	t.Run("令牌内容", s.testTokenContent)

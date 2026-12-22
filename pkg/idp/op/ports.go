@@ -32,7 +32,10 @@ type ClaimsSigner interface {
 //
 // 签名、算法与 exp 由实现方固定校验; 随用途而定的校验 (iss、aud 等) 由调用方
 // 经 opts 交给 golang-jwt 执行。VerifyTokenIgnoringExpiry 只验签名与算法。
-// ctx 约束实现方为找公钥可能做的查询 (遇到没见过的 kid 时)。
+// ctx 约束调用方等多久 (实现方遇到没见过的 kid 时可能去取公钥)。
+//
+// 返回的错误要分得开两种情况: 令牌不对, 和这边暂时验不了 (取不到公钥等)。后一种的错误链里要有 ErrVerificationUnavailable ——
+// 端点据它回 503 而不是「令牌无效」, 后者会让客户端把好好的令牌扔掉。
 type TokenVerifier interface {
 	VerifyToken(ctx context.Context, token string, opts ...jwt.ParserOption) (*jwt.Token, error)
 	VerifyTokenIgnoringExpiry(ctx context.Context, token string) (*jwt.Token, error)
@@ -100,6 +103,9 @@ type GrantRecords interface {
 	ExpiredPurger
 }
 
+// ErrVerificationUnavailable 见 TokenVerifier (与 keys 包的是同一个)。
+var ErrVerificationUnavailable = keys.ErrVerificationUnavailable
+
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
 //
 // 同一映射重复登记不报错, 已有的映射不被覆盖; 查不到返回空串与 nil。
@@ -121,9 +127,9 @@ type ResourceDirectory interface {
 type ConsentGate interface {
 	// Granted 同一人、同一客户端、同一资源有仍有效的同意, 且范围包含 scope。
 	Granted(ctx context.Context, userID account.UserID, clientID, resource, scope string) (bool, error)
-	// Ask 把人送去同意页; 用户允许后实现方调 Handler.ApproveAuthorize 续跑。
-	// 返回错误时还没写响应。
-	Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) error
+	// Ask 把人送去同意页; 用户允许后实现方调 Handler.ApproveAuthorize 续跑, 把 signedInAt (用户登录完成的时刻) 原样交回去 ——
+	// 令牌的 auth_time 是它, 不是点「允许」的时刻。返回错误时还没写响应。
+	Ask(w http.ResponseWriter, r *http.Request, next string, userID account.UserID, signedInAt time.Time) error
 }
 
 // NoticePages 只能在本站显示给人看的页面 (多语言)。uiLocales 是请求里的 ui_locales (可空)。
@@ -141,7 +147,8 @@ type NoticePages interface {
 	ServerError(w http.ResponseWriter, r *http.Request, uiLocales string)
 }
 
-// UserReader 按用户编号读用户。查不到返回 nil 与 nil。
+// UserReader 按用户编号读用户。没有这个用户返回 nil 与 nil (按凭证无效处理); 返回错误一律当成这边出错 (回 5xx, 客户端会重试),
+// 所以「没有」不能用错误表示 (例如把 sql.ErrNoRows 原样交回来)。
 type UserReader interface {
 	GetUserByID(ctx context.Context, id account.UserID) (*account.User, error)
 }

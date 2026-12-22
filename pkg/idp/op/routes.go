@@ -60,7 +60,8 @@ var routes = []route{
 	// 先找这里。issuer 不带路径, 所以就是这个固定地址 (§3)
 	{Endpoint{asMetadataPath, KindPublic}, methodGet, (*Handler).discovery},
 	{Endpoint{jwksPath, KindPublic}, methodGet, (*Handler).jwks},
-	{Endpoint{authorizePath, KindBrowser}, methodGet, (*Handler).authorize},
+	// OIDC Core §3.1.2.1: GET 与 POST 都要收
+	{Endpoint{authorizePath, KindBrowser}, methodGetPost, (*Handler).authorize},
 	{Endpoint{tokenPath, KindClientAuth}, methodPost, (*Handler).token},
 	// 规范要求至少支持 GET; POST 一并支持 (部分 RP 用表单提交以避免 URL 过长)
 	{Endpoint{endSessionPath, KindBrowser}, methodGetPost, (*Handler).endSession},

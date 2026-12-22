@@ -24,7 +24,7 @@ func TestTickets_用户编号的长度上限(t *testing.T) {
 	f.signIn(t, longest)
 
 	w := httptest.NewRecorder()
-	err := f.gate.Ask(w, httptest.NewRequest(http.MethodGet, "/authorize", nil), "/authorize?client_id=tp", tooLong)
+	err := f.gate.Ask(w, httptest.NewRequest(http.MethodGet, "/authorize", nil), "/authorize?client_id=tp", tooLong, testSignedInAt)
 	if !errors.Is(err, errTicketUserTooLong) {
 		t.Errorf("同意页: 超长的编号得到 %v, 期望 errTicketUserTooLong", err)
 	}

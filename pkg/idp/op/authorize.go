@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/client"
@@ -30,13 +31,18 @@ import (
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	// 整个请求停车时要放进 cookie (联邦往返与同意页各一个), cookie 有 4KB 上限,
 	// 超长时浏览器会悄悄丢掉它, 用户在上游登录完回来才莫名失败。在入口就拒掉
-	if len(r.URL.RawQuery) > MaxAuthorizeQueryLength {
-		h.failAuthorize(w, r, r.URL.Query(), authErr(ErrCodeInvalidRequest, "the authorization request is too long"))
+	raw, q, err := authorizeParameters(r)
+	if len(raw) > MaxAuthorizeQueryLength {
+		h.failAuthorize(w, r, q, authErr(ErrCodeInvalidRequest, "the authorization request is too long"))
 		return
 	}
-	a, err := h.validateAuthorizeRequest(r.Context(), r.URL.Query())
 	if err != nil {
-		h.failAuthorize(w, r, r.URL.Query(), err)
+		h.failAuthorize(w, r, q, errMalformedQuery)
+		return
+	}
+	a, err := h.validateAuthorizeRequest(r.Context(), q)
+	if err != nil {
+		h.failAuthorize(w, r, q, err)
 		return
 	}
 	req := a.req
@@ -55,19 +61,19 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 
 	// 停车: 原始请求整体作为 next 穿过登录页与上游往返, 认证完成后由
 	// CompleteAuthorize 就地续跑 (不再回跳本端点 —— 无会话下那会死循环)
-	next := h.mount + authorizePath + "?" + r.URL.RawQuery
+	next := h.mount + authorizePath + "?" + raw
 	// 登录页与联邦流程只认过得了 SafeLocalNext 的断点, 过不了的会被当成不合法的 next 丢掉:
 	// 用户认证完回不到应用, 应用也收不到响应。所以停车前先核一遍, 过不了就现在回投
 	// (回调地址上面已经核对过)。实际会碰到的是查询串里没编码的反斜杠 (RFC 3986 要求编码)
 	if !safeParkedNext(next, h.mount) {
-		h.failAuthorize(w, r, r.URL.Query(), authErr(ErrCodeInvalidRequest,
+		h.failAuthorize(w, r, q, authErr(ErrCodeInvalidRequest,
 			"the authorization request cannot be resumed after sign-in; percent-encode characters such as backslash"))
 		return
 	}
 	http.Redirect(w, r, h.login.Resume(next), http.StatusFound)
 }
 
-// MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节)。
+// MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节); 表单提交的, 按写成查询串之后的长度算。
 //
 // 停车的请求原样进 cookie: 联邦往返的签名 cookie 与同意页的加密 cookie 都要装下它
 // 再加上各自的随机串与编码膨胀, 仍在浏览器单个 cookie 的 4KB 以内 (测试按这个数核对)。
@@ -175,37 +181,63 @@ func (h *Handler) showClientMetadataFailure(w http.ResponseWriter, r *http.Reque
 // 签 code 之前先过同意 (见 needsConsent): 要问就把人送去同意页, 用户允许后由同意页
 // 调 ApproveAuthorize 接着签。
 func (h *Handler) CompleteAuthorize(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
+	signedInAt := time.Now()
 	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
 		h.failParked(w, r, q, err)
+		return
+	}
+	if err := h.checkHintedUser(r.Context(), a, userID); err != nil {
+		h.returnError(w, r, a, err)
 		return
 	}
 	ask, err := h.needsConsent(r.Context(), a, userID)
 	if err != nil {
-		h.log().ErrorContext(r.Context(), "判断是否需要同意失败", "err", err, "client_id", a.req.ClientID)
-		http.Redirect(w, r, h.login.InternalError, http.StatusFound)
+		h.returnError(w, r, a, fmt.Errorf("判断是否需要同意失败: %w", err))
 		return
 	}
 	if ask {
-		if err := h.consent.Ask(w, r, next, userID); err != nil {
-			h.log().ErrorContext(r.Context(), "转去同意页失败", "err", err, "client_id", a.req.ClientID)
-			http.Redirect(w, r, h.login.InternalError, http.StatusFound)
+		if err := h.consent.Ask(w, r, next, userID, signedInAt); err != nil {
+			h.returnError(w, r, a, fmt.Errorf("转去同意页失败: %w", err))
 		}
 		return
 	}
-	h.issueCode(w, r, a, userID)
+	h.issueCode(w, r, a, userID, signedInAt)
 }
 
 // ApproveAuthorize 用户在同意页点了允许: 重新校验停车的请求, 签 code 并回跳 (不再问)。
+// signedInAt 是用户登录完成的时刻 (auth_time), 由同意页的凭证带过来; 零值 = 凭证里没有 (之前的版本发的), 用现在。
 //
 // 只给同意页用 (经 main 注入); 调它之前同意页已核对过加密凭证与防跨站令牌并记下同意。
-func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next string, userID account.UserID) {
+func (h *Handler) ApproveAuthorize(w http.ResponseWriter, r *http.Request, next string, userID account.UserID, signedInAt time.Time) {
 	a, q, err := h.parkedAuthorization(r.Context(), next)
 	if err != nil {
 		h.failParked(w, r, q, err)
 		return
 	}
-	h.issueCode(w, r, a, userID)
+	if err := h.checkHintedUser(r.Context(), a, userID); err != nil {
+		h.returnError(w, r, a, err)
+		return
+	}
+	if signedInAt.IsZero() {
+		signedInAt = time.Now()
+	}
+	h.issueCode(w, r, a, userID, signedInAt)
+}
+
+// returnError 停车的请求核对过之后 (客户端与回调都可信) 的失败, 回投给客户端 (RFC 6749 §4.1.2.1): 内部错误是
+// server_error, 原因只进日志。把人留在本站的话, 应用收不到任何响应, 用户也回不去。
+// 连回投的地址都拼不出来时, 才在本站显示出错。
+func (h *Handler) returnError(w http.ResponseWriter, r *http.Request, a *authorization, err error) {
+	req := a.req
+	ae := h.authorizeErrorOf(r.Context(), err)
+	if rerr := RedirectWithError(w, r, req.RedirectURI, ae, req.State, h.issuer); rerr != nil {
+		h.log().ErrorContext(r.Context(), "回投 authorize 错误失败", "err", rerr, "client_id", req.ClientID)
+		h.showServerError(w, r, req.UILocales)
+		return
+	}
+	h.log().InfoContext(r.Context(), "回投 authorize 错误", "event", eventAuthorizeRejected, "reason", ae.Code,
+		"desc", ae.Desc, "client_id", req.ClientID, "resource", req.Resource)
 }
 
 // needsConsent 这次授权要不要问用户。
@@ -266,12 +298,11 @@ func (h *Handler) refreshConsent(c *client.Client, res *resource.Resource) Refre
 }
 
 // issueCode 签授权码并回跳 RP。
-func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authorization, userID account.UserID) {
+func (h *Handler) issueCode(w http.ResponseWriter, r *http.Request, a *authorization, userID account.UserID, signedInAt time.Time) {
 	req := a.req
-	code, err := h.svc.IssueCode(r.Context(), req, userID)
+	code, err := h.svc.IssueCodeAt(r.Context(), req, userID, signedInAt)
 	if err != nil {
-		h.log().ErrorContext(r.Context(), "签发授权码失败", "err", err, "client_id", req.ClientID)
-		http.Redirect(w, r, h.login.InternalError, http.StatusFound)
+		h.returnError(w, r, a, fmt.Errorf("签发授权码失败: %w", err))
 		return
 	}
 	h.log().InfoContext(r.Context(), "签发授权码", "client_id", req.ClientID)
@@ -316,7 +347,10 @@ func (h *Handler) parkedAuthorization(ctx context.Context, next string) (*author
 	if err != nil {
 		return nil, nil, fmt.Errorf("停车的 authorize 请求解析失败: %w", err)
 	}
-	q := u.Query()
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, q, errMalformedQuery
+	}
 	a, err := h.validateAuthorizeRequest(ctx, q)
 	return a, q, err
 }
@@ -366,6 +400,8 @@ type authorization struct {
 	req    *AuthorizeRequest
 	client *client.Client
 	res    *resource.Resource // 不带资源时为 nil
+	// hintSub 请求要的是哪个人 (id_token_hint 的 sub); 空 = 没有指定
+	hintSub string
 }
 
 // validateAuthorizeRequest 解析并校验 authorize 参数 + client 注册状态 + 回调白名单 + 资源登记。
@@ -403,6 +439,9 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 		}
 		req.Scope = res.GrantScope(req.Scope)
 		a.res = res
+	}
+	if a.hintSub, err = h.hintedSubject(ctx, req); err != nil {
+		return nil, err
 	}
 	return a, nil
 }

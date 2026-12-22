@@ -21,6 +21,14 @@ var errInjected = errors.New("注入的数据库故障")
 type faultyGrantStore struct {
 	*MemoryRecords
 	consumeErr, settleErr error
+	failInsertCode        bool
+}
+
+func (f *faultyGrantStore) InsertCode(ctx context.Context, ac *AuthCode) error {
+	if f.failInsertCode {
+		return errInjected
+	}
+	return f.MemoryRecords.InsertCode(ctx, ac)
 }
 
 func (f *faultyGrantStore) FindCode(ctx context.Context, codeHash string) (*AuthCode, error) {

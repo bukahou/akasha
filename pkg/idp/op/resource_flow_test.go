@@ -76,7 +76,7 @@ func (consentedBefore) Granted(context.Context, account.UserID, string, string, 
 	return true, nil
 }
 
-func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, account.UserID) error {
+func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, account.UserID, time.Time) error {
 	return errors.New("同意过的授权不该再去同意页")
 }
 
