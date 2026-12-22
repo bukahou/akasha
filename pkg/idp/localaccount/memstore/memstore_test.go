@@ -13,7 +13,6 @@ import (
 func TestCounters_契约(t *testing.T) {
 	localaccounttest.RunCounterStore(t, func(*testing.T) localaccount.CounterStore { return memstore.NewCounters() })
 	// 内存里的键逐字节比较: 大小写不同是两个桶
-	localaccounttest.AssertKeysDistinct(t, memstore.NewCounters(), "Alice", "alice")
 }
 
 func TestCodes_契约(t *testing.T) {

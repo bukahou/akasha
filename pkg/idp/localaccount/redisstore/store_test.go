@@ -72,7 +72,6 @@ func TestContracts(t *testing.T) {
 	c := client(t)
 	t.Run("counters", func(t *testing.T) {
 		localaccounttest.RunCounterStore(t, func(t *testing.T) localaccount.CounterStore { return fresh(t, c, nil) })
-		localaccounttest.AssertKeysDistinct(t, fresh(t, c, nil), "Alice", "alice")
 	})
 	t.Run("codes", func(t *testing.T) {
 		localaccounttest.RunCodeStore(t, func(t *testing.T) localaccount.CodeStore { return fresh(t, c, nil) })
@@ -98,6 +97,8 @@ func TestNewStore_参数(t *testing.T) {
 		"前缀带花括号":   {redisstore.WithPrefix("app:{x}:")},
 		"纪元前缀重叠":   {redisstore.WithPrefix("app:"), redisstore.WithEpochPrefix("app:")},
 		"纪元前缀包住别的": {redisstore.WithPrefix("app:"), redisstore.WithEpochPrefix("app:c")},
+		"纪元前缀太短":   {redisstore.WithPrefix("app:"), redisstore.WithEpochPrefix("r:")},
+		"纪元前缀没有分隔": {redisstore.WithPrefix("app:"), redisstore.WithEpochPrefix("legacy")},
 		"计数过期为零":   {redisstore.WithCounterTTL(0)},
 		"纪元过期为负":   {redisstore.WithEpochTTL(-time.Second)},
 	} {
@@ -110,6 +111,37 @@ func TestNewStore_参数(t *testing.T) {
 	}
 	if _, err := redisstore.NewStore(c, redisstore.WithPrefix("app:"), redisstore.WithEpochPrefix("legacy:revoke:")); err != nil {
 		t.Errorf("各自独立的前缀: %v", err)
+	}
+}
+
+// 纪元前缀配得太宽、盖住了别的应用的键: 清理只删纪元, 不碰别人的值。
+func TestPurgeEpochs_不删别人的键(t *testing.T) {
+	c := client(t)
+	ctx := t.Context()
+	prefix := fmt.Sprintf("idptest:wide:%d:", time.Now().UnixNano())
+	t.Cleanup(func() { deleteKeys(t, c, prefix) })
+	s, err := redisstore.NewStore(c, redisstore.WithEpochPrefix(prefix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := map[string]string{"other:retries": "3", "other:name": "bob", "other:ratio": "0.5", "other:float": "1e9", "other:big": "999999999", "other:neg": "-1893553446"}
+	for k, v := range others {
+		if err := c.Set(ctx, prefix+k, v, time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"", "u-1"} {
+		if err := s.AdvanceEpoch(ctx, id, localaccounttest.Base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.PurgeEpochs(ctx, localaccounttest.Base.Add(time.Hour)); err != nil || n != 2 {
+		t.Errorf("清了 %d 个 (%v), 期望只有两个纪元", n, err)
+	}
+	for k, v := range others {
+		if got, err := c.Get(ctx, prefix+k).Result(); err != nil || got != v {
+			t.Errorf("别人的键 %s 变成了 %q (%v)", k, got, err)
+		}
 	}
 }
 

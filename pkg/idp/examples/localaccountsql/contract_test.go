@@ -85,7 +85,6 @@ func TestContracts(t *testing.T) {
 			db := b.open(t)
 			t.Run("counters", func(t *testing.T) {
 				localaccounttest.RunCounterStore(t, func(t *testing.T) localaccount.CounterStore { return fresh(t, db, b.d, nil) })
-				localaccounttest.AssertKeysDistinct(t, fresh(t, db, b.d, nil), "Alice", "alice")
 			})
 			t.Run("codes", func(t *testing.T) {
 				localaccounttest.RunCodeStore(t, func(t *testing.T) localaccount.CodeStore { return fresh(t, db, b.d, nil) })

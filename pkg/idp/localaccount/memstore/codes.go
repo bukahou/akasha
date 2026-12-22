@@ -32,9 +32,10 @@ func NewCodes(opts ...Option) *Codes { return &Codes{rows: map[string]*codeRow{}
 func (s *Codes) IssueCode(ctx context.Context, rec localaccount.CodeRecord, hash []byte) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, r := range s.rows {
-		if !r.consumed && r.rec.Purpose == rec.Purpose && r.rec.Subject == rec.Subject {
-			r.consumed = true
+	// 一个 (用途, 主体) 只留一行 (与 SQL、Redis 的实现相同): 旧编号就此查无此码, 计次是 0、消费不了
+	for id, r := range s.rows {
+		if r.rec.Purpose == rec.Purpose && r.rec.Subject == rec.Subject {
+			delete(s.rows, id)
 		}
 	}
 	s.makeRoom(ctx)

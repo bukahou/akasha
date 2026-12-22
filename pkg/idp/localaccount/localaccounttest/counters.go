@@ -3,16 +3,14 @@ package localaccounttest
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// RunCounterStore 计数存储的契约。
-//
-// 登录名的大小写是否算同一个桶由存储的排序规则决定 (与用户名列一致), 这里不断言;
-// 应用按自己的库调 AssertKeysShareBucket 或 AssertKeysDistinct 其中一个。
+// RunCounterStore 计数存储的契约。键逐字节比较: 不许不分大小写、忽略重音或结尾空格 (见 localaccount.CounterStore 的约定)。
 func RunCounterStore(t *testing.T, factory func(t *testing.T) localaccount.CounterStore) {
 	t.Helper()
 	run(t, slices.Concat(counterCases, counterDecayCases), func(t *testing.T, _ *Clock) localaccount.CounterStore { return factory(t) })
@@ -96,6 +94,36 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		}
 		return nil
 	}},
+	{"键逐字节比较: 大小写、重音、结尾空格、NUL 不同的都是不同的计数", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
+		keys := []string{"alice", "Alice", "àlice", "alice ", "alice\x00", "\x00fold:alice", "", "\xff\xfe"}
+		for i, k := range keys {
+			for range i + 1 {
+				if _, err := s.BumpCounter(ctx, acct, k, Base, noDecay); err != nil {
+					return failf("键 %q: %v", k, err)
+				}
+			}
+		}
+		for i, k := range keys {
+			if st, err := s.PeekCounter(ctx, acct, k); err != nil || st.Count != i+1 {
+				return failf("键 %q 计了 %d 次, 读到 (%+v, %v): 与别的键并在一起了 —— 不分大小写会让同一次失败计两回、门槛减半, 还会把不同的人算进同一个计数", k, i+1, st, err)
+			}
+		}
+		return nil
+	}},
+	{"最长的键 (255 字节) 不截断: 只差最后一个字节的是两个计数", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
+		long := strings.Repeat("k", localaccount.MaxCounterKeyBytes-1)
+		for _, k := range []string{long + "a", long + "a", long + "b"} {
+			if _, err := s.BumpCounter(ctx, acct, k, Base, noDecay); err != nil {
+				return err
+			}
+		}
+		a, _ := s.PeekCounter(ctx, acct, long+"a")
+		b, _ := s.PeekCounter(ctx, acct, long+"b")
+		if a.Count != 2 || b.Count != 1 {
+			return failf("长键的计数 %d、%d, 期望 2、1: 截断之后不同的人算进同一个计数", a.Count, b.Count)
+		}
+		return nil
+	}},
 	{"每一维都能存取", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
 		for _, d := range localaccount.AllCounterDimensions() {
 			if st, err := s.BumpCounter(ctx, d, "k", Base, noDecay); err != nil || st.Count != 1 {
@@ -154,28 +182,4 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		}
 		return nil
 	}},
-}
-
-// AssertKeysShareBucket 两个键落在同一个计数桶 (存储按不分大小写的排序规则比较登录名时用)。
-func AssertKeysShareBucket(t *testing.T, s localaccount.CounterStore, a, b string) {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := s.BumpCounter(ctx, acct, a, Base, noDecay); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := s.PeekCounter(ctx, acct, b); err != nil || st.Count != 1 {
-		t.Fatalf("%q 与 %q 应共用一个计数桶, 但 Peek(%q) = (%+v, %v): 换个大小写就绕开退避", a, b, b, st, err)
-	}
-}
-
-// AssertKeysDistinct 两个键落在不同的计数桶 (存储逐字节比较登录名时用)。
-func AssertKeysDistinct(t *testing.T, s localaccount.CounterStore, a, b string) {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := s.BumpCounter(ctx, acct, a, Base, noDecay); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := s.PeekCounter(ctx, acct, b); err != nil || st.Count != 0 {
-		t.Fatalf("%q 与 %q 应是两个计数桶, 但 Peek(%q) = (%+v, %v): 打 A 会锁住 B", a, b, b, st, err)
-	}
 }

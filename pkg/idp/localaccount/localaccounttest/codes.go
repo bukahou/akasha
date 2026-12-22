@@ -105,6 +105,90 @@ var codeCases = []storeCase[localaccount.CodeStore]{
 		}
 		return nil
 	}},
+	{"BumpAttempts 并发时每次返回自己那一次的值 (1..n 的排列)", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		id, err := s.IssueCode(ctx, codeRec(reg, "a"), codeHash("x"))
+		if err != nil {
+			return err
+		}
+		const n = 32
+		got := make(chan int, n)
+		if err := parallel(n, func(int) error { v, err := s.BumpCodeAttempts(ctx, id); got <- v; return err }); err != nil {
+			return err
+		}
+		close(got)
+		seen := map[int]int{}
+		for v := range got {
+			seen[v]++
+		}
+		for v := 1; v <= n; v++ {
+			if seen[v] != 1 {
+				return failf("值 %d 出现了 %d 次, 期望 1..%d 各一次: 交回的是读到的旧值加一, 一批并发的猜测会都以为自己没到上限", v, seen[v], n)
+			}
+		}
+		return nil
+	}},
+	{"重发之后次数从 0 起, 旧编号作废: 计次是 0、消费不了, 也动不到新的那条", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		old, err := s.IssueCode(ctx, codeRec(reg, "a"), codeHash("old"))
+		if err != nil {
+			return err
+		}
+		for range 3 {
+			if _, err := s.BumpCodeAttempts(ctx, old); err != nil {
+				return err
+			}
+		}
+		id, err := s.IssueCode(ctx, codeRec(reg, "a"), codeHash("new"))
+		if err != nil || id == old {
+			return failf("重发应得到新的编号: %q → %q (%v)", old, id, err)
+		}
+		if n, err := s.BumpCodeAttempts(ctx, old); err != nil || n != 0 {
+			return failf("给作废的编号计次应为 (0, nil), 得到 (%d, %v)", n, err)
+		}
+		if ok, err := s.ConsumeCode(ctx, old, Base); err != nil || ok {
+			return failf("旧编号消费成功了 (%v, %v): 用旧码的核对结果把新码用掉", ok, err)
+		}
+		if got, _, found, err := s.FindPendingCode(ctx, reg, "a"); err != nil || !found || got.ID != id || got.Attempts != 0 {
+			return failf("新的那条应还在、次数 0: %+v (%v, %v) —— 沿用旧次数的话, 刚发出的码就用不了", got, found, err)
+		}
+		if n, err := s.BumpCodeAttempts(ctx, id); err != nil || n != 1 {
+			return failf("新的那条第一次计次应为 1, 得到 (%d, %v)", n, err)
+		}
+		return nil
+	}},
+	{"一个 (用途, 主体) 只有一行: 重发过几次、用过之后再发, 删除与清理都只算一条", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		for _, sub := range []string{"deleted", "purged"} {
+			for i := range 3 {
+				id, err := s.IssueCode(ctx, codeRec(reg, sub), codeHash(sub))
+				if err != nil {
+					return err
+				}
+				if i == 1 {
+					if _, err := s.ConsumeCode(ctx, id, Base); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if n, err := s.DeleteCodesBySubject(ctx, "deleted"); err != nil || n != 1 {
+			return failf("按主体删应为 1 条, 得到 (%d, %v)", n, err)
+		}
+		if n, err := s.PurgeCodes(ctx, Base.Add(time.Hour)); err != nil || n != 1 {
+			return failf("清理应为 1 条, 得到 (%d, %v)", n, err)
+		}
+		return nil
+	}},
+	{"最长的用途 (64 字节) 与主体 (255 字节) 存得下, 只差最后一个字节的是两条", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		purpose, long := strings.Repeat("p", localaccount.MaxCodePurposeBytes), strings.Repeat("s", localaccount.MaxCodeSubjectBytes-1)
+		if err := issueAll(ctx, s, codeRec(purpose, long+"a"), codeRec(purpose, long+"b")); err != nil {
+			return err
+		}
+		for i, sub := range []string{long + "a", long + "b"} {
+			if _, hash, found, err := s.FindPendingCode(ctx, purpose, sub); err != nil || !found || !bytes.Equal(hash, codeHash(sub+purpose+string(rune('a'+i)))) {
+				return failf("长主体取不回自己的那一条 (%v, %v)", found, err)
+			}
+		}
+		return nil
+	}},
 	{"Consume 一次性; 之后 FindPending 不再命中", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
 		id, err := s.IssueCode(ctx, codeRec(reg, "a"), codeHash("x"))
 		if err != nil {

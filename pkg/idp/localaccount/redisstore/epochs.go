@@ -25,9 +25,11 @@ redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 return ARGV[1]
 `)
 
+// 只删看起来确实是纪元的 (Unix 秒: 十位以上的整数)。前缀配得太宽、盖住了别的键时, 别人的计数之类的小整数不会被删掉。
 var purgeEpochScript = redis.NewScript(`
 if redis.call('TYPE', KEYS[1]).ok ~= 'string' then return 0 end
-local v = tonumber(redis.call('GET', KEYS[1]))
+local s = redis.call('GET', KEYS[1])
+local v = string.match(s, '^%d%d%d%d%d%d%d%d%d%d+$') and tonumber(s)
 if v and v < tonumber(ARGV[1]) then redis.call('DEL', KEYS[1]) return 1 end
 return 0
 `)

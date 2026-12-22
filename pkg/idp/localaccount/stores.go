@@ -18,7 +18,21 @@ import (
 //
 // 方法名都带着对象 (PeekCounter、IssueCode……), 一个类型可以同时实现几个接口而不撞名。
 
-// FlowStore 流程状态 (登录、近期认证跨多次请求的中间状态; 有效期默认 10 分钟)。值是不透明的字节。
+// 自己实现存储时各个键列要留的宽度 (字节)。库现在用到的都更短; 编号由应用定的 (用户编号) 不要超过它。
+const (
+	// MaxFlowKeyBytes FlowStore 的键
+	MaxFlowKeyBytes = 128
+	// MaxCodePurposeBytes、MaxCodeSubjectBytes CodeRecord 的用途与主体 (邮箱地址或用户编号)
+	MaxCodePurposeBytes = 64
+	MaxCodeSubjectBytes = 255
+	// MaxEpochKeyBytes EpochStore 的键 (用户编号; 空串是全站纪元)
+	MaxEpochKeyBytes = 128
+	// MaxUserIDBytes 会话与口令行里的用户编号
+	MaxUserIDBytes = 128
+)
+
+// FlowStore 流程状态 (登录、近期认证跨多次请求的中间状态; 有效期默认 10 分钟)。键最长 MaxFlowKeyBytes 字节,
+// 值是不透明的字节 (不是文字: 列用二进制类型)。
 type FlowStore interface {
 	// PutFlow 写入 (同键覆盖); ttl 是这一条还能活多久。
 	PutFlow(ctx context.Context, key string, value []byte, ttl time.Duration) error
@@ -96,12 +110,15 @@ type CodeRecord = verification.Record
 const MaxCodePayloadBytes = verification.MaxPayloadBytes
 
 // CodeStore 验证码与设定码。参数里只有哈希, 「存明文」在类型上写不出来; 哈希是 32 字节的 HMAC-SHA256。
+// 用途最长 MaxCodePurposeBytes 字节, 主体最长 MaxCodeSubjectBytes 字节; 一个 (用途, 主体) 只有一行。
 type CodeStore interface {
-	// IssueCode 写入一条新记录, 返回存储生成的编号。必须先作废同 (主体, 用途) 的未消费行: 一人一码, 重发即覆盖。
+	// IssueCode 写入一条新记录 (次数从 0 起), 返回存储生成的新编号。同 (主体, 用途) 的旧行就此作废: 一人一码, 重发即覆盖,
+	// 旧编号不能再计次、再消费, 也动不到新的这条。
 	IssueCode(ctx context.Context, rec CodeRecord, hash []byte) (id string, err error)
 	// FindPendingCode 该 (用途, 主体) 下未消费的行及其哈希; 没有时 found 为 false, 不是错误。
 	FindPendingCode(ctx context.Context, purpose, subject string) (rec CodeRecord, hash []byte, found bool, err error)
-	// BumpCodeAttempts 原子加一, 返回加之后的值。
+	// BumpCodeAttempts 原子加一, 返回【本次】加之后的值 (不是读到的旧值加一: 并发的猜测会都以为自己没到上限)。
+	// 没有这个编号 (含已被重发作废的) 时返回 0 与 nil。
 	BumpCodeAttempts(ctx context.Context, id string) (int, error)
 	// ConsumeCode 一次性消费: 单条原子语句、按受影响行数判定, 并发拿同一个码只能有一个成功。
 	ConsumeCode(ctx context.Context, id string, at time.Time) (bool, error)
@@ -166,7 +183,10 @@ type SessionRecord struct {
 // 一条会话分裂成两条, 重放检测从此失效。表里要有三列哈希: 当前的 (唯一)、上一个 (可空)、家族的 (唯一, 可空) ——
 // 没有家族那一列, 偷到令牌的人自己先续两次, 本人再来就查无来历。
 //
-// 一个用户的会话没有条数上限: 登录一次多一条, 到期或注销才没有。
+// 用户编号最长 MaxUserIDBytes 字节, 两种哈希都是 32 字节。时刻存成整秒时往早里截 (建立时刻进位成晚于真实的, 会逃过吊销)。
+//
+// 一个用户的会话没有条数上限: 登录一次多一条, 到期之后清理了才没有。列出、吊销一个用户的会话都要走一遍他的全部会话; 有的后端
+// 建会话时也走一遍 (redisstore)。要限条数的应用在登录之后按 Sessions.List 吊销最旧的。
 type SessionStore interface {
 	// CreateSession 建一条会话, 返回落库后的记录 (带存储生成的 ID)。refresh.Family 为空的是从 gokit 搬过来的会话, 照样存
 	// (家族那一列存空, 不与别的空值相撞)。
@@ -202,7 +222,7 @@ type SessionStore interface {
 	// DeleteUserSessions 删掉该用户的全部会话行 (含已吊销、已过期的; 注销时用: 行里有设备描述与来源地址), 返回删了几行。
 	// 没有时返回 0 与 nil (注销重跑会走到)。
 	DeleteUserSessions(ctx context.Context, userID account.UserID) (int, error)
-	// RevokeOtherSessions 吊销该用户除 keepSessionID 之外的全部会话。
+	// RevokeOtherSessions 吊销该用户除 keepSessionID 之外的全部会话 (没有这个编号时就是全部)。
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
 	// RevokeSessionsCreatedBefore 吊销所有人的、建立得早于 before 的会话 (登出所有人), 返回条数。行可能很多: 分批做, 每批独立
 	// 提交、不超过一两千行, 中途出错时返回已吊销的条数与错误; 重跑接着做。之后才建立的不动 (期间有人重新登录)。
@@ -226,12 +246,15 @@ type SessionRevoker interface {
 	RevokeSessionsCreatedBefore(ctx context.Context, before time.Time) (int, error)
 }
 
-// EpochStore 吊销纪元: 每个用户一个时刻 T —— 这个用户在 T 之前签发的 access 令牌一律失效; 键是用户编号,
-// 空串是「登出所有人」的全站纪元。只验令牌的进程 (网关) 只凭它判定。
+// EpochStore 吊销纪元: 每个用户一个时刻 T —— 这个用户在 T 之前签发的 access 令牌一律失效; 键是用户编号 (最长
+// MaxEpochKeyBytes 字节), 空串是「登出所有人」的全站纪元。只验令牌的进程 (网关) 只凭它判定。
+//
+// 要放在不会自己丢数据的地方: 丢一个纪元, 它挡着的令牌就复活到有效期结束 (Redis 要 noeviction 并开持久化)。
 type EpochStore interface {
 	// LoadEpoch (T, true, nil) = 纪元是 T; (零值, false, nil) = 没有纪元 (正常, 绝大多数请求); err = 查不了。
 	LoadEpoch(ctx context.Context, key string) (time.Time, bool, error)
-	// AdvanceEpoch 推进纪元, 只前进不后退 (已有更晚的时写入不起作用)。秒精度即可。
+	// AdvanceEpoch 推进纪元, 只前进不后退 (已有更晚的时写入不起作用; 一条带条件的写, 不能先读再写)。秒精度即可, 不足一秒的
+	// 向上取整 (往早里截, 同一秒里签的令牌会逃过吊销)。
 	AdvanceEpoch(ctx context.Context, key string, epoch time.Time) error
 	// PurgeEpochs 删掉早于 before 的纪元 (比最长的 access 有效期还早的纪元已经挡不住任何令牌)。
 	PurgeEpochs(ctx context.Context, before time.Time) (int64, error)

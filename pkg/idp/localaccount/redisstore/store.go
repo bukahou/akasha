@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 
@@ -56,6 +58,9 @@ func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 
 // WithEpochPrefix 纪元键的前缀 (默认 前缀 + "epoch:")。纪元的键是 <前缀><用户编号>, 值是 Unix 秒的十进制串:
 // 与先前的吊销纪元存储同一个格式, 沿用原来的前缀即可接着用已有的纪元。只验令牌的进程与签发的进程要用同一个前缀。
+//
+// 这个前缀之下只能有纪元: 清理会扫它下面的全部键。至少 4 个字节、以分隔符 (字母数字以外的字符, 如 ":") 结尾, 否则构造报错 ——
+// "app" 会连 "apple:…" 一起扫到。同一个 Redis 里还有别的应用时, 用只属于纪元的一段 ("app:revoke:"), 不要用整个应用的前缀。
 func WithEpochPrefix(p string) Option { return func(s *Store) { s.epochPrefix = p } }
 
 // WithCounterTTL 计数键的过期 (默认 DefaultCounterTTL)。要不短于门面的计数保留期 (最长的退避、发码与码累计失败窗口
@@ -101,6 +106,8 @@ func NewStore(c redis.UniversalClient, opts ...Option) (*Store, error) {
 		return nil, errors.New("redisstore: 前缀不能为空 (会与别的键混在一起)")
 	case strings.ContainsAny(s.prefix, "{}"):
 		return nil, errors.New("redisstore: 前缀里不能有 { 或 } (会话的键靠 {s} 落在集群的同一个槽)")
+	case !dedicatedPrefix(s.epochPrefix):
+		return nil, fmt.Errorf("redisstore: 纪元的前缀 %q 太短, 会盖住别的键: 至少 %d 个字节、以分隔符 (如 \":\") 结尾", s.epochPrefix, minEpochPrefixBytes)
 	case s.counterTTL <= 0 || s.epochTTL <= 0:
 		return nil, errors.New("redisstore: 计数与纪元的过期必须为正")
 	}
@@ -110,6 +117,18 @@ func NewStore(c redis.UniversalClient, opts ...Option) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+// minEpochPrefixBytes 纪元前缀的最短长度 (含结尾的分隔符)。
+const minEpochPrefixBytes = 4
+
+// dedicatedPrefix 前缀够长、又以分隔符结尾 (下一个字符起才是用户编号, 不会是别的键的名字的一半)。
+func dedicatedPrefix(p string) bool {
+	if len(p) < minEpochPrefixBytes {
+		return false
+	}
+	last := p[len(p)-1]
+	return last < utf8.RuneSelf && !unicode.IsLetter(rune(last)) && !unicode.IsDigit(rune(last))
 }
 
 // scanKeys 对前缀为 prefix 的每个键调 fn (集群里几个主节点同时扫: fn 会被并发调用)。清理用: 量大时慢, 但不阻塞 Redis (SCAN 分批)。

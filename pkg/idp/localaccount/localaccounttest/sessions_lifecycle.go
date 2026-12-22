@@ -70,6 +70,44 @@ func sessionLifecycleCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
+		{"RevokeOtherSessions: 要留下的编号不存在 (或已失效) 时其余照样全部吊销", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
+			for _, keep := range []string{"no-such-session", ""} {
+				for _, tok := range []string{"a" + keep + "/1", "b" + keep + "/1"} {
+					if _, err := create(ctx, s, u1, tok); err != nil {
+						return err
+					}
+				}
+				if n, err := s.RevokeOtherSessions(ctx, u1, keep); err != nil || n != 2 {
+					return failf("留下 %q: 应吊销 2 条, 得到 (%d, %v): 改口令之后别的设备没被踢", keep, n, err)
+				}
+				if list, err := s.ListUserSessions(ctx, u1); err != nil || len(list) != 0 {
+					return failf("留下 %q: 还剩 %d 条 (%v)", keep, len(list), err)
+				}
+			}
+			return nil
+		}},
+		{"建立时刻不往晚里进位", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
+			at := Base.Add(700 * time.Millisecond)
+			rec := sessionRec(u1)
+			rec.CreatedAt = at
+			created, err := s.CreateSession(ctx, rec, refreshOf("t/1"))
+			if err != nil {
+				return err
+			}
+			got, _, err := s.FindSessionByHash(ctx, refreshHash("t/1"))
+			if err != nil {
+				return err
+			}
+			for _, c := range []time.Time{created.CreatedAt, got.CreatedAt} {
+				if c.After(at) || c.Before(Base) {
+					return failf("建立于 %v, 存成 %v: 晚于真实的时刻会逃过吊销", at, c)
+				}
+			}
+			if n, err := s.RevokeSessionsCreatedBefore(ctx, at.Add(100*time.Millisecond)); err != nil || n != 1 {
+				return failf("界限不是整秒时也要吊销之前建的: (%d, %v)", n, err)
+			}
+			return nil
+		}},
 		{"RevokeSessionsCreatedBefore 吊销所有人建立得早于界限的, 之后建的不动, 幂等", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			if _, err := create(ctx, s, u1, "a/1"); err != nil {
 				return err

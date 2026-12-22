@@ -3,6 +3,7 @@ package localaccounttest
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,35 @@ var flowCases = []storeCase[localaccount.FlowStore]{
 		}
 		if _, found, err := s.TakeFlow(ctx, "k"); err != nil || found {
 			return failf("第二次又取到了 (%v, %v): 流程能走两遍", found, err)
+		}
+		return nil
+	}},
+	{"值逐字节存取 (不是文字); 空值取得到", func(ctx context.Context, s localaccount.FlowStore, _ *Clock) error {
+		every := make([]byte, 0, 512)
+		for i := range 256 {
+			every = append(every, byte(i), byte(255-i))
+		}
+		for _, v := range [][]byte{every, {0}, {0xff, 0xfe}, {}} {
+			if err := s.PutFlow(ctx, "k", v, time.Minute); err != nil {
+				return failf("存 %d 字节: %v", len(v), err)
+			}
+			if got, found, err := s.TakeFlow(ctx, "k"); err != nil || !found || !bytes.Equal(got, v) {
+				return failf("存 %d 字节、取回 %d 字节 (%v, %v): 按文字存会改坏流程状态", len(v), len(got), found, err)
+			}
+		}
+		return nil
+	}},
+	{"最长的键 (128 字节) 存得下, 只差最后一个字节的是两条", func(ctx context.Context, s localaccount.FlowStore, _ *Clock) error {
+		long := strings.Repeat("k", localaccount.MaxFlowKeyBytes-1)
+		for _, end := range []string{"a", "b"} {
+			if err := s.PutFlow(ctx, long+end, []byte(end), time.Minute); err != nil {
+				return err
+			}
+		}
+		for _, end := range []string{"a", "b"} {
+			if v, found, err := s.TakeFlow(ctx, long+end); err != nil || !found || string(v) != end {
+				return failf("长键取回 %q (%v, %v), 期望 %q", v, found, err, end)
+			}
 		}
 		return nil
 	}},
