@@ -175,3 +175,32 @@ type failingSaves struct{ *directory }
 func (failingSaves) SavePassword(context.Context, account.UserID, string, localaccount.PasswordRecord) (bool, error) {
 	return false, errStoreDown
 }
+
+// 注册第二步与找回、凭设定码设口令同一道来源限次: 码不对计进来源维度, 到了门槛之后一律被限, 也不再查泄露库。
+func TestRegistration_第二步按来源限次(t *testing.T) {
+	ctx := context.Background()
+	leak := &leakedPrefix{}
+	h := newHarness(t, func(c *localaccount.Config) { c.Policy.Password.Breach = leak })
+	if err := h.register("carol", "carol@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	code := h.codeFor("carol@example.com")
+	complete := func(name, code string) error {
+		_, err := h.a.Registration.Complete(ctx, localaccount.Registration{Username: name, Email: name + "@example.com", Code: code, Password: strongPassword})
+		return err
+	}
+	for range h.a.ThrottleRules().SourceThreshold {
+		wantCode(t, complete("nobody", "000000"), localaccount.CodeInvalidCode)
+	}
+	checks := leak.checks.Load()
+	if e := wantCode(t, complete("carol", code), localaccount.CodeThrottled); e.Dimension != localaccount.DimensionSource {
+		t.Fatalf("应是来源维度: %+v", e)
+	}
+	if n := leak.checks.Load(); n != checks {
+		t.Errorf("被限的来源又查了 %d 次泄露库", n-checks)
+	}
+	h.source = "203.0.113.200"
+	if err := complete("carol", code); err != nil {
+		t.Errorf("换一个来源照样注册得成: %v", err)
+	}
+}

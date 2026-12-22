@@ -100,7 +100,8 @@ type Registered struct {
 // Complete 完成自助注册。
 //
 // 顺序: 准入 (在一切之前: 被拒的请求不碰存储, 也读不出「用户名已存在」) → 只看输入的口令规则 (长度、常用口令表、非法字符、
-// 与这次提交的用户名或邮箱相同) 与泄露检查 (被拒时都不碰码) → 验码 (不消费) → 用户名已占 → username_taken
+// 与这次提交的用户名或邮箱相同; 被拒时不碰码) → 来源维度已处于退避中 → throttled → 泄露检查 (被拒时同样不碰码; 被限的来源触发
+// 不了外部查询) → 验码 (不消费; 码不对计进来源维度) → 用户名已占 → username_taken
 // (码没认领, 改个名再试) → 哈希 → 认领码 (并发拿同一个码只有一方走得下去: 邮箱列没有唯一约束的
 // 表里也只建一个号) → 建号 (撞唯一约束 → username_taken / email_taken; 码已作废, 从头注册) → 写口令 → 事件。
 //
@@ -129,12 +130,19 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err := a.precheckNewPassword(req.Password, username, email); err != nil {
 		return nil, err
 	}
+	gate, err := a.openSourceGate(ctx, string(messages.PurposeRegister))
+	if err != nil {
+		return nil, err
+	}
 	advice, err := a.checkBreach(ctx, "", req.Password)
 	if err != nil {
 		return nil, err
 	}
 	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeRegister, email, req.Code)
 	if err != nil {
+		return nil, gate.failed(ctx, err)
+	}
+	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
 	if err := a.usernameFree(ctx, username); err != nil {

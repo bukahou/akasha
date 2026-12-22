@@ -18,7 +18,7 @@ func noAccountSubject(submitted string) string {
 	return "\x00no-account:" + hex.EncodeToString(sum[:8])
 }
 
-// sourceGate 凭码设口令的路径 (找回完成、凭设定码设口令) 的来源维度限次, 与登录共用来源维度的计数与门槛。
+// sourceGate 凭码设口令的路径 (注册第二步、找回完成、凭设定码设口令) 的来源维度限次, 与登录共用来源维度的计数与门槛。
 // 六位的码自己有按行与累计的上限, 这里挡的是「一个来源对很多地址、登录名逐个试」: 「根本没有」的码不计在任何账号头上,
 // 不按来源计的话这样的试探什么都不消耗。设定码不按码限次, 只有这一道。同样先计数、后判定 (见 attempts.LoginRules)。
 type sourceGate struct {

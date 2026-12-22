@@ -30,8 +30,8 @@ func (a *Accounts) passwordProblems(plain string, identifiers []string) []Passwo
 }
 
 // 凭码设口令的三个入口 (注册、找回、凭设定码) 在核对码之前先查新口令: 核对码会先占这个码的一次尝试名额, 不合格的新口令不该把码
-// 用废。先是只看输入的规则 (precheckNewPassword), 再是泄露检查 (checkBreach; 可能是一次外部请求, 找回与凭设定码的放在来源
-// 维度之后)。两样都不读存储, 账号在不在走的是同一条路。
+// 用废。先是只看输入的规则 (precheckNewPassword), 再是泄露检查 (checkBreach; 可能是一次外部请求, 放在来源维度
+// 之后)。两样都不读存储, 账号在不在走的是同一条路。
 
 // precheckNewPassword 只看输入的规则。identifiers 只给请求里本来就有的标识 (注册时的用户名与邮箱, 找回的地址, 凭设定码的登录名);
 // 要先找到账号才知道的那些在核对码之后才比 (resetPassword): 码不对就说出「与你的用户名相同」, 等于说出了用户名。
