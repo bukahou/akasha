@@ -281,3 +281,19 @@ func TestPages_部署者信息(t *testing.T) {
 		}
 	}
 }
+
+// 邮箱夹在 Cloudflare 认的那一对注释里 (否则页面到访客手里时已被它换成占位文字); 邮箱本身照旧转义。
+func TestPrivacy_邮箱不让邮箱混淆改写(t *testing.T) {
+	for _, tag := range []string{"zh-CN", "ja", "en"} {
+		h := newTestHandler(t, withOperator(t, Deps{}, i18n.Operator{Name: "Example", ContactEmail: `a&"<b>@example.test`}))
+		body := renderWith(h, "/privacy", tag).Body.String()
+		if strings.Contains(body, "<b>@") {
+			t.Fatalf("%s: 邮箱没有转义", tag)
+		}
+		mails := strings.Count(body, "mailto:")
+		kept := regexp.MustCompile(`<!--email_off--><a href="mailto:[^"<>]*">a&amp;[^<>]*@example\.test</a><!--/email_off-->`).FindAllString(body, -1)
+		if mails == 0 || len(kept) != mails || strings.Count(body, "email_off-->") != 2*mails {
+			t.Errorf("%s: %d 处邮箱, 夹在注释里的 %d 处", tag, mails, len(kept))
+		}
+	}
+}
