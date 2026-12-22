@@ -176,6 +176,9 @@ type SessionStore interface {
 }
 
 // SessionRevoker 自己管会话的应用给: 改口令、找回之后踢掉会话 (库的 SessionStore 也满足它)。
+//
+// 收到的 ctx 可能比请求活得久: 写口令、踢会话、推纪元这一串不随请求取消 (另带期限), 各个存储与它都一样。
+// 不要在实现里用请求结束就没了的东西 (如挂在请求上的事务)。
 type SessionRevoker interface {
 	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
