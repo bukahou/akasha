@@ -20,6 +20,7 @@ func sample(m Message, locale string) Message {
 	switch {
 	case m.Purpose == PurposeSetupPassword:
 		m.Code, m.ValidFor = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 24*time.Hour
+		m.Identifier = "sample-user"
 	case m.Notice == "":
 		m.Code, m.ValidFor = "123456", 10*time.Minute
 	}

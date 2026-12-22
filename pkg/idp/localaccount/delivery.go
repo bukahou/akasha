@@ -58,6 +58,14 @@ func (a *Accounts) locale(ctx context.Context) string {
 	return a.cfg.DefaultLocale
 }
 
+// recipientLocale 管理员发起的信用哪种语言: 请求里给的收件人的语言; 没给用默认的 —— 不用这次请求的, 那是管理员的语言。
+func (a *Accounts) recipientLocale(given string) string {
+	if given != "" {
+		return given
+	}
+	return a.cfg.DefaultLocale
+}
+
 // background 在请求之外做一件投递的事。failure 是失败时要发的事件 (Detail 填上原因)。名额满了就不做。
 func (a *Accounts) background(ctx context.Context, failure audit.Event, job func(ctx context.Context) error) {
 	select {
@@ -130,16 +138,16 @@ func (a *Accounts) noticeEnabled(n messages.Notice) bool {
 	return !slices.Contains(a.policy.Notify.Off, n)
 }
 
-// notifyAddress 给一个已知的地址发一封通知 (异步)。没配发信或此刻不可用 → notify.skipped。
-func (a *Accounts) notifyAddress(ctx context.Context, userID account.UserID, to string, n messages.Notice, newAddress string) {
-	if !a.noticeEnabled(n) {
+// notifyAddress 给一个已知的地址 (m.To) 发一封通知 (异步)。没配发信或此刻不可用 → notify.skipped。
+func (a *Accounts) notifyAddress(ctx context.Context, userID account.UserID, m messages.Message) {
+	if !a.noticeEnabled(m.Notice) {
 		return
 	}
 	if err := a.deliveryReady(ctx); err != nil {
-		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: err.Error()})
+		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(m.Notice), Detail: err.Error()})
 		return
 	}
-	a.notifyLater(ctx, userID, messages.Message{Notice: n, NewAddress: newAddress, Locale: a.locale(ctx)}, func(context.Context, account.UserID) (string, error) { return to, nil })
+	a.notifyLater(ctx, userID, m, func(context.Context, account.UserID) (string, error) { return m.To, nil })
 }
 
 // notifyLater 在请求之外投递一封通知。调用方已确认发信可用、这种通知没有关。收件地址由 address 在请求之外才取; 没有时发 notify.skipped。
@@ -162,7 +170,7 @@ func (a *Accounts) notifyLater(ctx context.Context, userID account.UserID, m mes
 const detailNoAddress = "账号没有已验证的邮箱"
 
 // notifyUser 给账号已验证的邮箱发一封通知 (异步)。账号没有已验证的邮箱 → notify.skipped (应用可以改用站内消息)。
-func (a *Accounts) notifyUser(ctx context.Context, userID account.UserID, n messages.Notice) {
+func (a *Accounts) notifyUser(ctx context.Context, userID account.UserID, n messages.Notice, locale string) {
 	if !a.noticeEnabled(n) {
 		return
 	}
@@ -173,6 +181,6 @@ func (a *Accounts) notifyUser(ctx context.Context, userID account.UserID, n mess
 	case to == "":
 		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: detailNoAddress})
 	default:
-		a.notifyAddress(ctx, userID, to, n, "")
+		a.notifyAddress(ctx, userID, messages.Message{Notice: n, To: to, Locale: locale})
 	}
 }

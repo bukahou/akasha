@@ -30,7 +30,8 @@ func (a *Accounts) usableUser(ctx context.Context, id account.UserID) (*account.
 // StartEmailChange 改邮箱的第一步 (也用于给没有邮箱的账号加一个): 发一个验证码到新地址。不改库 —— 地址在验证之后
 // 才写入。要近期认证。Policy.ConfirmOldEmail 开着且账号有已验证的邮箱时, 同时发一个确认码到旧地址。
 //
-// 顺序: 发信可用吗 → 凭证 (同一个人、够新) → 新地址的形状 → 账号可用吗 → 发码限量 → 在请求之外签发并投递。
+// 顺序: 发信可用吗 → 凭证 (同一个人、够新) → 新地址的形状 → 账号可用吗 → 发码限量 (旧地址的先查: 它被限时不扣新地址的
+// 名额) → 在请求之外签发并投递。
 // 新地址已属别的账号时照常发码: 到确认那一步 (已证明是这个地址的主人) 才报 email_taken。
 func (s *IdentifierSettings) StartEmailChange(ctx context.Context, proof Authentication, newAddress string) error {
 	a := s.a
@@ -59,14 +60,16 @@ func (s *IdentifierSettings) StartEmailChange(ctx context.Context, proof Authent
 		return newError(CodeInvalidRequest, "新地址与现在的已验证邮箱相同")
 	}
 	confirmOld := a.policy.ConfirmOldEmail && old != ""
+	if confirmOld {
+		if err := a.allowSend(ctx, messages.PurposeConfirmEmailChange, old); err != nil {
+			return err
+		}
+	}
 	if err := a.allowSend(ctx, messages.PurposeChangeEmail, address); err != nil {
 		return err
 	}
 	if confirmOld {
-		if err := a.allowSend(ctx, messages.PurposeConfirmIdentity, old); err != nil {
-			return err
-		}
-		a.sendCodeLater(ctx, user.ID, codeJob{codes: a.codes, purpose: messages.PurposeConfirmIdentity, subject: string(user.ID), payload: old, to: old, ttl: a.policy.Codes.TTL})
+		a.sendCodeLater(ctx, user.ID, codeJob{codes: a.codes, purpose: messages.PurposeConfirmEmailChange, subject: string(user.ID), payload: old, to: old, ttl: a.policy.Codes.TTL})
 	}
 	a.sendCodeLater(ctx, user.ID, codeJob{codes: a.codes, purpose: messages.PurposeChangeEmail, subject: string(user.ID), payload: address, to: address, ttl: a.policy.Codes.TTL})
 	return nil
@@ -126,12 +129,12 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 	}
 	var oldProof *verification.Proof
 	if a.policy.ConfirmOldEmail && old != "" {
-		p, err := a.verifyCode(ctx, a.codes, messages.PurposeConfirmIdentity, string(user.ID), req.OldAddressCode)
+		p, err := a.verifyCode(ctx, a.codes, messages.PurposeConfirmEmailChange, string(user.ID), req.OldAddressCode)
 		if err != nil {
 			return nil, err
 		}
 		if p.Payload != old {
-			return nil, newError(CodeInvalidCode, "码无效或已过期")
+			return nil, a.codeAddressMoved(ctx, user.ID, messages.PurposeConfirmEmailChange)
 		}
 		oldProof = &p
 	}
@@ -155,7 +158,7 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, user.ID, req.KeepSession)
 	a.emit(ctx, audit.Event{Kind: audit.EmailChanged, UserID: user.ID, Count: out.RevokedSessions})
 	if old != "" {
-		a.notifyAddress(ctx, user.ID, old, messages.NoticeEmailChanged, newAddr)
+		a.notifyAddress(ctx, user.ID, messages.Message{Notice: messages.NoticeEmailChanged, To: old, NewAddress: newAddr, Locale: a.locale(ctx)})
 	}
 	return out, nil
 }

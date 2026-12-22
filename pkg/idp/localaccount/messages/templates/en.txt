@@ -53,7 +53,9 @@ Use the setup code below to set the password of your account:
 
 {{template "code" .}}
 
-If you weren't expecting this email, contact the administrator of this service.
+{{with .Identifier}}When asked for your sign-in name, enter: {{.}}
+
+{{end}}If you weren't expecting this email, contact the administrator of this service.
 
 {{template "signature" .}}
 {{end}}
@@ -61,6 +63,17 @@ If you weren't expecting this email, contact the administrator of this service.
 {{- define "code.confirm_identity.subject"}}{{template "service" .}}Confirm it's you{{end}}
 {{- define "code.confirm_identity.text"}}
 You are doing something that requires confirming your identity. Your code is:
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_email_change.subject"}}{{template "service" .}}Confirm your email change{{end}}
+{{- define "code.confirm_email_change.text"}}
+The email address of your account is about to be changed to a different one. The code to confirm the change is:
 
 {{template "code" .}}
 

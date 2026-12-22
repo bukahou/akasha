@@ -284,7 +284,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	method := MethodEmailCode
 	if by.kind == resetByRecovery {
 		a.emit(ctx, audit.Event{Kind: audit.PasswordReset, UserID: user.ID, Method: string(MethodEmailCode), Count: revoked})
-		a.notifyUser(ctx, user.ID, messages.NoticeRecoveryCompleted)
+		a.notifyUser(ctx, user.ID, messages.NoticeRecoveryCompleted, a.locale(ctx))
 	} else {
 		method = MethodPassword
 		a.emit(ctx, audit.Event{Kind: audit.SetupCodeAccepted, UserID: user.ID, Count: revoked})
@@ -293,7 +293,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 			notice, kindEvent = messages.NoticePasswordChanged, audit.PasswordReset
 		}
 		a.emit(ctx, audit.Event{Kind: kindEvent, UserID: user.ID})
-		a.notifyUser(ctx, user.ID, notice)
+		a.notifyUser(ctx, user.ID, notice, a.locale(ctx))
 	}
 	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(method, at)}, passwordHash: hash, advice: by.advice})
 }

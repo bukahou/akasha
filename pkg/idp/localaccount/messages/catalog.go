@@ -39,6 +39,8 @@ type TemplateData struct {
 	To string
 	// Code 码 (发码的信)
 	Code string
+	// Identifier 设口令时要报的登录名 (只有设定码的信有)
+	Identifier string
 	// NewAddress 改邮箱时的新地址
 	NewAddress string
 	// ValidFor 码的有效期 (发码的信); 模板里用 minutes / hours 换成整数
@@ -174,7 +176,7 @@ func (c *Catalog) Render(m Message) (Message, error) {
 		return m, err
 	}
 	m.Locale = c.Locale(m.Locale)
-	data := TemplateData{To: m.To, Code: m.Code, NewAddress: m.NewAddress, ValidFor: m.ValidFor, Operator: c.opts.Operator, Support: c.opts.Support}
+	data := TemplateData{To: m.To, Code: m.Code, Identifier: m.Identifier, NewAddress: m.NewAddress, ValidFor: m.ValidFor, Operator: c.opts.Operator, Support: c.opts.Support}
 	t := c.text[m.Locale]
 	subject, err := execText(t, prefix+".subject", data)
 	if err != nil {

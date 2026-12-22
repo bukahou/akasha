@@ -53,7 +53,9 @@
 
 {{template "code" .}}
 
-このメールに心当たりがない場合は、このサービスの管理者にご連絡ください。
+{{with .Identifier}}パスワードの設定時に入力するログイン名：{{.}}
+
+{{end}}このメールに心当たりがない場合は、このサービスの管理者にご連絡ください。
 
 {{template "signature" .}}
 {{end}}
@@ -61,6 +63,17 @@
 {{- define "code.confirm_identity.subject"}}{{template "service" .}}ご本人の確認{{end}}
 {{- define "code.confirm_identity.text"}}
 本人確認が必要な操作を行おうとしています。確認コードは次のとおりです。
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_email_change.subject"}}{{template "service" .}}メールアドレスの変更の確認{{end}}
+{{- define "code.confirm_email_change.text"}}
+アカウントのメールアドレスを別のアドレスに変更しようとしています。変更を確認するコードは次のとおりです。
 
 {{template "code" .}}
 

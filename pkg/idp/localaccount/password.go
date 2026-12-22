@@ -81,6 +81,6 @@ func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, o
 	out := &PasswordChanged{Advice: advice}
 	out.RevokedSessions, out.ReissueAt = a.kickSessions(ctx, userID, keep)
 	a.emit(ctx, audit.Event{Kind: audit.PasswordChanged, UserID: userID, Count: out.RevokedSessions})
-	a.notifyUser(ctx, userID, messages.NoticePasswordChanged)
+	a.notifyUser(ctx, userID, messages.NoticePasswordChanged, a.locale(ctx))
 	return out, hash, nil
 }

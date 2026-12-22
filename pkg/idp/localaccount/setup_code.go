@@ -15,7 +15,7 @@ import (
 type SetupReason string
 
 const (
-	// SetupInvite 邀请 (新建的账号第一次设口令)
+	// SetupInvite 邀请 (新建的账号第一次设口令)。账号已经有口令时按 SetupReset 处理: 只寄已验证的邮箱
 	SetupInvite SetupReason = "invite"
 	// SetupReset 管理员发起的重置
 	SetupReset SetupReason = "reset"
@@ -39,6 +39,8 @@ type SetupRequest struct {
 	// RevokeNow 立即去掉旧口令、作废停在待办上的登录, 踢掉全部会话并推进纪元。怀疑口令被盗时必须设它: 不设的话旧口令在设定码
 	// 被用掉之前仍有效, 而口令一换设定码就作废 —— 知道旧口令的人自己改一次口令, 这个设定码就用不了了
 	RevokeNow bool
+	// Locale 收件人用哪种语言 (这封信, 与重置且交回时给本人的通知)。空 = Config.DefaultLocale, 不用管理员这次请求的语言
+	Locale string
 }
 
 // SetupCode 发出去的设定码。
@@ -57,8 +59,8 @@ type SetupCode struct {
 // IssueSetupCode 生成一次性的设定码 (高强度随机、默认 24 小时; 存法与验证码相同, 一人一码: 重发时旧码作废)。
 // 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设口令 (过完整的口令策略)。发码之后账号的口令换过, 码就作废。
 //
-// 顺序: 账号存在且可用 → (SetupSend) 发信可用、账号有已验证的邮箱 (邀请另可发到还没验证的邮箱) → 有能用来登录的标识
-// → 读此刻的口令 (指纹记进码里) → 签发 → (SetupSend) 同步投递
+// 顺序: 账号存在且可用 → 读此刻的口令 (指纹记进码里; 已有口令的邀请从这里起按重置处理) → (SetupSend) 发信可用、账号有已验证的
+// 邮箱 (邀请另可发到还没验证的邮箱) → 有能用来登录的标识 → 签发 → (SetupSend) 同步投递
 // (没配发信 → delivery_unavailable; 投递失败 → delivery_failed) → (RevokeNow) 去掉旧口令、踢掉全部会话并推进纪元 →
 // 事件 → (重置且交回给管理员时) 通知本人。
 func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) (*SetupCode, error) {
@@ -78,29 +80,33 @@ func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) 
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
 	}
-	out := &SetupCode{}
+	mark, err := a.currentPasswordMark(ctx, user.ID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	reason := req.Reason
+	if mark != "" {
+		reason = SetupReset
+	}
+	out, locale := &SetupCode{}, a.recipientLocale(req.Locale)
 	if req.Delivery == SetupSend {
 		if err := a.deliveryReady(ctx); err != nil {
 			return nil, err
 		}
-		if out.To = setupAddress(ids, req.Reason); out.To == "" {
+		if out.To = setupAddress(ids, reason); out.To == "" {
 			return nil, newError(CodeMethodNotAllowed, "账号没有能收邀请或重置的邮箱: 改用交回 (SetupReturn) 由管理员转交")
 		}
 	}
 	if out.Identifier = a.setupIdentifier(ids, out.To); out.Identifier == "" {
 		return nil, newError(CodeInvalidRequest, "账号没有能用来登录的标识, 凭设定码设了口令也登录不了")
 	}
-	mark, err := a.currentPasswordMark(ctx, user.ID)
-	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
-	}
-	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), setupPayload(req.Reason, mark, out.To))
+	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), setupPayload(reason, mark, out.To))
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "签发设定码失败", err)
 	}
 	out.ExpiresAt = a.now().Add(a.policy.Codes.SetupTTL)
 	if req.Delivery == SetupSend {
-		m := messages.Message{Purpose: messages.PurposeSetupPassword, To: out.To, Code: code, ValidFor: a.policy.Codes.SetupTTL, Locale: a.locale(ctx)}
+		m := messages.Message{Purpose: messages.PurposeSetupPassword, To: out.To, Code: code, Identifier: out.Identifier, ValidFor: a.policy.Codes.SetupTTL, Locale: locale}
 		if err := a.deliver(ctx, m); err != nil {
 			return nil, wrapError(CodeDeliveryFailed, "投递设定码失败", err)
 		}
@@ -112,9 +118,9 @@ func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) 
 			return nil, err
 		}
 	}
-	a.emit(ctx, audit.Event{Kind: audit.SetupCodeIssued, UserID: user.ID, Reason: string(req.Reason), Actor: actorOf(ctx), Detail: "delivery=" + string(req.Delivery)})
-	if req.Reason == SetupReset && req.Delivery == SetupReturn {
-		a.notifyUser(ctx, user.ID, messages.NoticeSetupIssued)
+	a.emit(ctx, audit.Event{Kind: audit.SetupCodeIssued, UserID: user.ID, Reason: string(reason), Actor: actorOf(ctx), Detail: "delivery=" + string(req.Delivery)})
+	if reason == SetupReset && req.Delivery == SetupReturn {
+		a.notifyUser(ctx, user.ID, messages.NoticeSetupIssued, locale)
 	}
 	return out, nil
 }

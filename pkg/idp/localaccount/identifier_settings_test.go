@@ -179,7 +179,7 @@ func TestEmailChange_旧地址确认(t *testing.T) {
 	}
 	newCode := h.codeFor("new@example.org")
 	oldMsg := h.box.last(t, "old@example.com")
-	if oldMsg.Purpose != messages.PurposeConfirmIdentity || oldMsg.Code == "" {
+	if oldMsg.Purpose != messages.PurposeConfirmEmailChange || oldMsg.Code == "" {
 		t.Fatalf("旧地址应收到确认码: %+v", oldMsg)
 	}
 	if _, err := h.a.Identifiers.ConfirmEmailChange(ctx, localaccount.EmailChangeConfirm{UserID: id, Code: newCode}); !errors.Is(err, localaccount.CodeInvalidCode) {
@@ -281,5 +281,55 @@ func TestUpdateProfile(t *testing.T) {
 	none := newHarness(t, func(c *localaccount.Config) { c.Profiles = nil })
 	if err := none.a.Identifiers.UpdateProfile(ctx, id, localaccount.ProfileUpdate{}); !errors.Is(err, localaccount.CodeMisconfigured) {
 		t.Fatalf("没配 Profiles: %v", err)
+	}
+}
+
+// 刚用邮箱码做完近期认证就改邮箱 (要旧地址确认): 不被自己上一步的冷却挡住; 两种码不能互相顶替。
+func TestEmailChange_近期认证之后马上改(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, func(c *localaccount.Config) { c.Policy.ConfirmOldEmail = true })
+	id := h.user("alice", "old@example.com", strongPassword)
+	begin, err := h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(id))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.a.StepUp.SendEmailCode(ctx, begin.Flow); err != nil {
+		t.Fatal(err)
+	}
+	stepUpCode := h.codeFor("old@example.com")
+	if err := h.a.Identifiers.StartEmailChange(ctx, h.proof(id), "new@example.org"); err != nil {
+		t.Fatalf("近期认证之后马上改邮箱: %v", err)
+	}
+	newCode, oldCode := h.codeFor("new@example.org"), h.codeFor("old@example.com")
+	confirm := func(old string) error {
+		_, err := h.a.Identifiers.ConfirmEmailChange(ctx, localaccount.EmailChangeConfirm{UserID: id, Code: newCode, OldAddressCode: old})
+		return err
+	}
+	wantCode(t, confirm(stepUpCode), localaccount.CodeInvalidCode)
+	if _, err := h.a.StepUp.WithEmailCode(ctx, begin.Flow, oldCode); localaccount.CodeOf(err) != localaccount.CodeInvalidCode {
+		t.Errorf("改邮箱的旧地址确认码过了近期认证: %v", err)
+	}
+	if err := confirm(oldCode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 旧地址的名额用完了: 不扣新地址的。
+func TestEmailChange_先查旧地址的限量(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, func(c *localaccount.Config) { c.Policy.ConfirmOldEmail = true })
+	id := h.user("alice", "old@example.com", strongPassword)
+	if err := h.a.Identifiers.StartEmailChange(ctx, h.proof(id), "first@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, h.a.Identifiers.StartEmailChange(ctx, h.proof(id), "second@example.org"), localaccount.CodeThrottled)
+	h.wait()
+	for _, key := range []string{"send:" + string(messages.PurposeChangeEmail) + ":second@example.org", "send:day:second@example.org"} {
+		if st, err := h.counters.PeekCounter(ctx, localaccount.CounterSendAddress, key); err != nil || st.Count != 0 {
+			t.Errorf("新地址的名额被扣了: %s = %+v, %v", key, st, err)
+		}
+	}
+	if st, _ := h.counters.PeekCounter(ctx, localaccount.CounterSendAddress, "send:"+string(messages.PurposeChangeEmail)+":first@example.org"); st.Count != 1 {
+		t.Fatalf("对照: 键的写法变了, 上面没有测到 (%+v)", st)
 	}
 }

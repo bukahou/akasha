@@ -46,6 +46,8 @@ Subject: [Example] 设置密码
 
 24 小时内有效，只能用一次。
 
+设置密码时要填的登录名：sample-user
+
 如果你没有预期会收到这封信，请联系这个服务的管理员。
 
 —— Example
@@ -54,6 +56,19 @@ Subject: [Example] 设置密码
 Subject: [Example] 确认是你本人
 
 你正在做一项需要确认身份的操作。验证码是：
+
+    123456
+
+10 分钟内有效，只能用一次。
+
+如果这不是你本人的操作，请立即联系 help@example.com。
+
+—— Example
+
+===== code.confirm_email_change =====
+Subject: [Example] 确认更换邮箱
+
+你账号的邮箱正要换成另一个地址。确认更换的验证码是：
 
     123456
 

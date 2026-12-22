@@ -30,15 +30,15 @@ func (d *AccountDeletion) Delete(ctx context.Context, proof Authentication, hook
 	if err := d.a.checkProof(proof, "", AssuranceAAL1); err != nil {
 		return nil, err
 	}
-	return d.a.deleteAccount(ctx, proof.UserID, hooks)
+	return d.a.deleteAccount(ctx, proof.UserID, hooks, d.a.locale(ctx))
 }
 
-// DeleteAccount 管理员删人: 与自助注销同一个编排, 免近期认证。
+// DeleteAccount 管理员删人: 与自助注销同一个编排, 免近期认证。给本人的通知用默认语言 (不用管理员这次请求的)。
 func (o *AdminOperations) DeleteAccount(ctx context.Context, userID account.UserID, hooks DeleteHooks) (*DeletionReport, error) {
 	if userID == "" {
 		return nil, newError(CodeInvalidRequest, "要带用户编号")
 	}
-	return o.a.deleteAccount(ctx, userID, hooks)
+	return o.a.deleteAccount(ctx, userID, hooks, o.a.recipientLocale(""))
 }
 
 // EraseLocalData 只清库自己管的那部分 (编排的第 4 步本身): 删掉库管的会话 (自己管会话的应用: 经 Revoker 吊销) 并推进
@@ -53,7 +53,7 @@ func (d *AccountDeletion) EraseLocalData(ctx context.Context, userID account.Use
 
 // deleteAccount 跑编排; 失败发 account.deletion_failed (Reason = 步骤)。Before 否决时它的错误原样交还; 别的步骤失败
 // 回 lookup_unavailable (errors.As 取得出 *DeletionError)。
-func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hooks DeleteHooks) (*DeletionReport, error) {
+func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hooks DeleteHooks, locale string) (*DeletionReport, error) {
 	if a.cfg.Eraser == nil {
 		return nil, configErr("注销要 Eraser (停用与删除用户)")
 	}
@@ -86,7 +86,7 @@ func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hoo
 	switch {
 	case !a.noticeEnabled(messages.NoticeAccountDeleted):
 	case to != "":
-		a.notifyAddress(ctx, userID, to, messages.NoticeAccountDeleted, "")
+		a.notifyAddress(ctx, userID, messages.Message{Notice: messages.NoticeAccountDeleted, To: to, Locale: locale})
 	default:
 		detail := detailNoAddress
 		if lookupErr != nil {

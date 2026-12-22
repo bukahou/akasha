@@ -46,6 +46,8 @@ Use the setup code below to set the password of your account:
 
 It is valid for 24 hours and can be used only once.
 
+When asked for your sign-in name, enter: sample-user
+
 If you weren't expecting this email, contact the administrator of this service.
 
 — Example
@@ -54,6 +56,19 @@ If you weren't expecting this email, contact the administrator of this service.
 Subject: [Example] Confirm it's you
 
 You are doing something that requires confirming your identity. Your code is:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== code.confirm_email_change =====
+Subject: [Example] Confirm your email change
+
+The email address of your account is about to be changed to a different one. The code to confirm the change is:
 
     123456
 

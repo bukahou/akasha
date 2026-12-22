@@ -53,7 +53,9 @@
 
 {{template "code" .}}
 
-如果你没有预期会收到这封信，请联系这个服务的管理员。
+{{with .Identifier}}设置密码时要填的登录名：{{.}}
+
+{{end}}如果你没有预期会收到这封信，请联系这个服务的管理员。
 
 {{template "signature" .}}
 {{end}}
@@ -61,6 +63,17 @@
 {{- define "code.confirm_identity.subject"}}{{template "service" .}}确认是你本人{{end}}
 {{- define "code.confirm_identity.text"}}
 你正在做一项需要确认身份的操作。验证码是：
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_email_change.subject"}}{{template "service" .}}确认更换邮箱{{end}}
+{{- define "code.confirm_email_change.text"}}
+你账号的邮箱正要换成另一个地址。确认更换的验证码是：
 
 {{template "code" .}}
 

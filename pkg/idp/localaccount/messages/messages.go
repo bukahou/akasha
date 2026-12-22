@@ -18,13 +18,16 @@ const (
 	PurposeSetupPassword Purpose = "setup_password"
 	// PurposeConfirmIdentity 近期认证的确认码 (发到账号已验证的邮箱)
 	PurposeConfirmIdentity Purpose = "confirm_identity"
+	// PurposeConfirmEmailChange 改邮箱时发到旧地址的确认码 (Policy.ConfirmOldEmail)。与近期认证的分开: 两种码不能互相顶替, 刚做完
+	// 近期认证的人也不会被自己上一步的发信冷却挡住
+	PurposeConfirmEmailChange Purpose = "confirm_email_change"
 	// PurposeSignIn 邮箱验证码登录 (第二阶段; 默认关)
 	PurposeSignIn Purpose = "sign_in"
 )
 
 // AllPurposes 全部用途 (模板与映射的穷举测试用)。
 func AllPurposes() []Purpose {
-	return []Purpose{PurposeRegister, PurposeRecoverPassword, PurposeChangeEmail, PurposeSetupPassword, PurposeConfirmIdentity, PurposeSignIn}
+	return []Purpose{PurposeRegister, PurposeRecoverPassword, PurposeChangeEmail, PurposeSetupPassword, PurposeConfirmIdentity, PurposeConfirmEmailChange, PurposeSignIn}
 }
 
 // Notice 通知的种类 (封闭枚举; 空 = 这封信是发码, 不是通知)。
@@ -81,6 +84,8 @@ type Message struct {
 	Channel string
 	// Code 码 (发码时)。只交给投递, 不进日志
 	Code string
+	// Identifier 设定码的信: 本人设口令时要报的登录名 (不一定是收件地址: 只用用户名登录的应用里, 报收件地址会被拒)
+	Identifier string
 	// NewAddress 改邮箱时的新地址
 	NewAddress string
 	// ValidFor 码的有效期 (发码时; 给模板写「多久之内有效」)
