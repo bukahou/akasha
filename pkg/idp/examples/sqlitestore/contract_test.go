@@ -130,6 +130,27 @@ func TestAccountsContract_SQLite(t *testing.T) {
 	accounttest.RunEraser(t, newEnv)
 }
 
+// 外键没打开 (foreign_keys 只是建议, SQLite 默认关着) 时照样删得干净: 上游身份由 DeleteUser 自己删, 不靠外键的级联。
+func TestAccounts_没开外键时停用与删除契约(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "idp.db")
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(0)", path, sqlitedb.BusyTimeoutMillis))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := sqlitedb.Migrate(t.Context(), db, []string{sqlstore.SQLite.AccountsSchema()}); err != nil {
+		t.Fatalf("建表: %v", err)
+	}
+	var on int
+	if err := db.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&on); err != nil || on != 0 {
+		t.Fatalf("foreign_keys = %d (%v), 期望关着: 这个用例没在测它要测的情况", on, err)
+	}
+	accounts := newAccounts(t, db)
+	accounttest.RunEraser(t, func(*testing.T) accounttest.Env {
+		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
+	})
+}
+
 // 注销的删用户那一步: 上游身份与用户行在一个事务里删 —— 删用户行失败时上游身份也还在 (只删掉上游身份的话, 这个人再登录
 // 会另建一个账号, 原来那一行谁也进不去)。
 func TestAccounts_删用户失败时什么都没删(t *testing.T) {
