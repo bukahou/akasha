@@ -104,8 +104,8 @@ type RecoveryCompletion struct {
 // throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
 // 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻的
 // 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻的口令仍是发码时的那一份吗 (发码之后换过、或被管理员
-// 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 → 写口令 (上一步读到的那一份仍在才写) → 吊销全部会话并推进纪元 →
-// 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
+// 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 →
+// 写口令 (上面读到的那一份仍在才写) → 吊销全部会话并推进纪元 → 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
 func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*Step, error) {
 	a := r.a
 	if a.codes == nil || a.hasher == nil {
@@ -200,6 +200,9 @@ func (c codeReset) purpose() messages.Purpose {
 // superseded 发码之后账号的口令变过、这个码已作废。current 是此刻那份口令的指纹 (空 = 此刻没有口令)。
 //   - 找回码: 此刻要有口令, 而且就是发码时的那一份。码里没记指纹的 (gokit 签的) 只看有没有口令
 //   - 设定码: 此刻没有口令时可以设 (邀请、旧口令已被管理员去掉); 有口令时要就是发码时的那一份
+//
+// 本模块去掉口令只有两处: RevokeNow 先换成新码, 注销删掉码。应用自己去掉口令时要一并删掉待用的码 (见 PasswordStore):
+// 只看此刻有没有口令, 认不出这个设定码在去掉之前就已经作废过。
 func (c codeReset) superseded(current string) bool {
 	if c.kind == resetByRecovery {
 		return current == "" || c.issuedFor != "" && c.issuedFor != current

@@ -27,17 +27,21 @@
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
 // 找回 (Recovery) 只给已经有口令的账号发信: 邀请来的、还没设过口令的, 与口令被管理员去掉的, 申请找回不发信 (对外照样
-// 说已受理), 要管理员重发设定码 —— 管理页用 Admin.Methods 看得出账号有没有口令。口令一换 (不论从哪条路), 之前发出、还没用的
-// 找回码与设定码就作废, 要重新申请、由管理员重发。
+// 说已受理), 要管理员重发设定码 —— 管理页用 Admin.Methods 看得出账号有没有口令。
+//
+// 口令一换 (不论从哪条路) 或被去掉, 之前的凭证全部作废, 与凭证本身无效同一个回答, 各留一个事件
+// (audit.PasswordStaleCredentialRejected): 还没用的找回码与设定码要重新申请、由管理员重发 (口令被去掉时设定码仍可用: 它正是
+// 用来设新口令的); 停在待办上的登录要重新登录。两方同时设口令时先写的一方赢 (PasswordStore.SavePassword 是带条件的写)。
 //
 // 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
 // 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了
 // (拿不到新的近期认证), 账号停在「停用但没删」: 由应用在服务端重试 Admin.DeleteAccount (每一步幂等, 从头走)。
 // 过期数据: RunMaintenance (或自己定时调 PurgeExpired)。
 //
-// 口令泄露时: 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效、踢掉全部会话, 只有收到码的
-// 本人能设新口令)。「下次登录必须改口令」(PasswordRecord.MustChange) 只给 Admin.Bootstrap 的初始口令用: 它挡不住已经
-// 拿到旧口令的人 —— 谁先登录, 谁就设成了自己的口令。
+// 口令泄露 (或怀疑被盗) 时: 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效、踢掉全部会话,
+// 只有收到码的本人能设新口令)。必须设 RevokeNow: 不设的话旧口令仍有效, 知道它的人自己改一次口令, 设定码就作废了。
+// 「下次登录必须改口令」(PasswordRecord.MustChange) 只给 Admin.Bootstrap 的初始口令用: 它挡不住已经拿到旧口令的人 ——
+// 谁先登录, 谁就设成了自己的口令。
 //
 // 发信: 要发信的对外流程 (注册、找回) 在任何账号查找之前先问发信能不能用 (没配、或 MessageAvailability 说不能用 →
 // CodeDeliveryUnavailable); 码的签发与投递、各种通知都在请求之外做, 失败只发事件, 库不重试。信按 messages.Catalog

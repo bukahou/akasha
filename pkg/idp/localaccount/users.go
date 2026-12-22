@@ -77,7 +77,7 @@ type NewLocalUser struct {
 }
 
 // LocalUserCreator 建本地账号 (开注册、邀请、管理员建号时)。撞唯一约束时返回 NewError(CodeUsernameTaken /
-// CodeEmailTaken, …)。
+// CodeEmailTaken, …)。不要写口令列 (占位值也不要): 口令接着由 PasswordStore.SavePassword 写, 它只认「此刻没有口令」。
 type LocalUserCreator interface {
 	CreateLocalUser(ctx context.Context, u NewLocalUser) (account.UserID, error)
 }
@@ -109,13 +109,17 @@ type PasswordRecord struct {
 
 // PasswordStore 口令的存取 (开口令时)。应用可以读写自己的列, 也可以用库的 sqlstore。实现跑一遍
 // localaccounttest.RunPasswordStore。
+//
+// 应用不经本模块、自己去掉一个账号的口令时, 要一并删掉它待用的码 (CodeStore.DeleteCodesBySubject): 没有口令的账号凭设定码
+// 就能设口令, 之前因口令换过而作废的设定码会重新可用。
 type PasswordStore interface {
 	// LoadPassword 没有口令时返回空的记录, 不是错误。userID 为空时同样返回空记录、不报错, 且要像查一个不存在的编号
 	// 那样真的查一次: 登录名找不到人时库也调它一次, 让请求路径上的调用与耗时不随账号在不在而变。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
 	// SavePassword 设口令: 只在存着的口令仍是 oldHash (作判断时 LoadPassword 读到的那一份) 时, 把 rec 整份写进去; 写了返回
-	// true。oldHash 为空 = 此刻必须没有口令, 口令列是 NULL 或空串都算。对不上 (口令被换了、被去掉了, 或已经有了) 时返回
-	// false、不报错, 一个字段都不动。必须是单条带条件的写, 按受影响行数判, 不能先读再写:
+	// true。oldHash 为空 = 此刻必须没有口令, 口令列是 NULL 或空串都算 (LoadPassword 当成没有的, 这里也要当成没有)。对不上
+	// (口令被换了、被去掉了, 或已经有了) 时返回 false、不报错, 一个字段都不动。必须是单条带条件的写, 按受影响行数判, 不能先读
+	// 再写:
 	//
 	//	UPDATE users SET password_hash = ?, … WHERE id = ? AND COALESCE(password_hash, '') = ?
 	//

@@ -36,8 +36,8 @@ type SetupRequest struct {
 	UserID   account.UserID
 	Reason   SetupReason
 	Delivery SetupDelivery
-	// RevokeNow 立即去掉旧口令并踢掉全部会话、推进纪元 (怀疑被盗时用); 否则旧口令在设定码被用掉之前仍有效, 本人在这期间
-	// 自己换了口令 (改口令、找回) 时设定码作废
+	// RevokeNow 立即去掉旧口令、作废停在待办上的登录, 踢掉全部会话并推进纪元。怀疑口令被盗时必须设它: 不设的话旧口令在设定码
+	// 被用掉之前仍有效, 而口令一换设定码就作废 —— 知道旧口令的人自己改一次口令, 这个设定码就用不了了
 	RevokeNow bool
 }
 

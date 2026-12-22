@@ -128,11 +128,14 @@ func (a *Accounts) staleCredential(ctx context.Context, userID account.UserID, r
 
 // saveFirstPassword 给刚建好的账号写第一个口令。它不该已经有口令 (建号的实现自己写了口令列): 按配置错误报。
 func (a *Accounts) saveFirstPassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error {
-	err := a.savePassword(ctx, userID, "", rec)
-	if errors.Is(err, errPasswordMoved) {
+	written, err := a.cfg.Passwords.SavePassword(ctx, userID, "", rec)
+	switch {
+	case err != nil:
+		return wrapError(CodeLookupUnavailable, "写入口令失败 (账号已建好, 没有口令)", err)
+	case !written:
 		return configErr("刚建好的账号已经有口令: CreateLocalUser 不要写口令列")
 	}
-	return err
+	return nil
 }
 
 // revoker 吊销会话用哪个: 库管的会话, 或应用给的吊销接口; 都没有时为 nil (只靠吊销纪元与有效期)。
