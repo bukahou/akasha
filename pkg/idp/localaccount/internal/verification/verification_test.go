@@ -100,8 +100,13 @@ func TestVerify_根本没有不计次(t *testing.T) {
 			t.Fatalf("不存在的主体原因应为 NotFound, 得到 %v", err)
 		}
 	}
-	if store.seq != 0 {
-		t.Fatal("对不存在的主体不该写任何东西")
+	for _, r := range store.rows {
+		if r.rec.Subject == "nobody@example.com" {
+			t.Fatal("对不存在的主体不该写它名下的东西")
+		}
+	}
+	if store.seq != 1 {
+		t.Fatalf("占位的行只写一次, 之后只计次, 得到 %d 行", store.seq)
 	}
 }
 

@@ -118,7 +118,9 @@ func (p Policy) resolve() (Policy, error) {
 	c.FailureLimit = orInt(c.FailureLimit, 10)
 	c.FailureWindow = orDur(c.FailureWindow, 24*time.Hour)
 	c.SetupTTL = orDur(c.SetupTTL, 24*time.Hour)
-	c.SetupMaxAttempts = orInt(c.SetupMaxAttempts, 5)
+	if c.SetupMaxAttempts < 0 {
+		return p, policyErr("Codes.SetupMaxAttempts 不得为负")
+	}
 
 	f := &p.Flows
 	f.TTL = orDur(f.TTL, 10*time.Minute)
@@ -166,7 +168,7 @@ func (p Policy) resolve() (Policy, error) {
 	}
 	for name, n := range map[string]int{
 		"Login.Threshold": l.Threshold, "Login.SourceThreshold": l.SourceThreshold, "Codes.MaxAttempts": c.MaxAttempts, "Codes.FailureLimit": c.FailureLimit,
-		"Codes.SetupMaxAttempts": c.SetupMaxAttempts, "Flows.MaxFailures": f.MaxFailures,
+		"Flows.MaxFailures":        f.MaxFailures,
 		"Password.HashConcurrency": pw.HashConcurrency, "SendConcurrency": p.SendConcurrency,
 	} {
 		if n <= 0 {

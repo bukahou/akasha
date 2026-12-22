@@ -109,7 +109,8 @@ type CodeRecord = verification.Record
 const MaxCodePayloadBytes = verification.MaxPayloadBytes
 
 // CodeStore 验证码与设定码。参数里只有哈希, 「存明文」在类型上写不出来; 哈希是 32 字节的 HMAC-SHA256。
-// 用途最长 MaxCodePurposeBytes 字节, 主体最长 MaxCodeSubjectBytes 字节; 一个 (用途, 主体) 只有一行。
+// 用途最长 MaxCodePurposeBytes 字节, 主体最长 MaxCodeSubjectBytes 字节; 一个 (用途, 主体) 只有一行。主体不都是用户编号:
+// 也有地址, 与以 NUL 开头的占位 (每个进程每种用途十几行, 一天过期) —— 不要给它加指向用户表的外键。
 type CodeStore interface {
 	// IssueCode 写入一条新记录 (次数从 0 起), 返回存储生成的新编号。同 (主体, 用途) 的旧行就此作废: 一人一码, 重发即覆盖,
 	// 旧编号不能再计次、再消费, 也动不到新的这条。

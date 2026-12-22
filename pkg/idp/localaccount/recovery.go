@@ -145,7 +145,7 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
 	}
-	subject := noAccountSubject
+	subject := noAccountSubject(address)
 	if userID != "" && stored != "" {
 		subject = string(userID)
 	}

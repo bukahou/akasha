@@ -2,6 +2,8 @@ package localaccount
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -10,11 +12,15 @@ import (
 
 // noAccountSubject 找不到账号时拿去查码的主体: 不会是任何用户编号 (以 NUL 开头), 查出来一定是「根本没有」。
 // 找得到与找不到的人走同样的存储调用, 请求路径上的调用次数 (SQL 后端上每次是一次往返) 不随账号在不在而变。
-const noAccountSubject = "\x00no-account"
+// submitted 是提交的登录名或地址: 不同的名字用不同的主体, 占位的计次不都排在同一行上。
+func noAccountSubject(submitted string) string {
+	sum := sha256.Sum256([]byte(submitted))
+	return "\x00no-account:" + hex.EncodeToString(sum[:8])
+}
 
 // sourceGate 凭码设口令的路径 (找回完成、凭设定码设口令) 的来源维度限次, 与登录共用来源维度的计数与门槛。
-// 码自己有按行与累计的上限, 这里挡的是「一个来源对很多地址、登录名逐个试」: 「根本没有」的码不给那一行计次,
-// 不按来源计的话这样的试探什么都不消耗。同样先计数、后判定 (见 attempts.LoginRules)。
+// 六位的码自己有按行与累计的上限, 这里挡的是「一个来源对很多地址、登录名逐个试」: 「根本没有」的码不计在任何账号头上,
+// 不按来源计的话这样的试探什么都不消耗。设定码不按码限次, 只有这一道。同样先计数、后判定 (见 attempts.LoginRules)。
 type sourceGate struct {
 	a      *Accounts
 	rules  attempts.LoginRules

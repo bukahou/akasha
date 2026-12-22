@@ -156,8 +156,10 @@ type CodePolicy struct {
 	// 码一律无效直到窗口过去或成功一次。0 = 10 次、24 小时。
 	FailureLimit  int
 	FailureWindow time.Duration
-	// SetupTTL、SetupMaxAttempts 设定码: 0 = 24 小时、5 次。
-	SetupTTL         time.Duration
+	// SetupTTL 设定码的有效期: 0 = 24 小时。
+	SetupTTL time.Duration
+	// SetupMaxAttempts 一个设定码最多试几次: 0 = 不限 (默认)。它是 128 位随机数, 猜不中, 由来源维度挡就够了; 限了次数,
+	// 知道登录名的人连交几次错码就能把本人手里的那张作废。
 	SetupMaxAttempts int
 }
 

@@ -257,7 +257,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if err != nil {
 		return nil, err
 	}
-	subject := noAccountSubject
+	subject := noAccountSubject(req.Identifier)
 	if userID != "" {
 		subject = string(userID)
 	}

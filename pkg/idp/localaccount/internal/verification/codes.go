@@ -9,7 +9,8 @@ import (
 
 // Codes 码的签发、校验与消费。
 type Codes struct {
-	o Options
+	o      Options
+	decoys *decoyRows
 }
 
 // minKeyBytes HMAC 密钥的下限。6 位码只有 10^6 种可能, 库泄露时裸哈希瞬间可破;
@@ -23,8 +24,10 @@ func NewCodes(o Options) (*Codes, error) {
 		return nil, fmt.Errorf("%w: 没有存储", ErrConfig)
 	case len(o.Current) < minKeyBytes:
 		return nil, fmt.Errorf("%w: HMAC 密钥至少 %d 字节", ErrConfig, minKeyBytes)
-	case o.TTL <= 0 || o.MaxAttempts <= 0:
-		return nil, fmt.Errorf("%w: 有效期与尝试上限必须为正", ErrConfig)
+	case o.TTL <= 0:
+		return nil, fmt.Errorf("%w: 有效期必须为正", ErrConfig)
+	case o.MaxAttempts < 0 || o.MaxAttempts == 0 && o.Format != FormatSetup:
+		return nil, fmt.Errorf("%w: 尝试上限必须为正 (只有设定码可以不限)", ErrConfig)
 	case o.Failures != nil && o.FailureLimit <= 0:
 		return nil, fmt.Errorf("%w: 跨重发累计的失败上限必须为正", ErrConfig)
 	case o.Format != FormatDigits && o.Format != FormatSetup:
@@ -37,7 +40,11 @@ func NewCodes(o Options) (*Codes, error) {
 			return nil, fmt.Errorf("%w: 旧的 HMAC 密钥至少 %d 字节", ErrConfig, minKeyBytes)
 		}
 	}
-	return &Codes{o: o}, nil
+	decoys, err := newDecoyRows()
+	if err != nil {
+		return nil, err
+	}
+	return &Codes{o: o, decoys: decoys}, nil
 }
 
 // Issue 生成一个码并写入, 返回明文码 (只交给投递或交回调用方)。签发只用当前密钥。
@@ -61,8 +68,10 @@ func FailureKey(purpose, subject string) string { return "code:" + purpose + ":"
 //
 // 先占名额、后比对: 找到这一行之后先给它原子地计一次, 按返回的值判是否已到上限 (到了就不比对); 跨重发的累计同样
 // 先计一次再判。「先读出试了几次、比对、不对才计」会让同一时刻到达的一批猜测都读到同一个旧值、全部被比对。
-// 「根本没有」(这个用途与主体下没有待用的码) 与已过期的不计次。按行的计次存不进去时不比对 (存储错误):
-// 6 位的码不计次就等于不限次。
+// 按行的计次存不进去时不比对 (存储错误): 6 位的码不计次就等于不限次。不限次的码 (Options.MaxAttempts 为 0) 不按行计。
+//
+// 「根本没有」(这个用途与主体下没有待用的码)、已过期与已到上限的, 该计的那几次记在占位的行与键上 (见 decoy.go):
+// 不论是哪一种, 存储往返的次数都相同。
 func (c *Codes) Verify(ctx context.Context, purpose, subject, code string) (Proof, error) {
 	code = c.canonical(code)
 	if code == "" {
@@ -73,26 +82,41 @@ func (c *Codes) Verify(ctx context.Context, purpose, subject, code string) (Proo
 	if err != nil {
 		return Proof{}, fmt.Errorf("%w: 查询: %w", ErrStore, err)
 	}
+	var refused Reason // 不比对就拒绝的原因; 0 = 要比对
 	switch {
 	case !found:
-		return Proof{}, &InvalidError{Reason: ReasonNotFound}
+		refused = ReasonNotFound
 	case !now.Before(rec.ExpiresAt):
-		return Proof{}, &InvalidError{Reason: ReasonExpired}
+		refused = ReasonExpired
 	}
-	n, err := c.o.Store.BumpCodeAttempts(ctx, rec.ID)
-	if err != nil {
-		return Proof{}, fmt.Errorf("%w: 计次: %w", ErrStore, err)
+	attempt := 0
+	if c.o.MaxAttempts > 0 {
+		if refused == 0 {
+			attempt, err = c.o.Store.BumpCodeAttempts(ctx, rec.ID)
+		} else {
+			err = c.bumpDecoy(ctx, purpose, subject)
+		}
+		if err != nil {
+			return Proof{}, fmt.Errorf("%w: 计次: %w", ErrStore, err)
+		}
+		if attempt > c.o.MaxAttempts {
+			refused = ReasonExhausted
+		}
 	}
-	if n > c.o.MaxAttempts {
-		return Proof{}, &InvalidError{Reason: ReasonExhausted}
+	failures := FailureKey(purpose, subject)
+	if refused != 0 {
+		failures = decoyFailureKey(purpose, subject)
 	}
-	total, countErr := c.bumpCumulative(ctx, purpose, subject, now)
+	total, countErr := c.bumpCumulative(ctx, failures, now)
+	if refused != 0 {
+		return Proof{}, &InvalidError{Reason: refused, CountErr: countErr}
+	}
 	if countErr == nil && c.o.Failures != nil && total > c.o.FailureLimit {
 		return Proof{}, &InvalidError{Reason: ReasonExhausted}
 	}
 	if !c.matches(hash, purpose, subject, code) {
 		ie := &InvalidError{Reason: ReasonMismatch, CountErr: countErr}
-		if n >= c.o.MaxAttempts || (countErr == nil && c.o.Failures != nil && total >= c.o.FailureLimit) {
+		if c.o.MaxAttempts > 0 && attempt >= c.o.MaxAttempts || (countErr == nil && c.o.Failures != nil && total >= c.o.FailureLimit) {
 			ie.Reason = ReasonExhausted
 		}
 		return Proof{}, ie
@@ -113,13 +137,13 @@ func (c *Codes) matches(stored []byte, purpose, subject, code string) bool {
 	return false
 }
 
-// bumpCumulative 给这个 (用途, 主体) 的跨重发累计先计一次, 返回计之后、当前窗口内的值。
+// bumpCumulative 给跨重发累计的键先计一次, 返回计之后、当前窗口内的值。
 // 计数存储出错时 fail-open (仍有按行的上限兜着), 错误带出去给门面留痕。
-func (c *Codes) bumpCumulative(ctx context.Context, purpose, subject string, now time.Time) (int, error) {
+func (c *Codes) bumpCumulative(ctx context.Context, key string, now time.Time) (int, error) {
 	if c.o.Failures == nil {
 		return 0, nil
 	}
-	return c.o.Failures.BumpFailures(ctx, FailureKey(purpose, subject), now)
+	return c.o.Failures.BumpFailures(ctx, key, now)
 }
 
 // Consume 认领 (一次性消费): 业务写入之前调, 成功才写。并发下只有一方成功, 其余得到 ErrAlreadyConsumed。
