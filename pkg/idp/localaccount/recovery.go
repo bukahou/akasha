@@ -2,6 +2,7 @@ package localaccount
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -103,7 +104,7 @@ type RecoveryCompletion struct {
 // throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
 // 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻的
 // 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻的口令仍是发码时的那一份吗 (发码之后换过、或被管理员
-// 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 → 写口令 → 吊销全部会话并推进纪元 →
+// 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 → 写口令 (上一步读到的那一份仍在才写) → 吊销全部会话并推进纪元 →
 // 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
 func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*Step, error) {
 	a := r.a
@@ -200,7 +201,8 @@ func (c codeReset) superseded(current string) bool {
 
 // resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 发码之后口令换过的码已作废 (superseded →
 // invalid_code, 什么都不写) → 新口令过完整的策略 → 认领码 (认领不到 →
-// invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 →
+// invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 (比对之后口令又换了 →
+// invalid_code, 不写) →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
 func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, by codeReset) (*Step, error) {
@@ -227,7 +229,10 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, err
 	}
 	at := a.now()
-	if err := a.savePassword(ctx, user.ID, hash, at); err != nil {
+	if err := a.savePassword(ctx, user.ID, rec.Hash, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
+		if errors.Is(err, errPasswordMoved) {
+			return nil, newError(CodeInvalidCode, "码无效或已过期")
+		}
 		return nil, err
 	}
 	revoked, _ := a.kickSessions(ctx, user.ID, "", at)

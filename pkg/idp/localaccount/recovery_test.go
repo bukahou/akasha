@@ -293,9 +293,7 @@ func TestRecovery_发码之后口令换过(t *testing.T) {
 		"登录后必须改口令": func(t *testing.T, h *harness, id account.UserID) {
 			rec := h.dir.password(id)
 			rec.MustChange = true
-			if err := h.dir.SavePassword(ctx, id, rec); err != nil {
-				t.Fatal(err)
-			}
+			h.dir.setPassword(id, rec)
 			step, err := h.signIn("alice", strongPassword)
 			if err != nil {
 				t.Fatal(err)

@@ -22,7 +22,7 @@ type Dialect struct {
 
 // queries 两种方言写法不同的语句。
 type queries struct {
-	savePassword, putFlow, bumpCounter, issueCode, advanceEpoch string
+	putFlow, bumpCounter, issueCode, advanceEpoch string
 }
 
 // SQLite SQLite 3.35 起 (用到 RETURNING 与 ON CONFLICT DO UPDATE)。连接的设置同 store/sqlstore 的包说明
@@ -30,9 +30,6 @@ type queries struct {
 var SQLite = Dialect{
 	name: "sqlite", steps: sqliteSteps, returning: true,
 	q: queries{
-		savePassword: `INSERT INTO idp_local_passwords (user_id, password_hash, must_change, changed_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT (user_id) DO UPDATE SET password_hash = excluded.password_hash, must_change = excluded.must_change,
-			changed_at = excluded.changed_at`,
 		putFlow: `INSERT INTO idp_local_flows (flow_key, value, nonce, expires_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT (flow_key) DO UPDATE SET value = excluded.value, nonce = excluded.nonce, expires_at = excluded.expires_at`,
 		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, last_fail_at) VALUES (?, ?, 1, ?, ?)
@@ -57,8 +54,6 @@ var MySQL = Dialect{
 	name: "mysql", steps: mysqlSteps, repeatUpsertArgs: true,
 	q: queries{
 		// ON DUPLICATE KEY UPDATE 里不用 VALUES() (MySQL 8.0.20 起弃用、TiDB 照旧支持): 参数传两遍
-		savePassword: `INSERT INTO idp_local_passwords (user_id, password_hash, must_change, changed_at) VALUES (?, ?, ?, ?)
-			ON DUPLICATE KEY UPDATE password_hash = ?, must_change = ?, changed_at = ?`,
 		putFlow: `INSERT INTO idp_local_flows (flow_key, value, nonce, expires_at) VALUES (?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE value = ?, nonce = ?, expires_at = ?`,
 		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, last_fail_at) VALUES (?, ?, 1, ?, ?)

@@ -42,7 +42,7 @@ func TestSignIn_就地升级不覆盖并发的改口令(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip.then = func() {
-		_ = h.dir.SavePassword(context.Background(), id, localaccount.PasswordRecord{Hash: newHash, ChangedAt: h.clk.now()})
+		h.dir.setPassword(id, localaccount.PasswordRecord{Hash: newHash, ChangedAt: h.clk.now()})
 	}
 	step, err := h.signIn("alice", "old leaked passphrase")
 	mustDone(t, step, err, id)

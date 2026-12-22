@@ -149,8 +149,8 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	if err != nil {
 		return "", err
 	}
-	if err := a.cfg.Passwords.SavePassword(ctx, id, PasswordRecord{Hash: hash, MustChange: !req.SkipMustChange, ChangedAt: a.now()}); err != nil {
-		return "", wrapError(CodeLookupUnavailable, "写入口令失败 (账号已建好, 没有口令)", err)
+	if err := a.saveFirstPassword(ctx, id, PasswordRecord{Hash: hash, MustChange: !req.SkipMustChange, ChangedAt: a.now()}); err != nil {
+		return "", err
 	}
 	a.emit(ctx, audit.Event{Kind: audit.AccountBootstrapped, UserID: id})
 	return id, nil

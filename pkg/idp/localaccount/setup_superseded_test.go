@@ -37,9 +37,7 @@ func TestSetup_发码之后口令换过(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := h.dir.SavePassword(ctx, id, localaccount.PasswordRecord{Hash: hash, ChangedAt: h.clk.now()}); err != nil {
-				t.Fatal(err)
-			}
+			h.dir.setPassword(id, localaccount.PasswordRecord{Hash: hash, ChangedAt: h.clk.now()})
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

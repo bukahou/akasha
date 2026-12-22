@@ -2,6 +2,7 @@ package localaccount
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -32,8 +33,8 @@ type PasswordChanged struct {
 // Change 改口令。
 //
 // 顺序: 核对旧口令 (与登录共用账号维度的计数; 用户不存在、没有口令与口令不对同一个回答, 耗时相同) → 账号可用吗 →
-// 新口令过完整的策略 → 写入 (哈希与修改时刻一起) → 吊销其它会话 (留下 KeepSession) 并推进吊销纪元 → 事件与通知。
-// 吊销失败不回滚口令, 只发事件。
+// 新口令过完整的策略 → 写入 (哈希与修改时刻一起; 核对之后口令已被换了或去掉了 → 与旧口令不对同一个回答, 什么都不写) →
+// 吊销其它会话 (留下 KeepSession) 并推进吊销纪元 → 事件与通知。吊销失败不回滚口令, 只发事件。
 func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*PasswordChanged, error) {
 	a := p.a
 	if a.hasher == nil {
@@ -42,7 +43,8 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 	if req.UserID == "" {
 		return nil, newError(CodeInvalidRequest, "改口令要带用户编号")
 	}
-	if _, _, err := a.reverifyPassword(ctx, req.UserID, req.Current); err != nil {
+	rec, _, err := a.reverifyPassword(ctx, req.UserID, req.Current)
+	if err != nil {
 		return nil, err
 	}
 	user, err := a.cfg.Users.GetLocalUser(ctx, req.UserID)
@@ -52,12 +54,16 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.replacePassword(ctx, req.UserID, req.New, req.KeepSession)
+	out, err := a.replacePassword(ctx, req.UserID, rec.Hash, req.New, req.KeepSession)
+	if errors.Is(err, errPasswordMoved) {
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	return out, err
 }
 
 // replacePassword 改口令的后半段 (改口令、登录后的「必须改口令」): 新口令过策略 → 写入 → 吊销其它会话 (留下 keep) 并推进纪元 →
-// 事件与通知。
-func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, plain, keep string) (*PasswordChanged, error) {
+// 事件与通知。oldHash 是作判断时读到的那一份; 写的时候已经不是它了 → errPasswordMoved, 什么都不写。
+func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, oldHash, plain, keep string) (*PasswordChanged, error) {
 	ids, err := a.listIdentifiers(ctx, userID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -67,7 +73,7 @@ func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, p
 		return nil, err
 	}
 	at := a.now()
-	if err := a.savePassword(ctx, userID, hash, at); err != nil {
+	if err := a.savePassword(ctx, userID, oldHash, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
 		return nil, err
 	}
 	out := &PasswordChanged{Advice: advice}

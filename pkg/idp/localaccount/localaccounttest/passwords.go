@@ -2,7 +2,9 @@ package localaccounttest
 
 import (
 	"context"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
@@ -24,6 +26,14 @@ func RunPasswordStore(t *testing.T, factory func(t *testing.T) PasswordFixture) 
 
 type passwordCase = storeCase[PasswordFixture]
 
+// mustSave 设口令, 应当写成。
+func mustSave(ctx context.Context, f PasswordFixture, id account.UserID, oldHash string, rec localaccount.PasswordRecord) error {
+	if ok, err := f.Store.SavePassword(ctx, id, oldHash, rec); err != nil || !ok {
+		return failf("旧哈希 %q 对得上, SavePassword 应写 (true), 得到 (%v, %v)", oldHash, ok, err)
+	}
+	return nil
+}
+
 var passwordCases = []passwordCase{
 	{"没有口令、空编号: 空记录且无错", func(ctx context.Context, f PasswordFixture, _ *Clock) error {
 		id, err := f.Seed(ctx)
@@ -44,7 +54,7 @@ var passwordCases = []passwordCase{
 			return err
 		}
 		want := localaccount.PasswordRecord{Hash: "$argon2id$opaque-1", MustChange: true, ChangedAt: Base}
-		if err := f.Store.SavePassword(ctx, id, want); err != nil {
+		if err := mustSave(ctx, f, id, "", want); err != nil {
 			return err
 		}
 		got, err := f.Store.LoadPassword(ctx, id)
@@ -53,16 +63,93 @@ var passwordCases = []passwordCase{
 		}
 		return nil
 	}},
+	{"SavePassword 只在存的仍是旧哈希时写, 对不上时一个字段都不动", func(ctx context.Context, f PasswordFixture, _ *Clock) error {
+		id, err := f.Seed(ctx)
+		if err != nil {
+			return err
+		}
+		later := Base.Add(time.Hour)
+		// refused 这一次写应当不写 (false、无错), 存着的仍是 want
+		refused := func(why, oldHash string, want localaccount.PasswordRecord) error {
+			ok, err := f.Store.SavePassword(ctx, id, oldHash, localaccount.PasswordRecord{Hash: "overwritten", MustChange: !want.MustChange, ChangedAt: later})
+			if err != nil || ok {
+				return failf("%s: 应不写 (false) 且无错, 得到 (%v, %v): 先写的一方会被盖掉", why, ok, err)
+			}
+			got, err := f.Store.LoadPassword(ctx, id)
+			if err != nil || got.Hash != want.Hash || got.MustChange != want.MustChange || !sameSecond(got.ChangedAt, want.ChangedAt) {
+				return failf("%s: 没写时一个字段都不能动, 存着的变成了 %+v (%v), 原来是 %+v", why, got, err, want)
+			}
+			return nil
+		}
+		if err := refused("没有口令, 交来的旧哈希不为空", "removed", localaccount.PasswordRecord{}); err != nil {
+			return err
+		}
+		first := localaccount.PasswordRecord{Hash: "first", MustChange: true, ChangedAt: Base}
+		if err := mustSave(ctx, f, id, "", first); err != nil {
+			return err
+		}
+		if err := refused("已有口令, 旧哈希为空", "", first); err != nil {
+			return err
+		}
+		if err := refused("已有口令, 旧哈希是别的", "stale", first); err != nil {
+			return err
+		}
+		second := localaccount.PasswordRecord{Hash: "second", ChangedAt: later}
+		if err := mustSave(ctx, f, id, "first", second); err != nil {
+			return err
+		}
+		if err := refused("换过之后再拿原来的旧哈希", "first", second); err != nil {
+			return err
+		}
+		if err := f.Store.RemovePassword(ctx, id); err != nil {
+			return err
+		}
+		if err := refused("口令已去掉, 旧哈希是去掉之前的", "second", localaccount.PasswordRecord{}); err != nil {
+			return err
+		}
+		// 去掉之后可以再设 (凭设定码设口令)
+		return mustSave(ctx, f, id, "", first)
+	}},
+	{"并发 SavePassword 拿着同一份旧哈希只成功一次", func(ctx context.Context, f PasswordFixture, _ *Clock) error {
+		id, err := f.Seed(ctx)
+		if err != nil {
+			return err
+		}
+		oldHash := ""
+		for _, round := range []string{"没有口令时", "有口令时"} {
+			const n = 8
+			winners := make(chan string, n)
+			if err := parallel(n, func(i int) error {
+				hash := "concurrent-" + strconv.Itoa(len(oldHash)) + "-" + strconv.Itoa(i)
+				ok, err := f.Store.SavePassword(ctx, id, oldHash, localaccount.PasswordRecord{Hash: hash, ChangedAt: Base})
+				if ok {
+					winners <- hash
+				}
+				return err
+			}); err != nil {
+				return err
+			}
+			if len(winners) != 1 {
+				return failf("%s: 并发 %d 次写成了 %d 次 (应恰好 1 次)", round, n, len(winners))
+			}
+			won := <-winners
+			if got, err := f.Store.LoadPassword(ctx, id); err != nil || got.Hash != won {
+				return failf("%s: 报写成的是 %q, 存着的是 %+v (%v)", round, won, got, err)
+			}
+			oldHash = won
+		}
+		return nil
+	}},
 	{"UpgradePasswordHash 只在存的仍是旧哈希时换, 不动 MustChange 与修改时刻", func(ctx context.Context, f PasswordFixture, _ *Clock) error {
 		id, err := f.Seed(ctx)
 		if err != nil {
 			return err
 		}
-		if err := f.Store.SavePassword(ctx, id, localaccount.PasswordRecord{Hash: "old", MustChange: true, ChangedAt: Base}); err != nil {
+		if err := mustSave(ctx, f, id, "", localaccount.PasswordRecord{Hash: "old", MustChange: true, ChangedAt: Base}); err != nil {
 			return err
 		}
 		// 校验之后、写回之前本人改了口令
-		if err := f.Store.SavePassword(ctx, id, localaccount.PasswordRecord{Hash: "changed", ChangedAt: Base}); err != nil {
+		if err := mustSave(ctx, f, id, "old", localaccount.PasswordRecord{Hash: "changed", ChangedAt: Base}); err != nil {
 			return err
 		}
 		if ok, err := f.Store.UpgradePasswordHash(ctx, id, "old", "upgraded-old"); err != nil || ok {
@@ -71,7 +158,7 @@ var passwordCases = []passwordCase{
 		if got, _ := f.Store.LoadPassword(ctx, id); got.Hash != "changed" {
 			return failf("并发的改口令被升级覆盖了: %+v", got)
 		}
-		if err := f.Store.SavePassword(ctx, id, localaccount.PasswordRecord{Hash: "legacy", MustChange: true, ChangedAt: Base}); err != nil {
+		if err := mustSave(ctx, f, id, "changed", localaccount.PasswordRecord{Hash: "legacy", MustChange: true, ChangedAt: Base}); err != nil {
 			return err
 		}
 		if ok, err := f.Store.UpgradePasswordHash(ctx, id, "legacy", "current"); err != nil || !ok {
@@ -94,7 +181,7 @@ var passwordCases = []passwordCase{
 		if err != nil {
 			return err
 		}
-		if err := f.Store.SavePassword(ctx, id, localaccount.PasswordRecord{Hash: "h", ChangedAt: Base}); err != nil {
+		if err := mustSave(ctx, f, id, "", localaccount.PasswordRecord{Hash: "h", ChangedAt: Base}); err != nil {
 			return err
 		}
 		for range 2 {

@@ -113,7 +113,15 @@ type PasswordStore interface {
 	// LoadPassword 没有口令时返回空的记录, 不是错误。userID 为空时同样返回空记录、不报错, 且要像查一个不存在的编号
 	// 那样真的查一次: 登录名找不到人时库也调它一次, 让请求路径上的调用与耗时不随账号在不在而变。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
-	SavePassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error
+	// SavePassword 设口令: 只在存着的口令仍是 oldHash (作判断时 LoadPassword 读到的那一份) 时, 把 rec 整份写进去; 写了返回
+	// true。oldHash 为空 = 此刻必须没有口令, 口令列是 NULL 或空串都算。对不上 (口令被换了、被去掉了, 或已经有了) 时返回
+	// false、不报错, 一个字段都不动。必须是单条带条件的写, 按受影响行数判, 不能先读再写:
+	//
+	//	UPDATE users SET password_hash = ?, … WHERE id = ? AND COALESCE(password_hash, '') = ?
+	//
+	// 核对 (旧口令、码) 与写入之间隔着一次哈希, 开了泄露检查时还隔着一次外部请求: 这期间本人改了口令、或管理员去掉了口令,
+	// 无条件的写会把先写的那一方盖掉。
+	SavePassword(ctx context.Context, userID account.UserID, oldHash string, rec PasswordRecord) (bool, error)
 	// UpgradePasswordHash 就地升级 (登录成功时把存量哈希换成当前的算法与参数): 只在存的哈希仍是 oldHash 时换成 newHash,
 	// MustChange 与 ChangedAt 不动; 换了返回 true。必须是单条带条件的写 (UPDATE … SET hash = ? WHERE id = ? AND hash = ?,
 	// 按受影响行数判): 校验与写回之间隔着一次完整的哈希, 这期间本人改了口令、或管理员去掉了口令, 无条件的写回会把旧口令

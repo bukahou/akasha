@@ -86,6 +86,13 @@ func (d *directory) setMustChange(id account.UserID) {
 	d.rows[id].password.MustChange = true
 }
 
+// setPassword 应用自己直接写口令列 (不经 PasswordStore 的条件)。
+func (d *directory) setPassword(id account.UserID, rec localaccount.PasswordRecord) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rows[id].password = rec
+}
+
 func (d *directory) password(id account.UserID) localaccount.PasswordRecord {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -304,14 +311,19 @@ func (d *directory) LoadPassword(_ context.Context, id account.UserID) (localacc
 	return localaccount.PasswordRecord{}, nil
 }
 
-func (d *directory) SavePassword(_ context.Context, id account.UserID, rec localaccount.PasswordRecord) error {
+// SavePassword 只在存的仍是 oldHash (空 = 没有口令) 时写。
+func (d *directory) SavePassword(_ context.Context, id account.UserID, oldHash string, rec localaccount.PasswordRecord) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failSave {
-		return errStoreDown
+		return false, errStoreDown
 	}
-	d.rows[id].password = rec
-	return nil
+	r, ok := d.rows[id]
+	if !ok || r.password.Hash != oldHash {
+		return false, nil
+	}
+	r.password = rec
+	return true, nil
 }
 
 // UpgradePasswordHash 只在存的仍是 oldHash 时换。

@@ -33,7 +33,7 @@ type stubPasswords struct{}
 func (stubPasswords) LoadPassword(context.Context, account.UserID) (PasswordRecord, error) {
 	panic("构造期不该读口令")
 }
-func (stubPasswords) SavePassword(context.Context, account.UserID, PasswordRecord) error {
+func (stubPasswords) SavePassword(context.Context, account.UserID, string, PasswordRecord) (bool, error) {
 	panic("构造期不该写口令")
 }
 func (stubPasswords) RemovePassword(context.Context, account.UserID) error {

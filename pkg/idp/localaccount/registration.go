@@ -140,7 +140,7 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 		return nil, creatorError(err)
 	}
 	now := a.now()
-	if err := a.savePassword(ctx, userID, hash, now); err != nil {
+	if err := a.saveFirstPassword(ctx, userID, PasswordRecord{Hash: hash, ChangedAt: now}); err != nil {
 		return nil, err
 	}
 	a.emit(ctx, audit.Event{Kind: audit.AccountRegistered, UserID: userID, Method: string(MethodPassword)})

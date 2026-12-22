@@ -31,13 +31,30 @@ func (s *Store) LoadPassword(ctx context.Context, userID account.UserID) (locala
 	return rec, nil
 }
 
-func (s *Store) SavePassword(ctx context.Context, userID account.UserID, rec localaccount.PasswordRecord) error {
+// SavePassword 有旧口令时是一条带条件的 UPDATE; 没有旧口令时, 条件就是主键: 没有这一行才插得进去。
+func (s *Store) SavePassword(ctx context.Context, userID account.UserID, oldHash string, rec localaccount.PasswordRecord) (bool, error) {
 	changed, must := nullableUnix(rec.ChangedAt), boolInt(rec.MustChange)
-	if _, err := s.exec(ctx, s.d.q.savePassword,
-		s.d.upsertArgs([]any{string(userID), rec.Hash, must, changed}, rec.Hash, must, changed)...); err != nil {
-		return wrap("写口令", err)
+	// oldHash 为空时这一条匹配的是哈希为空的行 (本包不写这样的行, 应用搬数据时可能带进来): 它也算没有口令
+	n, err := s.exec(ctx, `UPDATE idp_local_passwords SET password_hash = ?, must_change = ?, changed_at = ? WHERE user_id = ? AND password_hash = ?`,
+		rec.Hash, must, changed, string(userID), oldHash)
+	if err != nil {
+		return false, wrap("写口令", err)
 	}
-	return nil
+	if n > 0 || oldHash != "" {
+		return n > 0, nil
+	}
+	_, insertErr := s.exec(ctx, `INSERT INTO idp_local_passwords (user_id, password_hash, must_change, changed_at) VALUES (?, ?, ?, ?)`,
+		string(userID), rec.Hash, must, changed)
+	if insertErr == nil {
+		return true, nil
+	}
+	// 各驱动报主键冲突的方式不同, 不认错误的样子: 插不进去时看这一行在不在。在 = 已经有口令 (正是自己写的那一份时算写成了:
+	// 提交之后连接断了); 不在 = 别的故障, 原样返回
+	existing, err := s.LoadPassword(ctx, userID)
+	if err != nil || existing.Hash == "" {
+		return false, wrap("写口令", insertErr)
+	}
+	return existing.Hash == rec.Hash, nil
 }
 
 // UpgradePasswordHash 一条带条件的 UPDATE: 存的仍是旧哈希才换 (并发的改口令、去掉口令不会被旧口令覆盖回去)。

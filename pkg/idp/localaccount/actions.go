@@ -88,11 +88,13 @@ func containsAction(list []RequiredAction, a RequiredAction) bool {
 }
 
 // failIfRejected 用户交错了 (口令不对、新口令不过规则、码不对、地址已被占) 计一次流程失败;
-// 别的错误 (被限、存储故障) 原样放回不计。
+// 流程已作废 (口令被别人换了) 不放回; 别的错误 (被限、存储故障) 原样放回不计。
 func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.State, err error) error {
 	switch CodeOf(err) {
 	case CodeInvalidCredentials, CodePasswordRejected, CodeInvalidCode, CodeEmailTaken:
 		return a.failStep(ctx, handle, st, err)
+	case CodeFlowExpired:
+		return err
 	default:
 		return a.restoreStep(ctx, handle, st, err)
 	}
@@ -104,7 +106,14 @@ func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, plain 
 	if a.hasher == nil {
 		return nil, configErr("没有配置口令 (Passwords)")
 	}
-	out, err := a.replacePassword(ctx, st.UserID, plain, "")
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, st.UserID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	out, err := a.replacePassword(ctx, st.UserID, rec.Hash, plain, "")
+	if errors.Is(err, errPasswordMoved) {
+		return nil, newError(CodeFlowExpired, "口令换过了, 流程已作废")
+	}
 	if err != nil {
 		return nil, err
 	}

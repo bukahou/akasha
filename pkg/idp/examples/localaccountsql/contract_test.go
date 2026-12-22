@@ -204,3 +204,34 @@ func TestStorage_存法(t *testing.T) {
 		})
 	}
 }
+
+// 设口令时没有旧口令: 哈希为空的行 (应用搬数据时带进来的) 也算没有口令; 写不进去而又没有口令时报错, 不当成「已经有口令」。
+func TestPasswords_没有旧口令(t *testing.T) {
+	for _, b := range backends {
+		if b.name == "mysql_time_zone_+09:00" {
+			continue
+		}
+		t.Run(b.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := b.open(t)
+			s := fresh(t, db, b.d, nil)
+			if _, err := db.ExecContext(ctx, "INSERT INTO idp_local_passwords (user_id, password_hash) VALUES (?, '')", "u1"); err != nil {
+				t.Fatal(err)
+			}
+			want := localaccount.PasswordRecord{Hash: "first", MustChange: true, ChangedAt: localaccounttest.Base}
+			if ok, err := s.SavePassword(ctx, "u1", "", want); err != nil || !ok {
+				t.Fatalf("哈希为空的行算没有口令, 应写成: (%v, %v)", ok, err)
+			}
+			if got, err := s.LoadPassword(ctx, "u1"); err != nil || got != want {
+				t.Fatalf("写进去的是 %+v (%v), 期望 %+v", got, err, want)
+			}
+			tooLong := localaccount.PasswordRecord{Hash: strings.Repeat("x", 256)}
+			if ok, err := s.SavePassword(ctx, "u2", "", tooLong); err == nil || ok {
+				t.Fatalf("超过列宽、又没有口令: 应报错, 得到 (%v, %v)", ok, err)
+			}
+			if got, err := s.LoadPassword(ctx, "u2"); err != nil || got.Hash != "" {
+				t.Fatalf("报了错却写进去了: %+v (%v)", got, err)
+			}
+		})
+	}
+}
