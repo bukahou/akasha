@@ -63,26 +63,27 @@ func (u *Users) GetLocalUser(ctx context.Context, id account.UserID) (*account.U
 }
 
 // FindByIdentifier 按用户名或【验证过的】邮箱找人 (没验证过的邮箱不拿来找人: 否则找回、邮箱登录会落到一个
-// 没证明过拿得到这个地址的账号上)。
+// 没证明过拿得到这个地址的账号上)。交回的 Value 是表里存着的那一个, 不是查询的写法: 换成按忽略大小写的规则比较的库时,
+// 两者会不同。
 func (u *Users) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
 	var query string
 	switch id.Kind {
 	case localaccount.IdentifierUsername:
-		query = `SELECT id FROM app_users WHERE username = ?`
+		query = `SELECT id, username FROM app_users WHERE username = ?`
 	case localaccount.IdentifierEmail:
-		query = `SELECT id FROM app_users WHERE email = ? AND email_verified = 1`
+		query = `SELECT id, email FROM app_users WHERE email = ? AND email_verified = 1`
 	default:
 		return "", localaccount.IdentifierInfo{}, false, nil
 	}
-	var userID string
-	err := u.db.QueryRowContext(ctx, query, id.Value).Scan(&userID)
+	var userID, stored string
+	err := u.db.QueryRowContext(ctx, query, id.Value).Scan(&userID, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", localaccount.IdentifierInfo{}, false, nil
 	}
 	if err != nil {
 		return "", localaccount.IdentifierInfo{}, false, fmt.Errorf("localapp: 按标识找人: %w", err)
 	}
-	return account.UserID(userID), localaccount.IdentifierInfo{Kind: id.Kind, Value: id.Value, Verified: true}, true, nil
+	return account.UserID(userID), localaccount.IdentifierInfo{Kind: id.Kind, Value: stored, Verified: true}, true, nil
 }
 
 // FindUsersByUnverifiedEmail 按邮箱找人, 没验证过的也算: 只给「凭发到这个地址的邀请设口令」用 (库只认恰好一个)。

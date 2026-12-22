@@ -105,6 +105,17 @@ func (d *directory) identifiers(id account.UserID) []localaccount.IdentifierInfo
 	return slices.Clone(d.rows[id].ids)
 }
 
+// allIdentifiers 全部账号的标识。
+func (d *directory) allIdentifiers() []localaccount.IdentifierInfo {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []localaccount.IdentifierInfo
+	for _, r := range d.rows {
+		out = append(out, r.ids...)
+	}
+	return out
+}
+
 func (d *directory) GetLocalUser(_ context.Context, id account.UserID) (*account.User, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

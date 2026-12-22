@@ -11,7 +11,8 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
-// RecoveryStart 申请找回: 码发到这个地址 (它必须是某个有口令的账号已验证的邮箱, 否则什么都不发)。
+// RecoveryStart 申请找回: 按这个地址找到有口令的账号, 码发到【账号存着的】已验证的邮箱 (大小写等写法可以与这里的不同)。
+// 找不到、没有已验证的邮箱时什么都不发。
 type RecoveryStart struct {
 	Address string
 	// Challenge 页面交上来的人机验证结果
@@ -24,6 +25,9 @@ type RecoveryStart struct {
 // 找回只给已经有口令的账号: 还没设过口令的 (管理员建的、本人还没凭设定码设)、口令被管理员去掉的 (SetupRequest.RevokeNow)、
 // 口令记录是认不出的值 (占位串) 的都不发, 由管理员用 Admin.IssueSetupCode 发设定码。所以找回只能换掉一个口令,
 // 不能给账号添上一个口令。
+//
+// 码只寄到账号存着的地址, 不寄到提交的写法那里: 应用的表按忽略大小写、忽略重音的规则找人时, 一个形近的邮箱 (别人的信箱)
+// 也找得到这个账号。
 //
 // 「地址不是任何账号的已验证邮箱」「账号停用」「账号没有口令」「存储故障」都返回 nil: 请求路径上只做一次按地址的查找,
 // 签发与投递 (以及只在找到时才做的检查) 都在请求之外, 响应与耗时都不泄露这个地址有没有账号。存储故障发事件留痕。
@@ -59,11 +63,15 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 		if err != nil || mark == "" {
 			return err
 		}
-		code, err := a.codes.Issue(ctx, string(messages.PurposeRecoverPassword), string(userID), recoveryPayload(mark, address))
+		stored, err := a.verifiedEmail(ctx, userID)
+		if err != nil || stored == "" {
+			return err
+		}
+		code, err := a.codes.Issue(ctx, string(messages.PurposeRecoverPassword), string(userID), recoveryPayload(mark, stored))
 		if err != nil {
 			return err
 		}
-		return a.deliver(ctx, messages.Message{Purpose: messages.PurposeRecoverPassword, To: address, Code: code, ValidFor: a.policy.Codes.TTL, Locale: locale})
+		return a.deliver(ctx, messages.Message{Purpose: messages.PurposeRecoverPassword, To: stored, Code: code, ValidFor: a.policy.Codes.TTL, Locale: locale})
 	})
 	return nil
 }
@@ -92,7 +100,7 @@ func parseRecoveryPayload(p string) (mark, address string) {
 
 // RecoveryCompletion 完成找回。
 type RecoveryCompletion struct {
-	// Address 申请找回时的地址 (码发往的地址)
+	// Address 申请找回时填的地址, 或收到码的那个地址: 只用来找人
 	Address     string
 	Code        string
 	NewPassword string
@@ -101,8 +109,8 @@ type RecoveryCompletion struct {
 // Complete 验码并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
 //
 // 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于退避中 →
-// throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
-// 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻的
+// throttled → 按地址找人、列出它的标识 (找不到、没有已验证的邮箱时拿一个不存在的主体照样查一次码:
+// 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻存着的
 // 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻的口令仍是发码时的那一份吗 (发码之后换过、或被管理员
 // 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 →
 // 写口令 (上面读到的那一份仍在才写) → 吊销全部会话并推进纪元 → 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
@@ -127,8 +135,16 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "按地址找人失败", err)
 	}
+	if !found || !info.Verified {
+		userID = ""
+	}
+	// 找不到人时用空编号照样查一次
+	stored, err := a.verifiedEmail(ctx, userID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
+	}
 	subject := noAccountSubject
-	if found && info.Verified {
+	if userID != "" && stored != "" {
 		subject = string(userID)
 	}
 	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeRecoverPassword, subject, req.Code)
@@ -139,7 +155,7 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 		return nil, err
 	}
 	mark, sentTo := parseRecoveryPayload(proof.Payload)
-	if sentTo != info.Value {
+	if sentTo != stored {
 		a.emit(ctx, audit.Event{Kind: audit.RecoveryAddressChanged, UserID: userID})
 		return nil, invalid
 	}

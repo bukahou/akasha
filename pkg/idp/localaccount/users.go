@@ -50,6 +50,9 @@ type IdentifierInfo struct {
 // 第三方账号, 按邮箱找到的是本地那个 (不算「不唯一」)。实现跑一遍 localaccounttest.RunIdentifierStore 与 RunLocalView。
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
+	//
+	// info.Value 是表里存着的值, 不要把查询的 id.Value 填回去: 表按忽略大小写、忽略重音的规则比较时 (MySQL 8 的默认排序规则),
+	// 查 àlice@example.com 也找得到 alice@example.com, 填回去就把别人的信箱说成了这个账号的邮箱。从同一行里把列查出来再交回。
 	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)
 	// ListIdentifiers 一个账号的全部标识 (表里只有一个邮箱列、一个用户名列的应用返回至多两条)。没有这个账号、或编号为空时
 	// 返回空列表、不报错, 且要像查一个不存在的编号那样真的查一次: 登录名找不到人时库也调它一次 (调用次数不随账号在不在而变)。
@@ -77,7 +80,8 @@ type NewLocalUser struct {
 }
 
 // LocalUserCreator 建本地账号 (开注册、邀请、管理员建号时)。撞唯一约束时返回 NewError(CodeUsernameTaken /
-// CodeEmailTaken, …)。不要写口令列 (占位值也不要): 口令接着由 PasswordStore.SavePassword 写, 它只认「此刻没有口令」。
+// CodeEmailTaken, …)。成功时一定要交回编号, 空编号按配置错误处理。
+// 不要写口令列 (占位值也不要): 口令接着由 PasswordStore.SavePassword 写, 它只认「此刻没有口令」。
 type LocalUserCreator interface {
 	CreateLocalUser(ctx context.Context, u NewLocalUser) (account.UserID, error)
 }

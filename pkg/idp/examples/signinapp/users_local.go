@@ -46,26 +46,26 @@ func (l *LocalUsers) GetLocalUser(ctx context.Context, id account.UserID) (*acco
 }
 
 // FindByIdentifier 按用户名或【验证过的】邮箱找本地账号。同一个邮箱另有一个第三方账号时, 找到的是本地那个
-// (第三方账号不在查找范围里)。
+// (第三方账号不在查找范围里)。交回的 Value 是表里存着的那一个, 不是查询的写法。
 func (l *LocalUsers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
 	var query string
 	switch id.Kind {
 	case localaccount.IdentifierUsername:
-		query = `SELECT id FROM app_users WHERE kind = 'local' AND username = ?`
+		query = `SELECT id, username FROM app_users WHERE kind = 'local' AND username = ?`
 	case localaccount.IdentifierEmail:
-		query = `SELECT id FROM app_users WHERE kind = 'local' AND email = ? AND email_verified = 1`
+		query = `SELECT id, email FROM app_users WHERE kind = 'local' AND email = ? AND email_verified = 1`
 	default:
 		return "", localaccount.IdentifierInfo{}, false, nil
 	}
-	var userID string
-	err := l.t.db.QueryRowContext(ctx, query, id.Value).Scan(&userID)
+	var userID, stored string
+	err := l.t.db.QueryRowContext(ctx, query, id.Value).Scan(&userID, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", localaccount.IdentifierInfo{}, false, nil
 	}
 	if err != nil {
 		return "", localaccount.IdentifierInfo{}, false, fmt.Errorf("signinapp: 按标识找本地账号: %w", err)
 	}
-	return account.UserID(userID), localaccount.IdentifierInfo{Kind: id.Kind, Value: id.Value, Verified: true}, true, nil
+	return account.UserID(userID), localaccount.IdentifierInfo{Kind: id.Kind, Value: stored, Verified: true}, true, nil
 }
 
 // FindUsersByUnverifiedEmail 按邮箱找本地账号, 没验证过的也算: 只给「凭发到这个地址的邀请设口令」用 (库只认恰好一个)。
