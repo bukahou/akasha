@@ -260,6 +260,13 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_DB_LOG_LEVEL` | 数据库日志级别：`silent` / `error` / `warn` / `info` | `warn` |
 | `OTEL_*` | 追踪按 OpenTelemetry 的标准环境变量配置；没配导出端点时不启用 | 不启用 |
 
+换签名私钥（公钥集以数据库为准时）按这个次序：
+
+1. 给**所有部署的所有实例**换上新私钥并重启。新公钥启动时自动登记，别的实例 30 秒内公布它。
+2. 再停用旧的那一把（给 `signing_keys` 里它那一行写 `retired_at`）。平时等它签的令牌都过期；私钥泄漏时第 1 步做完就停用。
+
+停用只对已经换过私钥的实例生效：还拿着旧私钥的实例会继续公布它、继续用它签（日志 `event=keyset.rejected`），重启时才拒绝启动。所以私钥泄漏时也要先换私钥，只停用公钥止不住；漏换一处，那一处签的令牌照样有效。
+
 ## 测试
 
 ```bash
