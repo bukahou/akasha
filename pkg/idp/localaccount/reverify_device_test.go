@@ -83,6 +83,23 @@ func TestReverify_账号被别人锁住时(t *testing.T) {
 	}
 }
 
+// 改过口令之前签的凭据在这里同样不认: 与没带一样, 被账号维度限住。
+func TestReverify_改口令之前签的不认(t *testing.T) {
+	h := newHarness(t, withDevices)
+	id := h.user("alice", "", "the first passphrase")
+	old := h.device("alice", "the first passphrase")
+	h.clk.advance(time.Minute)
+	if _, err := h.change(id, "the first passphrase", strongPassword, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.lockAccount("alice")
+	for way, run := range h.reverifyWays(id) {
+		if _, err := run(old, strongPassword); localaccount.CodeOf(err) != localaccount.CodeThrottled {
+			t.Errorf("%s: %v", way, err)
+		}
+	}
+}
+
 // 登录着的人在自己的设备上输错: 计在设备自己的键上 (与登录同一份), 到门槛照样被限, 事件写明是设备; 不计账号维度。
 func TestReverify_设备自己输错照样被限(t *testing.T) {
 	for _, way := range []string{"近期认证", "改口令"} {

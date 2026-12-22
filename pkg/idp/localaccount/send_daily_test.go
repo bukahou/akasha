@@ -1,6 +1,7 @@
 package localaccount_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -42,5 +43,27 @@ func TestSend_找回的每日名额单独算(t *testing.T) {
 	}
 	if err := h.register("zed", aliceMail); err != nil {
 		t.Errorf("找回用掉的不该占注册的: %v", err)
+	}
+}
+
+// 别的用途照旧合计: 拿同一个地址去注册与改邮箱, 加起来每天到上限为止。
+func TestSend_别的用途照旧合计(t *testing.T) {
+	h := newHarness(t)
+	bob := h.user("bob", "bob@example.com", strongPassword)
+	sent := 0
+	for i := range 40 {
+		var err error
+		if i%2 == 0 {
+			err = h.register("zed", aliceMail)
+		} else {
+			err = h.a.Identifiers.StartEmailChange(context.Background(), h.proof(bob), aliceMail)
+		}
+		if err == nil {
+			sent++
+		}
+		h.clk.advance(5 * time.Minute)
+	}
+	if limit := h.a.Policy().Send.PerAddressDaily.Limit; sent != limit {
+		t.Errorf("两种用途合计放行了 %d 封, 上限 %d", sent, limit)
 	}
 }

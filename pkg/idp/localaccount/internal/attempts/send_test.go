@@ -112,3 +112,15 @@ func TestSendLimits_Validate(t *testing.T) {
 		t.Fatal("负的次数应当报错")
 	}
 }
+
+// 单独算每日名额的键, 拿什么地址都撞不上: 地址的 @ 之前可以有冒号。
+func TestSendKeyAddressOwnDaily_与别的键不撞(t *testing.T) {
+	own := SendKeyAddressOwnDaily("recover", "a@example.com")
+	for _, address := range []string{"a@example.com", "recover:a@example.com", "recover_day:a@example.com", ":a@example.com"} {
+		for _, key := range []string{SendKeyAddressDaily(address), SendKeyAddress("recover", address), SendKeyAddress("register", address), SendKeySource(address)} {
+			if key == own {
+				t.Errorf("地址 %q 用得掉别人的名额: %q", address, key)
+			}
+		}
+	}
+}

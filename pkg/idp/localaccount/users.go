@@ -114,7 +114,8 @@ type PasswordRecord struct {
 	// MustChange 下次登录必须改口令 (得到 ActionChangePassword 这项待办)。给 Admin.Bootstrap 的初始口令用; 口令泄露时
 	// 不用它 (谁先拿旧口令登录谁就设成了自己的), 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true}
 	MustChange bool
-	// ChangedAt 最近一次设口令的时刻
+	// ChangedAt 最近一次设口令的时刻。早于它签的设备凭据不再认 (见 DeviceCredentials): 应用自己直接写口令列时也要更新它。
+	// 零值 = 不知道 (存量的行)
 	ChangedAt time.Time
 }
 
