@@ -192,12 +192,12 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 				return err
 			}
 			methods := []localaccount.MethodKind{localaccount.MethodPassword, localaccount.MethodEmailCode}
-			if _, ok, err := s.ElevateSession(ctx, other, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, Base); err != nil || ok {
+			if _, ok, err := s.ElevateSession(ctx, other, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, Base, Base); err != nil || ok {
 				return failf("别人的编号提升了我的会话 (%v, %v)", ok, err)
 			}
-			at := Base.Add(5 * time.Minute)
-			got, ok, err := s.ElevateSession(ctx, u1, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, at)
-			if err != nil || !ok || !slices.Equal(got.Methods, methods) || !sameSecond(got.AuthenticatedAt, at) {
+			authAt, at := Base.Add(5*time.Minute), Base.Add(8*time.Minute) // 认证几分钟之后才提升
+			got, ok, err := s.ElevateSession(ctx, u1, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, authAt, at)
+			if err != nil || !ok || !slices.Equal(got.Methods, methods) || !sameSecond(got.AuthenticatedAt, authAt) || !sameSecond(got.RotatedAt, at) || !sameSecond(got.LastActiveAt, at) {
 				return failf("提升后的记录不对: %+v (%v, %v)", got, ok, err)
 			}
 			if found(ctx, s, "t1") || !found(ctx, s, "t2") {

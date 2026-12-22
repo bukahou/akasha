@@ -140,7 +140,7 @@ func (s *Sessions) find(match func(r *sessionRow) bool) *sessionRow {
 	return nil
 }
 
-func (s *Sessions) ElevateSession(_ context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+func (s *Sessions) ElevateSession(_ context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, authenticatedAt, at time.Time) (localaccount.SessionRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.find(func(r *sessionRow) bool { return s.usable(r) && r.rec.UserID == userID && bytes.Equal(r.hash, oldHash) })
@@ -148,7 +148,7 @@ func (s *Sessions) ElevateSession(_ context.Context, userID account.UserID, oldH
 		return localaccount.SessionRecord{}, false, nil
 	}
 	r.replaceHash(next)
-	r.rec.Methods, r.rec.Level, r.rec.AuthenticatedAt = slices.Clone(methods), level, sec(at)
+	r.rec.Methods, r.rec.Level, r.rec.AuthenticatedAt = slices.Clone(methods), level, sec(authenticatedAt)
 	r.rec.LastActiveAt, r.rec.RotatedAt = sec(at), sec(at)
 	return cloneRecord(r.rec), true, nil
 }

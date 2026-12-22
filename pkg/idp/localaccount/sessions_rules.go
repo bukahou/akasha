@@ -92,16 +92,25 @@ func (a *Accounts) rejectSession(ctx context.Context, rec SessionRecord, hash []
 }
 
 // rotateMissed 轮换没成 (旧哈希不是任何有效会话的当前哈希): 按结果处置。
-//   - 重放 (这条有效会话用过的令牌): 刚换掉的那一张、又在重用宽限期内 → 交回已经发过的同一张; 否则吊销这个用户的全部会话并
+//   - 重放 (这条有效会话用过的令牌): 刚换掉的那一张、又在重用宽限期内 → 交回已经发过的同一张 (换掉它的是提升会话时
+//     不交: 只拒绝这一次, 多半是同时续期的另一个标签页); 否则吊销这个用户的全部会话并
 //     推进纪元 (把拿着偷来令牌的一方踢出去; 代价是本人也要重新登录, 所以一定发事件)。
 //   - 已登出 (会话已失效)、查无来历: 只拒绝这一次 (已登出的会话再来续期是正常事件, 吊销全部 = 把用户自己踢掉;
 //     处置过一次的重放也归到这里, 同一张旧令牌再来不会反复踢人)。
 func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome RotateOutcome, presented session.RefreshToken, now time.Time) (*SessionTokens, error) {
 	action := session.OnRotate(outcome, rec.RotatedAt, now, a.policy.Sessions.RefreshReuseGrace)
 	if action == session.ActionReuseGrace {
-		tokens, err := a.sameAgain(ctx, rec.UserID, presented, now, func(SessionRecord) bool { return true })
+		tokens, err := a.sameAgain(ctx, rec.UserID, presented, now, session.RefreshToken.Successor, func(SessionRecord) bool { return true })
 		if err != nil || tokens != nil {
 			return tokens, err
+		}
+		raised, err := a.replacedByElevation(ctx, rec.UserID, presented)
+		if err != nil {
+			return nil, err
+		}
+		if raised {
+			a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, UserID: rec.UserID, Reason: reasonElevated})
+			return nil, newError(CodeInvalidCredentials, "凭据无效")
 		}
 		// 交不回: 下一张这一刻刚被用过、会话刚失效, 或下一张不是由现在的密钥算出来的。再分辨一次, 这次不给宽限
 		// (刚登出的只拒绝, 不能当成重放把别的设备也踢掉)
@@ -142,11 +151,38 @@ func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome 
 	return nil, newError(CodeInvalidCredentials, "凭据无效")
 }
 
-// nextRefresh 取代 presented 的下一张: 重用宽限开着时由它算出 (同一张再来, 算出的就是同一张), 没开时是随机数。
-func (a *Accounts) nextRefresh(presented session.RefreshToken) (session.RefreshToken, error) {
-	if a.policy.Sessions.RefreshReuseGrace > 0 {
-		return presented.Successor(a.cfg.Keys.RefreshTokens.Current), nil
+// successor 由一张令牌算出下一张的办法: 续期与提升各有一种 (session.RefreshToken.Successor、ElevatedSuccessor)。
+type successor func(presented session.RefreshToken, key []byte) session.RefreshToken
+
+// replacedByElevation 换掉 presented 的是不是一次提升 (由它按提升的办法算出的那一张, 是一条有效会话当前的令牌)。
+func (a *Accounts) replacedByElevation(ctx context.Context, userID account.UserID, presented session.RefreshToken) (bool, error) {
+	for _, key := range a.refreshKeys() {
+		rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, presented.ElevatedSuccessor(key).Hashes().Token)
+		if err != nil {
+			return false, wrapError(CodeLookupUnavailable, "查会话失败", err)
+		}
+		if found {
+			return rec.UserID == userID, nil
+		}
 	}
+	return false, nil
+}
+
+// refreshKeys 派生 refresh 的密钥: 先是现在的, 再是轮换之前的。
+func (a *Accounts) refreshKeys() [][]byte {
+	keys := a.cfg.Keys.RefreshTokens
+	return append([][]byte{keys.Current}, keys.Previous...)
+}
+
+// nextRefresh 取代 presented 的下一张: 重用宽限开着时由它算出 (同一张再来, 算出的就是同一张), 没开时是随机数。
+func (a *Accounts) nextRefresh(presented session.RefreshToken, next successor) (session.RefreshToken, error) {
+	if a.policy.Sessions.RefreshReuseGrace > 0 {
+		return next(presented, a.cfg.Keys.RefreshTokens.Current), nil
+	}
+	return randomNext(presented)
+}
+
+func randomNext(presented session.RefreshToken) (session.RefreshToken, error) {
 	next, err := presented.Next()
 	if err != nil {
 		return session.RefreshToken{}, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
@@ -155,15 +191,14 @@ func (a *Accounts) nextRefresh(presented session.RefreshToken) (session.RefreshT
 }
 
 // sameAgain 重用宽限期内, 刚被换掉的 presented 又来了 (没收到响应就重试, 或几个请求同时续期): 由它算出的下一张 (先用现在的密钥、
-// 再用轮换之前的) 仍是那条会话当前的令牌时, 交回这一张, 另签一张 access, 会话的行不动。accept 是调用方另外的条件。
+// 再用轮换之前的) 仍是那条会话当前的令牌时, 交回这一张, 另签一张 access, 会话的行不动。next 是算下一张的办法, accept 是调用方另外的条件。
 // 不在宽限期内、下一张已经被用过或会话已失效时返回 nil 与 nil。
 //
 // 纪元在查会话之前读: 这里之后没有写会话这一步来核对它还有效, 查到之后才被踢的会话, 签出的 access 要早于随后推进的纪元而失效。
-func (a *Accounts) sameAgain(ctx context.Context, userID account.UserID, presented session.RefreshToken, now time.Time, accept func(SessionRecord) bool) (*SessionTokens, error) {
+func (a *Accounts) sameAgain(ctx context.Context, userID account.UserID, presented session.RefreshToken, now time.Time, next successor, accept func(SessionRecord) bool) (*SessionTokens, error) {
 	ep := a.loadEpochs(ctx, userID)
-	keys := a.cfg.Keys.RefreshTokens
-	for _, key := range append([][]byte{keys.Current}, keys.Previous...) {
-		token := presented.Successor(key)
+	for _, key := range a.refreshKeys() {
+		token := next(presented, key)
 		hash := token.Hashes().Token
 		rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, hash)
 		if err != nil {
@@ -192,7 +227,7 @@ func (a *Accounts) sameAgain(ctx context.Context, userID account.UserID, present
 // elevatedAgain 提升时交来的不是当前的令牌: 会话已经按同一个认证结果提升过、又在重用宽限期内 → 交回那次的令牌; 其余只拒绝。
 func (a *Accounts) elevatedAgain(ctx context.Context, presented session.RefreshToken, auth Authentication, now time.Time) (*SessionTokens, error) {
 	if a.policy.Sessions.RefreshReuseGrace > 0 {
-		tokens, err := a.sameAgain(ctx, auth.UserID, presented, now, func(rec SessionRecord) bool {
+		tokens, err := a.sameAgain(ctx, auth.UserID, presented, now, session.RefreshToken.ElevatedSuccessor, func(rec SessionRecord) bool {
 			// 存储只存到整秒
 			return rec.AuthenticatedAt.Unix() == auth.At.Unix() && rec.Level == auth.Level && slices.Equal(rec.Methods, auth.Methods)
 		})

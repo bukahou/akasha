@@ -205,9 +205,9 @@ type SessionStore interface {
 	//   - 都没有 → RotateUnknown。
 	RotateSession(ctx context.Context, old, next RefreshHashes, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
 	// ElevateSession 近期认证之后更新会话带着的认证信息, 同时换新的 refresh (再认证后换新令牌): 与 RotateSession 一样, 旧哈希
-	// 要挪进「上一个」、家族记成 next.Family、更新最近活动与轮换时刻 —— 漏了的话, 提升之前就被偷走的那张旧令牌再来时认不出
+	// 要挪进「上一个」、家族记成 next.Family, 最近活动与轮换时刻记成 at (此刻, 不是认证的时刻: 认证可能是几分钟之前的) —— 漏了的话, 提升之前就被偷走的那张旧令牌再来时认不出
 	// 是重放。只在这条会话属于 userID、有效、当前哈希是 oldHash 时生效; 否则 ok 为 false。
-	ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next RefreshHashes, methods []MethodKind, level AssuranceLevel, at time.Time) (SessionRecord, bool, error)
+	ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next RefreshHashes, methods []MethodKind, level AssuranceLevel, authenticatedAt, at time.Time) (SessionRecord, bool, error)
 	// RevokeSessionByHash 吊销一条 (登出); 找不到不是错误。
 	RevokeSessionByHash(ctx context.Context, hash []byte) error
 	// RevokeSession 吊销一条: 必须同时匹配 userID, 只按会话编号删是越权 (任何人都能吊销别人的会话)。

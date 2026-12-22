@@ -80,6 +80,7 @@ const (
 	reasonExpired         = "expired"
 	reasonInconsistent    = "inconsistent_store"
 	reasonMalformed       = "malformed"
+	reasonElevated        = "elevated" // 提升会话之前的那一张, 重用宽限期内又来续期
 )
 
 // Start 建一条会话并签第一张 access 令牌。认证结果要够新 (近期认证的窗口内)、账号可用。
@@ -165,7 +166,7 @@ func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*Sess
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
 	}
-	newToken, err := a.nextRefresh(presented)
+	newToken, err := a.nextRefresh(presented, session.RefreshToken.Successor)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +270,8 @@ func (s *SessionService) RevokeOthers(ctx context.Context, userID account.UserID
 // (再认证之后换新令牌), 签一张带新信息的 access。认证结果要够新、是这条会话的人。
 //
 // 开着续期的重用宽限时, 换令牌的做法与续期相同: 没收到响应、拿旧的那一张与同一个认证结果再来, 交回已经发过的同一张。旧的那一张
-// 是被一次续期换掉的 (会话还没提升) 时照旧只拒绝: 拿新的那一张与同一个认证结果再来即可。
+// 是被一次续期换掉的 (会话还没提升) 时照旧只拒绝: 拿新的那一张与同一个认证结果再来即可。反过来, 拿提升之前的那一张来续期
+// (Refresh) 得不到提升之后的会话: 宽限期内只拒绝, 过了就是重放。
 func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*SessionTokens, error) {
 	a := s.a
 	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
@@ -295,7 +297,7 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
 		return nil, err
 	}
-	newToken, err := a.nextRefresh(presented)
+	newToken, err := a.nextRefresh(presented, session.RefreshToken.ElevatedSuccessor)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +307,7 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	if err != nil {
 		return nil, err
 	}
-	elevated, ok, err := a.cfg.Sessions.ElevateSession(ctx, rec.UserID, oldHash, newToken.Hashes(), raised.Methods, raised.Level, raised.AuthenticatedAt)
+	elevated, ok, err := a.cfg.Sessions.ElevateSession(ctx, rec.UserID, oldHash, newToken.Hashes(), raised.Methods, raised.Level, raised.AuthenticatedAt, now)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "更新会话失败", err)
 	}

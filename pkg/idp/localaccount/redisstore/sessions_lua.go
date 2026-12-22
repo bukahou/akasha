@@ -95,14 +95,14 @@ end
 return owner(T..'p:'..ARGV[1], 2) or (ARGV[2] ~= '' and owner(T..'g:'..ARGV[2], 4)) or owner(T..'h:'..ARGV[1], 3) or {0}
 `)
 
-// elevate: ARGV = 用户、旧哈希、新哈希、新家族、方式、等级、此次时刻、此刻。
+// elevate: ARGV = 用户、旧哈希、新哈希、新家族、方式、等级、认证时刻、此次时刻、此刻。
 var elevateSessionScript = redis.NewScript(sessionLuaHelpers + `
 local id = redis.call('GET', T..'h:'..ARGV[2])
 if not id then return {0} end
 local rec = load(id)
-if not rec or rec.u ~= ARGV[1] or rec.h ~= ARGV[2] or not valid(rec, ARGV[8]) then return {0} end
+if not rec or rec.u ~= ARGV[1] or rec.h ~= ARGV[2] or not valid(rec, ARGV[9]) then return {0} end
 replaceHash(id, rec, ARGV[3], ARGV[4])
-redis.call('HSET', T..'r:'..id, 'm', ARGV[5], 'lv', ARGV[6], 'aa', ARGV[7], 'la', ARGV[7], 'ra', ARGV[7])
+redis.call('HSET', T..'r:'..id, 'm', ARGV[5], 'lv', ARGV[6], 'aa', ARGV[7], 'la', ARGV[8], 'ra', ARGV[8])
 local cur, flat = load(id)
 keepAll(id, cur, tonumber(redis.call('EXPIRETIME', T..'r:'..id)))
 return {1, id, flat}

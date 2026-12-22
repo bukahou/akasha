@@ -156,12 +156,12 @@ func (s *Store) classifyMiss(ctx context.Context, old localaccount.RefreshHashes
 	return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
 }
 
-func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, authenticatedAt, at time.Time) (localaccount.SessionRecord, bool, error) {
 	var row sessionRow
 	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET prev_hash = refresh_hash, refresh_hash = ?, family_hash = ?, methods = ?,
 		assurance_level = ?, authenticated_at = ?, last_active_at = ?, rotated_at = ?
 		WHERE user_id = ? AND refresh_hash = ? AND revoked = 0 AND expires_at > ?`,
-		[]any{next.Token, nullableHash(next.Family), encodeMethods(methods), int64(level), unixFloor(at), unixFloor(at), unixFloor(at), string(userID), oldHash, unixFloor(s.now())},
+		[]any{next.Token, nullableHash(next.Family), encodeMethods(methods), int64(level), unixFloor(authenticatedAt), unixFloor(at), unixFloor(at), string(userID), oldHash, unixFloor(s.now())},
 		sessionCols, "FROM idp_local_sessions WHERE refresh_hash = ?", []any{next.Token}, row.dest()...)
 	if err != nil {
 		return localaccount.SessionRecord{}, false, wrap("提升会话", err)

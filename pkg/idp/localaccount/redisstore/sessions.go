@@ -182,9 +182,9 @@ func missedRecord(res []any) localaccount.SessionRecord {
 	return rec
 }
 
-func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, authenticatedAt, at time.Time) (localaccount.SessionRecord, bool, error) {
 	res, err := elevateSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, string(userID), hex.EncodeToString(oldHash), hex.EncodeToString(next.Token),
-		hex.EncodeToString(next.Family), encodeMethods(methods), int64(level), at.Unix(), s.now().Unix()).Slice()
+		hex.EncodeToString(next.Family), encodeMethods(methods), int64(level), authenticatedAt.Unix(), at.Unix(), s.now().Unix()).Slice()
 	return s.updated(res, err, "提升会话")
 }
 

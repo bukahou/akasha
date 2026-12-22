@@ -223,8 +223,8 @@ func (s outcomes) RotateSession(ctx context.Context, o, n localaccount.RefreshHa
 // forgetfulElevate 提升时没把旧哈希挪进「上一个」(再发一次的办法换令牌: 上一个哈希不动)。
 type forgetfulElevate struct{ *memstore.Sessions }
 
-func (s forgetfulElevate) ElevateSession(ctx context.Context, user account.UserID, old []byte, next localaccount.RefreshHashes, m []localaccount.MethodKind, l localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
-	rec, ok, err := s.Sessions.ElevateSession(ctx, user, old, localaccount.RefreshHashes{Token: refreshHash("tmp"), Family: next.Family}, m, l, at)
+func (s forgetfulElevate) ElevateSession(ctx context.Context, user account.UserID, old []byte, next localaccount.RefreshHashes, m []localaccount.MethodKind, l localaccount.AssuranceLevel, authAt, at time.Time) (localaccount.SessionRecord, bool, error) {
+	rec, ok, err := s.Sessions.ElevateSession(ctx, user, old, localaccount.RefreshHashes{Token: refreshHash("tmp"), Family: next.Family}, m, l, authAt, at)
 	if ok {
 		_, _, err = s.Sessions.RotateSession(ctx, localaccount.RefreshHashes{Token: refreshHash("tmp")}, next, rec.ExpiresAt, at, rec.Device)
 	}

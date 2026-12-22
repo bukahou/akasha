@@ -77,10 +77,20 @@ func ParseRefreshToken(s string) (RefreshToken, bool) {
 // Successor 同一条会话的下一张, 由服务端的密钥 key 从这一张算出来 (续期的重用宽限开着时, 见 refreshreuse): 同一张再来,
 // 算出的就是同一张。旧格式的没有家族, 家族也由它算出。
 func (t RefreshToken) Successor(key []byte) RefreshToken {
+	return t.derived(key, "session-refresh-secret")
+}
+
+// ElevatedSuccessor 提升会话时的下一张, 同样由 key 算出, 但与 Successor 不是同一张: 从当前的那一张就分得出换掉 t 的是续期还是提升。
+// 提升要换令牌, 正是为了让之前被偷走的那一张用不了 —— 拿 t 来续期的不能得到它。
+func (t RefreshToken) ElevatedSuccessor(key []byte) RefreshToken {
+	return t.derived(key, "session-elevate-secret")
+}
+
+func (t RefreshToken) derived(key []byte, secretPurpose string) RefreshToken {
 	derive := func(purpose string) string {
 		return base64.RawURLEncoding.EncodeToString(refreshreuse.Derive(key, purpose, t.Plaintext()))
 	}
-	next := RefreshToken{family: t.family, secret: derive("session-refresh-secret")}
+	next := RefreshToken{family: t.family, secret: derive(secretPurpose)}
 	if next.family == "" {
 		next.family = derive("session-refresh-family")
 	}

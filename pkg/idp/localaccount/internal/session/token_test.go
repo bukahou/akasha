@@ -114,3 +114,20 @@ func TestRefreshToken_打印不露出明文(t *testing.T) {
 		}
 	}
 }
+
+// 提升会话的下一张与续期的下一张: 同一条会话 (家族相同)、各自总是同一张、彼此不同 —— 分得出换掉它的是哪一种。
+func TestElevatedSuccessor(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	for name, token := range map[string]RefreshToken{"新格式": mustToken(t), "旧格式": {secret: strings.Repeat("a", partChars)}} {
+		renewed, raised := token.Successor(key), token.ElevatedSuccessor(key)
+		if raised != token.ElevatedSuccessor(key) {
+			t.Errorf("%s: 同一张算出了两张", name)
+		}
+		if raised.secret == renewed.secret || raised.family != renewed.family || raised.family == "" {
+			t.Errorf("%s: 提升与续期的下一张应同一家族、不同的一张", name)
+		}
+		if _, ok := ParseRefreshToken(raised.Plaintext()); !ok {
+			t.Errorf("%s: 算出的不像令牌", name)
+		}
+	}
+}

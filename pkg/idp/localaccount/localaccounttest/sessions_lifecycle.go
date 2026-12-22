@@ -28,7 +28,7 @@ func sessionLifecycleCases(uid func(string) account.UserID) []sessionCase {
 			if found(ctx, s, "t3") {
 				return failf("过期的会话被换出了新的 refresh")
 			}
-			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("t2"), refreshOf("t5"), nil, localaccount.AssuranceAAL1, clock.Now()); err != nil || ok {
+			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("t2"), refreshOf("t5"), nil, localaccount.AssuranceAAL1, clock.Now(), clock.Now()); err != nil || ok {
 				return failf("过期的会话不能提升 (%v, %v)", ok, err)
 			}
 			return nil

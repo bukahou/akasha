@@ -140,7 +140,7 @@ func sessionFamilyCases(uid func(string) account.UserID) []sessionCase {
 				return err
 			}
 			at := Base.Add(7 * time.Minute)
-			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("t/2"), refreshOf("t/3"), []localaccount.MethodKind{localaccount.MethodPassword}, localaccount.AssuranceAAL1, at); err != nil || !ok {
+			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("t/2"), refreshOf("t/3"), []localaccount.MethodKind{localaccount.MethodPassword}, localaccount.AssuranceAAL1, Base, at); err != nil || !ok {
 				return failf("提升: (%v, %v)", ok, err)
 			}
 			got, out, err := s.RotateSession(ctx, refreshOf("t/2"), refreshOf("x/1"), Base.Add(time.Hour), at, device)
@@ -155,7 +155,7 @@ func sessionFamilyCases(uid func(string) account.UserID) []sessionCase {
 			if err != nil {
 				return err
 			}
-			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("legacy"), refreshOf("n/1"), nil, localaccount.AssuranceAAL1, at); err != nil || !ok {
+			if _, ok, err := s.ElevateSession(ctx, u1, refreshHash("legacy"), refreshOf("n/1"), nil, localaccount.AssuranceAAL1, Base, at); err != nil || !ok {
 				return failf("提升旧会话: (%v, %v)", ok, err)
 			}
 			if err := expect(ctx, s, "legacy", localaccount.RotateJustReplaced, legacy.ID, u1); err != nil {

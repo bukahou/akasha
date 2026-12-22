@@ -129,9 +129,9 @@ func TestRefreshReuse_提升会话(t *testing.T) {
 	if err != nil || again.RefreshToken != first.RefreshToken || !again.Session.AuthenticatedAt.Equal(first.Session.AuthenticatedAt) {
 		t.Fatalf("提升之后重试: %v, 期望同一张、带着提升后的认证信息", err)
 	}
-	// 与提升同时到的续期 (拿的是同一张旧的): 也交回同一张
-	if tok, err := h.refresh(old); err != nil || tok.RefreshToken != first.RefreshToken || !tok.Session.AuthenticatedAt.Equal(first.Session.AuthenticatedAt) {
-		t.Fatalf("与提升同时续期: %v", err)
+	// 与提升同时到的续期 (拿的是同一张旧的): 拿不到提升之后的会话, 只拒绝
+	if tok, err := h.refresh(old); !errors.Is(err, localaccount.CodeInvalidCredentials) {
+		t.Fatalf("与提升同时续期: %+v, %v", tok, err)
 	}
 	// 另一次认证的结果、过了宽限期: 只拒绝, 不踢人
 	h.clk.advance(2 * time.Second)
