@@ -5,8 +5,8 @@
 // 编号原样存取。任何实现都跑同一组断言: 库里跑内存实现, akasha 外壳用它的数据库实现对着
 // 真实数据库跑。
 //
-// 用例写入的用户, 用户名与上游编号都以 Env.Tag 开头 (库可能是共用的, 靠它隔离与清理);
-// 上游名固定是 Provider。
+// 用例写入的用户, 用户名与上游编号都以 Env.Tag 开头 (库可能是共用的, 靠它隔离与清理; Env.NoUsernames 的存储没有
+// 用户名, 按上游编号清理); 上游名固定是 Provider。
 package accounttest
 
 import (
@@ -29,6 +29,9 @@ type Env struct {
 	// ReportsInternalIDTaken 实现撞稳定键时返回 account.ErrInternalIDTaken (可以包一层): 内置 Engine 的应用要它 ——
 	// 上游身份解绑之后又来登录时, 库据此改用随机值建号。false = 只核对建号报错、什么都不留 (旧的实现)
 	ReportsInternalIDTaken bool
+	// NoUsernames 这个存储的账号没有用户名 (应用的 Policy.Username 用 account.NoUsername): 用例建的账号用户名都为空,
+	// 另核对多个空用户名不相撞、收到用户名时不悄悄丢掉 (报错, 或原样存下)。false = 用例建的账号带用户名
+	NoUsernames bool
 }
 
 // NewEnv 为一个子测试造一套环境。
@@ -64,7 +67,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if gotFI.UserID != u.ID || gotFI.Provider != Provider || gotFI.Subject != fi.Subject || gotFI.Email != fi.Email {
 			t.Errorf("取回的关联 %+v, 期望指向用户 %q 的 %+v", *gotFI, u.ID, *fi)
 		}
-		if ok, err := e.Store.ExistsUsername(ctx, u.Username); err != nil || !ok {
+		if ok, err := e.Store.ExistsUsername(ctx, u.Username); !e.NoUsernames && (err != nil || !ok) {
 			t.Errorf("建号后用户名 %q 是否占用: (%v, %v), 期望 true", u.Username, ok, err)
 		}
 
@@ -79,6 +82,24 @@ func Run(t *testing.T, newEnv NewEnv) {
 		}
 		if got, err := e.Store.GetUserByID(ctx, u2.ID); err != nil || got == nil || *got != *u2 {
 			t.Errorf("第二个账号取回 (%+v, %v), 期望 %+v (没有邮箱与头像的取回空串)", got, err, *u2)
+		}
+	})
+
+	t.Run("没有用户名的存储: 收到用户名不悄悄丢掉", func(t *testing.T) {
+		e := newEnv(t)
+		if !e.NoUsernames {
+			t.Log("Env.NoUsernames 为 false: 建号带用户名, 由上面的「建号」核对")
+			return
+		}
+		u, fi := e.newUser("named")
+		u.Username = fi.Subject
+		if err := e.Store.CreateUserWithIdentity(ctx, u, fi); err != nil {
+			// 报错: 什么都不留
+			e.wantNothingLeft(ctx, t, u)
+			return
+		}
+		if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got == nil || got.Username != u.Username {
+			t.Errorf("收到用户名 %q, 建号成功却取回 (%+v, %v): 要么报错, 要么原样存下", u.Username, got, err)
 		}
 	})
 
@@ -109,9 +130,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if err := e.Store.CreateUserWithIdentity(ctx, dup, dupFI); err == nil {
 			t.Fatal("同一上游身份建了第二个账号 —— 一个上游身份只能对一个账号")
 		}
-		if ok, err := e.Store.ExistsUsername(ctx, dup.Username); err != nil || ok {
-			t.Errorf("失败的建号留下了用户 %q (%v) —— 孤儿账号会占着用户名", dup.Username, err)
-		}
+		e.wantNothingLeft(ctx, t, dup)
 		if got, err := e.Store.GetIdentity(ctx, Provider, fi.Subject); err != nil || got == nil || got.UserID != u.ID {
 			t.Errorf("上游身份现在指向 (%+v, %v), 期望仍是用户 %q", got, err, u.ID)
 		}
@@ -142,7 +161,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		} else if e.ReportsInternalIDTaken && errors.Is(err, account.ErrInternalIDTaken) {
 			t.Errorf("撞上游身份返回了 ErrInternalIDTaken (%v): 两种冲突要分开", err)
 		}
-		if ok, err := e.Store.ExistsUsername(ctx, dup.Username); err != nil || ok {
+		if ok, err := e.Store.ExistsUsername(ctx, dup.Username); !e.NoUsernames && (err != nil || ok) {
 			t.Errorf("失败的建号留下了用户 %q (%v)", dup.Username, err)
 		}
 		if got, err := e.Store.GetIdentity(ctx, Provider, dupFI.Subject); err != nil || got != nil {
@@ -182,9 +201,12 @@ func Run(t *testing.T, newEnv NewEnv) {
 			t.Fatalf("%d 个建号成功, 期望恰好 1 个: %v", len(won), errs)
 		}
 		for i, u := range users {
-			ok, err := e.Store.ExistsUsername(ctx, u.Username)
-			if err != nil || ok != (i == won[0]) {
-				t.Errorf("用户 %q 存在 = %v (%v), 期望 %v —— 输掉的建号不能留下账号", u.Username, ok, err, i == won[0])
+			if i != won[0] {
+				e.wantNothingLeft(ctx, t, u)
+				continue
+			}
+			if ok, err := e.Store.ExistsUsername(ctx, u.Username); !e.NoUsernames && (err != nil || !ok) {
+				t.Errorf("赢家的用户名 %q 是否占用: (%v, %v), 期望 true", u.Username, ok, err)
 			}
 		}
 		if got, err := e.Store.GetIdentity(ctx, Provider, base.Subject); err != nil || got == nil || got.UserID != users[won[0]].ID {
@@ -218,6 +240,23 @@ func Run(t *testing.T, newEnv NewEnv) {
 	})
 }
 
+// wantNothingLeft 建号失败之后, 那个账号 (u 是当时交给存储的) 没有留下来: 用户名没有被占。没有用户名的存储改用稳定键
+// 核对 —— 换一个上游身份、用同一个稳定键再建一次应当成功 (留下的孤儿会占着稳定键)。
+func (e Env) wantNothingLeft(ctx context.Context, t *testing.T, u *account.User) {
+	t.Helper()
+	if !e.NoUsernames {
+		if ok, err := e.Store.ExistsUsername(ctx, u.Username); err != nil || ok {
+			t.Errorf("失败的建号留下了用户 %q (%v) —— 孤儿账号会占着用户名", u.Username, err)
+		}
+		return
+	}
+	again, fi := e.newUser("again-" + u.InternalID[:8])
+	again.InternalID = u.InternalID
+	if err := e.Store.CreateUserWithIdentity(ctx, again, fi); err != nil {
+		t.Errorf("失败的建号留下了账号: 换一个上游身份、同一个稳定键再建一次应当成功, 得到 %v", err)
+	}
+}
+
 // newUser 一个本用例独有的新账号与它的上游身份 (还没写进存储)。
 func (e Env) newUser(label string) (*account.User, *account.FederatedIdentity) {
 	subject := e.Tag + "-" + label
@@ -230,6 +269,9 @@ func (e Env) newUser(label string) (*account.User, *account.FederatedIdentity) {
 		Name:          "Account Test " + label,
 		AvatarURL:     "https://img.example.test/" + subject + ".png",
 		Enabled:       true,
+	}
+	if e.NoUsernames {
+		u.Username = ""
 	}
 	fi := &account.FederatedIdentity{
 		Provider: Provider,

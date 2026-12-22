@@ -1,6 +1,7 @@
 package signinapp
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -67,11 +68,9 @@ type accountView struct {
 	KindLabel string
 }
 
+// viewOf 显示名字; 没有名字时本地账号显示用户名, 第三方账号显示邮箱 (它没有用户名)。上游可以两样都不给。
 func viewOf(s *signedIn) accountView {
-	v := accountView{User: s.user, Display: s.user.Name}
-	if v.Display == "" {
-		v.Display = s.user.Username
-	}
+	v := accountView{User: s.user, Display: cmp.Or(s.user.Name, s.user.Username, s.user.Email, "没有名字的账号")}
 	if s.session.Kind == KindLocal {
 		v.KindLabel = "用口令登录的账号"
 	} else {

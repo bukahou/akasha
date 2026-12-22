@@ -51,7 +51,7 @@ func (a *App) recoveryForm(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, http.StatusOK, recoveryPage, nil)
 }
 
-// recoveryStart 对外永远成功: 地址不是任何本地账号验证过的邮箱 (包括只有第三方账号用着它) 时什么都不发。
+// recoveryStart 对外永远成功: 地址不是任何本地账号验证过的邮箱 (包括只有第三方账号用着它)、或那个账号没有口令时什么都不发。
 func (a *App) recoveryStart(w http.ResponseWriter, r *http.Request) {
 	address := r.PostFormValue("address")
 	if err := a.accounts.Recovery.Start(r.Context(), localaccount.RecoveryStart{Address: address}); err != nil {

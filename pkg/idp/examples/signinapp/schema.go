@@ -12,8 +12,8 @@ import (
 //
 //   - kind: local = 经本地注册入口建的 (有口令), social = 经第三方登录入口建的 (没有口令)。建号时定下, 之后不变。
 //     两种账号互不相通: 同一个邮箱可以在两边各有一个账号, 不合并、不互相找
-//   - 用户名在每一种里各自唯一 (kind, username): 本地注册的人看不出某个用户名有没有被第三方账号占着。
-//     第三方账号的用户名由库按邮箱前缀起 (可以没有: NULL 不撞唯一约束)
+//   - 用户名只有本地账号有, 在本地账号之间唯一; 第三方账号没有 (表约束管着, 页面显示名字或邮箱)。原因: 库默认按上游邮箱的
+//     前缀起用户名, 谁都能弄一个前缀与某个本地用户名相同的邮箱, 两个账号在页面上就分不清
 //   - 邮箱: 本地账号验证过的邮箱在本地账号之间唯一 (找回、邮箱登录只认它); 第三方账号的邮箱只是上游的说法, 不加约束
 //   - internal_id: 只有第三方账号有 (account.Store 的约定: 库按上游身份派生, 要唯一)。这个应用不签发令牌, 存了不用
 //   - app_sign_in_log: 应用自己的业务数据 (这里是登录记录), 注销时由应用删 (DeleteHooks.After)
@@ -30,10 +30,10 @@ CREATE TABLE app_users (
   state          TEXT    NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'suspended', 'deleting')),
   created_at     INTEGER NOT NULL,
   CHECK (kind = 'social' OR (username IS NOT NULL AND internal_id IS NULL)),
-  CHECK (kind = 'local' OR internal_id IS NOT NULL)
+  CHECK (kind = 'local' OR (username IS NULL AND internal_id IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX app_users_username ON app_users (kind, username);
+CREATE UNIQUE INDEX app_users_local_username ON app_users (username) WHERE kind = 'local';
 CREATE UNIQUE INDEX app_users_local_verified_email ON app_users (email) WHERE kind = 'local' AND email_verified = 1;
 
 CREATE TABLE app_social_identities (

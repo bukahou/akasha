@@ -50,6 +50,40 @@ func TestSignInApp_同邮箱的本地注册另建一个账号(t *testing.T) {
 	}
 }
 
+// 第三方账号的邮箱前缀与某个本地用户名相同: 谁先来都互不影响 —— 第三方账号不起用户名, 本地用户名照样能注册,
+// 用这个用户名登录进的是本地账号, 两边页面上显示的名字不同。
+func TestSignInApp_第三方邮箱前缀与本地用户名相同互不影响(t *testing.T) {
+	for _, socialFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "第三方先来", false: "本地先来"}[socialFirst], func(t *testing.T) {
+			ta := newTestApp(t)
+			user := newUpstreamUser("ivy-")
+			user.Email, user.Name = "ivy@upstream.example.test", ""
+			social := ta.newBrowser()
+			if socialFirst {
+				social.socialSignIn(user).want(t, http.StatusSeeOther)
+			}
+			ta.register("ivy", "ivy@example.com", "ivy's long passphrase")
+			if !socialFirst {
+				social.socialSignIn(user).want(t, http.StatusSeeOther)
+			}
+			if got := social.signedInAs(); got != user.Email {
+				t.Fatalf("第三方账号的首页显示 %q, 期望邮箱 %q", got, user.Email)
+			}
+			b := ta.newBrowser()
+			b.passwordSignIn("ivy", "ivy's long passphrase").want(t, http.StatusSeeOther)
+			if got := b.signedInAs(); got != "ivy" {
+				t.Fatalf("用本地用户名登录进了 %q, 期望本地账号 ivy", got)
+			}
+			if n := ta.count(`SELECT COUNT(*) FROM app_users WHERE username = 'ivy' AND kind = 'local'`); n != 1 {
+				t.Fatalf("本地账号 ivy 有 %d 个, 期望 1", n)
+			}
+			if n := ta.count(`SELECT COUNT(*) FROM app_users WHERE kind = 'social' AND username IS NOT NULL`); n != 0 {
+				t.Fatalf("第三方账号带着用户名 (%d 个)", n)
+			}
+		})
+	}
+}
+
 // 管理员给第三方账号发设定码: user_not_found (本地注册入口读不到它)。对照: 给本地账号发得出。
 func TestSignInApp_第三方账号拿不到设定码(t *testing.T) {
 	ta := newTestApp(t)

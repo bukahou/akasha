@@ -139,7 +139,7 @@ func (a *App) newSocialLogin() (*sociallogin.SocialLogin, error) {
 		Secret:      secret,
 		Upstreams:   cfg.Upstreams,
 		Accounts:    social,
-		Policy:      account.Policy{Admit: cfg.AdmitSocial},
+		Policy:      account.Policy{Admit: cfg.AdmitSocial, Username: account.NoUsername}, // 第三方账号没有用户名 (原因见 schema.go)
 		AfterSignIn: a.afterSocialSignIn,
 		Failed:      a.socialFailed,
 		Deletion:    sociallogin.DeletionConfig{Eraser: social, ReauthWindow: cfg.SocialDeleteReauthWindow},

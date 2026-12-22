@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/conformance"
 	"github.com/bukahou/akasha/pkg/idp/examples/signinapp"
 )
 
@@ -65,6 +66,30 @@ func TestSignInApp_第三方登录_第一次建号第二次不建(t *testing.T) 
 	}
 	// 第三方账号没有口令: 用它的邮箱口令登录, 与不存在的账号同一个回答
 	ta.newBrowser().passwordSignIn(user.Email, "any passphrase at all").want(t, http.StatusUnauthorized)
+}
+
+// 第三方账号没有用户名: 首页显示上游给的名字, 上游没给名字时显示邮箱, 两样都没给时是一句说明。
+func TestSignInApp_第三方账号没有用户名_显示名字或邮箱(t *testing.T) {
+	ta := newTestApp(t)
+	named, unnamed, bare := newUpstreamUser("nora-"), newUpstreamUser("omar-"), newUpstreamUser("pete-")
+	unnamed.Name = ""
+	bare.Name, bare.Email = "", ""
+	for _, tc := range []struct {
+		user conformance.TestUser
+		want string
+	}{{named, named.Name}, {unnamed, unnamed.Email}, {bare, "没有名字的账号"}} {
+		b := ta.newBrowser()
+		b.socialSignIn(tc.user).want(t, http.StatusSeeOther)
+		if got := b.signedInAs(); got != tc.want {
+			t.Errorf("上游给的名字 %q、邮箱 %q: 首页显示 %q, 期望 %q", tc.user.Name, tc.user.Email, got, tc.want)
+		}
+	}
+	if n := ta.count(`SELECT COUNT(*) FROM app_users WHERE kind = 'social'`); n != 3 {
+		t.Fatalf("有 %d 个第三方账号, 期望 3", n)
+	}
+	if n := ta.count(`SELECT COUNT(*) FROM app_users WHERE kind = 'social' AND username IS NOT NULL`); n != 0 {
+		t.Fatalf("有 %d 个第三方账号带着用户名, 期望 0", n)
+	}
 }
 
 // 准入不放行: 这次登录以 not_admitted 失败, 什么都不建, 也没有会话。

@@ -12,7 +12,8 @@ import (
 )
 
 // SocialAccounts 交给第三方登录入口的适配层: 用户与上游身份 (account.Store)、注销时停用与删除 (account.Eraser)。
-// 每条语句都带 kind = 'social': 本地账号对第三方登录入口不存在 (按编号读不到, 用户名不算被占)。
+// 每条语句都带 kind = 'social': 本地账号对第三方登录入口不存在 (按编号读不到)。第三方账号没有用户名 (表约束管着;
+// 第三方登录入口的账号策略用 account.NoUsername)。
 type SocialAccounts struct{ t *UserTable }
 
 var (
@@ -45,34 +46,28 @@ func (s *SocialAccounts) GetIdentity(ctx context.Context, provider, subject stri
 func (s *SocialAccounts) GetUserByID(ctx context.Context, id account.UserID) (*account.User, error) {
 	var (
 		u        account.User
-		username sql.NullString
 		verified int64
 		state    string
 	)
-	err := s.t.db.QueryRowContext(ctx, `SELECT internal_id, username, COALESCE(email, ''), email_verified, display_name, avatar_url, state
+	err := s.t.db.QueryRowContext(ctx, `SELECT internal_id, COALESCE(email, ''), email_verified, display_name, avatar_url, state
 		FROM app_users WHERE id = ? AND kind = 'social'`, string(id)).
-		Scan(&u.InternalID, &username, &u.Email, &verified, &u.Name, &u.AvatarURL, &state)
+		Scan(&u.InternalID, &u.Email, &verified, &u.Name, &u.AvatarURL, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("signinapp: 读第三方账号: %w", err)
 	}
-	u.ID, u.Username, u.EmailVerified, u.Enabled = id, username.String, verified != 0, state == stateActive
+	u.ID, u.EmailVerified, u.Enabled = id, verified != 0, state == stateActive
 	return &u, nil
 }
 
-// ExistsUsername 用户名有没有被第三方账号占用 (本地账号的用户名是另一套, 不算)。
-func (s *SocialAccounts) ExistsUsername(ctx context.Context, username string) (bool, error) {
-	var n int
-	if err := s.t.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_users WHERE kind = 'social' AND username = ?`, username).Scan(&n); err != nil {
-		return false, fmt.Errorf("signinapp: 查用户名: %w", err)
-	}
-	return n > 0, nil
-}
+// ExistsUsername 用户名有没有被第三方账号占用: 第三方账号没有用户名, 恒为 false (本地账号的用户名是另一套, 不算)。
+func (s *SocialAccounts) ExistsUsername(context.Context, string) (bool, error) { return false, nil }
 
 // CreateUserWithIdentity 第三方账号与它的上游身份在一个事务里建; 同一个上游身份已有账号、或稳定键已被占用时两行都不留。
-// 稳定键已被占用时返回的错误包着 account.ErrInternalIDTaken。
+// 稳定键已被占用时返回的错误包着 account.ErrInternalIDTaken。用户名原样写进去: 带着用户名的建号由表约束报错, 不悄悄丢掉
+// (说明装配时漏了 account.NoUsername)。
 func (s *SocialAccounts) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	err := s.createInTx(ctx, u, fi)
 	if err == nil {
@@ -119,7 +114,7 @@ func (s *SocialAccounts) createInTx(ctx context.Context, u *account.User, fi *ac
 	return nil
 }
 
-// UpdateProfile 每次经上游登录时用上游这次给的资料覆盖 (用户名与状态不动)。
+// UpdateProfile 每次经上游登录时用上游这次给的资料覆盖 (状态不动)。
 func (s *SocialAccounts) UpdateProfile(ctx context.Context, id account.UserID, p account.Profile) error {
 	if _, err := s.t.db.ExecContext(ctx, `UPDATE app_users SET email = ?, email_verified = ?, display_name = ?, avatar_url = ?
 		WHERE id = ? AND kind = 'social'`, nullable(p.Email), boolInt(p.EmailVerified), p.Name, p.AvatarURL, string(id)); err != nil {
