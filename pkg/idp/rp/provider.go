@@ -2,6 +2,7 @@ package rp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -45,11 +46,11 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 	client := &http.Client{Timeout: upstreamTimeout}
 	ctx = oidc.ClientContext(ctx, client)
 
+	// 文档里的 issuer 与 cfg.IssuerURL 不逐字节相同时, 这里就失败
 	oidcProvider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("拉取 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
 	}
-
 	var metadata providerMetadata
 	if err := oidcProvider.Claims(&metadata); err != nil {
 		return nil, fmt.Errorf("解析 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
@@ -65,7 +66,7 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 			Endpoint:     oidcProvider.Endpoint(),
 			Scopes:       cfg.Scopes,
 		},
-		// verifier 校验签名 / iss / aud / exp; nonce 需要在 exchange 里另行比对
+		// verifier 校验签名 / iss / aud / exp; nonce、azp、at_hash 需要在 exchange 里另行比对
 		verifier: oidcProvider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 	}, nil
 }
@@ -115,28 +116,32 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 		return zero, errors.New("id_token 的 nonce 与本次流程不匹配")
 	}
 
-	var claims struct {
-		Subject           string `json:"sub"`
-		Email             string `json:"email"`
-		EmailVerified     bool   `json:"email_verified"`
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		Picture           string `json:"picture"`
+	// at_hash 有就核对 (OIDC Core §3.1.3.8): access token 要是同一次签出来的那张
+	if idToken.AccessTokenHash != "" {
+		if err := idToken.VerifyAccessToken(token.AccessToken); err != nil {
+			return zero, fmt.Errorf("access token 与 id_token 对不上: %w", err)
+		}
 	}
-	if err := idToken.Claims(&claims); err != nil {
+	var raw map[string]json.RawMessage
+	if err := idToken.Claims(&raw); err != nil {
 		return zero, fmt.Errorf("解析 id_token claims 失败: %w", err)
 	}
+	// azp 有就必须是自己 (OIDC Core §3.1.3.7 第 5 步): 受众里有我, 但令牌是签给别的客户端的, 不认
+	if azp, ok := raw["azp"]; ok && stringClaim(azp) != p.oauth.ClientID {
+		return zero, errors.New("id_token 的 azp 不是本应用")
+	}
 	// sub 是唯一的身份键, 缺了它这次登录没有意义
-	if claims.Subject == "" {
+	if idToken.Subject == "" {
 		return zero, errors.New("id_token 缺少 sub")
 	}
 
+	profile := profileClaimsOf(raw)
 	return Identity{
-		Subject:           claims.Subject,
-		Email:             claims.Email,
-		EmailVerified:     claims.EmailVerified,
-		Name:              claims.Name,
-		PreferredUsername: claims.PreferredUsername,
-		Picture:           claims.Picture,
+		Subject:           idToken.Subject,
+		Email:             profile.email,
+		EmailVerified:     profile.emailVerified,
+		Name:              profile.name,
+		PreferredUsername: profile.preferredUsername,
+		Picture:           profile.picture,
 	}, nil
 }
