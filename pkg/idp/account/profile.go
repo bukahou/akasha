@@ -30,10 +30,20 @@ const (
 type upstreamProfile struct {
 	Profile
 	emailDropped, nameDropped, avatarDropped bool
+	// incomplete 这次没取全 (UpstreamIdentity.ProfileIncomplete): 空着的不是上游没有, 是这次不知道
+	incomplete bool
+}
+
+// keepEmail、keepName、keepAvatar 老用户的这一项留着原来的值: 给了却用不了, 或这次没取到。
+func (p upstreamProfile) keepEmail() bool { return p.emailDropped || p.incomplete && p.Email == "" }
+func (p upstreamProfile) keepName() bool  { return p.nameDropped || p.incomplete && p.Name == "" }
+func (p upstreamProfile) keepAvatar() bool {
+	return p.avatarDropped || p.incomplete && p.AvatarURL == ""
 }
 
 func cleanUpstreamProfile(id UpstreamIdentity) upstreamProfile {
-	p := upstreamProfile{Profile: Profile{Email: id.Email, EmailVerified: id.EmailVerified, Name: cleanName(id.Name), AvatarURL: id.AvatarURL}}
+	p := upstreamProfile{Profile: Profile{Email: id.Email, EmailVerified: id.EmailVerified, Name: cleanName(id.Name), AvatarURL: id.AvatarURL},
+		incomplete: id.ProfileIncomplete}
 	p.nameDropped = p.Name == "" && id.Name != ""
 	if utf8.RuneCountInString(id.Email) > MaxEmailLength {
 		p.Email, p.EmailVerified, p.emailDropped = "", false, true
@@ -97,19 +107,20 @@ func (p Profile) withFallbackName(username string) Profile {
 // newProfile 新账号的资料: 等于这次上游给的 (p; 用不了的已当没给); 没有名字时用用户名。
 func newProfile(p upstreamProfile, username string) Profile { return p.withFallbackName(username) }
 
-// refreshedProfile 老用户再登录之后的资料: 与建号同一个规则 (没给的就是空, 名字退回用户名), 只有给了却用不了的
-// 留着原来的值。
-func refreshedProfile(u *User, p upstreamProfile) Profile {
-	if p.emailDropped {
+// refreshedProfile 老用户再登录之后的资料: 与建号同一个规则 (没给的就是空, 名字退回用户名), 只有给了却用不了的、
+// 这次没取到的留着原来的值。
+func refreshedProfile(u *User, given upstreamProfile) Profile {
+	p := given.withFallbackName(u.Username)
+	if given.keepEmail() {
 		p.Email, p.EmailVerified = u.Email, u.EmailVerified
 	}
-	if p.nameDropped {
+	if given.keepName() {
 		p.Name = u.Name
 	}
-	if p.avatarDropped {
+	if given.keepAvatar() {
 		p.AvatarURL = u.AvatarURL
 	}
-	return p.withFallbackName(u.Username)
+	return p
 }
 
 // changedProfileFields 与 u 现在的资料相比, p 里不同的列名 (留痕用, 不带值)。

@@ -44,6 +44,11 @@ type fakeUpstream struct {
 	tokenHits       int
 
 	identity struct{ subject, email, name, picture string }
+	// bareIDToken 为真时 id_token 里不放邮箱、名字、头像 (只在 /userinfo 里给)
+	bareIDToken bool
+	// userinfoDown 为真时 /userinfo 回 503
+	userinfoDown bool
+	userinfoHits int
 }
 
 const fakeUpstreamClientID = "akasha-test-client"
@@ -75,6 +80,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 			"authorization_endpoint":                u.srv.URL + "/auth",
 			"token_endpoint":                        u.srv.URL + "/token",
 			"jwks_uri":                              u.srv.URL + "/jwks",
+			"userinfo_endpoint":                     u.srv.URL + "/userinfo",
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 			"id_token_signing_alg_values_supported": []string{"RS256"},
@@ -83,6 +89,17 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 			change(doc)
 		}
 		writeFakeJSON(t, w, doc)
+	})
+	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, _ *http.Request) {
+		u.mu.Lock()
+		u.userinfoHits++
+		down, id := u.userinfoDown, u.identity
+		u.mu.Unlock()
+		if down {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeFakeJSON(t, w, map[string]any{"sub": id.subject, "email": id.email, "email_verified": true, "name": id.name, "picture": id.picture})
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		writeFakeJSON(t, w, map[string]any{"keys": []map[string]string{{
@@ -165,13 +182,16 @@ func (u *fakeUpstream) signIDToken(t *testing.T, nonce string) string {
 	header, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "fake-key", "typ": "JWT"})
 	now := time.Now()
 	u.mu.Lock()
-	id := u.identity
+	id, bare := u.identity, u.bareIDToken
 	u.mu.Unlock()
-	claims, _ := json.Marshal(map[string]any{
+	content := map[string]any{
 		"iss": u.srv.URL, "aud": fakeUpstreamClientID, "sub": id.subject,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "nonce": nonce,
-		"email": id.email, "email_verified": true, "name": id.name, "picture": id.picture,
-	})
+	}
+	if !bare {
+		content["email"], content["email_verified"], content["name"], content["picture"] = id.email, true, id.name, id.picture
+	}
+	claims, _ := json.Marshal(content)
 	input := b64url(header) + "." + b64url(claims)
 	digest := sha256.Sum256([]byte(input))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, u.key, crypto.SHA256, digest[:])

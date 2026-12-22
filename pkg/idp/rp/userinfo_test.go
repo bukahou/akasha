@@ -39,6 +39,7 @@ func answer(body string) http.HandlerFunc {
 // id_token 里没有邮箱或名字: 去 /userinfo 取, 编号相同才用; id_token 里已经有的不被覆盖。
 func TestUserinfo_补上id_token里没有的(t *testing.T) {
 	full := `{"sub":"subject-1","email":"info@example.test","email_verified":"true","name":"Info","picture":"https://img.example.test/i.png","preferred_username":"info"}`
+	unknown := Identity{Subject: "subject-1", ProfileIncomplete: true} // 没取到: 不说成「上游没有」
 	cases := map[string]struct {
 		claims map[string]any
 		body   string
@@ -53,13 +54,14 @@ func TestUserinfo_补上id_token里没有的(t *testing.T) {
 			Identity{Subject: "subject-1", Email: "info@example.test", EmailVerified: true, Name: "Token", PreferredUsername: "info", Picture: "https://img.example.test/t.png"}, 1},
 		"都有: 不去取": {map[string]any{"email": "token@example.test", "name": "Token"}, full,
 			Identity{Subject: "subject-1", Email: "token@example.test", Name: "Token"}, 0},
-		"编号不同: 不用": {nil, strings.Replace(full, "subject-1", "subject-2", 1), Identity{Subject: "subject-1"}, 1},
-		"编号只差大小写":  {nil, strings.Replace(full, "subject-1", "Subject-1", 1), Identity{Subject: "subject-1"}, 1},
-		"没有编号":     {nil, `{"email":"info@example.test","name":"Info"}`, Identity{Subject: "subject-1"}, 1},
+		"编号不同: 不用": {nil, strings.Replace(full, "subject-1", "subject-2", 1), unknown, 1},
+		"编号只差大小写":  {nil, strings.Replace(full, "subject-1", "Subject-1", 1), unknown, 1},
+		"没有编号":     {nil, `{"email":"info@example.test","name":"Info"}`, unknown, 1},
 		"是否验证过是 null, 名字类型不对": {nil, `{"sub":"subject-1","email":"info@example.test","email_verified":null,"name":7}`,
 			Identity{Subject: "subject-1", Email: "info@example.test"}, 1},
-		"不是 JSON": {nil, `<html>`, Identity{Subject: "subject-1"}, 1},
-		"太大":      {nil, `{"sub":"subject-1","name":"Info","pad":"` + strings.Repeat("a", 2<<20) + `"}`, Identity{Subject: "subject-1"}, 1},
+		"只有编号: 取到了, 上游就是没给": {nil, `{"sub":"subject-1"}`, Identity{Subject: "subject-1"}, 1},
+		"不是 JSON": {nil, `<html>`, unknown, 1},
+		"太大":      {nil, `{"sub":"subject-1","name":"Info","pad":"` + strings.Repeat("a", 2<<20) + `"}`, unknown, 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -76,7 +78,7 @@ func TestUserinfo_补上id_token里没有的(t *testing.T) {
 			if res.Identity != tc.want || hits.Load() != tc.hits {
 				t.Errorf("取了 %d 次, 身份 %+v\n期望 %d 次, %+v", hits.Load(), res.Identity, tc.hits, tc.want)
 			}
-			if unusable := tc.hits == 1 && tc.want == (Identity{Subject: "subject-1"}); unusable != strings.Contains(logs.String(), "level=WARN") {
+			if unusable := tc.hits == 1 && tc.want == unknown; unusable != strings.Contains(logs.String(), "level=WARN") {
 				t.Errorf("用不了 = %v, 日志:\n%s", unusable, logs)
 			}
 			if strings.Contains(logs.String(), fakeAccessToken) || strings.Contains(logs.String(), "subject-") {
@@ -94,7 +96,7 @@ func TestUserinfo_取不到不挡住登录(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	})
 	res, err := completeWith(t, fi, c)
-	if err != nil || res.Identity != (Identity{Subject: "subject-1"}) || hits.Load() != 1 {
+	if err != nil || res.Identity != (Identity{Subject: "subject-1", ProfileIncomplete: true}) || hits.Load() != 1 {
 		t.Errorf("(%+v, %v), 取了 %d 次", res.Identity, err, hits.Load())
 	}
 	if auth.Load() != "Bearer "+fakeAccessToken {
@@ -102,7 +104,7 @@ func TestUserinfo_取不到不挡住登录(t *testing.T) {
 	}
 	plain := newFakeIssuer(t)
 	plain.userinfo = func(http.ResponseWriter, *http.Request) { t.Error("发现文档里没有这个端点还去取了") }
-	if res, err := completeWith(t, plain, newNamedClient(t, plain, "one")); err != nil || res.Identity.Subject != "subject-1" {
+	if res, err := completeWith(t, plain, newNamedClient(t, plain, "one")); err != nil || res.Identity != (Identity{Subject: "subject-1"}) {
 		t.Errorf("(%+v, %v)", res, err)
 	}
 }
@@ -142,7 +144,7 @@ func TestUserinfo_不跟跨主机的跳转(t *testing.T) {
 		http.Redirect(w, r, target, http.StatusFound)
 	})
 	res, err := completeWith(t, fi, c)
-	if err != nil || res.Identity != (Identity{Subject: "subject-1"}) || stranger.Load() != 0 {
+	if err != nil || res.Identity != (Identity{Subject: "subject-1", ProfileIncomplete: true}) || stranger.Load() != 0 {
 		t.Errorf("跳到别的主机: (%+v, %v), 那个主机被访问 %d 次", res.Identity, err, stranger.Load())
 	}
 	target = "/userinfo?again=1"

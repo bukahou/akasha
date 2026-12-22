@@ -47,6 +47,7 @@ func (f AdmissionFunc) Admit(ctx context.Context, req AdmitRequest) error { retu
 // AdmitUpstream 把 adm 适配成 account.Policy.Admit 的签名 (并排用第三方登录入口时交给 sociallogin.Config.Policy.Admit:
 // 第三方账号首次建号与本地注册用同一份准入, 两种账号照样不互通):
 // 准入返回错误时不准建号。上游没说邮箱验证过时不把邮箱交给准入 (否则一个没验证的邮箱就能冒充名单里的域名)。
+// 资料这次没取全 (UpstreamIdentity.ProfileIncomplete) 时邮箱也是空的, 按域名准入的一样不准; 要分开对待的自己写 Admit。
 func AdmitUpstream(adm Admission) func(ctx context.Context, id account.UpstreamIdentity) bool {
 	return func(ctx context.Context, id account.UpstreamIdentity) bool {
 		req := AdmitRequest{Provider: id.Provider, Subject: id.Subject}

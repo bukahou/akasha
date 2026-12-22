@@ -254,11 +254,12 @@ func (p *OIDCProvider) Complete(w http.ResponseWriter, r *http.Request) (account
 		Provider: p.identityKey,
 		// 上游若是 public subject type (Google 是): 同一账号对任何 client 都是这个值, 且永不重分配。
 		// akasha 的 internal_id 由它派生, 因此删库重建后仍能算出同一个身份。
-		Subject:       res.Identity.Subject,
-		Email:         res.Identity.Email,
-		EmailVerified: res.Identity.EmailVerified,
-		Name:          res.Identity.Name,
-		AvatarURL:     res.Identity.Picture,
+		Subject:           res.Identity.Subject,
+		Email:             res.Identity.Email,
+		EmailVerified:     res.Identity.EmailVerified,
+		Name:              res.Identity.Name,
+		AvatarURL:         res.Identity.Picture,
+		ProfileIncomplete: res.Identity.ProfileIncomplete,
 	}, res.Next, nil
 }
 

@@ -26,6 +26,9 @@ type UpstreamIdentity struct {
 	EmailVerified bool
 	Name          string
 	AvatarURL     string
+	// ProfileIncomplete 这次没能从上游取全资料 (要去 /userinfo 取, 却没取到): 空着的字段是「这次不知道」, 不是「上游没有」。
+	// 老用户的这些字段留着原来的值。按邮箱准入的应用 (Policy.Admit) 据它分得出「这个人没有邮箱」与「这次没取到」
+	ProfileIncomplete bool
 }
 
 // Service 身份权威门面。
@@ -123,7 +126,8 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 
 	// ② 新面孔建号 (不查已有账号, 不认亲); 账号策略可以不准
 	if s.policy.Admit != nil && !s.policy.Admit(ctx, id) {
-		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider)
+		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider,
+			"profile_incomplete", id.ProfileIncomplete)
 		return nil, false, ErrNotAdmitted
 	}
 	username, err := s.username(ctx, id)

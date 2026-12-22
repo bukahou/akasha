@@ -162,11 +162,13 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 	}
 
 	profile := profileClaimsOf(raw)
+	incomplete := false
 	if profile.missing() && p.metadata.UserinfoEndpoint != "" {
 		more, err := p.fetchUserinfo(ctx, token, idToken.Subject)
 		if err != nil {
-			// 资料只用来展示: 取不到就当没给, 登录照常
-			p.log.WarnContext(ctx, "取上游的 userinfo 失败, 没有的资料当没给", "err", err)
+			// 资料只用来展示: 取不到时登录照常, 只标明没取全 (调用方不拿空值覆盖以前存下的)
+			p.log.WarnContext(ctx, "取上游的 userinfo 失败, 这次的资料不全", "err", err)
+			incomplete = true
 		}
 		profile = profile.filledFrom(more)
 	}
@@ -177,5 +179,6 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 		Name:              profile.name,
 		PreferredUsername: profile.preferredUsername,
 		Picture:           profile.picture,
+		ProfileIncomplete: incomplete,
 	}, nil
 }
