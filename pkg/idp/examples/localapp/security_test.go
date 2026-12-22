@@ -45,10 +45,10 @@ func TestLocalApp_refresh的cookie(t *testing.T) {
 	code := ta.mailTo(mark, "alice@example.com", purpose("register")).Code
 	r := c.post("/register/complete", map[string]string{"username": "alice", "email": "alice@example.com", "code": code, "password": "alice's long passphrase"}).done(t)
 	cookies := (&http.Response{Header: r.Header}).Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("应只种一个 cookie: %v", r.Header.Values("Set-Cookie"))
+	if len(cookies) != 2 || cookies[0].Name != "app_device" {
+		t.Fatalf("应只种设备凭据与 refresh 两个 cookie: %v", r.Header.Values("Set-Cookie"))
 	}
-	ck := cookies[0]
+	ck := cookies[1]
 	if ck.Name != "app_refresh" || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/session/" || ck.Secure {
 		t.Fatalf("refresh cookie 的属性 (http 的测试地址上不带 Secure): %+v", ck)
 	}

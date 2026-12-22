@@ -32,6 +32,19 @@ func (h *harness) recoverByLink(token localaccount.RecoveryLinkToken, password s
 	return h.a.Recovery.Complete(context.Background(), localaccount.RecoveryCompletion{Link: token, NewPassword: password})
 }
 
+// lastRecovery 最近一封找回信 (之后可能还有别的通知)。
+func (h *harness) lastRecovery() messages.Message {
+	h.t.Helper()
+	msgs := h.box.all()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Purpose == messages.PurposeRecoverPassword {
+			return msgs[i]
+		}
+	}
+	h.t.Fatal("没有找回信")
+	return messages.Message{}
+}
+
 // mailedLink 申请一次, 取信里的链接。
 func (h *harness) mailedLink(address string) localaccount.RecoveryLinkToken {
 	h.t.Helper()

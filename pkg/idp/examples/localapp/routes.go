@@ -135,8 +135,9 @@ type stepBody struct {
 	SessionID   string                        `json:"session_id,omitempty"`
 }
 
-// finishStep 流程走完 → 建会话; 还有待办或还要一种认证 → 交回句柄。
+// finishStep 流程走完 → 存下设备凭据、建会话; 还有待办或还要一种认证 → 交回句柄。
 func (a *App) finishStep(w http.ResponseWriter, r *http.Request, step *localaccount.Step) {
+	a.storeDevice(w, step.Device)
 	if step.State != localaccount.StepDone {
 		a.writeJSON(w, r, http.StatusOK, stepBody{State: string(step.State), Flow: step.Flow, Actions: step.Actions, Offered: step.Offered})
 		return

@@ -103,6 +103,10 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 	if err != nil {
 		return nil, err
 	}
+	deviceKey, err := localaccount.DeriveKey(cfg.Secret, "devices")
+	if err != nil {
+		return nil, err
+	}
 	policy := localaccount.Policy{
 		Identifiers:      []localaccount.IdentifierKind{localaccount.IdentifierUsername, localaccount.IdentifierEmail},
 		UsernameRequired: true,
@@ -118,8 +122,13 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 		Passwords: store, Flows: store, LoginCounters: store, Codes: store,
 		Revoker:  a.sessions,
 		Messages: cfg.Mail,
-		Policy:   policy,
-		Keys:     localaccount.KeyRing{Codes: localaccount.KeySet{Current: codeKey}},
+		// 找回信里的长链接 (见 handlers_recovery_link.go)
+		RecoveryLink: a.recoveryLinkURL,
+		Policy:       policy,
+		Keys: localaccount.KeyRing{
+			Codes:   localaccount.KeySet{Current: codeKey},
+			Devices: localaccount.KeySet{Current: deviceKey}, // 登录过的设备 (见 device_cookie.go)
+		},
 		// 按请求来源计登录失败与发码次数; ⚠️ 应用在反向代理后面时要改来源的取法 (见 source.go)
 		SourceKey: sourceFromContext,
 		Events:    a.observe,

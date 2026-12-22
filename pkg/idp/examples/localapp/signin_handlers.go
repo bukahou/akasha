@@ -29,7 +29,7 @@ func (a *App) registerComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	reg, err := a.accounts.Registration.Complete(r.Context(), localaccount.Registration{
 		Username: req.Username, Email: req.Email, Code: req.Code, Password: req.Password, Name: req.Name,
-		AppData: appData{Role: RoleMember},
+		AppData: appData{Role: RoleMember}, Device: a.heldDevice(r),
 	})
 	if err != nil {
 		a.writeError(w, r, err)
@@ -43,7 +43,7 @@ func (a *App) signIn(w http.ResponseWriter, r *http.Request) {
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	step, err := a.accounts.SignIn.WithPassword(r.Context(), localaccount.PasswordSignIn{Identifier: req.Identifier, Password: req.Password})
+	step, err := a.accounts.SignIn.WithPassword(r.Context(), localaccount.PasswordSignIn{Identifier: req.Identifier, Password: req.Password, Device: a.heldDevice(r)})
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -60,7 +60,7 @@ func (a *App) signInAction(w http.ResponseWriter, r *http.Request) {
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	step, err := a.accounts.SignIn.ResolveAction(r.Context(), req.Flow, localaccount.NewPassword(req.NewPassword))
+	step, err := a.accounts.SignIn.ResolveAction(r.Context(), req.Flow, localaccount.NewPassword(req.NewPassword).WithDevice(a.heldDevice(r)))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -73,7 +73,7 @@ func (a *App) recoveryStart(w http.ResponseWriter, r *http.Request) {
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	if err := a.accounts.Recovery.Start(r.Context(), localaccount.RecoveryStart{Address: req.Address}); err != nil {
+	if err := a.accounts.Recovery.Start(r.Context(), localaccount.RecoveryStart{Address: req.Address, Device: a.heldDevice(r)}); err != nil {
 		// 只有与账号无关的几种: 没配发信、被限
 		a.writeError(w, r, err)
 		return
@@ -81,15 +81,19 @@ func (a *App) recoveryStart(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, r, http.StatusAccepted, struct{}{})
 }
 
+// recoveryComplete 凭 6 位码 (address + code), 或凭信里链接带着的随机串 (token)。
 func (a *App) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Address, Code string
+		Token         string
 		NewPassword   string `json:"new_password"`
 	}
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	step, err := a.accounts.Recovery.Complete(r.Context(), localaccount.RecoveryCompletion{Address: req.Address, Code: req.Code, NewPassword: req.NewPassword})
+	step, err := a.accounts.Recovery.Complete(r.Context(), localaccount.RecoveryCompletion{
+		Address: req.Address, Code: req.Code, Link: localaccount.RecoveryLinkToken(req.Token), NewPassword: req.NewPassword, Device: a.heldDevice(r),
+	})
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -103,7 +107,7 @@ func (a *App) acceptSetup(w http.ResponseWriter, r *http.Request) {
 	if !a.decodeJSON(w, r, &req) {
 		return
 	}
-	step, err := a.accounts.Registration.AcceptSetup(r.Context(), localaccount.SetupAcceptance{Identifier: req.Identifier, Code: req.Code, Password: req.Password})
+	step, err := a.accounts.Registration.AcceptSetup(r.Context(), localaccount.SetupAcceptance{Identifier: req.Identifier, Code: req.Code, Password: req.Password, Device: a.heldDevice(r)})
 	if err != nil {
 		a.writeError(w, r, err)
 		return

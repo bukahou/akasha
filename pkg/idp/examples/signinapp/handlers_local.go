@@ -11,7 +11,7 @@ import (
 func (a *App) passwordSignIn(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostFormValue("next"))
 	step, err := a.accounts.SignIn.WithPassword(r.Context(), localaccount.PasswordSignIn{
-		Identifier: r.PostFormValue("identifier"), Password: r.PostFormValue("password"),
+		Identifier: r.PostFormValue("identifier"), Password: r.PostFormValue("password"), Device: a.heldDevice(r),
 	})
 	if err != nil {
 		a.localFailed(w, r, "登录没有成功", err)
@@ -38,7 +38,7 @@ func (a *App) registerStart(w http.ResponseWriter, r *http.Request) {
 func (a *App) registerComplete(w http.ResponseWriter, r *http.Request) {
 	done, err := a.accounts.Registration.Complete(r.Context(), localaccount.Registration{
 		Username: r.PostFormValue("username"), Email: r.PostFormValue("email"),
-		Code: r.PostFormValue("code"), Password: r.PostFormValue("password"),
+		Code: r.PostFormValue("code"), Password: r.PostFormValue("password"), Device: a.heldDevice(r),
 	})
 	if err != nil {
 		a.localFailed(w, r, "注册没有成功", err)
@@ -54,7 +54,7 @@ func (a *App) recoveryForm(w http.ResponseWriter, r *http.Request) {
 // recoveryStart 对外永远成功: 地址不是任何本地账号验证过的邮箱 (包括只有第三方账号用着它)、或那个账号没有口令时什么都不发。
 func (a *App) recoveryStart(w http.ResponseWriter, r *http.Request) {
 	address := r.PostFormValue("address")
-	if err := a.accounts.Recovery.Start(r.Context(), localaccount.RecoveryStart{Address: address}); err != nil {
+	if err := a.accounts.Recovery.Start(r.Context(), localaccount.RecoveryStart{Address: address, Device: a.heldDevice(r)}); err != nil {
 		a.localFailed(w, r, "找回没有成功", err)
 		return
 	}
@@ -64,6 +64,7 @@ func (a *App) recoveryStart(w http.ResponseWriter, r *http.Request) {
 func (a *App) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 	step, err := a.accounts.Recovery.Complete(r.Context(), localaccount.RecoveryCompletion{
 		Address: r.PostFormValue("address"), Code: r.PostFormValue("code"), NewPassword: r.PostFormValue("new_password"),
+		Device: a.heldDevice(r),
 	})
 	if err != nil {
 		a.localFailed(w, r, "找回没有成功", err)
@@ -72,7 +73,7 @@ func (a *App) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 	a.finishLocalStep(w, r, step, "")
 }
 
-// finishLocalStep 流程走完 → 建会话、记登录、回到 next。会话由应用自己管, 所以拿到结果先建会话, 中间不隔别的步骤:
+// finishLocalStep 流程走完 → 存下设备凭据、建会话、记登录、回到 next。会话由应用自己管, 所以拿到结果先建会话, 中间不隔别的步骤:
 // 库在交出结果之前比对过一次口令, 之后到会话写进去之间口令换掉的拦不住。登录后的待办 (首次登录改口令之类) 这个示例不处理:
 // 策略里没开要待办的项, 走不到这里; 开了的应用在这里接着画待办的页面 (见 examples/localapp)。
 func (a *App) finishLocalStep(w http.ResponseWriter, r *http.Request, step *localaccount.Step, next string) {
@@ -80,6 +81,7 @@ func (a *App) finishLocalStep(w http.ResponseWriter, r *http.Request, step *loca
 		a.renderMessage(w, r, http.StatusConflict, message{Title: "还有一步", Detail: "这个示例不处理登录后的待办。"})
 		return
 	}
+	a.storeDevice(w, step.Device)
 	auth := *step.Done
 	a.sessions.start(w, r, appSession{UserID: auth.UserID, Kind: KindLocal, At: auth.At, Proof: auth})
 	if err := a.users.LogSignIn(r.Context(), auth.UserID, KindLocal, auth.At); err != nil {
@@ -108,7 +110,7 @@ var localDetail = map[localaccount.Code]string{
 	localaccount.CodeInvalidCredentials: "用户名、邮箱或口令不对。",
 	localaccount.CodeThrottled:          "试得太多了, 过一会儿再试。",
 	localaccount.CodeAccountDisabled:    "这个账号不能用了。",
-	localaccount.CodeInvalidCode:        "验证码不对或已过期。",
+	localaccount.CodeInvalidCode:        "验证码或链接不对, 或已过期。",
 	localaccount.CodePasswordRejected:   "这个口令不能用, 换一个。",
 	localaccount.CodeUsernameTaken:      "用户名已被占用。",
 	localaccount.CodeReauthRequired:     "登录太久之前了, 请重新登录。",
