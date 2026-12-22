@@ -41,6 +41,8 @@ const (
 	DefaultAccessTokenTTL = time.Hour
 	// MaxAccessTokenTTL 访问令牌时长的上限: 令牌签出去收不回, 撤销后要等它到期。
 	MaxAccessTokenTTL = 24 * time.Hour
+	// MinAccessTokenTTL 下限: 令牌里的时刻只到秒, 更短的签出来就是过期的。
+	MinAccessTokenTTL = time.Second
 )
 
 // ErrNotRegistered 请求里的资源没有登记。

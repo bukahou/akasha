@@ -20,10 +20,10 @@ var (
 	errNoResources      = ErrNoResources
 	errDuplicateURI     = errors.New("resource 重复")
 	errInvalidURI       = errors.New("resource 必须是不带 query、fragment、用户名部分的绝对地址, 非本机地址只收 https")
-	errURITooLong       = fmt.Errorf("resource 最长 %d 字节", maxURILength)
+	errURITooLong       = fmt.Errorf("resource 最长 %d 字节", MaxURILength)
 	errEmptyName        = errors.New("name 不能为空")
 	errUnknownSector    = errors.New("sector 必须是 clients 文件里登记过的 client_id (这个应用登录客户端的 client_id)")
-	errInvalidTTL       = fmt.Errorf("access_token_ttl 必须大于 0 且不超过 %s", MaxAccessTokenTTL)
+	errInvalidTTL       = fmt.Errorf("access_token_ttl 要在 %s 到 %s 之间", MinAccessTokenTTL, MaxAccessTokenTTL)
 	errInvalidScopeName = errors.New("scope 名字只能用 RFC 6749 §3.3 允许的字符 (可打印 ASCII, 不含空格、\" 与 \\)")
 	errReservedScope    = errors.New("openid / email / profile / offline_access 是身份类范围, 不能登记成资源的范围")
 	errDuplicateScope   = errors.New("scope 名字重复")
@@ -32,8 +32,8 @@ var (
 	errScopesTooLong    = fmt.Errorf("全部 scope 名字用空格连起来最长 %d 字节 (授权记录里 scope 列的宽度)", MaxScopeLength)
 )
 
-// maxURILength 资源地址的长度上限 (库里 resource 列的宽度)。
-const maxURILength = 512
+// MaxURILength 资源地址的长度上限 (库里 resource 列的宽度)。
+const MaxURILength = 512
 
 // MaxScopeLength 一次授权的范围 (空格分隔) 的长度上限, 字节: 授权记录 (授权码、refresh、
 // 同意记录) 里 scope 列的宽度。不带 scope 的请求会拿到资源登记的全部范围, 所以全部连起来
@@ -104,7 +104,7 @@ func validateResource(res *Resource, opts LoadOptions) error {
 	if !opts.IsClient(res.Sector) {
 		return fmt.Errorf("%w: %q", errUnknownSector, res.Sector)
 	}
-	if res.AccessTokenTTL < 0 || res.AccessTokenTTL > MaxAccessTokenTTL {
+	if res.AccessTokenTTL != 0 && (res.AccessTokenTTL < MinAccessTokenTTL || res.AccessTokenTTL > MaxAccessTokenTTL) {
 		return errInvalidTTL
 	}
 	names := map[string]bool{}
@@ -140,7 +140,7 @@ func validateResource(res *Resource, opts LoadOptions) error {
 // 与用户名部分 (规范不建议带 query), 并且非本机地址只收 https —— 令牌按这个地址
 // 发给资源服务器, 明文 http 上会被截获。本机地址留给开发时在本机起的资源。
 func validateURI(raw string) error {
-	if len(raw) > maxURILength {
+	if len(raw) > MaxURILength {
 		return errURITooLong
 	}
 	u, err := url.Parse(raw)
