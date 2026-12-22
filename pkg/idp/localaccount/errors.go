@@ -134,7 +134,7 @@ const (
 
 // AllProblems 全部口令问题。
 func AllProblems() []string {
-	return []string{ProblemTooShort, ProblemTooLong, ProblemCommon, ProblemSameAsIdentifier, ProblemInvalidCharacters, ProblemBreached}
+	return []string{ProblemTooShort, ProblemTooLong, ProblemCommon, ProblemSameAsIdentifier, ProblemInvalidCharacters, ProblemSameAsCurrent, ProblemBreached}
 }
 
 // PasswordProblem 新口令的一个问题。

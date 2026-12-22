@@ -11,12 +11,15 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
 )
 
+// overlongStandIn 超长的口令换成它去做等量的工作。
+const overlongStandIn = "too long"
+
 // verifyPassword 口令校验唯一的调用点: 每个请求最多到这里一次, 用户不存在、没有口令、存的值认不出时传空串或原值,
 // 由 Hasher 做满等量的工作并判不对。超长的口令 (上限与设口令时相同) 不拿去算: 换一个短的做满等量的工作, 一律判不对。错误只有两种, 都与凭据无关: 哈希排队超时 (被限) 与 ctx 结束。
 func (a *Accounts) verifyPassword(ctx context.Context, userID account.UserID, stored, plain string) (passwordhash.Verdict, error) {
 	tooLong := passwordhash.ExceedsRawLimit(plain, a.policy.Password.MaxLength)
 	if tooLong {
-		plain = "too long"
+		plain = overlongStandIn
 	}
 	v, err := a.hasher.Verify(ctx, stored, plain)
 	if err != nil {

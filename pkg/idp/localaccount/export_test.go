@@ -10,6 +10,9 @@ import (
 
 // 只给本目录的测试用的出口 (外部测试包 localaccount_test 经它们拿到内部的东西)。
 
+// OverlongStandInForTest 超长的口令换成哪一句去做等量的工作。
+const OverlongStandInForTest = overlongStandIn
+
 // WaitDeliveries 等请求之外的投递全部做完。
 func WaitDeliveries(a *Accounts) { _ = a.WaitDeliveries(context.Background()) }
 
