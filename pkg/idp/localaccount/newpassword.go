@@ -113,6 +113,19 @@ func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, oldH
 	return nil
 }
 
+// 口令换过之后还拿着之前的凭证来的, 是哪一种 (audit.PasswordStaleCredentialRejected 的 Reason; 两种码用各自的用途)。
+const (
+	staleSignInFlow     = "sign_in_flow"
+	staleChangePassword = "change_password"
+)
+
+// staleCredential 口令换过 (或被去掉) 之后还拿着之前的凭证来的: 留一个事件, 返回对外的错误。对外与凭证本身无效同一个回答,
+// 看不出是口令换过; 事件里不放码与指纹。
+func (a *Accounts) staleCredential(ctx context.Context, userID account.UserID, reason string, answer *Error) error {
+	a.emit(ctx, audit.Event{Kind: audit.PasswordStaleCredentialRejected, UserID: userID, Reason: reason})
+	return answer
+}
+
 // saveFirstPassword 给刚建好的账号写第一个口令。它不该已经有口令 (建号的实现自己写了口令列): 按配置错误报。
 func (a *Accounts) saveFirstPassword(ctx context.Context, userID account.UserID, rec PasswordRecord) error {
 	err := a.savePassword(ctx, userID, "", rec)

@@ -272,6 +272,7 @@ func TestRecovery_发码之后口令被去掉(t *testing.T) {
 	if rec := h.dir.password(id); rec.Hash != "" {
 		t.Fatal("旧的找回码设上了口令")
 	}
+	h.ev.wantStaleRejected(t, id, "recover_password")
 	h.wait()
 	if h.ev.has(audit.PasswordReset) || h.ev.has(audit.SessionRevoked) || len(h.box.all()) != sent {
 		t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
@@ -330,6 +331,7 @@ func TestRecovery_发码之后口令换过(t *testing.T) {
 			if h.dir.password(id) != stored {
 				t.Fatal("旧的找回码换掉了新口令")
 			}
+			h.ev.wantStaleRejected(t, id, "recover_password")
 			if h.ev.has(audit.PasswordReset) || h.ev.has(audit.SessionRevoked) || len(h.box.all()) != sent {
 				t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
 			}

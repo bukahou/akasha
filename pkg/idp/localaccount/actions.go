@@ -116,7 +116,7 @@ func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored
 	}
 	out, hash, err := a.replacePassword(ctx, st.UserID, stored, plain, "")
 	if errors.Is(err, errPasswordMoved) {
-		return "", nil, newError(CodeFlowExpired, "口令换过了, 流程已作废")
+		return "", nil, a.staleCredential(ctx, st.UserID, staleSignInFlow, newError(CodeFlowExpired, "流程已过期或无效"))
 	}
 	if err != nil {
 		return "", nil, err

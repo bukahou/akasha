@@ -155,7 +155,7 @@ func (a *Accounts) flowPassword(ctx context.Context, st flow.State) (string, err
 		return "", wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	if passwordMark(rec.Hash) != st.PasswordMark {
-		return "", newError(CodeFlowExpired, "口令换过了, 流程已作废")
+		return "", a.staleCredential(ctx, st.UserID, staleSignInFlow, newError(CodeFlowExpired, "流程已过期或无效"))
 	}
 	return rec.Hash, nil
 }

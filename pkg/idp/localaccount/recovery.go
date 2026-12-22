@@ -189,6 +189,14 @@ type codeReset struct {
 	claim func() error
 }
 
+// purpose 码的用途 (事件的 Reason)。
+func (c codeReset) purpose() messages.Purpose {
+	if c.kind == resetByRecovery {
+		return messages.PurposeRecoverPassword
+	}
+	return messages.PurposeSetupPassword
+}
+
 // superseded 发码之后账号的口令变过、这个码已作废。current 是此刻那份口令的指纹 (空 = 此刻没有口令)。
 //   - 找回码: 此刻要有口令, 而且就是发码时的那一份。码里没记指纹的 (gokit 签的) 只看有没有口令
 //   - 设定码: 此刻没有口令时可以设 (邀请、旧口令已被管理员去掉); 有口令时要就是发码时的那一份
@@ -215,8 +223,11 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	current := passwordMark(rec.Hash)
+	stale := func() error {
+		return a.staleCredential(ctx, user.ID, string(by.purpose()), newError(CodeInvalidCode, "码无效或已过期"))
+	}
 	if by.superseded(current) {
-		return nil, newError(CodeInvalidCode, "码无效或已过期")
+		return nil, stale()
 	}
 	hash, advice, err := a.hashNewPassword(ctx, user.ID, plain, identifierValues(ids))
 	if err != nil {
@@ -231,7 +242,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	at := a.now()
 	if err := a.savePassword(ctx, user.ID, rec.Hash, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
 		if errors.Is(err, errPasswordMoved) {
-			return nil, newError(CodeInvalidCode, "码无效或已过期")
+			return nil, stale()
 		}
 		return nil, err
 	}

@@ -56,7 +56,7 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 	}
 	out, _, err := a.replacePassword(ctx, req.UserID, rec.Hash, req.New, req.KeepSession)
 	if errors.Is(err, errPasswordMoved) {
-		return nil, newError(CodeInvalidCredentials, "凭据无效")
+		return nil, a.staleCredential(ctx, req.UserID, staleChangePassword, newError(CodeInvalidCredentials, "凭据无效"))
 	}
 	return out, err
 }

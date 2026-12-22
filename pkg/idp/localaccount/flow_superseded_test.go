@@ -124,6 +124,7 @@ func TestFlow_口令换过之后待办句柄作废(t *testing.T) {
 
 				wantCode(t, stop.proceed(h, flow), localaccount.CodeFlowExpired)
 				h.wait()
+				h.ev.wantStaleRejected(t, id, "sign_in_flow")
 				if h.dir.password(id) != stored || len(h.box.all()) != sent || h.ev.has(audit.PasswordChanged) || h.ev.has(audit.VerificationCodeMismatch) {
 					t.Fatalf("被拒时什么都不做: 口令 %+v → %+v, 信 %d → %d, 事件 %v", stored, h.dir.password(id), sent, len(h.box.all()), h.ev.kinds())
 				}
@@ -175,6 +176,7 @@ func TestFlow_最后一步中途口令换了(t *testing.T) {
 		t.Fatalf("口令已被去掉, 仍交出了登录结果: %+v", step)
 	}
 	wantCode(t, err, localaccount.CodeFlowExpired)
+	h.ev.wantStaleRejected(t, id, "sign_in_flow")
 }
 
 // 对照: 口令没被别人动过时, 三种待办接着走得完 —— 包括本人在这条流程里自己改了口令之后剩下的待办, 与登录时存量哈希

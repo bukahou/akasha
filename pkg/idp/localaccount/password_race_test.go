@@ -86,29 +86,30 @@ func TestPassword_先换口令的一方赢(t *testing.T) {
 		prepare func(h *harness, id account.UserID) func() error
 		midway  func(h *harness, id account.UserID) func(*testing.T)
 		want    localaccount.Code
+		reason  string // 事件的 Reason
 	}{
-		"改口令中途, 管理员去掉了口令": {want: localaccount.CodeInvalidCredentials, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
+		"改口令中途, 管理员去掉了口令": {reason: "change_password", want: localaccount.CodeInvalidCredentials, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
 			return func() error { _, err := h.change(id, strongPassword, loser, ""); return err }
 		}},
-		"改口令中途, 另一处也改了": {want: localaccount.CodeInvalidCredentials, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
+		"改口令中途, 另一处也改了": {reason: "change_password", want: localaccount.CodeInvalidCredentials, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
 			return func() error { _, err := h.change(id, strongPassword, loser, ""); return err }
 		}},
-		"完成找回中途, 本人改了口令": {want: localaccount.CodeInvalidCode, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
+		"完成找回中途, 本人改了口令": {reason: "recover_password", want: localaccount.CodeInvalidCode, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
 			code := h.startRecovery(mail)
 			return func() error { _, err := h.recover(mail, code, loser); return err }
 		}},
-		"完成找回中途, 管理员去掉了口令": {want: localaccount.CodeInvalidCode, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
+		"完成找回中途, 管理员去掉了口令": {reason: "recover_password", want: localaccount.CodeInvalidCode, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
 			code := h.startRecovery(mail)
 			return func() error { _, err := h.recover(mail, code, loser); return err }
 		}},
-		"凭设定码设口令中途, 本人改了口令": {want: localaccount.CodeInvalidCode, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
+		"凭设定码设口令中途, 本人改了口令": {reason: "setup_password", want: localaccount.CodeInvalidCode, midway: changed, prepare: func(h *harness, id account.UserID) func() error {
 			setup, err := h.a.Admin.IssueSetupCode(context.Background(), localaccount.SetupRequest{UserID: id, Reason: localaccount.SetupReset, Delivery: localaccount.SetupReturn})
 			if err != nil {
 				h.t.Fatal(err)
 			}
 			return func() error { _, err := h.acceptSetup(setup, loser); return err }
 		}},
-		"登录后必须改口令中途, 管理员去掉了口令": {want: localaccount.CodeFlowExpired, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
+		"登录后必须改口令中途, 管理员去掉了口令": {reason: "sign_in_flow", want: localaccount.CodeFlowExpired, midway: revoked, prepare: func(h *harness, id account.UserID) func() error {
 			h.dir.setMustChange(id)
 			step, err := h.signIn("alice", strongPassword)
 			if err != nil {
@@ -146,6 +147,7 @@ func TestPassword_先换口令的一方赢(t *testing.T) {
 			if h.dir.password(id) != stored {
 				t.Fatal("后写的一方盖掉了先写的")
 			}
+			h.ev.wantStaleRejected(t, id, tc.reason)
 			for _, k := range []audit.Kind{audit.PasswordChanged, audit.PasswordReset, audit.SetupCodeAccepted, audit.PasswordInitialized} {
 				if h.ev.has(k) {
 					t.Errorf("没写成, 不该有事件 %s", k)
@@ -171,6 +173,7 @@ func TestSetup_设口令中途应用写了一个(t *testing.T) {
 	mid.next(func() { h.dir.setPassword(id, localaccount.PasswordRecord{Hash: "written-by-the-app"}) })
 	_, err = h.acceptSetup(setup, strongPassword)
 	wantCode(t, err, localaccount.CodeInvalidCode)
+	h.ev.wantStaleRejected(t, id, "setup_password")
 	if got := h.dir.password(id).Hash; got != "written-by-the-app" {
 		t.Fatalf("应用写的口令被盖掉了: %q", got)
 	}

@@ -73,6 +73,7 @@ func TestSetup_发码之后口令换过(t *testing.T) {
 			if h.dir.password(id) != stored {
 				t.Fatal("旧的设定码换掉了新口令")
 			}
+			h.ev.wantStaleRejected(t, id, "setup_password")
 			if h.ev.has(audit.SetupCodeAccepted) || h.ev.has(audit.SessionRevoked) || len(h.box.all()) != sent {
 				t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
 			}

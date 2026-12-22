@@ -429,6 +429,22 @@ func (e *events) find(k audit.Kind) (audit.Event, bool) {
 	return audit.Event{}, false
 }
 
+// wantStaleRejected 应恰好留下一条「旧凭证被拒」: 带用户编号与原因, 别的都不带。
+func (e *events) wantStaleRejected(t *testing.T, id account.UserID, reason string) {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var got []audit.Event
+	for _, ev := range e.list {
+		if ev.Kind == audit.PasswordStaleCredentialRejected {
+			got = append(got, ev)
+		}
+	}
+	if len(got) != 1 || got[0] != (audit.Event{Kind: audit.PasswordStaleCredentialRejected, Time: got[0].Time, UserID: id, Reason: reason}) {
+		t.Fatalf("应恰好有一条 %s (Reason = %s), 得到 %+v", audit.PasswordStaleCredentialRejected, reason, got)
+	}
+}
+
 func (e *events) reset() {
 	e.mu.Lock()
 	defer e.mu.Unlock()

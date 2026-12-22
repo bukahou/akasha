@@ -90,6 +90,10 @@ const (
 	PasswordLegacyCostAboveTarget Kind = "password.legacy_cost_above_target"
 	// PasswordStoredParamsRejected 存的 argon2id 参数超过当前的 4 倍, 按认不出的哈希处理 (这个账号用口令登录不了, 走找回)
 	PasswordStoredParamsRejected Kind = "password.stored_params_rejected"
+	// PasswordStaleCredentialRejected 口令换过 (或被去掉) 之后, 拿着之前的凭证来的被拒, 什么都没写。对外与凭证无效同一个回答,
+	// 查「码为什么不对」靠它。Reason: recover_password (找回码)、setup_password (设定码)、sign_in_flow (停在待办上的登录)、
+	// change_password (旧口令核对通过, 写入之前被别处先换了)
+	PasswordStaleCredentialRejected Kind = "password.stale_credential_rejected"
 	// UsernameChanged 改了用户名
 	UsernameChanged Kind = "username.changed"
 	// ProfileUpdated 改了资料
@@ -159,7 +163,7 @@ func AllKinds() []Kind {
 		AccountRegistered, RecoveryAddressChanged, EmailChanged, EmailNotifyFailed,
 
 		AccountCreatedByAdmin, AccountBootstrapped, AccountUnlocked, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
-		PasswordLegacyCostAboveTarget, PasswordStoredParamsRejected,
+		PasswordLegacyCostAboveTarget, PasswordStoredParamsRejected, PasswordStaleCredentialRejected,
 		UsernameChanged, ProfileUpdated, SessionRevoked, SessionsRevokedEveryone, SessionReuseGrace,
 		IdentityLinked, IdentityUnlinked, IdentityLinkFailed,
 		AccountDeletionStarted, AccountDeleted, AccountDeletionFailed,

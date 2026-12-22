@@ -1,6 +1,9 @@
 package audit
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // 迁来的事件的名字是外部告警规则的匹配键: 改名不会让任何别的测试变红、编译照过、日志照发,
 // 只是那条规则永远不再命中。所以在这里把值本身写死一份。要换语义请加新的种类, 不要改这里。
@@ -55,6 +58,16 @@ func TestKinds_迁来的旧名不变(t *testing.T) {
 	}
 }
 
+// 新起的名字同样是告警规则与文档里的匹配键。
+func TestKinds_旧凭证被拒的名字(t *testing.T) {
+	if got := string(PasswordStaleCredentialRejected); got != "password.stale_credential_rejected" {
+		t.Errorf("事件名 %q", got)
+	}
+	if !slices.Contains(AllKinds(), PasswordStaleCredentialRejected) {
+		t.Error("不在 AllKinds 里")
+	}
+}
+
 func TestAllKinds_不重复且都有名字(t *testing.T) {
 	seen := map[Kind]bool{}
 	for _, k := range AllKinds() {
@@ -79,7 +92,7 @@ func TestKinds_Degraded(t *testing.T) {
 		}
 	}
 	// 防护正在生效的不算降级
-	for _, k := range []Kind{LoginIPBlocked, LoginLocked, SessionReplayDetected, VerificationThrottled} {
+	for _, k := range []Kind{LoginIPBlocked, LoginLocked, SessionReplayDetected, VerificationThrottled, PasswordStaleCredentialRejected} {
 		if k.Degraded() {
 			t.Errorf("%s 是防护在生效, 不是降级", k)
 		}
