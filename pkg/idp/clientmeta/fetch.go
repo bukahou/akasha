@@ -38,6 +38,7 @@ const (
 	reasonInvalidJSON = "invalid_json" // 不是一个 JSON 对象, 或有重复的键
 	reasonInvalid     = "invalid"      // 内容不合规矩 (见 document.go)
 	reasonMismatch    = "client_id_mismatch"
+	reasonCanceled    = "canceled"     // 等别人取的时候, 自己的请求取消了
 	reasonRateLimited = "rate_limited" // 取文档的次数超了 (本服务这边的限制)
 	reasonUnsupported = "unsupported"  // 合规矩, 但本服务给不了它要的 (认证方式、授权类型)
 )

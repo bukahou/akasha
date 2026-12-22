@@ -67,9 +67,31 @@ type Directory struct {
 	global    ratelimit.Limiter
 	logger    *slog.Logger
 
+	// fetchDocument 取文档并认成客户端 (fetchClient; 测试里换成会出事的)
+	fetchDocument func(ctx context.Context, clientID string) (*client.Client, time.Duration, *fetchError)
+
 	mu       sync.Mutex
 	docs     *lru[cachedDocument]
 	failures *lru[*client.MetadataError]
+	// inflight 正在取的文档: 同一个客户端的并发请求等同一次, 不各取各的
+	inflight map[string]*documentFetch
+}
+
+// documentFetch 一次正在进行的取文档。client 与 err 在 done 关上之前写好, 之后只读。
+type documentFetch struct {
+	done   chan struct{}
+	client *client.Client
+	err    error
+}
+
+// wait 等这一次取完, 大家得到同一个结果; 自己的请求取消了就先走, 不影响那一次。
+func (f *documentFetch) wait(ctx context.Context) (*client.Client, error) {
+	select {
+	case <-f.done:
+		return f.client, f.err
+	case <-ctx.Done():
+		return nil, &client.MetadataError{Reason: reasonCanceled, Transient: true, Err: ctx.Err()}
+	}
 }
 
 // cachedDocument 缓存里的一份文档 (已校验, 认成了客户端)。
@@ -111,7 +133,8 @@ func NewDirectory(o Options) (*Directory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Directory{
+	d := &Directory{
+		inflight:  make(map[string]*documentFetch),
 		prefixes:  o.Prefixes,
 		fetcher:   newFetcher(dial, o.RootCAs, o.FetchTimeout),
 		now:       now,
@@ -121,7 +144,9 @@ func NewDirectory(o Options) (*Directory, error) {
 		logger:    o.Logger,
 		docs:      newLRU[cachedDocument](maxCachedDocuments),
 		failures:  newLRU[*client.MetadataError](maxCachedFailures),
-	}, nil
+	}
+	d.fetchDocument = d.fetchClient
+	return d, nil
 }
 
 // log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
@@ -132,7 +157,8 @@ func (d *Directory) log() *slog.Logger {
 	return d.logger
 }
 
-// FindByClientID 认出 client_id 网址对应的客户端: 先看缓存, 没有 (或过期) 才去取文档。
+// FindByClientID 认出 client_id 网址对应的客户端: 先看缓存, 没有 (或过期) 才去取文档。同一个客户端正有人在取时,
+// 等那一次的结果。
 func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*client.Client, error) {
 	if !d.prefixes.Covers(clientID) {
 		return nil, client.ErrClientNotFound
@@ -152,19 +178,40 @@ func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*clien
 		}
 		return nil, failed
 	}
-	d.mu.Unlock()
-
+	if running, ok := d.inflight[clientID]; ok {
+		d.mu.Unlock()
+		return running.wait(ctx)
+	}
+	// 与登记成「正在取」在同一把锁里: 合并掉的请求不占取文档的次数
 	if !d.allowFetch(ctx) {
+		d.mu.Unlock()
 		if hasDoc {
 			return doc.client, nil
 		}
 		// 这是本服务这边的限制, 不记进失败表 (那会让配额恢复之后仍被拒一会儿)
 		return nil, &client.MetadataError{Reason: reasonRateLimited, Transient: true}
 	}
+	running := &documentFetch{done: make(chan struct{})}
+	d.inflight[clientID] = running
+	d.mu.Unlock()
 
+	// 半路 panic 时等着的也要有个结果; panic 照旧交给外层
+	running.err = &client.MetadataError{Reason: reasonNetwork, Transient: true}
+	defer func() {
+		d.mu.Lock()
+		delete(d.inflight, clientID)
+		d.mu.Unlock()
+		close(running.done)
+	}()
+	running.client, running.err = d.refetch(ctx, clientID, doc.client)
+	return running.client, running.err
+}
+
+// refetch 去取一次文档, 把结果 (或失败) 记进缓存。stale 是手里过期了的那一份 (没有为 nil), 暂时取不到时接着用。
+func (d *Directory) refetch(ctx context.Context, clientID string, stale *client.Client) (*client.Client, error) {
 	// 取文档不随请求一起取消: 用户关掉页面时取到一半的结果照样记下, 不把「被取消」当成对方的失败
-	c, cacheFor, ferr := d.fetchClient(context.WithoutCancel(ctx), clientID)
-	now = d.now()
+	c, cacheFor, ferr := d.fetchDocument(context.WithoutCancel(ctx), clientID)
+	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if ferr != nil {
@@ -172,9 +219,9 @@ func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*clien
 		d.log().WarnContext(ctx, "取客户端说明文档失败", "event", eventFetchFailed, "client_id", clientID,
 			"reason", ferr.reason, "transient", ferr.transient, "status", ferr.status, "err", ferr.Error())
 		d.failures.put(clientID, merr, now.Add(failureFor))
-		if ferr.transient && hasDoc {
+		if ferr.transient && stale != nil {
 			d.log().WarnContext(ctx, "暂时取不到客户端说明文档, 接着用上次取到的", "event", eventStaleUsed, "client_id", clientID)
-			return doc.client, nil
+			return stale, nil
 		}
 		// 不是暂时性的失败 (文档没了、改坏了): 上次取到的也不再用
 		d.docs.remove(clientID)
