@@ -76,6 +76,8 @@ type passedSignIn struct {
 	passwordHash string
 	mustChange   bool
 	advice       *PasswordAdvice
+	// device 这次请求带来的设备凭据 (走完时换新)
+	device DeviceCredentials
 }
 
 // completeSignIn 登录的认证通过之后: 有待办就建一条登录流程 (StepNeedAction), 没有就直接完成。
@@ -90,6 +92,7 @@ func (a *Accounts) completeSignIn(ctx context.Context, p passedSignIn) (*Step, e
 		return nil, err
 	}
 	step.Advice = p.advice
+	a.rememberDevice(step, p.device)
 	return step, nil
 }
 

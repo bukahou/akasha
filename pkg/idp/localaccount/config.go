@@ -10,6 +10,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -168,6 +169,11 @@ func (c Config) validate(p Policy) error {
 	if c.Codes != nil {
 		if err := c.Keys.Codes.validate("Keys.Codes", minKeyBytes); err != nil {
 			return wrapError(CodeMisconfigured, "开发码的流程要验证码的 HMAC 密钥", err)
+		}
+	}
+	if c.Keys.Devices.configured() {
+		if err := c.Keys.Devices.validate("Keys.Devices", device.MinKeyBytes); err != nil {
+			return wrapError(CodeMisconfigured, "登录过的设备的凭据要密钥", err)
 		}
 	}
 	if c.Sessions != nil && p.Sessions.RefreshReuseGrace > 0 {

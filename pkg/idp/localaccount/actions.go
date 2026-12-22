@@ -3,6 +3,7 @@ package localaccount
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -19,7 +20,20 @@ type ActionResult struct {
 	action   RequiredAction
 	password string
 	code     string
+	device   DeviceCredentials
 }
+
+// WithDevice 带上设备上存着的那段凭据 (见 DeviceCredentials)。这一步走完登录时给出的新一段要用到它: 不带的话, 同一台设备上别的账号的
+// 凭据就丢了。
+func (r ActionResult) WithDevice(held DeviceCredentials) ActionResult {
+	r.device = held
+	return r
+}
+
+// String 只说是哪一项: 里面有口令、码与设备凭据, 打印时不露出来。
+func (r ActionResult) String() string       { return "[" + string(r.action) + "]" }
+func (r ActionResult) GoString() string     { return r.String() }
+func (r ActionResult) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
 // NewPassword 完成 ActionChangePassword: 交新口令 (过完整的口令策略)。
 func NewPassword(password string) ActionResult {
@@ -83,6 +97,7 @@ func (s *SignInFlows) ResolveAction(ctx context.Context, handle string, r Action
 		return nil, err
 	}
 	step.Advice = advice
+	a.rememberDevice(step, r.device)
 	return step, nil
 }
 

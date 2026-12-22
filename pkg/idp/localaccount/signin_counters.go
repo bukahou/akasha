@@ -7,6 +7,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
 )
 
 // signInLookup 按登录名找人 (每种写法都找, 见 lookupForms)、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的
@@ -57,6 +58,28 @@ func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID
 	return userID, rec, append(keys, last), nil
 }
 
+// signInCounting 一次登录的次数记在哪。
+type signInCounting struct {
+	// rules keys[0] 用的规则 (连同来源维度); 其余的键只有账号维度
+	rules  attempts.LoginRules
+	keys   []string
+	source string
+}
+
+// countingFor 照常: 账号维度的各个键 (见 signInLookup) 与来源维度。
+func (a *Accounts) countingFor(keys []string, source string) signInCounting {
+	return signInCounting{rules: a.login, keys: keys, source: source}
+}
+
+// countingOnDevice 带着有效的设备凭据: 只有这台设备自己的键, 门槛与退避同账号维度。不看账号维度 (别人在别处输错锁不住它),
+// 也不看、不计来源维度 (共用出口的别人输错得多时, 登录过的设备照样能登)。登录成功同样只清这台设备自己的: 把账号维度也清掉的话,
+// 本人每登一次, 在别处猜口令的人就得到一轮新的次数。
+func (a *Accounts) countingOnDevice(c device.Credential) signInCounting {
+	rules := a.login
+	rules.SourceOff = true
+	return signInCounting{rules: rules, keys: []string{deviceKey(c)}}
+}
+
 // signInPre preSignIn 读到的各键计数。
 type signInPre struct {
 	pres []attempts.LoginPre
@@ -64,15 +87,15 @@ type signInPre struct {
 
 // preSignIn 校验口令之前读各键的计数: keys[0] 连同来源维度, 其余只有账号维度。任何一个键处于退避中, 各键都按被限处理
 // (这一次不再给任何一个键计数)。
-func (a *Accounts) preSignIn(ctx context.Context, keys []string, source string, now time.Time) signInPre {
-	accountOnly := a.login
+func (a *Accounts) preSignIn(ctx context.Context, c signInCounting, now time.Time) signInPre {
+	accountOnly := c.rules
 	accountOnly.SourceOff = true
-	p := signInPre{pres: make([]attempts.LoginPre, len(keys))}
+	p := signInPre{pres: make([]attempts.LoginPre, len(c.keys))}
 	var blocked bool
 	var wait time.Duration
-	for i, k := range keys {
+	for i, k := range c.keys {
 		if i == 0 {
-			p.pres[i] = a.login.Pre(ctx, a.cfg.LoginCounters, k, source, now)
+			p.pres[i] = c.rules.Pre(ctx, a.cfg.LoginCounters, k, c.source, now)
 		} else {
 			p.pres[i] = accountOnly.Pre(ctx, a.cfg.LoginCounters, k, "", now)
 		}
@@ -90,16 +113,16 @@ func (a *Accounts) preSignIn(ctx context.Context, keys []string, source string, 
 
 // settleSignIn 结算各键 (先计数、后判定), 结论取最严的: 被限 > 凭据无效 > 放行。keys[0] 因来源维度被限时, 其余的键
 // 不再结算 (被拒的请求不计数, 也不清零)。
-func (a *Accounts) settleSignIn(ctx context.Context, p signInPre, keys []string, source string, ok bool, now time.Time) attempts.LoginResult {
-	res := a.login.Settle(ctx, a.cfg.LoginCounters, p.pres[0], keys[0], source, ok, now)
+func (a *Accounts) settleSignIn(ctx context.Context, p signInPre, c signInCounting, ok bool, now time.Time) attempts.LoginResult {
+	res := c.rules.Settle(ctx, a.cfg.LoginCounters, p.pres[0], c.keys[0], c.source, ok, now)
 	if res.Verdict == attempts.VerdictThrottled && res.Dimension == attempts.DimSource {
 		return res
 	}
-	accountOnly := a.login
+	accountOnly := c.rules
 	accountOnly.SourceOff = true
-	for i := 1; i < len(keys); i++ {
+	for i := 1; i < len(c.keys); i++ {
 		pre := p.pres[i]
-		r := accountOnly.Settle(ctx, a.cfg.LoginCounters, pre, keys[i], "", ok, now)
+		r := accountOnly.Settle(ctx, a.cfg.LoginCounters, pre, c.keys[i], "", ok, now)
 		res.StoreErrs = mergeStoreErrs(res.StoreErrs, r.StoreErrs)
 		switch {
 		case r.Verdict == attempts.VerdictThrottled && res.Verdict != attempts.VerdictThrottled:

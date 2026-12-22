@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/verification"
@@ -51,6 +52,8 @@ type Accounts struct {
 	codes      *verification.Codes
 	setupCodes *verification.Codes
 	flows      *flow.Machine
+	// devices 登录过的设备凭据的密钥 (没给 Keys.Devices 时关着)
+	devices device.Keys
 }
 
 // 门面的各组。
@@ -87,6 +90,7 @@ func NewAccounts(cfg Config) (*Accounts, error) {
 		now = time.Now
 	}
 	a := &Accounts{cfg: cfg, policy: p, now: now, sendSlots: make(chan struct{}, p.SendConcurrency)}
+	a.devices = device.Keys{Current: cfg.Keys.Devices.Current, Previous: cfg.Keys.Devices.Previous}
 	if err := a.checkRetention(); err != nil {
 		return nil, err
 	}
@@ -200,6 +204,9 @@ func (a *Accounts) logStartup() {
 	l := a.logger()
 	if a.cfg.SourceKey == nil && a.policy.Login.SourceDimension != SourceDimensionOff {
 		l.Warn("本地账号: 没有配置请求来源 (SourceKey), 来源维度的计数与发码限量不会生效", "event", "localaccount.source_key_missing")
+	}
+	if a.cfg.Passwords != nil && !a.devices.On() {
+		l.Warn("本地账号: 没有给登录过的设备的密钥 (Keys.Devices): 知道登录名的人连续输错, 就能把账号一直锁在外面", "event", "localaccount.devices_key_missing")
 	}
 	if a.cfg.Passwords != nil {
 		l.Info("本地账号: 泄露口令检查", "event", "localaccount.breach_checker", "kind", a.policy.Password.Breach.Kind())

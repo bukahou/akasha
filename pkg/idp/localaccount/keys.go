@@ -26,7 +26,14 @@ type KeyRing struct {
 	// Current、再依次试 Previous。轮换: 先把新密钥加进每个副本的 Previous, 再换成 Current、旧的移进 Previous, 等宽限期过去即可拿掉。
 	// 泄露了它、又偷到过某条会话旧令牌的人, 能算出那条会话现在的令牌: 与根秘密同级保管。
 	RefreshTokens KeySet
+	// Devices 登录过的设备凭据 (DeviceCredentials) 的密钥, 每把至少 32 字节 (用 DeriveKey 得到); 给了就开。没给时与没有这个功能一样:
+	// 知道登录名的人连续输错, 能把本人一直锁在外面 (启动日志提醒)。签发只用 Current; 核对先试 Current、再依次试 Previous。
+	// 轮换: 新密钥放 Current、旧的移进 Previous, 留 DeviceCredentialsMaxAge; 提早拿掉的后果只是那些设备要重新登录一次才又认得。
+	Devices KeySet
 }
+
+// configured 给了没有。
+func (k KeySet) configured() bool { return len(k.Current) > 0 || len(k.Previous) > 0 }
 
 // minKeyBytes 验证码的密钥的最短长度: 与 gokit localauth 对 pepper 的要求相同, 原来的 pepper 能原样放进来。
 const minKeyBytes = 16

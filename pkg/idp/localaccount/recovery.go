@@ -105,6 +105,8 @@ type RecoveryCompletion struct {
 	Address     string
 	Code        string
 	NewPassword string
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	Device DeviceCredentials
 }
 
 // Complete 验码并设新口令, 设完直接登录 (以后开了第二因素的账号在这里还要过第二因素)。
@@ -173,7 +175,7 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
 	return a.resetPassword(ctx, user, req.NewPassword, req.Address, codeReset{
-		kind: resetByRecovery, issuedFor: mark, advice: advice,
+		kind: resetByRecovery, issuedFor: mark, advice: advice, device: req.Device,
 		claim: func(ctx context.Context) error { return a.claimCode(ctx, a.codes, proof, userID) },
 	})
 }
@@ -209,6 +211,8 @@ type codeReset struct {
 	verifyAddress string
 	// advice 核对码之前那次泄露检查的结论
 	advice *PasswordAdvice
+	// device 这次请求带来的设备凭据
+	device DeviceCredentials
 	// claim 认领码 (一次性消费)
 	claim func(ctx context.Context) error
 }
@@ -295,5 +299,5 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		a.emit(ctx, audit.Event{Kind: kindEvent, UserID: user.ID})
 		a.notifyUser(ctx, user.ID, notice, a.locale(ctx))
 	}
-	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(method, at)}, passwordHash: hash, advice: by.advice})
+	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(method, at)}, passwordHash: hash, advice: by.advice, device: by.device})
 }

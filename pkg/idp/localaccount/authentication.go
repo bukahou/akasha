@@ -97,6 +97,9 @@ type Step struct {
 	// Advice 这一步设了新口令时 (注册、找回、凭设定码) 泄露检查的结论: Breached 时提示用户换一个 (策略是警告放行);
 	// Checked 为 false 时 (没启用或查不了) 不能把「没有警告」显示成「口令安全」。没设新口令的步骤为 nil
 	Advice *PasswordAdvice
+	// Device 登录 (含注册、找回、凭设定码设口令之后的) 走完时: 这台设备该存的新的整段凭据, 应用照存、盖掉原来的
+	// (见 DeviceCredentials)。没给 Keys.Devices、还有待办、近期认证时为空: 不要动设备上原来存着的
+	Device DeviceCredentials
 }
 
 // SignInMethod 一个账号的一种登录方式 (给「登录方式」页与管理面)。

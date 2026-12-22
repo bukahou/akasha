@@ -18,12 +18,14 @@ type PasswordSignIn struct {
 	Password   string
 	// Challenge 页面交上来的人机验证结果 (只在要求时核对, 见 Policy.Challenge.SignIn)
 	Challenge string
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	Device DeviceCredentials
 }
 
 // WithPassword 口令登录。
 //
-// 顺序: 人机验证 (要求时) → 按登录名找人、列出它的标识、读口令 (找不到也用空编号各调一次) → 读计数 (来源维度; 账号维度按
-// 提交的原文与另外的键, 见 signInLookup) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
+// 顺序: 人机验证 (要求时) → 按登录名找人、列出它的标识、读口令 (找不到也用空编号各调一次) → 设备凭据是签给这个账号的吗 →
+// 读计数 (来源维度; 账号维度按提交的原文与另外的键, 见 signInLookup。凭据有效时只看这台设备自己的键, 见 countingFor) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
 // 结算计数 (按各键里最严的) → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办 → (没有待办时) 再比对一次口令: 核对期间
 // 换过或被去掉了 → 与口令不对同一个回答。
 //
@@ -31,27 +33,40 @@ type PasswordSignIn struct {
 // 是 throttled + RetryAfter (取整到分钟) + Dimension —— 账号维度被限时口令对也拒绝 (Policy.Login), 且回答之前同样
 // 做完了哈希; 不存在的登录名同样会被计数与限住, 所以「被限」不泄露账号是否存在。账号停用只在口令对了之后才报
 // (account_disabled)。没有待办时一次调用就是 StepDone。
+//
+// 设备凭据无效与没带, 回答与存储往返都相同 (看不出账号在不在); 只有一处次序不同: 来源的次数多到要人机验证、又带着形状对的
+// 凭据时, 先找人、再决定要不要验 —— 登录过的设备不因为同一出口的别人输错得多而被要求。
 func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*Step, error) {
 	a := s.a
 	if a.hasher == nil {
 		return nil, configErr("没有配置口令登录 (Passwords)")
 	}
 	source := a.source(ctx)
-	if err := a.checkChallenge(ctx, ChallengeSignIn, req.Challenge, source, a.signInChallengeRequired(ctx, source)); err != nil {
+	required := a.signInChallengeRequired(ctx, source)
+	postponed := required && a.policy.Challenge.SignIn != ChallengeSignInAlways && a.plausibleDevice(req.Device)
+	if err := a.checkChallenge(ctx, ChallengeSignIn, req.Challenge, source, required && !postponed); err != nil {
 		return nil, err
 	}
 	userID, rec, keys, err := a.signInLookup(ctx, req.Identifier)
 	if err != nil {
 		return nil, err
 	}
+	known, onKnownDevice := a.knownDevice(req.Device, userID)
+	if err := a.checkChallenge(ctx, ChallengeSignIn, req.Challenge, source, postponed && !onKnownDevice); err != nil {
+		return nil, err
+	}
 	now := a.now()
-	pre := a.preSignIn(ctx, keys, source, now)
+	count := a.countingFor(keys, source)
+	if onKnownDevice {
+		count = a.countingOnDevice(known)
+	}
+	pre := a.preSignIn(ctx, count, now)
 	verdict, err := a.verifyPassword(ctx, userID, rec.Hash, req.Password)
 	if err != nil {
 		return nil, err
 	}
 	ok := userID != "" && verdict.OK
-	res := a.settleSignIn(ctx, pre, keys, source, ok, now)
+	res := a.settleSignIn(ctx, pre, count, ok, now)
 	a.emitLoginDegraded(ctx, userID, source, res.SourceSkipped, res.StoreErrs)
 
 	ev := audit.Event{UserID: userID, Method: string(MethodPassword), Attempted: attemptedName(req.Identifier), Source: source}
@@ -61,6 +76,9 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 		ev.Kind, ev.Dimension = audit.LoginLocked, string(dim)
 		if dim == DimensionSource {
 			ev.Kind = audit.LoginIPBlocked
+		}
+		if onKnownDevice {
+			ev.Detail = detailOnKnownDevice
 		}
 		a.emit(ctx, ev)
 		return nil, throttledError("连续失败次数过多, 暂时锁定", dim, res.RetryAfter)
@@ -87,8 +105,11 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 	// 提交的登录名原文只进失败与被限的事件
 	ev.Kind, ev.Attempted = audit.LoginAllowed, ""
 	a.emit(ctx, ev)
-	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: stored, mustChange: rec.MustChange})
+	return a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: stored, mustChange: rec.MustChange, device: req.Device})
 }
+
+// detailOnKnownDevice 被限的是登录过的那台设备自己的计数, 不是这个账号 (login.locked 的 Detail)。
+const detailOnKnownDevice = "计在登录过的设备上"
 
 // rehash 登录成功时把存量哈希 (bcrypt、参数旧了的 argon2id) 换成当前的: 用这次的明文重算, 只在存的仍是这次核对过的
 // 那一个哈希时写 (MustChange、修改时刻不动: 不是改口令)。这期间口令被改了 / 去掉了 → 不写 (旧口令不能被写回去),

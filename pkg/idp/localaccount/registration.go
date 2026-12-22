@@ -89,6 +89,8 @@ type Registration struct {
 	Name string
 	// AppData 应用自己的数据, 原样交给 CreateLocalUser (库不读它)
 	AppData any
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	Device DeviceCredentials
 }
 
 // Registered 注册的结果: 新账号, 与一个可以直接用来登录的 Step (有待办时是 StepNeedAction; 账号建好之后才失败时为 nil)。
@@ -177,7 +179,7 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if !user.Usable() {
 		return out, newError(CodeAccountDisabled, "账号已建好, 但应用把它算成不可用")
 	}
-	out.Step, err = a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: hash, advice: advice})
+	out.Step, err = a.completeSignIn(ctx, passedSignIn{user: user, factors: []flow.Factor{factorOf(MethodPassword, now)}, passwordHash: hash, advice: advice, device: req.Device})
 	return out, err
 }
 
@@ -212,6 +214,8 @@ type SetupAcceptance struct {
 	Identifier string
 	Code       string
 	Password   string
+	// Device 设备上存着的那段凭据 (见 DeviceCredentials)
+	Device DeviceCredentials
 }
 
 // findSetupAccount 凭设定码设口令时按登录名找人: 先按约定找 (没验证过的邮箱不算); 登录名是邮箱、且 IdentifierStore 能按
@@ -305,7 +309,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
 	return a.resetPassword(ctx, user, req.Password, req.Identifier, codeReset{
-		kind: resetBySetupCode, issuedFor: mark, verifyAddress: sentTo, advice: advice,
+		kind: resetBySetupCode, issuedFor: mark, verifyAddress: sentTo, advice: advice, device: req.Device,
 		claim: func(ctx context.Context) error { return a.claimCode(ctx, a.setupCodes, proof, userID) },
 	})
 }
