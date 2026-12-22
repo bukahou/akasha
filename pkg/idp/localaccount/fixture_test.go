@@ -38,6 +38,8 @@ type directory struct {
 	failFind bool
 	failLoad bool
 	failSave bool
+	// failLoadPassword 只有读口令失败 (failLoad 是读用户与读口令都失败)
+	failLoadPassword bool
 	// failMark、failDelete 注销的第 3、7 步失败一次
 	failMark   bool
 	failDelete bool
@@ -293,7 +295,7 @@ func (d *directory) CreateLocalUser(_ context.Context, u localaccount.NewLocalUs
 func (d *directory) LoadPassword(_ context.Context, id account.UserID) (localaccount.PasswordRecord, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.failLoad {
+	if d.failLoad || d.failLoadPassword {
 		return localaccount.PasswordRecord{}, errStoreDown
 	}
 	if r, ok := d.rows[id]; ok {

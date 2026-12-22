@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
@@ -172,15 +174,108 @@ func TestRecovery_申请与完成之间地址被换(t *testing.T) {
 	}
 }
 
-// 账号可用、邮箱已验证就能找回: 还没有口令的本地账号 (管理员建号之后没设过口令) 也能经找回设一个。
-func TestRecovery_没有口令的账号照样能找回(t *testing.T) {
+// 找回只给已经有口令的账号: 没设过口令的 (管理员建号、本人还没凭设定码设), 与口令记录是认不出的值 (占位串) 的,
+// 申请找回照样返回 nil、但不发码; 由管理员发设定码, 设过口令之后就能找回。
+func TestRecovery_没有口令的账号不发码(t *testing.T) {
 	ctx := context.Background()
-	h := newHarness(t)
-	id := h.dir.add("bob", "bob@example.com", true, "")
-	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
+	for name, stored := range map[string]string{"没设过口令": "", "占位串": "!", "认不出的哈希": "{SSHA}bm90LWEtaGFzaA=="} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			id := h.dir.add("bob", "bob@example.com", true, stored)
+			if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
+				t.Fatalf("对外照样成功: %v", err)
+			}
+			h.wait()
+			if sent := h.box.all(); len(sent) != 0 {
+				t.Fatalf("没有口令的账号不该收到找回的信: %d 封", len(sent))
+			}
+			if h.ev.has(audit.VerificationSendFailed) {
+				t.Fatal("不是故障, 不发 verification.send_failed")
+			}
+			// 管理员发设定码: 照样能设第一个口令, 之后能找回
+			setup, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: id, Reason: localaccount.SetupReset, Delivery: localaccount.SetupReturn})
+			if err != nil {
+				t.Fatal(err)
+			}
+			step, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: setup.Identifier, Code: setup.Code, Password: strongPassword})
+			mustDone(t, step, err, id)
+			h.wait()                       // 上面两封通知先发完, 之后最近的一封就是找回码
+			h.clk.advance(2 * time.Minute) // 同一个地址两次发码的间隔 (申请时没发信也计一次)
+			if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+			step, err = h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: h.codeFor("bob@example.com"), NewPassword: "a brand new passphrase"})
+			mustDone(t, step, err, id)
+		})
+	}
+}
+
+// 存着的口令认得出就算有口令, 哪怕凭它登录不了: 存量的 bcrypt 哈希、参数超过当前 4 倍 (登录时按认不出处理) 的 argon2id。
+func TestRecovery_认得出的旧哈希照样能找回(t *testing.T) {
+	ctx := context.Background()
+	legacy, err := bcrypt.GenerateFromPassword([]byte(strongPassword), bcrypt.MinCost)
+	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: h.codeFor("bob@example.com"), NewPassword: strongPassword})
+	for name, stored := range map[string]string{"bcrypt": string(legacy), "参数过大的 argon2id": argon2Row(strongPassword, 256*5, 1)} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			id := h.dir.add("bob", "bob@example.com", true, stored)
+			if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+			step, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: h.codeFor("bob@example.com"), NewPassword: "a brand new passphrase"})
+			mustDone(t, step, err, id)
+		})
+	}
+}
+
+// 申请找回时读不出口令 (存储故障): 对外照样成功、不发码, 留痕。
+func TestRecovery_申请时读口令失败(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.user("alice", "alice@example.com", strongPassword)
+	h.dir.failLoadPassword = true
+	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
+		t.Fatalf("对外照样成功: %v", err)
+	}
+	h.wait()
+	if n := len(h.box.all()); n != 0 {
+		t.Fatalf("读不出有没有口令时不发码, 发了 %d 封", n)
+	}
+	if ev, ok := h.ev.find(audit.VerificationSendFailed); !ok || ev.Reason != string(messages.PurposeRecoverPassword) {
+		t.Fatalf("存储故障要留痕: %+v", ev)
+	}
+}
+
+// 发码之后口令被去掉 (管理员 RevokeNow): 手上的找回码不能再设口令, 与码不对同一个回答, 什么都不写; 只有设定码能设。
+func TestRecovery_发码之后口令被去掉(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	id := h.user("alice", "alice@example.com", strongPassword)
+	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	code := h.codeFor("alice@example.com")
+	setup, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: id, Reason: localaccount.SetupReset, Delivery: localaccount.SetupReturn, RevokeNow: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	h.ev.reset()
+	sent := len(h.box.all())
+	_, err = h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "alice@example.com", Code: code, NewPassword: "a brand new passphrase"})
+	if !errors.Is(err, localaccount.CodeInvalidCode) {
+		t.Fatalf("口令已被去掉: %v, 期望 invalid_code", err)
+	}
+	if rec := h.dir.password(id); rec.Hash != "" {
+		t.Fatal("旧的找回码设上了口令")
+	}
+	h.wait()
+	if h.ev.has(audit.PasswordReset) || h.ev.has(audit.SessionRevoked) || len(h.box.all()) != sent {
+		t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
+	}
+	step, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: setup.Identifier, Code: setup.Code, Password: "a brand new passphrase"})
 	mustDone(t, step, err, id)
 }
 

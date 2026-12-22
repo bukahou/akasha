@@ -11,9 +11,9 @@ import (
 
 // UserReader 读用户 (总要)。
 //
-// ⚠️ 只交本地账号 (本模块建的、或应用按本地账号建的): 经第三方登录建的账号返回 nil 与 nil, 当成不存在。本模块的找回、
-// 凭设定码设口令会给读得到的、没有口令的账号设一个口令 —— 读得到第三方账号, 就等于让它多了一种登录方式 (找回的信还会
-// 发到上游声称的地址)。两种账号放在一张表里时, 这里只读本地那一种 (通常是多一个 WHERE kind = 'local'), 不要直接用
+// ⚠️ 只交本地账号 (本模块建的、或应用按本地账号建的): 经第三方登录建的账号返回 nil 与 nil, 当成不存在。管理员发的设定码
+// 会给读得到的、没有口令的账号设一个口令 —— 读得到第三方账号, 就等于让它多了一种登录方式 (找回只给已经有口令的账号,
+// 走不通这条路)。两种账号放在一张表里时, 这里只读本地那一种 (通常是多一个 WHERE kind = 'local'), 不要直接用
 // account.Store 的 GetUserByID。没有这个用户时也返回 nil 与 nil。库只看 account.User 的字段, 其中能不能登录只看 Enabled。
 // 实现跑一遍 localaccounttest.RunLocalView。
 type UserReader interface {
@@ -98,7 +98,7 @@ type ProfileWriter interface {
 // PasswordRecord 一个账号的口令。
 type PasswordRecord struct {
 	// Hash 口令哈希 (argon2id 的 PHC 串, 或存量的 bcrypt 串)。空 = 这个账号没有口令;
-	// 认不出的值 (占位串等) 按口令不对处理
+	// 认不出的值 (占位串等) 登录时按口令不对处理, 找回时按没有口令处理
 	Hash string
 	// MustChange 下次登录必须改口令 (得到 ActionChangePassword 这项待办)。给 Admin.Bootstrap 的初始口令用; 口令泄露时
 	// 不用它 (谁先拿旧口令登录谁就设成了自己的), 用 Admin.IssueSetupCode{Reason: SetupReset, RevokeNow: true}

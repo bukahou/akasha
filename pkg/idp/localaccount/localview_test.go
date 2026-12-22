@@ -3,6 +3,7 @@ package localaccount_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -97,12 +98,15 @@ func TestLocalView_第三方账号设不上口令(t *testing.T) {
 	}
 }
 
-// 阳性对照: 适配层没按种类过滤时, 上面那几条路都走得通 (所以这道保证靠的是适配层, 契约测试 RunLocalView 守它)。
+// 阳性对照: 适配层没按种类过滤时, 设定码那条路走得通 (管理员动作: 发给谁由管理员定), 所以这道保证靠的是适配层, 契约测试
+// RunLocalView 守它。找回那条照样走不通: 找回只给已经有口令的账号, 第三方账号没有口令, 谁都能发起的这条路不会把码
+// 发到上游声称的地址。
 func TestLocalView_第三方账号设不上口令_阳性对照(t *testing.T) {
 	h := newHarness(t)
 	h.dir.unfiltered = true
 	social := h.dir.addSocial("sam", "sam@example.com", true)
-	if through := socialAttempts(t, h, social); len(through) < 3 {
-		t.Fatalf("适配层没过滤时应能走通找回、设定码并设上口令, 只走通了 %v", through)
+	want := []string{"管理员发出了设定码", "凭设定码设上了口令", "第三方账号有了口令"}
+	if through := socialAttempts(t, h, social); !slices.Equal(through, want) {
+		t.Fatalf("适配层没过滤时走通的路: %v, 期望 %v", through, want)
 	}
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // LocalViewFixture 「本地账号模块只看得见本地账号」的契约要的东西: 应用交给本模块的两样读取, 与在同一张用户表里建
-// 两种账号的办法。本模块不认识上游身份: 读得到第三方账号, 找回与凭设定码设口令就能给它设上一个口令。
+// 两种账号的办法。本模块不认识上游身份: 读得到第三方账号, 凭设定码设口令就能给它设上一个口令。
 type LocalViewFixture struct {
 	// Users、Identifiers 应用交给 localaccount.Config 的那两样 (通常是同一个类型的两组方法)
 	Users       localaccount.UserReader
@@ -52,7 +52,7 @@ var localViewCases = []localViewCase{
 			return err
 		}
 		if u, err := f.Users.GetLocalUser(ctx, id); err != nil || u != nil {
-			return failf("第三方账号应读不到 (nil, nil), 得到 (%+v, %v): 找回与设定码会给它设口令", u, err)
+			return failf("第三方账号应读不到 (nil, nil), 得到 (%+v, %v): 设定码会给它设口令", u, err)
 		}
 		return nil
 	}},

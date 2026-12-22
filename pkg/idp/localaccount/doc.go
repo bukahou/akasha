@@ -26,6 +26,9 @@
 // 放进 ctx。管理员不直接写别人的口令:
 // 重置是发一个设定码 (发信, 或交回给管理员转交), 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设。
 //
+// 找回 (Recovery) 只给已经有口令的账号发信: 邀请来的、还没设过口令的, 与口令被管理员去掉的, 申请找回不发信 (对外照样
+// 说已受理), 要管理员重发设定码 —— 管理页用 Admin.Methods 看得出账号有没有口令。
+//
 // 注销: Deletion.Delete 与 Admin.DeleteAccount 走 account.Deletion 的同一个编排; 应用自己删用户的任何路径都要走它们,
 // 或至少调 Deletion.EraseLocalData (库的表没有外键连应用的用户表)。自助注销在停用那一步之后失败时, 本人已登录不了
 // (拿不到新的近期认证), 账号停在「停用但没删」: 由应用在服务端重试 Admin.DeleteAccount (每一步幂等, 从头走)。

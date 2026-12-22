@@ -28,7 +28,7 @@ func actorOf(ctx context.Context) account.UserID {
 	return actor
 }
 
-// Methods 列出这个人的登录方式 (管理页显示「有没有口令」)。停用的账号也列。
+// Methods 列出这个人的登录方式 (管理页显示「有没有口令」: 没有口令的账号不能自己找回, 要发设定码)。停用的账号也列。
 func (o *AdminOperations) Methods(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {
 	return o.a.methodsOf(ctx, userID)
 }
@@ -37,7 +37,7 @@ func (o *AdminOperations) Methods(ctx context.Context, userID account.UserID) ([
 type AdminCreate struct {
 	Username string
 	Email    string
-	// EmailVerified 管理员确认这个邮箱属于本人 (之后找回、通知、发设定码都会发到这里); 默认没验证
+	// EmailVerified 管理员确认这个邮箱属于本人 (之后发设定码、通知与设过口令之后的找回都会发到这里); 默认没验证
 	EmailVerified bool
 	Name          string
 	// AppData 应用自己的数据, 原样交给 CreateLocalUser
@@ -114,7 +114,8 @@ type BootstrapAccount struct {
 
 // Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 返回它的编号; 否则口令过完整的策略
 // (过不了 → password_rejected, 应用应据此拒绝启动), 建号 (给了邮箱时记为已验证)、写口令。不受注册方式限制。
-// 只给部署者给自己建号用。
+// 只给部署者给自己建号用。建号成功而写口令失败时返回错误, 账号留下、没有口令: 下次启动按「已存在」处理, 找回也不给没有口令的
+// 账号发信, 用 IssueSetupCode{Delivery: SetupReturn} 设一个。
 //
 // 首次登录默认要改口令 (SkipMustChange 关掉): 启动参数里的口令不该一直用下去。「必须改口令」这项待办只给这里用 ——
 // 有证据表明某个账号的口令已泄露时, 用 IssueSetupCode{Reason: SetupReset, RevokeNow: true} (旧口令立即失效,

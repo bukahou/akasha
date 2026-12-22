@@ -98,7 +98,8 @@ type Registered struct {
 // (码没认领, 改个名再试) → 口令策略与泄露检查 → 哈希 → 认领码 (并发拿同一个码只有一方走得下去: 邮箱列没有唯一约束的
 // 表里也只建一个号) → 建号 (撞唯一约束 → username_taken / email_taken; 码已作废, 从头注册) → 写口令 → 事件。
 //
-// 建号成功而写口令失败时返回 lookup_unavailable: 账号已在、没有口令、邮箱已验证, 本人可以走找回设口令。
+// 建号成功而写口令失败时返回 lookup_unavailable: 账号已在、没有口令、邮箱已验证。本人自己补不上口令 (找回只给有口令的账号,
+// 再注册一次只会收到「已有账号」的通知), 由管理员用 Admin.IssueSetupCode 发设定码。
 func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Registered, error) {
 	a := r.a
 	if a.policy.Registration != RegistrationOpen {

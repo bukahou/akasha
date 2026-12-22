@@ -83,7 +83,7 @@ type PasswordPolicy struct {
 	RejectBreached bool
 	// Argon2Memory (KiB)、Argon2Time、Argon2Threads 新哈希的参数。0 = 19 MiB、2、1。调高之后, 还没再登录过的存量行
 	// 按它自己的参数比对再补做差额 (工作量与「登录名不存在」相同)。调低时一次不要低于原来的 1/4: 参数高于当前 4 倍的
-	// 存量行按认不出的哈希处理 (一行坏数据不能让人反复用那个登录名把进程拖垮), 那些账号只能走找回。
+	// 存量行登录时按认不出的哈希处理 (一行坏数据不能让人反复用那个登录名把进程拖垮), 那些账号只能走找回。
 	Argon2Memory  uint32
 	Argon2Time    uint32
 	Argon2Threads uint8
