@@ -110,6 +110,7 @@ func (p Policy) resolve() (Policy, error) {
 	s := &p.Send
 	s.PerAddress = orWindow(s.PerAddress, SendWindow{Limit: 3, Window: 10 * time.Minute, Cooldown: 60 * time.Second})
 	s.PerAddressDaily = orWindow(s.PerAddressDaily, SendWindow{Limit: 10, Window: 24 * time.Hour})
+	s.PerAccountOnDevicesDaily = orWindow(s.PerAccountOnDevicesDaily, SendWindow{Limit: 20, Window: 24 * time.Hour})
 	s.PerSource = orWindow(s.PerSource, SendWindow{Limit: 20, Window: time.Hour})
 	s.Global = orWindow(s.Global, SendWindow{Limit: 1000, Window: time.Hour})
 

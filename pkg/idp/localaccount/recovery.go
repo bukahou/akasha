@@ -36,7 +36,7 @@ type RecoveryStart struct {
 // 签发与投递 (以及只在找到时才做的检查) 都在请求之外, 响应与耗时都不泄露这个地址有没有账号。存储故障发事件留痕。
 //
 // 带着形状对的设备凭据时, 查找提到发码限量之前 (要先知道是谁才认得出凭据), 同样只查一次; 凭据有效的, 名额与码都是这台设备
-// 单独一份 (见 recovery_device.go), 无效的与没带一样。
+// 单独一份 (见 recovery_device.go; 同一个账号的几台设备另有一份每天的合计), 无效的与没带一样。
 func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	a := r.a
 	if a.codes == nil || a.hasher == nil {
@@ -63,7 +63,7 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 		}
 	}
 	if onKnownDevice {
-		err = a.allowSendOnDevice(ctx, messages.PurposeRecoverPassword, known)
+		err = a.allowSendOnDevice(ctx, messages.PurposeRecoverPassword, known, userID)
 	} else {
 		err = a.allowSend(ctx, messages.PurposeRecoverPassword, address)
 	}

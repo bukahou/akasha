@@ -139,4 +139,28 @@ func TestLockout_登录过的设备与链接(t *testing.T) {
 	if _, err := a.Recovery.Complete(ctx, byLink); !errors.Is(err, localaccount.CodeInvalidCode) {
 		t.Errorf("用过的链接: %v", err)
 	}
+
+	// 每次重新登录都是一份新凭据, 按账号合计每天 20 封: 前面在设备上申请过 2 次
+	again := func() error {
+		step, err := signIn("", "the third passphrase")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com", Device: step.Device})
+	}
+	for i := range 18 {
+		if err := again(); err != nil {
+			t.Fatalf("登录过的设备第 %d 次: %v", i+3, err)
+		}
+	}
+	if err := again(); !errors.Is(err, localaccount.CodeThrottled) {
+		t.Errorf("登录过的设备合计第 21 次应被限: %v", err)
+	}
+	clock.Advance(24 * time.Hour)
+	if err := again(); err != nil {
+		t.Errorf("一天之后: %v", err)
+	}
+	if err := a.WaitDeliveries(ctx); err != nil {
+		t.Fatal(err)
+	}
 }

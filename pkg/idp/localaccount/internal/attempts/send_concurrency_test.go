@@ -86,7 +86,7 @@ func numbered(prefix string) func(int) string {
 // loose 各维都宽到不起作用的限量 (每个用例只收紧要测的那一维)。
 func loose() SendLimits {
 	w := Window{Limit: 1000, Window: time.Hour}
-	return SendLimits{PerAddress: w, PerAddressDaily: w, PerSource: w, Global: w}
+	return SendLimits{PerAddress: w, PerAddressDaily: w, PerAccountDaily: w, PerSource: w, Global: w}
 }
 
 // 同一时刻到达的一批 (都读到同一个旧值): 每一维放行的个数都不超过它的上限; 有冷却的那一维只放行一个。
@@ -107,6 +107,9 @@ func TestAllowSend_同时到达的一批按计数之后的值判(t *testing.T) {
 			DimSendAddress, SendKeyAddress("recover_password", addr), same(addr), numbered("203.0.113."), 3},
 		{"地址每天", func(l *SendLimits) { l.PerAddressDaily = Window{Limit: 10, Window: 24 * time.Hour} },
 			DimSendAddress, SendKeyAddressDaily(addr), same(addr), numbered("203.0.113."), 10},
+		{"账号每天", func(l *SendLimits) {
+			l.PerAccountDaily, l.AccountKey = Window{Limit: 6, Window: 24 * time.Hour}, "\x00account:u1"
+		}, DimSendAddress, SendKeyAddressOwnDaily("recover_password", "\x00account:u1"), numbered("\x00device:"), numbered("203.0.113."), 6},
 		{"来源", func(l *SendLimits) { l.PerSource = Window{Limit: 5, Window: time.Hour} },
 			DimSendSource, SendKeySource("203.0.113.9"), numbered("u@example.com#"), same("203.0.113.9"), 5},
 		{"全站", func(l *SendLimits) { l.Global = Window{Limit: 7, Window: time.Hour} },

@@ -13,7 +13,8 @@ import (
 // 新的整段, 应用照存; 之后的登录、注册、找回、凭设定码设口令原样带上, 没有就空着。库不碰 cookie。
 //
 // 它要解决的: 知道登录名的人不停输错, 能让账号维度一直处于退避中, 本人用对的口令也登不进来。带着签给这个账号的有效凭据来的,
-// 输错的次数记在这台设备自己的键上 (门槛、退避相同), 不看账号维度与来源维度; 找回的发信名额、待用的码、试错次数同样单独一份。
+// 输错的次数记在这台设备自己的键上 (门槛、退避相同), 不看账号维度与来源维度; 找回的发信名额、待用的码、试错次数同样单独一份
+// (同一个账号的几台设备申请找回, 每天合计另有上限: Policy.Send.PerAccountOnDevicesDaily)。
 //
 // 它不能代替口令, 丢了也不泄露什么 (里面没有用户编号, 拿到它的人只多出一份同样有限的次数), 但与码同级: 不写进日志与网址。
 // 存进 HttpOnly、Secure、SameSite=Lax 的 cookie, 留 DeviceCredentialsMaxAge; 退出登录时不要删, 否则下次登录又成了新设备。
@@ -75,3 +76,6 @@ func (a *Accounts) renewDevice(held DeviceCredentials, userID account.UserID) De
 // deviceKey 这台设备自己的键 (登录计数、发信名额、待用的码; NUL 开头, 与提交的登录名、地址、用户编号都不会撞)。换过一次凭据就是
 // 新的键, 旧的不清: 计数自己衰减完, 由清理任务删掉。
 func deviceKey(c device.Credential) string { return "\x00device:" + c.ID() }
+
+// accountKey 这个账号在登录过的设备上合计的键 (同样 NUL 开头)。按用户编号: 用哪个登录名登录、换没换过口令, 都是同一份。
+func accountKey(userID account.UserID) string { return "\x00account:" + string(userID) }

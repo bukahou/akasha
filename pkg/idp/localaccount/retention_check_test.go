@@ -39,6 +39,10 @@ func TestNewAccounts_存储的过期要够长(t *testing.T) {
 		{"码的累计失败窗口调长了, 计数的默认过期不够", 48 * time.Hour, 91 * 24 * time.Hour,
 			func(p *localaccount.Policy) { p.Codes.FailureWindow = 72 * time.Hour }, true},
 		{"窗口都调短了: 来源维度衰减完 (60 × 5 分钟) + 1 天 = 29 小时", 28 * time.Hour, 91 * 24 * time.Hour, shortWindows, true},
+		{"设备上的合计那一份调到 48 小时", 48 * time.Hour, 91 * 24 * time.Hour,
+			func(p *localaccount.Policy) {
+				p.Send.PerAccountOnDevicesDaily = localaccount.SendWindow{Limit: 20, Window: 48 * time.Hour}
+			}, true},
 		{"窗口都调短了, 计数的过期够 29 小时", 29 * time.Hour, 91 * 24 * time.Hour, shortWindows, false},
 	}
 	for _, c := range cases {
@@ -59,4 +63,5 @@ func shortWindows(p *localaccount.Policy) {
 	p.Codes.FailureWindow = time.Hour
 	p.Send.PerAddress.Window, p.Send.PerAddressDaily.Window = time.Hour, time.Hour
 	p.Send.PerSource.Window, p.Send.Global.Window = time.Hour, time.Hour
+	p.Send.PerAccountOnDevicesDaily.Window = time.Hour
 }

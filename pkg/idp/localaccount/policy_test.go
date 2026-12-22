@@ -30,6 +30,7 @@ func TestDefaultPolicy_与设计的默认值一致(t *testing.T) {
 		{"设定码 24 小时", p.Codes.SetupTTL == 24*time.Hour},
 		{"地址每天合计 10 次", p.Send.PerAddressDaily.Limit == 10 && p.Send.PerAddressDaily.Window == 24*time.Hour},
 		{"地址 10 分钟 3 次、间隔 60 秒", p.Send.PerAddress == SendWindow{Limit: 3, Window: 10 * time.Minute, Cooldown: time.Minute}},
+		{"同一个账号在登录过的设备上每天合计 20 次", p.Send.PerAccountOnDevicesDaily == SendWindow{Limit: 20, Window: 24 * time.Hour}},
 		{"来源每小时 20 次", p.Send.PerSource == SendWindow{Limit: 20, Window: time.Hour}},
 		{"近期认证窗口 10 分钟", p.ReauthWindow == 10*time.Minute},
 		{"流程 10 分钟", p.Flows.TTL == 10*time.Minute},

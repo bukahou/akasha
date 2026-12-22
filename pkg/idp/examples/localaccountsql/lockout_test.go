@@ -165,6 +165,22 @@ func TestLockout_各种库上(t *testing.T) {
 					t.Errorf("口令换过之后, 之前的链接都该作废: %v", err)
 				}
 			}
+			// 每次重新登录都是一份新凭据, 按账号合计每天 20 封: 前面在设备上申请过 2 次
+			again := func() error {
+				if err := signIn("", "the third passphrase"); err != nil {
+					t.Fatal(err)
+				}
+				return a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com", Device: held})
+			}
+			for i := range 18 {
+				if err := again(); err != nil {
+					t.Fatalf("登录过的设备第 %d 次: %v", i+3, err)
+				}
+			}
+			if err := again(); !errors.Is(err, localaccount.CodeThrottled) {
+				t.Errorf("登录过的设备合计第 21 次应被限: %v", err)
+			}
+			now = now.Add(24 * time.Hour)
 			start(held)
 			if _, err := a.Admin.DeleteAccount(ctx, "alice-id", localaccount.DeleteHooks{}); err != nil {
 				t.Fatal(err)
@@ -178,6 +194,9 @@ func TestLockout_各种库上(t *testing.T) {
 			}
 			if n := dbtest.CountRows(t, db, "SELECT COUNT(*) FROM idp_local_codes"); n != 0 {
 				t.Errorf("过期之后清理不掉: 还有 %d 行", n)
+			}
+			if n := dbtest.CountRows(t, db, "SELECT COUNT(*) FROM idp_local_counters"); n != 0 {
+				t.Errorf("计数过了保留期清理不掉: 还有 %d 行", n)
 			}
 		})
 	}

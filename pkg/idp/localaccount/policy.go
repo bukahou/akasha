@@ -136,9 +136,12 @@ type SendPolicy struct {
 	// PerAddress 同一 (用途, 地址): 默认 10 分钟 3 次且间隔 60 秒
 	PerAddress SendWindow
 	// PerAddressDaily 同一地址所有用途合计: 默认每天 10 次。找回单独算一份、上限相同: 别人拿这个邮箱去注册, 用不掉本人找回的名额
-	// (所以一个邮箱一天最多可能收到这么多的两倍)
+	// (所以别人能让一个邮箱一天收到的, 最多是这么多的两倍)。登录过的设备申请找回时, 每台设备各算一份、上限相同
 	PerAddressDaily SendWindow
-	// PerSource 同一来源: 默认每小时 20 次
+	// PerAccountOnDevicesDaily 同一个账号从登录过的设备 (Keys.Devices) 上申请找回, 几台合计: 默认每天 20 次。登录成功不限次, 每登录
+	// 一次就是一台新的设备, 没有这份合计的话一个人就能用光全站的。没有这个账号有效凭据的人用不掉它; 用光时没带凭据的那一份还在
+	PerAccountOnDevicesDaily SendWindow
+	// PerSource 同一来源: 默认每小时 20 次 (登录过的设备申请找回不看它)
 	PerSource SendWindow
 	// Global 全站合计: 默认每小时 1000 次
 	Global SendWindow

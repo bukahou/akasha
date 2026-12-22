@@ -272,10 +272,14 @@ func (a *Accounts) allowSend(ctx context.Context, purpose messages.Purpose, addr
 	return a.countSend(ctx, a.send, purpose, strings.ToLower(address))
 }
 
-// allowSendOnDevice 带着有效的设备凭据: 名额 (次数、间隔、每天合计) 与按地址的相同, 但这台设备单独一份; 不看来源; 全站的照样计。
-func (a *Accounts) allowSendOnDevice(ctx context.Context, purpose messages.Purpose, c device.Credential) error {
+// allowSendOnDevice 带着签给 userID 的有效设备凭据: 名额 (次数、间隔、每天合计) 与按地址的相同, 但这台设备单独一份; 不看来源; 全站的照样计。
+//
+// 另按账号每天合计一份: 登录成功不限次, 每登录一次就是一份新凭据、一份新的设备名额, 只按设备算的话, 一个账号就能用光全站的,
+// 知道口令的人也能给本人不停寄信。没有这个账号有效凭据的人走不到这里, 用不掉它。
+func (a *Accounts) allowSendOnDevice(ctx context.Context, purpose messages.Purpose, c device.Credential, userID account.UserID) error {
 	limits := a.send
 	limits.PerSource = attempts.Window{}
+	limits.AccountKey = accountKey(userID)
 	return a.countSend(ctx, limits, purpose, deviceKey(c))
 }
 

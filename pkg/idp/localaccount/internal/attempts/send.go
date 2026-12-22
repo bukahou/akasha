@@ -22,18 +22,22 @@ type SendLimits struct {
 	PerAddressDaily Window
 	// OwnDaily 这一种用途每天合计的单独算一份 (上限相同), 不与别的用途合计。
 	OwnDaily bool
+	// PerAccountDaily 同一个账号每天合计, 不论提交的是什么地址; AccountKey 为空时不生效 (调用方认得出是谁时才给)。
+	PerAccountDaily Window
+	AccountKey      string
 	// PerSource 同一来源。
 	PerSource Window
 	// Global 全站合计: 换着地址、换着来源发时, 前几维都拦不住, 这一维兜住发信配额。
 	Global Window
 }
 
-// DefaultSendLimits 地址: 同一用途 10 分钟 3 次且间隔 60 秒, 所有用途合计每天 10 次;
+// DefaultSendLimits 地址: 同一用途 10 分钟 3 次且间隔 60 秒, 所有用途合计每天 10 次; 账号每天合计 20 次;
 // 来源每小时 20 次; 全站每小时 1000 次。
 func DefaultSendLimits() SendLimits {
 	return SendLimits{
 		PerAddress:      Window{Limit: 3, Window: 10 * time.Minute, Cooldown: 60 * time.Second},
 		PerAddressDaily: Window{Limit: 10, Window: 24 * time.Hour},
+		PerAccountDaily: Window{Limit: 20, Window: 24 * time.Hour},
 		PerSource:       Window{Limit: 20, Window: time.Hour},
 		Global:          Window{Limit: 1000, Window: time.Hour},
 	}
@@ -41,7 +45,7 @@ func DefaultSendLimits() SendLimits {
 
 // Validate 每个窗口: Limit 为 0 (不生效) 或为正且时长为正。
 func (l SendLimits) Validate() error {
-	for _, w := range []Window{l.PerAddress, l.PerAddressDaily, l.PerSource, l.Global} {
+	for _, w := range []Window{l.PerAddress, l.PerAddressDaily, l.PerAccountDaily, l.PerSource, l.Global} {
 		if w.Limit < 0 || (w.Limit > 0 && w.Window <= 0) || w.Cooldown < 0 {
 			return errBadWindow
 		}
@@ -89,7 +93,7 @@ type SendDecision struct {
 // 计数存储不可用时放行: fail-closed 等于「计数表抖动 = 没人能注册」, 放行期间的代价由发信侧的配额兜住。
 // 来源是空串时只做地址维度: 不能拿空串当键计数, 那会让所有来源不明的请求共用一个桶, 一个人就能把所有人锁掉。
 //
-// 各维按 地址 → 地址每天 → 来源 → 全站 的顺序检查, 前一维拒绝时后面的不再计数。
+// 各维按 地址 → 地址每天 → 账号每天 → 来源 → 全站 的顺序检查, 前一维拒绝时后面的不再计数。账号每天也算地址这一维 (对外说不出是哪一份)。
 func AllowSend(ctx context.Context, store Store, limits SendLimits, purpose, address, source string, now time.Time) SendDecision {
 	d := SendDecision{Allowed: true}
 	type step struct {
@@ -104,6 +108,9 @@ func AllowSend(ctx context.Context, store Store, limits SendLimits, purpose, add
 	steps := []step{
 		{DimSendAddress, SendKeyAddress(purpose, address), limits.PerAddress},
 		{DimSendAddress, daily, limits.PerAddressDaily},
+	}
+	if limits.AccountKey != "" {
+		steps = append(steps, step{DimSendAddress, SendKeyAddressOwnDaily(purpose, limits.AccountKey), limits.PerAccountDaily})
 	}
 	if source == "" {
 		d.SourceSkipped = true

@@ -194,7 +194,8 @@ func sendLimitsOf(s SendPolicy) (attempts.SendLimits, error) {
 		}
 		return attempts.Window{Limit: w.Limit, Window: w.Window, Cooldown: w.Cooldown}
 	}
-	l := attempts.SendLimits{PerAddress: conv(s.PerAddress), PerAddressDaily: conv(s.PerAddressDaily), PerSource: conv(s.PerSource), Global: conv(s.Global)}
+	l := attempts.SendLimits{PerAddress: conv(s.PerAddress), PerAddressDaily: conv(s.PerAddressDaily),
+		PerAccountDaily: conv(s.PerAccountOnDevicesDaily), PerSource: conv(s.PerSource), Global: conv(s.Global)}
 	if err := l.Validate(); err != nil {
 		return l, wrapError(CodeMisconfigured, "发码限量的参数不合法", err)
 	}

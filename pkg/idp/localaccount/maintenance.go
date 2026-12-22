@@ -33,7 +33,8 @@ func (a *Accounts) counterRetention() time.Duration {
 	p := a.policy
 	rules := loginRulesOf(p.Login)
 	longest := time.Duration(max(rules.Account.Ceiling, rules.Source.Ceiling)) * p.Login.DecayInterval
-	for _, d := range []time.Duration{p.Codes.FailureWindow, p.Send.PerAddress.Window, p.Send.PerAddressDaily.Window, p.Send.PerSource.Window, p.Send.Global.Window} {
+	for _, d := range []time.Duration{p.Codes.FailureWindow, p.Send.PerAddress.Window, p.Send.PerAddressDaily.Window,
+		p.Send.PerAccountOnDevicesDaily.Window, p.Send.PerSource.Window, p.Send.Global.Window} {
 		longest = max(longest, d)
 	}
 	return longest + extraRetention
