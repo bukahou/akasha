@@ -25,6 +25,12 @@ func codeRec(purpose, subject string) localaccount.CodeRecord {
 
 const reg = "register"
 
+// 主体按字节存、按字节比较的两条 (阳性对照按名字取)。
+const (
+	subjectWithNUL = "主体以 NUL 开头 (设备名下的码、信里的链接、占位): 写、取、计次、消费、按主体删都照常"
+	subjectCase    = "主体只差大小写的是两条, 互不影响"
+)
+
 var codeCases = []storeCase[localaccount.CodeStore]{
 	{"没有时 found 为 false 且无错", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
 		if _, _, found, err := s.FindPendingCode(ctx, reg, "a@example.com"); found || err != nil {
@@ -186,6 +192,59 @@ var codeCases = []storeCase[localaccount.CodeStore]{
 			if _, hash, found, err := s.FindPendingCode(ctx, purpose, sub); err != nil || !found || !bytes.Equal(hash, codeHash(sub+purpose+string(rune('a'+i)))) {
 				return failf("长主体取不回自己的那一条 (%v, %v)", found, err)
 			}
+		}
+		return nil
+	}},
+	{subjectWithNUL, func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		// 两个主体在 NUL 之前的部分相同 (都是空的): 遇 NUL 就截断的存储会把它们并在一起
+		subjects := []string{"\x00device:k1:u1", "\x00link:l1"}
+		ids := map[string]string{}
+		for _, sub := range subjects {
+			id, err := s.IssueCode(ctx, codeRec("recover_password", sub), codeHash(sub))
+			if err != nil {
+				return failf("主体 %q 写不进去: %v (列要用二进制类型)", sub, err)
+			}
+			ids[sub] = id
+		}
+		for _, sub := range subjects {
+			rec, hash, found, err := s.FindPendingCode(ctx, "recover_password", sub)
+			if err != nil || !found || rec.ID != ids[sub] || rec.Subject != sub || !bytes.Equal(hash, codeHash(sub)) {
+				return failf("主体 %q 取回来的是 %+v (found=%v, %v)", sub, rec, found, err)
+			}
+			if n, err := s.BumpCodeAttempts(ctx, ids[sub]); err != nil || n != 1 {
+				return failf("主体 %q 计次应为 1: (%d, %v)", sub, n, err)
+			}
+		}
+		if ok, err := s.ConsumeCode(ctx, ids[subjects[0]], Base); err != nil || !ok {
+			return failf("主体 %q 消费不了: (%v, %v)", subjects[0], ok, err)
+		}
+		if _, _, found, err := s.FindPendingCode(ctx, "recover_password", subjects[0]); err != nil || found {
+			return failf("主体 %q 消费之后仍取得到 (%v, %v)", subjects[0], found, err)
+		}
+		if n, err := s.DeleteCodesBySubject(ctx, subjects[1]); err != nil || n != 1 {
+			return failf("按主体 %q 删应为 1 条: (%d, %v)", subjects[1], n, err)
+		}
+		if _, _, found, err := s.FindPendingCode(ctx, "recover_password", subjects[1]); err != nil || found {
+			return failf("主体 %q 删掉之后仍取得到 (%v, %v)", subjects[1], found, err)
+		}
+		return nil
+	}},
+	{subjectCase, func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		upper, err := s.IssueCode(ctx, codeRec(reg, "User-A"), codeHash("upper"))
+		if err != nil {
+			return err
+		}
+		if _, err := s.IssueCode(ctx, codeRec(reg, "user-a"), codeHash("lower")); err != nil {
+			return err
+		}
+		if rec, hash, found, err := s.FindPendingCode(ctx, reg, "User-A"); err != nil || !found || rec.ID != upper || !bytes.Equal(hash, codeHash("upper")) {
+			return failf("只差大小写的主体把它的码顶掉了 (found=%v, %v): 两个人互相作废对方的码", found, err)
+		}
+		if n, err := s.DeleteCodesBySubject(ctx, "user-a"); err != nil || n != 1 {
+			return failf("按主体删应为 1 条: (%d, %v)", n, err)
+		}
+		if _, _, found, err := s.FindPendingCode(ctx, reg, "User-A"); err != nil || !found {
+			return failf("删掉只差大小写的主体时波及了它 (%v, %v)", found, err)
 		}
 		return nil
 	}},

@@ -114,6 +114,10 @@ const MaxCodePayloadBytes = verification.MaxPayloadBytes
 // 用途最长 MaxCodePurposeBytes 字节, 主体最长 MaxCodeSubjectBytes 字节; 一个 (用途, 主体) 只有一行。主体不都是用户编号:
 // 也有地址, 与以 NUL 开头的: 占位 (每个进程每种用途十几行, 一天过期)、登录过的设备名下的找回码、找回信里的链接 (每封一行) ——
 // 不要给它加指向用户表的外键。
+//
+// 主体按字节存、按字节比较: 列用二进制类型 (MySQL 的 VARBINARY、PostgreSQL 的 bytea; PostgreSQL 的文字列存不了 NUL)。
+// 存不下 NUL 的话, 登录过的设备上的找回与信里的链接都用不了, 占位行也写不进去, 填错码时的回答就看得出邮箱有没有账号;
+// 不分大小写的话, 编号只差大小写的两个人互相顶掉对方的码。
 type CodeStore interface {
 	// IssueCode 写入一条新记录 (次数从 0 起), 返回存储生成的新编号。同 (主体, 用途) 的旧行就此作废: 一人一码, 重发即覆盖,
 	// 旧编号不能再计次、再消费, 也动不到新的这条。

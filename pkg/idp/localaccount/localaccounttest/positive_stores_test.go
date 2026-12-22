@@ -2,6 +2,7 @@ package localaccounttest
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,55 @@ type oldIDWorks struct{ *memstore.Codes }
 func (s oldIDWorks) ConsumeCode(ctx context.Context, _ string, at time.Time) (bool, error) {
 	rec, _, _, _ := s.FindPendingCode(ctx, reg, "a")
 	return s.Codes.ConsumeCode(ctx, rec.ID, at)
+}
+
+// rewrittenSubjects 主体交到存储时被改写过 (或被拒): PostgreSQL 的文字列遇 NUL 报错, 按 C 字符串处理的在 NUL 处截断,
+// 不分大小写的排序规则等于先折叠。
+type rewrittenSubjects struct {
+	*memstore.Codes
+	column func(subject string) (string, error)
+}
+
+func (s rewrittenSubjects) IssueCode(ctx context.Context, rec localaccount.CodeRecord, hash []byte) (string, error) {
+	stored, err := s.column(rec.Subject)
+	if err != nil {
+		return "", err
+	}
+	rec.Subject = stored
+	return s.Codes.IssueCode(ctx, rec, hash)
+}
+
+func (s rewrittenSubjects) FindPendingCode(ctx context.Context, purpose, subject string) (localaccount.CodeRecord, []byte, bool, error) {
+	stored, err := s.column(subject)
+	if err != nil {
+		return localaccount.CodeRecord{}, nil, false, err
+	}
+	rec, hash, found, err := s.Codes.FindPendingCode(ctx, purpose, stored)
+	rec.Subject = subject // 交回的是查询用的那个: 只有取到的是不是同一条能判出来
+	return rec, hash, found, err
+}
+
+func (s rewrittenSubjects) DeleteCodesBySubject(ctx context.Context, subject string) (int64, error) {
+	stored, err := s.column(subject)
+	if err != nil {
+		return 0, err
+	}
+	return s.Codes.DeleteCodesBySubject(ctx, stored)
+}
+
+func TestCodes_阳性对照_主体按字节(t *testing.T) {
+	good := func(*Clock) localaccount.CodeStore { return memstore.NewCodes() }
+	broken := func(column func(string) (string, error)) func(*Clock) localaccount.CodeStore {
+		return func(*Clock) localaccount.CodeStore { return rewrittenSubjects{memstore.NewCodes(), column} }
+	}
+	expectRed(t, codeCases, subjectWithNUL, broken(func(s string) (string, error) {
+		if strings.Contains(s, "\x00") {
+			return "", errors.New("invalid byte sequence: 0x00")
+		}
+		return s, nil
+	}), good)
+	expectRed(t, codeCases, subjectWithNUL, broken(func(s string) (string, error) { s, _, _ = strings.Cut(s, "\x00"); return s, nil }), good)
+	expectRed(t, codeCases, subjectCase, broken(func(s string) (string, error) { return strings.ToLower(s), nil }), good)
 }
 
 func TestCodes_阳性对照_并发与重发(t *testing.T) {
