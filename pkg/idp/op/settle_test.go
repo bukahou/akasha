@@ -115,7 +115,12 @@ func TestJanitor_链的寿命之内用过的refresh仍认得出重放(t *testing
 	}
 	put("stolen-copy", started.Add(30*24*time.Hour), true)
 	put("current", now.Add(20*24*time.Hour), false)
+	put("long-gone", started, true)
+	store.refreshes[HashOpaque("long-gone")].FamilyStartedAt = new(now.Add(-flowRefreshMaxLifetime - RefreshRetention - time.Hour))
 	f.janitor(store).purgeOnce(t.Context())
+	if len(store.refreshes) != 2 || store.refreshes[HashOpaque("long-gone")] != nil {
+		t.Fatalf("清理之后剩 %d 张, 期望留下寿命之内的那条链 (用过的与当前的), 删掉寿命与保留期都结束了的", len(store.refreshes))
+	}
 
 	mustInvalidGrant(t, f.token(refreshForm("stolen-copy"), &appA), "用过的那一张")
 	if n := activeRefreshes(store); n != 0 {
