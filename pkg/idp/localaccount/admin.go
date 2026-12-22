@@ -183,18 +183,42 @@ func (o *AdminOperations) RevokeSessions(ctx context.Context, userID account.Use
 	return n, nil
 }
 
-// RevokeEveryone 登出所有人: 推进全站纪元 (这一秒及之前签发的 access 全部失效; 库管的会话里建立得更早的续不了期)。
-// 签名密钥泄露之类的事故用。自己管会话的应用要另外让自己的会话失效。要 Epochs。
-func (o *AdminOperations) RevokeEveryone(ctx context.Context, reason string) error {
+// EveryoneRevoked 登出所有人做到了哪一步 (出错时也看它)。
+type EveryoneRevoked struct {
+	// EpochAdvanced 全站纪元推进了: 之前签发的 access 令牌、之前建立的会话从这一刻起都不认了
+	EpochAdvanced bool
+	// Sessions 吊销了几条会话
+	Sessions int
+}
+
+// RevokeEveryone 登出所有人: 先推进全站纪元 (这一秒及之前签发的 access 全部失效, 之前建立的会话续不了期, 立刻生效), 再把
+// 这些会话本身也吊销 (库管的, 或经应用的 Revoker) —— 只靠纪元的话, 存纪元的地方一旦丢数据, 之前的会话又能续期。
+// 签名密钥泄露之类的事故用。要 Epochs。
+//
+// 会话多时要跑一阵, 分批做: ctx 给够时间, 或放在请求之外调。中途出错返回错误与已经做到的 (EveryoneRevoked): 纪元已推进时
+// 所有人已经登出, 只是还有会话没吊销完, 再调一次接着做 (同时把这期间新登录的人也登出)。
+func (o *AdminOperations) RevokeEveryone(ctx context.Context, reason string) (EveryoneRevoked, error) {
 	a := o.a
 	if a.cfg.Epochs == nil {
-		return configErr("登出所有人要 Epochs")
+		return EveryoneRevoked{}, configErr("登出所有人要 Epochs")
 	}
-	if err := session.RevokeEveryone(ctx, a.cfg.Epochs, a.now()); err != nil {
-		return wrapError(CodeLookupUnavailable, "推进全站纪元失败", err)
+	epoch, err := session.RevokeEveryone(ctx, a.cfg.Epochs, a.now())
+	if err != nil {
+		return EveryoneRevoked{}, wrapError(CodeLookupUnavailable, "推进全站纪元失败", err)
 	}
-	a.emit(ctx, audit.Event{Kind: audit.SessionsRevokedEveryone, Reason: reason, Actor: actorOf(ctx)})
-	return nil
+	out := EveryoneRevoked{EpochAdvanced: true}
+	ev := audit.Event{Kind: audit.SessionsRevokedEveryone, Reason: reason, Actor: actorOf(ctx)}
+	if r := a.revoker(); r != nil {
+		out.Sessions, err = r.RevokeSessionsCreatedBefore(ctx, session.EveryoneCutoff(epoch))
+		ev.Count = out.Sessions
+	}
+	if err != nil {
+		ev.Detail = "会话没有吊销完: " + err.Error()
+		a.emit(ctx, ev)
+		return out, wrapError(CodeLookupUnavailable, "全站纪元已生效, 会话没有吊销完 (再调一次接着做)", err)
+	}
+	a.emit(ctx, ev)
+	return out, nil
 }
 
 // Unlock 清零账号维度的登录失败计数 (锁定 ≠ 封禁: 锁定是计数到了阈值, 会自己衰减; 这里提前解除)。

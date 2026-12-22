@@ -204,6 +204,9 @@ type SessionStore interface {
 	DeleteUserSessions(ctx context.Context, userID account.UserID) (int, error)
 	// RevokeOtherSessions 吊销该用户除 keepSessionID 之外的全部会话。
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
+	// RevokeSessionsCreatedBefore 吊销所有人的、建立得早于 before 的会话 (登出所有人), 返回条数。行可能很多: 分批做, 每批独立
+	// 提交、不超过一两千行, 中途出错时返回已吊销的条数与错误; 重跑接着做。之后才建立的不动 (期间有人重新登录)。
+	RevokeSessionsCreatedBefore(ctx context.Context, before time.Time) (int, error)
 	// ListUserSessions 该用户的有效会话。
 	ListUserSessions(ctx context.Context, userID account.UserID) ([]SessionRecord, error)
 	// PurgeSessions 删掉在 before 之前过期的 (含已吊销的: 吊销的行留到过期之后一段时间, 期间拿它的旧令牌来的都认得出是谁的、
@@ -211,13 +214,16 @@ type SessionStore interface {
 	PurgeSessions(ctx context.Context, before time.Time) (int64, error)
 }
 
-// SessionRevoker 自己管会话的应用给: 改口令、找回之后踢掉会话 (库的 SessionStore 也满足它)。
+// SessionRevoker 自己管会话的应用给: 改口令、找回之后踢掉会话, 登出所有人 (库的 SessionStore 也满足它)。
+// 三个方法的约定与 SessionStore 的同名方法相同 (RevokeSessionsCreatedBefore 按应用自己的会话建立时刻判; 会话表很小的应用
+// 不必分批)。
 //
 // 收到的 ctx 可能比请求活得久: 写口令、踢会话、推纪元这一串不随请求取消 (另带期限), 各个存储与它都一样。
 // 不要在实现里用请求结束就没了的东西 (如挂在请求上的事务)。
 type SessionRevoker interface {
 	RevokeUserSessions(ctx context.Context, userID account.UserID) (int, error)
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
+	RevokeSessionsCreatedBefore(ctx context.Context, before time.Time) (int, error)
 }
 
 // EpochStore 吊销纪元: 每个用户一个时刻 T —— 这个用户在 T 之前签发的 access 令牌一律失效; 键是用户编号,

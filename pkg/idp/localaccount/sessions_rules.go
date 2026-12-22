@@ -42,17 +42,8 @@ func (a *Accounts) loadEpochs(ctx context.Context, userID account.UserID) epochP
 	return epochPair{user: load(string(userID)), global: load(session.GlobalKey)}
 }
 
-// issuedAt 新 access 令牌的签发时刻: 现在; 刚推进过的纪元 (改口令、找回之后那一秒的下一秒起点) 比现在晚时取纪元 ——
-// 否则与吊销同一秒签出的新令牌满足 iat < 纪元, 当场失效。
-func (e epochPair) issuedAt(now time.Time) time.Time {
-	at := now
-	for _, t := range []time.Time{e.user, e.global} {
-		if t.After(at) {
-			at = t
-		}
-	}
-	return at
-}
+// issuedAt 新 access 令牌的签发时刻 (见 session.IssuedAt)。
+func (e epochPair) issuedAt(now time.Time) time.Time { return session.IssuedAt(now, e.user, e.global) }
 
 // signSession 给会话签一张 access 令牌 (令牌与 refresh 明文一起交回)。签不出 → lookup_unavailable。
 func (a *Accounts) signSession(ctx context.Context, rec SessionRecord, refresh session.RefreshToken, now time.Time, ep epochPair) (*SessionTokens, error) {
@@ -82,7 +73,7 @@ func (a *Accounts) checkSession(ctx context.Context, rec SessionRecord, hash []b
 		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonMaxLifetime)
 	case p.IdleTimeout > 0 && now.Sub(rec.LastActiveAt) >= p.IdleTimeout:
 		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonIdle)
-	case !ep.global.IsZero() && rec.CreatedAt.Before(ep.global):
+	case session.RevokedWithEveryone(rec.CreatedAt, ep.global):
 		return a.rejectSession(ctx, rec, hash, audit.SessionRefreshRejected, reasonRevokedEveryone)
 	}
 	return nil

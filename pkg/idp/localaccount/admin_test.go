@@ -196,7 +196,7 @@ func TestAdmin_踢人与登出所有人(t *testing.T) {
 	if !checker.IsRevoked(ctx, id, at) || checker.IsRevoked(ctx, bob, at) {
 		t.Fatal("踢人: 同一秒签的令牌失效、别人不受影响")
 	}
-	if err := h.a.Admin.RevokeEveryone(ctx, "key-rotation"); err != nil {
+	if _, err := h.a.Admin.RevokeEveryone(ctx, "key-rotation"); err != nil {
 		t.Fatal(err)
 	}
 	if !checker.IsRevoked(ctx, bob, at) {
@@ -209,7 +209,7 @@ func TestAdmin_踢人与登出所有人(t *testing.T) {
 	if _, err := bare.a.Admin.RevokeSessions(ctx, id, "x"); !errors.Is(err, localaccount.CodeMisconfigured) {
 		t.Fatalf("什么都没配: %v", err)
 	}
-	if err := bare.a.Admin.RevokeEveryone(ctx, "x"); !errors.Is(err, localaccount.CodeMisconfigured) {
+	if _, err := bare.a.Admin.RevokeEveryone(ctx, "x"); !errors.Is(err, localaccount.CodeMisconfigured) {
 		t.Fatalf("没配纪元: %v", err)
 	}
 }

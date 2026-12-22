@@ -70,5 +70,43 @@ func sessionLifecycleCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
+		{"RevokeSessionsCreatedBefore 吊销所有人建立得早于界限的, 之后建的不动, 幂等", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
+			if _, err := create(ctx, s, u1, "a/1"); err != nil {
+				return err
+			}
+			if _, err := create(ctx, s, u2, "b/1"); err != nil {
+				return err
+			}
+			gone, err := create(ctx, s, u2, "gone/1")
+			if err != nil {
+				return err
+			}
+			if _, err := s.RevokeSession(ctx, u2, gone.ID); err != nil {
+				return err
+			}
+			cut := Base.Add(5 * time.Second)
+			later := sessionRec(u1)
+			later.CreatedAt = cut // 恰好在界限上: 不算早于
+			if _, err := s.CreateSession(ctx, later, refreshOf("later/1")); err != nil {
+				return err
+			}
+			// 续期不改建立时刻: 之前建的会话续过了也算
+			if _, _, err := s.RotateSession(ctx, refreshOf("a/1"), refreshOf("a/2"), Base.Add(time.Hour), cut.Add(time.Minute), localaccount.Device{}); err != nil {
+				return err
+			}
+			if n, err := s.RevokeSessionsCreatedBefore(ctx, cut); err != nil || n != 2 {
+				return failf("应吊销 2 条 (已吊销的不算), 得到 (%d, %v)", n, err)
+			}
+			if found(ctx, s, "a/2") || found(ctx, s, "b/1") || !found(ctx, s, "later/1") {
+				return failf("吊销错了: 之前建的 a=%v b=%v, 之后建的 %v", found(ctx, s, "a/2"), found(ctx, s, "b/1"), found(ctx, s, "later/1"))
+			}
+			if _, out, err := s.RotateSession(ctx, refreshOf("b/1"), refreshOf("b/2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil || out != localaccount.RotateRevoked {
+				return failf("被登出的会话再来应为 Revoked, 得到 %v (%v)", out, err)
+			}
+			if n, err := s.RevokeSessionsCreatedBefore(ctx, cut); err != nil || n != 0 {
+				return failf("再来一次应为 (0, nil), 得到 (%d, %v)", n, err)
+			}
+			return nil
+		}},
 	}
 }

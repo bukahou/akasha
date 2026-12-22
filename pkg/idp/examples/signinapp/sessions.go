@@ -34,7 +34,7 @@ type appSession struct {
 	// Proof 本地账号这次登录的认证结果 (本地注册入口的注销要它); 第三方账号为零值
 	Proof localaccount.Authentication
 
-	expires time.Time
+	created, expires time.Time
 }
 
 // sessionStore 会话表。它也是交给本地注册入口的 SessionRevoker: 找回口令、注销之后库调它踢掉这个账号的会话。
@@ -55,7 +55,8 @@ func newSessionStore(now func() time.Time, secure bool) *sessionStore {
 // start 新开一个会话、写 cookie。请求原来带的会话一并结束 (换了一个人登录时不留着前一个)。
 func (s *sessionStore) start(w http.ResponseWriter, r *http.Request, sess appSession) {
 	id := rand.Text()
-	sess.expires = s.now().Add(sessionTTL)
+	sess.created = s.now()
+	sess.expires = sess.created.Add(sessionTTL)
 	s.mu.Lock()
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		delete(s.byID, c.Value)
@@ -113,6 +114,20 @@ func (s *sessionStore) endAllFor(userID account.UserID) int {
 // RevokeUserSessions 本地注册入口在找回口令、改口令、注销之后调。
 func (s *sessionStore) RevokeUserSessions(_ context.Context, userID account.UserID) (int, error) {
 	return s.endAllFor(userID), nil
+}
+
+// RevokeSessionsCreatedBefore 登出所有人 (Admin.RevokeEveryone) 时调: 两种账号的会话都在这张表里, 一并结束。
+func (s *sessionStore) RevokeSessionsCreatedBefore(_ context.Context, before time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, sess := range s.byID {
+		if sess.created.Before(before) {
+			delete(s.byID, id)
+			n++
+		}
+	}
+	return n, nil
 }
 
 // RevokeOtherSessions 结束这个账号除 keepSessionID 之外的会话。

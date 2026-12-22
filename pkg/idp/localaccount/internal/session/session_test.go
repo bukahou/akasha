@@ -177,7 +177,7 @@ func TestCheck_全站纪元与用户纪元取较晚者(t *testing.T) {
 	if err := RevokeUser(ctx, store, "u1", base); err != nil {
 		t.Fatal(err)
 	}
-	if err := RevokeEveryone(ctx, store, base.Add(time.Hour)); err != nil {
+	if _, err := RevokeEveryone(ctx, store, base.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := Check(ctx, store, "u2", base.Add(30*time.Minute)); !r {
@@ -188,7 +188,7 @@ func TestCheck_全站纪元与用户纪元取较晚者(t *testing.T) {
 	}
 	// 用户的纪元读不到时全站的仍然判, 错误带出
 	store2 := &splitEpochs{fakeEpochs: newFakeEpochs(), failKey: "u1"}
-	if err := RevokeEveryone(ctx, store2, base); err != nil {
+	if _, err := RevokeEveryone(ctx, store2, base); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := Check(ctx, store2, "u1", base.Add(-time.Second)); !r || err != nil {

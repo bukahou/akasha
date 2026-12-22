@@ -207,6 +207,10 @@ func (s *Sessions) RevokeOtherSessions(_ context.Context, userID account.UserID,
 	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.UserID == userID && r.rec.ID != keep }), nil
 }
 
+func (s *Sessions) RevokeSessionsCreatedBefore(_ context.Context, before time.Time) (int, error) {
+	return s.revokeWhere(func(r *sessionRow) bool { return r.rec.CreatedAt.Before(before) }), nil
+}
+
 func (s *Sessions) revokeWhere(match func(*sessionRow) bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

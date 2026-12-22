@@ -176,8 +176,10 @@ type SessionPolicy struct {
 	MaxLifetime time.Duration
 	// IdleTimeout 闲置上限; 0 = 不设。
 	IdleTimeout time.Duration
-	// RefreshReuseGrace 刚被轮换掉的旧 refresh 在这段时间内再来, 不算重放 (按同一会话再发一次)。
-	// 0 = 不给宽限 (默认); 开也建议不超过 30 秒: 宽限期内偷到旧令牌的一方能和合法客户端分叉而不被发现。
+	// RefreshReuseGrace 刚被轮换掉的那一张 refresh 在这段时间内再来, 不算重放 (按同一会话再发一次)。给客户端没收到上一次的
+	// 响应就重试用。0 = 不给宽限 (默认); 开也建议不超过 30 秒: 宽限期内偷到旧令牌的一方能和合法客户端分叉, 到其中一方下一次
+	// 续期时才发现。两个请求同时拿同一张来续时各得到一张, 只有后发的那一张算数, 另一张再来就是重放 (踢掉全部会话):
+	// 客户端要自己避免同时续期, 不要靠宽限期。
 	RefreshReuseGrace time.Duration
 }
 

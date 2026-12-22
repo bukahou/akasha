@@ -101,7 +101,7 @@ const (
 	ProfileUpdated Kind = "profile.updated"
 	// SessionRevoked 会话被吊销 (Reason; Count = 条数)
 	SessionRevoked Kind = "session.revoked"
-	// SessionsRevokedEveryone 登出了所有人 (推进了全站纪元)
+	// SessionsRevokedEveryone 登出了所有人 (推进了全站纪元; Count = 吊销的会话条数; Detail 不为空 = 会话没有吊销完)
 	SessionsRevokedEveryone Kind = "sessions.revoked_everyone"
 	// SessionReuseGrace 刚轮换掉的 refresh 在重用宽限期内又来了, 按同一会话再发了一次
 	SessionReuseGrace Kind = "session.reuse_grace"

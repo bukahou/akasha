@@ -31,6 +31,45 @@ func NextSecond(t time.Time) time.Time { return t.Truncate(time.Second).Add(time
 // 把它的 iat 也定到同一个时刻 (见 ReissueAt), 于是「保住自己」与「杀死别人」同时成立。
 func EpochThrough(at time.Time) time.Time { return NextSecond(at) }
 
+// ClockSkewAllowance 几台机器的时钟差在这么多以内时, 吊销仍挡得住之前签的全部令牌。
+//
+// 纪元取自做吊销的那台机器的时钟, iat 取自签发的那台: 前者慢 2 秒的话, 吊销之前那 2 秒里签的令牌 iat 不早于纪元, 会活到
+// 有效期结束。所以签发时把 iat 往前放这么多 (IssuedAt), 会话的建立时刻与全站纪元比时同样留出这么多 (EstablishedAt、
+// RevokedWithEveryone); 纪元本身不动 (它的值与先前的吊销纪元存储逐秒相同)。
+//
+// 代价: 令牌的 iat 比实际签发早这么多 —— 从 iat 起算有效期的应用, 令牌短这么多。取 5 秒: 对着同一个时间源校时的机器差在
+// 毫秒级, 5 秒容得下偶尔的漂移, 又远小于一张 access 的有效期。时钟差得更多时, 吊销前签的令牌最多活到有效期结束。
+const ClockSkewAllowance = 5 * time.Second
+
+// IssuedAt 新 access 令牌的 iat: 现在往前放 ClockSkewAllowance; 读到的纪元更晚时取纪元 (刚吊销过之后签的, 否则当场失效;
+// 纪元最多比现在晚一秒)。epochs 里的零值 = 没有纪元。
+func IssuedAt(now time.Time, epochs ...time.Time) time.Time {
+	at := now.Add(-ClockSkewAllowance)
+	for _, e := range epochs {
+		if e.After(at) {
+			at = e
+		}
+	}
+	return at
+}
+
+// RevokedWithEveryone 建立于 createdAt 的会话是否被「登出所有人」(全站纪元 global, 零值 = 没有) 一并登出。
+func RevokedWithEveryone(createdAt, global time.Time) bool {
+	return !global.IsZero() && createdAt.Before(EveryoneCutoff(global))
+}
+
+// EveryoneCutoff 全站纪元 global 之下, 建立得早于哪一刻的会话都算登出了 (EstablishedAt 与它对齐)。
+func EveryoneCutoff(global time.Time) time.Time { return global.Add(ClockSkewAllowance) }
+
+// EstablishedAt 新会话的建立时刻: 现在; 刚「登出所有人」之后几秒内建的抬到界限上, 否则下一次续期时会被当成那之前建的。
+// 分得开的依据是读没读到全站纪元: 之前建的那时还没有它。
+func EstablishedAt(now, global time.Time) time.Time {
+	if RevokedWithEveryone(now, global) {
+		return EveryoneCutoff(global)
+	}
+	return now
+}
+
 // ReissueAt 吊销之后为当前设备重签时, 新令牌的 iat 要用的时刻 —— 与 EpochThrough(at) 同一个算式,
 // 两处若各写各的, 一旦有人改了其中一个 (比如改成毫秒精度), 重签的令牌就会当场作废。
 func ReissueAt(at time.Time) time.Time { return EpochThrough(at) }
@@ -77,7 +116,8 @@ func RevokeUser(ctx context.Context, store EpochStore, userID string, at time.Ti
 	return store.AdvanceEpoch(ctx, userID, EpochThrough(at))
 }
 
-// RevokeEveryone 吊销所有人在 at 这一秒及之前签发的全部令牌 (全站纪元)。
-func RevokeEveryone(ctx context.Context, store EpochStore, at time.Time) error {
-	return store.AdvanceEpoch(ctx, GlobalKey, EpochThrough(at))
+// RevokeEveryone 吊销所有人在 at 这一秒及之前签发的全部令牌 (全站纪元), 返回推到的纪元。
+func RevokeEveryone(ctx context.Context, store EpochStore, at time.Time) (time.Time, error) {
+	epoch := EpochThrough(at)
+	return epoch, store.AdvanceEpoch(ctx, GlobalKey, epoch)
 }

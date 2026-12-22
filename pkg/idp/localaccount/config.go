@@ -51,7 +51,7 @@ type Config struct {
 	Sessions SessionStore
 	// IssueAccess 签 access 令牌 (给了 Sessions 时必填): 建会话、续期、提升等级时库调它, 签在轮换之前。
 	IssueAccess IssueAccess
-	// Revoker 自己管会话的应用给: 改口令、找回之后踢掉会话。
+	// Revoker 自己管会话的应用给: 改口令、找回之后踢掉会话, 登出所有人。
 	Revoker SessionRevoker
 	// Epochs 吊销纪元 (可选): 改口令、踢人之后让已签出的 access 令牌立即失效; nil 时只靠有效期兜底。
 	Epochs EpochStore

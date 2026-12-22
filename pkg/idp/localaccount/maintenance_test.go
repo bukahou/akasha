@@ -20,7 +20,7 @@ func TestPurgeExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.start(id)
-	if err := h.a.Admin.RevokeEveryone(ctx, "test"); err != nil {
+	if _, err := h.a.Admin.RevokeEveryone(ctx, "test"); err != nil {
 		t.Fatal(err)
 	}
 	// 一天之后: 设定码 (24 小时) 刚过期还在保留期, 计数还要留着, 会话没过期

@@ -25,8 +25,12 @@ type SessionInfo struct {
 	Auth Authentication
 }
 
-// IssueAccess 应用签 access 令牌: iat 用 issuedAt (吊销纪元按它判; 它可能比现在晚不到一秒 —— 刚推进过纪元时,
-// 新令牌的签发时刻定到纪元那一刻才不会当场失效)。
+// ClockSkewAllowance 几台机器的时钟差在这么多以内时, 吊销仍挡得住之前签的全部令牌: 库给的签发时刻因此比现在早这么多。
+// 自己管会话、自己定 iat 的应用同样往前放这么多 (取它与 PasswordChanged.ReissueAt 里较晚的那个)。
+const ClockSkewAllowance = session.ClockSkewAllowance
+
+// IssueAccess 应用签 access 令牌: iat 用 issuedAt, 不要另取现在 (吊销纪元按它判)。它通常比现在早 ClockSkewAllowance;
+// 刚吊销过之后签的定到纪元那一刻, 比现在晚不到一秒 (早了会当场失效) —— 所以 nbf 不要设成它, 有的核对方不认还没到的 nbf。
 type IssueAccess func(ctx context.Context, s SessionInfo, issuedAt time.Time) (token string, expiresAt time.Time, err error)
 
 // SessionTokens 交给客户端的一对令牌与会话记录。
@@ -94,9 +98,11 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
 	now := a.now()
+	ep := a.loadEpochs(ctx, user.ID)
+	created := session.EstablishedAt(now, ep.global)
 	hashes := token.Hashes()
 	rec, err := a.cfg.Sessions.CreateSession(ctx, SessionRecord{
-		UserID: user.ID, CreatedAt: now, LastActiveAt: now, RotatedAt: now, ExpiresAt: a.sessionExpiry(now, now), Device: req.Device,
+		UserID: user.ID, CreatedAt: created, LastActiveAt: now, RotatedAt: now, ExpiresAt: a.sessionExpiry(created, now), Device: req.Device,
 		Methods: slices.Clone(req.Auth.Methods), Level: req.Auth.Level, AuthenticatedAt: req.Auth.At,
 	}, hashes)
 	if err != nil {
@@ -105,7 +111,7 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 	if rec.ID == "" {
 		return nil, configErr("SessionStore.CreateSession 没有返回会话编号 (access 令牌的 sid 会是空的)")
 	}
-	out, err := a.signFirst(ctx, rec, token, now, req.Auth)
+	out, err := a.signFirst(ctx, rec, token, now, ep, req.Auth)
 	if err != nil {
 		if rerr := a.cfg.Sessions.RevokeSessionByHash(ctx, hashes.Token); rerr != nil {
 			return nil, errors.Join(err, wrapError(CodeLookupUnavailable, "作废签不出令牌的会话失败", rerr))
@@ -120,9 +126,9 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 // 换口令的一方先写口令、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下用得了的东西 (同一秒里对同一个人吊销两次除外:
 // 两次推到同一刻, 夹在中间签出的 access 令牌活到它的有效期结束):
 //   - 会话写进去之后才比对: 比对时口令还没换的, 换的一方踢会话时这一条已经在了;
-//   - 纪元在比对之前读: 比对之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 epochPair.issuedAt), 签出的令牌早于它而失效。
-func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh session.RefreshToken, now time.Time, auth Authentication) (*SessionTokens, error) {
-	ep := a.loadEpochs(ctx, rec.UserID)
+//   - 纪元 (ep) 在建会话之前就读好: 之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 session.IssuedAt), 签出的令牌早于它而
+//     失效; 会话的建立时刻同样只被之前就有的全站纪元往后挪。
+func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh session.RefreshToken, now time.Time, ep epochPair, auth Authentication) (*SessionTokens, error) {
 	if auth.passwordMark != nil {
 		if _, err := a.samePassword(ctx, rec.UserID, *auth.passwordMark, staleSessionStart, newError(CodeInvalidCredentials, "凭据无效")); err != nil {
 			return nil, err
