@@ -17,7 +17,7 @@ import (
 const linkPage = "https://app.example.com/recover?token="
 
 func withLinks(c *localaccount.Config) {
-	c.RecoveryLink = func(token string) string { return linkPage + token }
+	c.RecoveryLink = func(token localaccount.RecoveryLinkToken) string { return linkPage + string(token) }
 }
 
 func linkToken(t *testing.T, m messages.Message) localaccount.RecoveryLinkToken {
@@ -190,7 +190,7 @@ func TestRecoveryLink_拼出来的地址要合规则(t *testing.T) {
 		"https://user:pw@app.example.com/?t=": false, "https:///r?t=": false, "https://app.example.com/%zz?t=": false, "": false,
 	} {
 		h := newHarness(t, func(c *localaccount.Config) {
-			c.RecoveryLink = func(token string) string { given = token; return page + token }
+			c.RecoveryLink = func(token localaccount.RecoveryLinkToken) string { given = string(token); return page + given }
 		})
 		id := h.user("alice", aliceMail, strongPassword)
 		code := h.startRecovery(aliceMail)
@@ -206,7 +206,7 @@ func TestRecoveryLink_拼出来的地址要合规则(t *testing.T) {
 		mustDone(t, step, err, id)
 	}
 	h := newHarness(t, func(c *localaccount.Config) {
-		c.RecoveryLink = func(string) string { return "https://app.example.com/recover" }
+		c.RecoveryLink = func(localaccount.RecoveryLinkToken) string { return "https://app.example.com/recover" }
 	})
 	h.user("alice", aliceMail, strongPassword)
 	h.startRecovery(aliceMail)
@@ -288,5 +288,33 @@ func TestRecoveryLink_不对的不查泄露库(t *testing.T) {
 	}
 	if _, err := h.recoverByLink(link, freshPassword); err != nil || leak.checks.Load() != 1 {
 		t.Errorf("对照: 对的链接查一次: %v, 共 %d 次", err, leak.checks.Load())
+	}
+}
+
+// 拼地址的函数里顺手打日志, 打出来的是占位文字; 忘了取原文、直接拼进格式串时, 那封信只放码, 并有事件。
+func TestRecoveryLink_拼地址时打印不出随机串(t *testing.T) {
+	var log strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&log, nil))
+	h := newHarness(t, func(c *localaccount.Config) {
+		c.RecoveryLink = func(token localaccount.RecoveryLinkToken) string {
+			logger.Info("x", "token", token)
+			fmt.Fprintf(&log, "%v %s %q %#v %+v", token, token, token, token, struct {
+				T localaccount.RecoveryLinkToken
+			}{token})
+			return linkPage + string(token)
+		}
+	})
+	h.user("alice", aliceMail, strongPassword)
+	if link := string(h.mailedLink(aliceMail)); strings.Contains(log.String(), link) || strings.Count(log.String(), "[找回链接]") < 5 {
+		t.Errorf("打印出来的是 %s", log.String())
+	}
+
+	h = newHarness(t, func(c *localaccount.Config) {
+		c.RecoveryLink = func(token localaccount.RecoveryLinkToken) string { return fmt.Sprintf("%s%s", linkPage, token) }
+	})
+	h.user("alice", aliceMail, strongPassword)
+	h.startRecovery(aliceMail)
+	if m := h.box.last(t, aliceMail); m.Link != "" || m.Code == "" || !h.ev.has(audit.RecoveryLinkInvalid) {
+		t.Errorf("拼进去的是占位文字: 链接 %q", m.Link)
 	}
 }

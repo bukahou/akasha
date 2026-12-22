@@ -129,8 +129,10 @@ func (a *App) newAccounts() (*localaccount.Accounts, error) {
 		Messages:    cfg.Mail,
 		// 找回信里的长链接。那一页由前端画: 从片段里取出随机串 (片段不发给服务器, 不进访问日志与 Referer), 用 history.replaceState
 		// 从地址栏去掉, 显示填新口令的表单; 提交时才交给 /recovery/complete。域名取自部署的配置, 不取自请求的 Host
-		RecoveryLink: func(token string) string { return cfg.BaseURL + "/recovery#token=" + token },
-		Policy:       policy,
+		RecoveryLink: func(token localaccount.RecoveryLinkToken) string {
+			return cfg.BaseURL + "/recovery#token=" + string(token)
+		},
+		Policy: policy,
 		Keys: localaccount.KeyRing{
 			Codes:   localaccount.KeySet{Current: codeKey},
 			Devices: localaccount.KeySet{Current: deviceKey}, // 登录过的设备 (见 device_cookie.go)

@@ -21,8 +21,8 @@ import (
 // 口令一改、用过一次、过了 24 小时就作废。存储里只有随机串的摘要、发信时那份口令的指纹、绑在随机串上的地址摘要与用户编号:
 // 注销之后留下的行用不了 (口令已不在), 也不含这个人的地址。
 
-// RecoveryLinkToken 找回链接里的随机串: 页面从自己的网址里取出来, 原样放进 RecoveryCompletion.Link。与码同级: 不写进日志。
-// fmt 与 slog 打印出来的是占位文字。
+// RecoveryLinkToken 找回链接里的随机串: Config.RecoveryLink 把它拼进地址 (原文是 string(token)), 页面再从自己的网址里取出来,
+// 原样放进 RecoveryCompletion.Link。与码同级: 不写进日志。fmt 与 slog 打印出来的是占位文字。
 type RecoveryLinkToken string
 
 const redactedLink = "[找回链接]"
@@ -75,7 +75,7 @@ func (a *Accounts) issueRecoveryLink(ctx context.Context, userID account.UserID,
 		return "", nil
 	}
 	token := verification.GenerateLinkToken()
-	link := a.cfg.RecoveryLink(token)
+	link := a.cfg.RecoveryLink(RecoveryLinkToken(token))
 	if problem := recoveryLinkProblem(link, token); problem != "" {
 		a.emit(ctx, audit.Event{Kind: audit.RecoveryLinkInvalid, UserID: userID, Detail: problem})
 		return "", nil

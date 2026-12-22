@@ -94,8 +94,10 @@ func TestLockout_各种库上(t *testing.T) {
 					Identifiers: []localaccount.IdentifierKind{localaccount.IdentifierUsername, localaccount.IdentifierEmail},
 					Password:    localaccount.PasswordPolicy{Argon2Memory: 64, Argon2Time: 1, LegacyBcryptCost: -1},
 				},
-				RecoveryLink: func(token string) string { return "https://app.example.com/r?t=" + token },
-				Clock:        func() time.Time { return now },
+				RecoveryLink: func(token localaccount.RecoveryLinkToken) string {
+					return "https://app.example.com/r?t=" + string(token)
+				},
+				Clock: func() time.Time { return now },
 			})
 			if err != nil {
 				t.Fatal(err)

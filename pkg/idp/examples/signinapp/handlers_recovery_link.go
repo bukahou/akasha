@@ -19,8 +19,8 @@ const (
 )
 
 // recoveryLinkURL 域名取自部署的配置, 不取自请求的 Host (那是申请的人随便写的)。
-func (a *App) recoveryLinkURL(token string) string {
-	return a.cfg.BaseURL + recoveryLinkPath + "?token=" + token
+func (a *App) recoveryLinkURL(token localaccount.RecoveryLinkToken) string {
+	return a.cfg.BaseURL + recoveryLinkPath + "?token=" + string(token)
 }
 
 func (a *App) openRecoveryLink(w http.ResponseWriter, r *http.Request) {

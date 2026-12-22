@@ -64,6 +64,8 @@
 //
 // # 从 gokit localauth 换过来
 //
+// 这里与各处注释里的 gokit 是 github.com/bukahou/gokit, 它的 localauth 模块 (github.com/bukahou/gokit/localauth) 是本模块的前身。
+//
 // 认得原来的持久格式 (换过来不让任何人重新登录): bcrypt 口令哈希照样校验并在登录成功时升级成 argon2id;
 // refresh 令牌与它的哈希照样认 (搬会话行时家族那一列留空), 续一次换成带家族的新格式; 验证码的 HMAC 输入 (用途 \0 主体 \0 码) 与三个用途的字符串
 // (原来的 pepper 放进 Config.Keys.Codes.Current; 在途的找回码里没有口令的指纹, 不随口令作废); 登录计数的键 (账号维度 = 登录名原文、来源维度 = 来源原文);
