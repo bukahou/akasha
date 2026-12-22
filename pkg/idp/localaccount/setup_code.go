@@ -178,6 +178,8 @@ func parseSetupPayload(p string) (reason SetupReason, mark, to string) {
 // revokeForSetup RevokeNow: 去掉旧口令 (有的话)、踢掉全部会话并推进纪元。去不掉口令时报错 (怀疑被盗却留着旧口令,
 // 比这次失败更糟); 吊销会话与纪元失败只发事件 (同改口令)。
 func (a *Accounts) revokeForSetup(ctx context.Context, userID account.UserID) (int, error) {
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	local, _, err := a.localMethods(ctx, userID)
 	if err != nil {
 		return 0, err

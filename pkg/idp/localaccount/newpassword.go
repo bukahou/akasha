@@ -153,6 +153,15 @@ func (a *Accounts) saveFirstPassword(ctx context.Context, userID account.UserID,
 	return nil
 }
 
+// settleTimeout 写口令、踢会话、推纪元这一串最多做多久。
+const settleTimeout = 10 * time.Second
+
+// settling 从第一步写入起换用的 ctx: 不随请求取消, 另带上限。这一串做到一半不能停: 口令写进去了、会话没踢, 而用户没收到回答,
+// 再试一次旧口令已经不对, 之前的会话就一直留着。用户关页面、连点两下 (浏览器取消前一个请求) 都会取消请求的 ctx。
+func settling(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+}
+
 // revoker 吊销会话用哪个: 库管的会话, 或应用给的吊销接口; 都没有时为 nil (只靠吊销纪元与有效期)。
 func (a *Accounts) revoker() SessionRevoker {
 	if a.cfg.Sessions != nil {
@@ -163,6 +172,7 @@ func (a *Accounts) revoker() SessionRevoker {
 
 // kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到此刻的下一秒起点。
 // 「此刻」在踢掉会话之后才取: 写口令与踢会话期间, 还没被踢的会话照样签得出令牌, 取早了它们会晚于纪元而幸存。
+// ctx 要是 settling 给的。
 // 失败不回滚口令 (已经改了), 只发事件。返回吊销的条数, 与给留下的会话重签 access 令牌时要用的签发时刻
 // (纪元就推到这一刻: 早于它签发的令牌一律失效, 等于它的不受影响)。
 func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep string) (int, time.Time) {

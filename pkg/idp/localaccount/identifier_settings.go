@@ -138,6 +138,8 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 	if err := a.emailFree(ctx, user.ID, newAddr); err != nil {
 		return nil, err
 	}
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	if err := a.claimCode(ctx, a.codes, proof, user.ID); err != nil {
 		return nil, err
 	}

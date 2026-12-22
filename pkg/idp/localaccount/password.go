@@ -73,6 +73,8 @@ func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, o
 	if err != nil {
 		return nil, "", err
 	}
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	if err := a.savePassword(ctx, userID, oldHash, PasswordRecord{Hash: hash, ChangedAt: a.now()}); err != nil {
 		return nil, "", err
 	}

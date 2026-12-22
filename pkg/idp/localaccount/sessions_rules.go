@@ -108,6 +108,8 @@ func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome 
 	case session.ActionGraceReissue:
 		return a.graceReissue(ctx, rec, oldHash, now)
 	case session.ActionRevokeAll:
+		ctx, cancel := settling(ctx)
+		defer cancel()
 		ev := audit.Event{Kind: audit.SessionReplayDetected, UserID: rec.UserID}
 		if rec.UserID != "" {
 			n, err := a.cfg.Sessions.RevokeUserSessions(ctx, rec.UserID)
@@ -116,7 +118,7 @@ func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome 
 				ev.Detail = "吊销失败: " + err.Error()
 			}
 			if a.cfg.Epochs != nil {
-				if err := session.RevokeUser(ctx, a.cfg.Epochs, string(rec.UserID), now); err != nil {
+				if err := session.RevokeUser(ctx, a.cfg.Epochs, string(rec.UserID), a.now()); err != nil {
 					a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: rec.UserID, Detail: err.Error()})
 				}
 			}
@@ -140,6 +142,8 @@ func (a *Accounts) graceReissue(ctx context.Context, rec SessionRecord, oldHash 
 		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
 	hash := session.HashRefreshToken(token)
+	// 纪元在再发之前读 (与续期、建会话相同): 再发之后才推的纪元读不到, 签发时刻不会被它往后挪
+	ep := a.loadEpochs(ctx, rec.UserID)
 	re, ok, err := a.cfg.Sessions.ReissueSession(ctx, rec.ID, oldHash, hash, now.Add(a.policy.Sessions.RefreshTTL), now)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "再发会话失败", err)
@@ -148,7 +152,6 @@ func (a *Accounts) graceReissue(ctx context.Context, rec SessionRecord, oldHash 
 		a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, UserID: rec.UserID, Reason: reasonReplay})
 		return nil, newError(CodeInvalidCredentials, "凭据无效")
 	}
-	ep := a.loadEpochs(ctx, re.UserID)
 	if err := a.checkSession(ctx, re, hash, now, ep); err != nil {
 		return nil, err
 	}

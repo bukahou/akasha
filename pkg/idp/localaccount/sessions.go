@@ -116,7 +116,8 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 
 // signFirst 会话写进去之后: 比对口令, 签第一张 access。
 //
-// 换口令的一方先写口令、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下用得了的东西:
+// 换口令的一方先写口令、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下用得了的东西 (同一秒里对同一个人吊销两次除外:
+// 两次推到同一刻, 夹在中间签出的 access 令牌活到它的有效期结束):
 //   - 会话写进去之后才比对: 比对时口令还没换的, 换的一方踢会话时这一条已经在了;
 //   - 纪元在比对之前读: 比对之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 epochPair.issuedAt), 签出的令牌早于它而失效。
 func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh string, now time.Time, auth Authentication) (*SessionTokens, error) {

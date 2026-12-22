@@ -152,7 +152,7 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	}
 	return a.resetPassword(ctx, user, req.NewPassword, req.Address, codeReset{
 		kind: resetByRecovery, issuedFor: mark,
-		claim: func() error { return a.claimCode(ctx, a.codes, proof, userID) },
+		claim: func(ctx context.Context) error { return a.claimCode(ctx, a.codes, proof, userID) },
 	})
 }
 
@@ -186,7 +186,7 @@ type codeReset struct {
 	// verifyAddress 设口令时一并记成已验证的地址 (只有发到邮箱的设定码有)
 	verifyAddress string
 	// claim 认领码 (一次性消费)
-	claim func() error
+	claim func(ctx context.Context) error
 }
 
 // purpose 码的用途 (事件的 Reason)。
@@ -236,7 +236,9 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	if err != nil {
 		return nil, err
 	}
-	if err := by.claim(); err != nil {
+	ctx, cancel := settling(ctx)
+	defer cancel()
+	if err := by.claim(ctx); err != nil {
 		return nil, err
 	}
 	if err := a.markEmailVerified(ctx, user.ID, ids, by.verifyAddress); err != nil {

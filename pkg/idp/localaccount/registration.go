@@ -130,6 +130,9 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err != nil {
 		return nil, err
 	}
+	// 同样做到一半不能停: 账号建好了、口令没写进去的, 占着用户名与邮箱, 又不能自助找回
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	if err := a.claimCode(ctx, a.codes, proof, ""); err != nil {
 		return nil, err
 	}
@@ -279,6 +282,6 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	}
 	return a.resetPassword(ctx, user, req.Password, req.Identifier, codeReset{
 		kind: resetBySetupCode, issuedFor: mark, verifyAddress: sentTo,
-		claim: func() error { return a.claimCode(ctx, a.setupCodes, proof, userID) },
+		claim: func(ctx context.Context) error { return a.claimCode(ctx, a.setupCodes, proof, userID) },
 	})
 }

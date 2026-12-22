@@ -9,10 +9,17 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// sessionHooks 包一层 SessionStore: CreateSession 写完之后跑一次 then; RevokeUserSessions 踢之前跑一次 beforeRevoke。
+// sessionHooks 包一层 SessionStore: CreateSession 写完之后跑一次 then; RevokeUserSessions 踢之前跑一次 beforeRevoke;
+// ReissueSession (宽限期内再发) 换完之后跑一次 afterReissue。
 type sessionHooks struct {
 	localaccount.SessionStore
-	then, beforeRevoke func()
+	then, beforeRevoke, afterReissue func()
+}
+
+func (s *sessionHooks) ReissueSession(ctx context.Context, id string, prevHash, newHash []byte, expiresAt, now time.Time) (localaccount.SessionRecord, bool, error) {
+	rec, ok, err := s.SessionStore.ReissueSession(ctx, id, prevHash, newHash, expiresAt, now)
+	runOnce(&s.afterReissue)
+	return rec, ok, err
 }
 
 func (s *sessionHooks) RevokeUserSessions(ctx context.Context, id account.UserID) (int, error) {
@@ -131,6 +138,7 @@ func TestSessions_建会话与换口令交错时令牌也失效(t *testing.T) {
 	setup := func(t *testing.T) (*harness, *hooked, account.UserID, localaccount.Authentication) {
 		hooks := &hooked{}
 		h, _ := newSessionHarness(t, func(c *localaccount.Config) {
+			c.Policy.Sessions.RefreshReuseGrace = 30 * time.Second
 			hooks.PasswordStore, c.Passwords = c.Passwords, &hooks.passwordHooks
 			hooks.sessions.SessionStore, c.Sessions = c.Sessions, &hooks.sessions
 		})
@@ -191,6 +199,43 @@ func TestSessions_建会话与换口令交错时令牌也失效(t *testing.T) {
 		}
 		if _, err := h.change(id, strongPassword, fresh, ""); err != nil {
 			t.Fatal(err)
+		}
+		wantDead(t, h, id, tok)
+	})
+	t.Run("宽限期内再发的途中", func(t *testing.T) {
+		h, hooks, id, _ := setup(t)
+		used := h.start(id).RefreshToken
+		if _, err := h.refresh(used); err != nil {
+			t.Fatal(err)
+		}
+		hooks.sessions.afterReissue = func() {
+			if _, err := h.change(id, strongPassword, fresh, ""); err != nil {
+				t.Error(err)
+			}
+		}
+		tok, err := h.refresh(used)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDead(t, h, id, tok)
+	})
+	t.Run("重放踢会话时跨过一秒, 还没被踢的正在续期", func(t *testing.T) {
+		h, hooks, id, _ := setup(t)
+		live, used := h.start(id), h.start(id).RefreshToken
+		if _, err := h.refresh(used); err != nil {
+			t.Fatal(err)
+		}
+		h.clk.advance(time.Minute) // 过了宽限期
+		var tok *localaccount.SessionTokens
+		hooks.sessions.beforeRevoke = func() {
+			h.clk.advance(time.Second)
+			var err error
+			if tok, err = h.refresh(live.RefreshToken); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := h.refresh(used); err == nil {
+			t.Fatal("重放应被拒")
 		}
 		wantDead(t, h, id, tok)
 	})
