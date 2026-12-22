@@ -54,7 +54,13 @@ type Store interface {
 }
 
 // covers 同意过的范围是否包含这次要的全部范围。
+//
+// 范围为空表示不分范围 (要的是整个资源): 只有同样不分范围的同意才包含它。同意过其中几项之后, 资源改成不分范围的,
+// 要重新问。
 func covers(granted, requested string) bool {
+	if strings.TrimSpace(requested) == "" {
+		return strings.TrimSpace(granted) == ""
+	}
 	have := map[string]bool{}
 	for _, s := range strings.Fields(granted) {
 		have[s] = true

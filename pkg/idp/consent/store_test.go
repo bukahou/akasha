@@ -11,7 +11,7 @@ func TestCovers(t *testing.T) {
 		{"a b", "a", true},
 		{"a b", "b a", true},
 		{"a b", "a b c", false},
-		{"a", "", true},
+		{"a", "", false}, // 请求的范围为空 = 不分范围 (整个资源), 比同意过的大
 		{"", "", true},
 		{"", "a", false},
 		{"ab", "a", false},
