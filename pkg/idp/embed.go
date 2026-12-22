@@ -36,7 +36,7 @@ import (
 
 // Authenticated 应用确认过的身份。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type Authenticated struct {
 	// UserID 应用自己的用户编号 (与账号存储里的相同)
@@ -48,7 +48,7 @@ type Authenticated struct {
 
 // AuthorizeResult ContinueAuthorize 的结果: RedirectURL 与 Consent 恰好一个非空。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type AuthorizeResult struct {
 	// RedirectURL 把浏览器送到这里 (客户端的回调地址, 带授权码或错误)
@@ -59,7 +59,7 @@ type AuthorizeResult struct {
 
 // ConsentPrompt 要给用户看的一次授权 (应用直接渲染)。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type ConsentPrompt struct {
 	// Ticket 同意凭证: 用户决定后原样交回 ApproveConsent / DenyConsent。只对这个用户、这一次授权
@@ -90,17 +90,17 @@ type ConsentPrompt struct {
 var (
 	// ErrNotEmbedded 不是内置形 (SignIn.ResumeURL 为 nil) 却调了内置形的入口
 	//
-	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	ErrNotEmbedded = errors.New("身份内核不是内置形, 没有这个入口")
 	// ErrReauthenticate 用户的登录时刻超出了授权请求允许的 max_age: 让用户重新登录, 再拿新的登录时刻调一次
 	//
-	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	ErrReauthenticate = op.ErrReauthenticate
 	// ErrPromptChanged 用户看过之后授权的内容变了 (资源登记改了范围等): 再调一次 ContinueAuthorize 重新问
 	//
-	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	ErrPromptChanged = op.ErrPromptChanged
 	// errBadDenial DenyAuthorize 的错误码不在允许之列, 或说明含不能进协议字段的字符
@@ -110,7 +110,7 @@ var (
 // ParkedError 停车的授权请求不能续跑、也不能回投给客户端 (目标地址不可信)。应用在自己的页面上说明;
 // Code / Desc 是给开发者看的协议错误。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type ParkedError = op.ParkedError
 
@@ -119,7 +119,7 @@ type ParkedError = op.ParkedError
 // 重新校验客户端、回调地址与资源; 用户不可用时回投 access_denied; 要问同意时交回 ConsentPrompt;
 // 不用问 (标了免同意的客户端、同意过且范围没扩大) 就签授权码。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authenticated) (*AuthorizeResult, error) {
 	if !e.embedded {
@@ -162,7 +162,7 @@ func (e *Engine) ContinueAuthorize(ctx context.Context, handle string, who Authe
 // ApproveConsent 用户在应用的同意界面上点了允许: 核对凭证是给 who 的、授权内容没变, 记下同意,
 // 签授权码, 返回回调地址。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) ApproveConsent(ctx context.Context, ticket string, who Authenticated) (string, error) {
 	if !e.embedded {
@@ -181,7 +181,7 @@ func (e *Engine) ApproveConsent(ctx context.Context, ticket string, who Authenti
 // DenyConsent 用户在应用的同意界面上点了拒绝: 核对凭证是给 who 的, 把 access_denied 回投给客户端,
 // 返回回调地址。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) DenyConsent(ctx context.Context, ticket string, who Authenticated) (string, error) {
 	if !e.embedded {
@@ -213,7 +213,7 @@ func (e *Engine) DenyConsent(ctx context.Context, ticket string, who Authenticat
 // interaction_required、consent_required、account_selection_required、temporarily_unavailable、
 // server_error); desc 进协议字段 error_description, 只能用可打印 ASCII (不含 " 与 \), 可空。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) DenyAuthorize(ctx context.Context, handle, errCode, desc string) (string, error) {
 	if !allowedDenials[errCode] || !validDescription(desc) {
@@ -263,7 +263,7 @@ func validDescription(desc string) bool {
 
 // AuthorizedApps userID 授权过的应用 (「已授权的应用」那一页的数据, 应用自己画)。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) AuthorizedApps(ctx context.Context, userID account.UserID) ([]consent.AuthorizedApp, error) {
 	return e.consent.AuthorizedApps(ctx, e.lookup, userID)
@@ -272,7 +272,7 @@ func (e *Engine) AuthorizedApps(ctx context.Context, userID account.UserID) ([]c
 // RevokeAuthorization userID 收回对 (clientID, resource) 的授权 (resource 空 = 登录的授权): 同意记录写撤销
 // 时刻, 这个授权签出的 refresh 与未兑换的授权码立即作废。已签出的访问令牌在有效期内仍能被离线验过。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 func (e *Engine) RevokeAuthorization(ctx context.Context, userID account.UserID, clientID, resource string) error {
 	return e.consent.Revoke(ctx, e.log(), e.events, e.grants, userID, clientID, resource)

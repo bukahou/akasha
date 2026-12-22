@@ -99,8 +99,8 @@ sqlschema        编号的建表步骤、版本表与版本核对 (两个 sqlsto
 
 `Engine` 另有一种装法——**内置签发形（已弃用）**：应用把签发编进自己的服务（`SignIn.ResumeURL` 非 nil，端点可以挂在
 `Config.Mount` 下），自己认人、经 `ContinueAuthorize`、`ApproveConsent` / `DenyConsent` 续跑授权，并有绑定、再认证、
-解绑、注销的入口。这些导出名都标了 `Deprecated`、照常能用，只为 akasha 服务以后的账号功能（再绑一个上游、自己删账号）保留，
-搬进托管形时一起删掉。新应用不要用它：第三方登录用 `sociallogin`，本地注册用 `localaccount`。
+解绑、注销的入口。这些导出名都标了 `Deprecated`、照常能用。不再提供的是「给别的应用当登录服务」这种用法；应用给外部程序
+（MCP 客户端等）签令牌的入口以后另给，用同一套底层。新应用不要用内置签发形：第三方登录用 `sociallogin`，本地注册用 `localaccount`。
 
 外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、给出上游的说明，交给 `idp.NewEngine`，
 再挂健康探针、套全局中间件、起服务；命令行子命令也在这里。`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
@@ -218,11 +218,11 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `GET /.well-known/openid-configuration` | 发现文档 |
 | `GET /.well-known/oauth-authorization-server` | 同一份元数据（RFC 8414 的地址） |
 | `GET /jwks` | 在用公钥集（下游验签用） |
-| `GET /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权） |
+| `GET /authorize`、`POST /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权；带 `id_token_hint` 时回来的不是同一个人就不签） |
 | `POST /token` | 令牌端点（`authorization_code` / `refresh_token`） |
 | `GET`、`POST /userinfo` | 用 access_token 换用户资料 |
 | `GET`、`POST /end_session` | RP 发起的登出：只负责把人送回登记过的地址；不回跳时显示已登出页（按 `ui_locales` 挑语言） |
-| `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009） |
+| `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009）；交来的是自己的访问令牌时回 `unsupported_token_type`（收不回，到期为止） |
 | `GET /federation/{provider}/start`、`/callback` | 上游联邦往返 |
 | `GET`、`POST /consent` | 同意页 |
 | `GET /account/authorized-apps`、`POST …/revoke` | 已授权的应用：查看与撤销 |
@@ -247,10 +247,10 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_OPERATOR_NAME` | 部署者的名称，显示在登录页、说明页与隐私页上 | 不配 = 页面不指名 |
 | `AKASHA_OPERATOR_CONTACT_EMAIL` | 隐私页上「查询、更正、删除账号信息」的联系邮箱（必须正好是一个地址） | 不配 = 隐私页不显示那一句 |
 | `AKASHA_SIGNING_KEY_PATH` | 签名私钥（PEM） | `./signing-key.pem` |
-| `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted` | `database` |
+| `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted`。以数据库为准时，当前私钥的公钥在库里已停用就拒绝启动 | `database` |
 | `AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE` | 附加公钥文件：除当前私钥的公钥之外还要公布并认可的公钥（轮换的上一把或下一把） | 不配 = 没有 |
 | `AKASHA_FEDERATION_TTL` | 一次上游往返的有效期 | `10m` |
-| `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期 | `10m` / `1h` / `720h` / `60s` |
+| `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期：都不短于 1 秒，授权码最长 10 分钟，访问令牌最长 24 小时，超出拒绝启动 | `10m` / `1h` / `720h` / `60s` |
 | `AKASHA_REFRESH_MAX_LIFETIME` | 一条 refresh 链从第一次签发起的总寿命 | `2160h` |
 | `AKASHA_REFRESH_REUSE_GRACE` | 续期的重用宽限：刚换掉的 refresh 在这段时间内又来，交回已经发过的同一张，不当重放（`1s`–`1m`） | `0s` = 不开 |
 | `AKASHA_RATE_LIMIT_ENABLED` | 应用内限流的总开关 | `true` |

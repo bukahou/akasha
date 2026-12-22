@@ -34,7 +34,7 @@ type Config struct {
 	// 非空时只能与 SignIn 的内置形一起用: 库的托管页 (登录页、同意页、「已授权的应用」页、说明页、
 	// 隐私页) 只挂在根下
 	//
-	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	Mount string
 
@@ -95,7 +95,7 @@ type Config struct {
 	Upstreams []federation.OIDCUpstream
 	// SignIn 授权请求停车之后怎么确认是谁; 零值 = 每次去上游, 回来后库自己续跑 (见 SignIn)
 	//
-	// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	SignIn SignIn
 	// Events 事件通知 (上游登录、同意、签发令牌; 见 audit 包): 同步调用, 要尽快返回; nil = 不通知
@@ -135,7 +135,7 @@ const MinSecretBytes = 32
 // DenyConsent。上游登录只是应用登录的一种方式: 成功后交给 AfterUpstream (应用建自己的会话再回 next)。
 // 库的登录页与同意页不挂。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type SignIn struct {
 	// ResumeURL 停车的授权请求交给应用的哪个页面: next 是库签过名的请求句柄 (URL 安全的字符串),
@@ -179,7 +179,7 @@ type SignIn struct {
 
 // EndSessionRequest 一次合规的 RP 发起的登出。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 type EndSessionRequest struct {
 	// UserID 经 id_token_hint 认出的用户 (本服务签的 id_token, 不看过期; 它的 sub 按 aud 反查 pairwise 映射);
@@ -191,7 +191,7 @@ type EndSessionRequest struct {
 
 // DefaultRequestTTL 停车的请求句柄交给应用之后默认的有效期 (含用户在应用里登录的时间)。
 //
-// Deprecated: 内置签发形 (应用自己给别的应用签令牌) 不再提供, 签发只在 akasha 服务 (托管形)。
+// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
 // 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 const DefaultRequestTTL = 10 * time.Minute
 
