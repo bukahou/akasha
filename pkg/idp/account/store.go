@@ -20,7 +20,9 @@ type Store interface {
 	GetIdentity(ctx context.Context, provider, subject string) (*FederatedIdentity, error)
 	// GetUserByID 按用户编号取用户; 没有返回 nil 与 nil。
 	GetUserByID(ctx context.Context, id UserID) (*User, error)
-	// ExistsUsername 用户名是否已被占用。
+	// ExistsUsername 用户名是否已被占用: 凡是会让建号撞唯一约束的行都要算进去, 包括这个存储别的方法看不见的
+	// (例如与本地账号共用一张用户表、而本存储只读第三方账号时, 本地账号的用户名)。漏了的话, 起出来的名字每次都
+	// 撞约束, 这个人永远登录不了。不起用户名的应用 (NoUsername) 用不到它。
 	ExistsUsername(ctx context.Context, username string) (bool, error)
 	// CreateUserWithIdentity 在【一个事务里】建用户与上游身份关联, 成功后 u.ID 与 fi.UserID 是新用户的编号。
 	// 任一步失败 (含撞唯一约束) 两行都不留, 返回错误 —— 并发首登时由 Service 重查一次。

@@ -30,10 +30,13 @@ type Config struct {
 	Upstreams []federation.OIDCUpstream
 
 	// Accounts 第三方账号的存储: 用户 + 上游身份 (account.Store; 契约见 account/accounttest)。
-	// 与本地注册入口 (localaccount) 共用一张用户表时, 它只该看得见第三方账号 (本地注册入口的读取只看本地账号)
+	// 与本地注册入口 (localaccount) 共用一张用户表时, 它只该看得见第三方账号 (本地注册入口的读取只看本地账号)。
+	// 只有 ExistsUsername 例外: 给第三方账号起用户名的应用, 它要查到所有会撞唯一约束的行, 包括本地账号的用户名 ——
+	// 查漏了, 起出来的名字每次都撞约束, 这个人永远登录不进来
 	Accounts account.Store
 	// Policy 用户名怎么起、新的上游身份准不准建号 (Admit 返回 false → Failed 收到 not_admitted, 什么都不建)、
-	// 登录成功的通知。零值 = 默认做法
+	// 登录成功的通知。零值 = 都准、不通知、不起用户名 (Username 为 nil = account.NoUsername: 应用多半显示用户名,
+	// 而库起的名字取自邮箱前缀, 会让别人看到)。要库起名就给 account.GenerateUsername
 	Policy account.Policy
 	// SafeNext 登录之后能回到哪里; nil = rp.DefaultSafeNext (只认本站路径)。过不了的 next 被丢掉 (成功时 Next 为空串)
 	SafeNext func(next string) bool
@@ -141,7 +144,11 @@ func NewSocialLogin(cfg Config) (*SocialLogin, error) {
 		return nil, &SetupError{Step: stepUpstream, Err: err}
 	}
 	// 身份裁决、建号、准入、资料刷新、用户名都在 account; 本入口只走往返, 结果交给应用
-	accounts := account.NewService(cfg.Accounts, account.WithLogger(cfg.Logger), account.WithPolicy(cfg.Policy))
+	policy := cfg.Policy
+	if policy.Username == nil {
+		policy.Username = account.NoUsername
+	}
+	accounts := account.NewService(cfg.Accounts, account.WithLogger(cfg.Logger), account.WithPolicy(policy))
 	handler, err := federation.NewHandler(federation.Deps{
 		Registry: registry,
 		Accounts: accounts,

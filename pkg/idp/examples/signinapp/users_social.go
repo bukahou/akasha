@@ -70,7 +70,7 @@ func (s *SocialAccounts) ExistsUsername(context.Context, string) (bool, error) {
 
 // CreateUserWithIdentity 第三方账号与它的上游身份在一个事务里建; 同一个上游身份已有账号、或稳定键已被占用时两行都不留。
 // 稳定键已被占用时返回的错误包着 account.ErrInternalIDTaken。用户名原样写进去: 带着用户名的建号由表约束报错, 不悄悄丢掉
-// (说明装配时漏了 account.NoUsername)。
+// (说明装配时给了起用户名的规则)。
 func (s *SocialAccounts) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	err := s.createInTx(ctx, u, fi)
 	if err == nil {
