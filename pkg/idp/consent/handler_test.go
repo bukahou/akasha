@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
 	"github.com/bukahou/akasha/pkg/idp/login"
+	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
 
 const testSalt = "consent-test-salt-not-a-secret-000000000000"
@@ -213,8 +214,8 @@ func TestConsent_显示与允许(t *testing.T) {
 			t.Errorf("同意页缺 %q", want)
 		}
 	}
-	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' https://tp.example.test;") {
-		t.Errorf("CSP 没放行回调来源 (提交后的 302 会被浏览器拦下): %s", csp)
+	if csp := w.Header().Get("Content-Security-Policy"); csp != securityheaders.ConsentContentSecurityPolicy() {
+		t.Errorf("同意页的 CSP 不对 (带着 form-action 的话, 提交之后的跳转会被浏览器拦下): %s", csp)
 	}
 	if w.Header().Get("Cache-Control") != "no-store" {
 		t.Error("同意页可以被缓存")
@@ -371,15 +372,15 @@ func TestConsent_本机回调提醒(t *testing.T) {
 	if strings.Contains(body, "this is remembered") {
 		t.Error("本机回调却说会记住")
 	}
-	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "http://127.0.0.1:53682;") {
-		t.Errorf("CSP 没放行本机回调来源: %s", csp)
-	}
 	// 对照: https 回调说会记住, 不提醒
 	f.op.prompt.RedirectURI, f.op.prompt.LocalRedirect = "https://tp.example.test/cb", false
 	id, c = f.ask(t, "42")
 	body = f.show(id, "en", c).Body.String()
 	if strings.Contains(body, "Any program on this computer") || !strings.Contains(body, "this is remembered") {
 		t.Error("https 回调的页面文案不对")
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); csp != securityheaders.ConsentContentSecurityPolicy() {
+		t.Errorf("回调到本机的同意页, CSP 不对: %s", csp)
 	}
 }
 

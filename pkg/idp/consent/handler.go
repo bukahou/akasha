@@ -219,8 +219,8 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	h.log().InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
-	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 securityheaders.ContentSecurityPolicy)
-	w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(p.RedirectURI)))
+	// 覆盖全局中间件发的那一份 (原因见 ConsentContentSecurityPolicy)
+	w.Header().Set("Content-Security-Policy", securityheaders.ConsentContentSecurityPolicy())
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "consent.html", consentPageData{
 		Ticket:        id,
@@ -344,15 +344,6 @@ func validTicketID(id string) bool {
 		}
 	}
 	return true
-}
-
-// originOf 回调地址的来源 scheme://host[:port]; 解析失败返回空串。
-func originOf(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 // hostOf 回调地址的主机名 (含端口), 页面上告诉用户结果会送去哪。

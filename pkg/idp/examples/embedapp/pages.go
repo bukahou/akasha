@@ -97,8 +97,8 @@ func (a *App) continueAuthorize(w http.ResponseWriter, r *http.Request) {
 	case res.RedirectURL != "":
 		http.Redirect(w, r, res.RedirectURL, http.StatusFound)
 	default:
-		// 允许之后本站会 302 去客户端的回调地址: CSP 的 form-action 要放行那个来源, 否则浏览器拦下这一跳
-		w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(res.Consent.RedirectURI)))
+		// 允许之后本站会 302 去客户端的回调地址, 那里可能再跳去别处: CSP 不带 form-action, 否则浏览器会拦下其中一跳
+		w.Header().Set("Content-Security-Policy", securityheaders.ConsentContentSecurityPolicy())
 		render(w, http.StatusOK, consentPage, map[string]any{"P": res.Consent, "CSRF": sess.csrf, "Action": pathConsent})
 	}
 }
@@ -220,15 +220,6 @@ var identityScopeText = map[string]string{
 	"email":          "你的邮箱地址",
 	"profile":        "你的名字与头像",
 	"offline_access": "在你不在线时继续访问",
-}
-
-// originOf 地址的来源 (scheme://host[:port]); 解析不了返回空串 (CSP 不放行任何额外来源)。
-func originOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 // endSession RP 发起的登出 (库的 /end_session 合规时调): id_token_hint 认出的就是当前会话的成员时结束会话。

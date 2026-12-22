@@ -1,11 +1,9 @@
 // Package securityheaders 页面的安全响应头。
 //
-// 目前只有 Content-Security-Policy: 全站共用一份策略, 同意页在它的基础上放行这一次的回调来源。
-// 外壳的全局中间件给每条响应发同一份策略, 同意页覆盖成放行后的那一份 —— 两边调的是同一个函数,
+// 目前只有 Content-Security-Policy: 全站共用一份策略, 同意页的那一份只比它少一条 form-action。
+// 外壳的全局中间件给每条响应发全站的那一份, 同意页覆盖成自己的 —— 两份从同一组常量拼出来,
 // 策略只有一个出处。
 package securityheaders
-
-import "strings"
 
 const (
 	// cspPolicy 默认拒绝一切外部资源。
@@ -18,39 +16,19 @@ const (
 	//	form-action 'self'    表单只能提交回本站 —— 挡住"注入一个指向外部的 form"
 	//	frame-ancestors 'none' 任何站点都不能 iframe 本页 (点击劫持防线)
 	//	base-uri 'none'       禁 <base> 改写相对 URL 的注入手法
-	cspPolicyHead = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'self'"
-	cspPolicyTail = "; frame-ancestors 'none'; base-uri 'none'"
+	cspPolicyHead       = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:"
+	cspPolicyFormAction = "; form-action 'self'"
+	cspPolicyTail       = "; frame-ancestors 'none'; base-uri 'none'"
 )
 
-// ContentSecurityPolicy 全站的 CSP; formTargets 是表单提交后还要放行的外部来源
-// (scheme://host[:port])。
-//
-// 为什么要放行: 浏览器对表单提交之后的重定向同样执行 form-action —— 同意页的表单
-// 提交到本站, 本站再 302 回应用的回调地址, 那个地址不在 'self' 里就会被拦下。
-// 只有同意页这样做, 放行的只是这一次的回调来源。不像来源的值 (含空白、引号、分号
-// 等会改变策略结构的字符) 一律丢弃 —— 丢了顶多那一跳被浏览器拦下, 不会放宽别的指令。
-func ContentSecurityPolicy(formTargets ...string) string {
-	policy := cspPolicyHead
-	for _, origin := range formTargets {
-		if isPlainOrigin(origin) {
-			policy += " " + origin
-		}
-	}
-	return policy + cspPolicyTail
-}
+// ContentSecurityPolicy 全站的 CSP。
+func ContentSecurityPolicy() string { return cspPolicyHead + cspPolicyFormAction + cspPolicyTail }
 
-// isPlainOrigin 形如 scheme://host[:port] 的来源, 只含 CSP 来源表达式里安全的字符。
-func isPlainOrigin(s string) bool {
-	scheme, rest, ok := strings.Cut(s, "://")
-	if !ok || (scheme != "https" && scheme != "http") || rest == "" {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		b := rest[i]
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
-			b == '.' || b == '-' || b == ':' || b == '[' || b == ']') {
-			return false
-		}
-	}
-	return true
-}
+// ConsentContentSecurityPolicy 同意页的 CSP: 不带 form-action, 其余与全站相同。
+//
+// 浏览器对表单提交之后的【每一次】跳转都执行 form-action: 同意页的表单提交到本站, 本站 302 去客户端的回调地址,
+// 回调往往再跳去别的来源或自定义协议 (把结果交回桌面程序)。后面那几跳去哪, 本站不知道, 列不进名单, 漏一个
+// 浏览器就拦下, 用户点了「允许」却停在原页。default-src 不管表单, 所以不写就是不限制。
+//
+// 不写它丢掉的是一道纵深防线, 主防线不靠它: 页面由 html/template 转义, 提交要带回加密凭证里的防跨站令牌。
+func ConsentContentSecurityPolicy() string { return cspPolicyHead + cspPolicyTail }
