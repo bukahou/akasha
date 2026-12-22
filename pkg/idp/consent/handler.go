@@ -134,6 +134,8 @@ type consentTicket struct {
 	Next   string       `json:"n"`
 	CSRF   string       `json:"c"`
 	Exp    int64        `json:"e"`
+	// ScopeChanged 用户点过允许, 而要的范围在那之前变了: 页面重新显示, 上面写明原因
+	ScopeChanged bool `json:"s,omitempty"`
 }
 
 // Handler 同意页与「已授权的应用」页。
@@ -236,6 +238,7 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		RedirectHost:  hostOf(p.RedirectURI),
 		LocalRedirect: p.LocalRedirect,
 		Scopes:        scopeLines(lang, p.Scopes),
+		ScopeChanged:  t.ScopeChanged,
 	})
 }
 
@@ -274,10 +277,17 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
 		return
 	}
-	// 页面打开之后登记变了 (要的范围不全在页面上): 不记下没显示过的, 按新的重新显示一次; 凭证留着
+	// 页面打开之后登记变了 (要的范围不全在页面上): 不记下没显示过的, 按新的重新显示一次。凭证留着 (时限不变), 里面记下
+	// 这是重新显示的 —— 记在凭证里而不是网址里: 直接打开同一个地址的不会看到这句说明
 	if decision == "allow" && shown != nil && !covers(*shown, p.Scope) {
 		h.log().InfoContext(r.Context(), "页面打开之后要的范围变了, 重新显示同意页", "event", eventReprompted, "client_id", p.ClientID,
 			"resource", p.Resource, "shown", *shown, "scope", p.Scope)
+		t.ScopeChanged = true
+		if err := h.consents.set(w, consentCookiePrefix+id, t); err != nil {
+			h.log().ErrorContext(r.Context(), "重写同意页凭证失败", "event", eventFailed, "err", err)
+			h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
+			return
+		}
 		http.Redirect(w, r, consentPath+"?ticket="+id, http.StatusSeeOther)
 		return
 	}
@@ -310,6 +320,7 @@ type consentPageData struct {
 	RedirectHost  string
 	LocalRedirect bool
 	Scopes        []scopeLine
+	ScopeChanged  bool // 重新显示的: 写明要的范围变了
 }
 
 // scopeLine 页面上的一条范围: 说明 + 名字。

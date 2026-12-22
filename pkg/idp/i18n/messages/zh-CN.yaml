@@ -80,6 +80,7 @@ consent.request_resource_html: "<strong>%s</strong> 请求代你访问 <strong>%
 consent.request_login_html: "<strong>%s</strong> 请求获取你的身份信息。"
 consent.request_resource_from_host_html: "来自 <strong>%s</strong> 的客户端请求代你访问 <strong>%s</strong>。"
 consent.claimed_name_html: "它自称「%s」。这个名字由对方自己提供，没有经过核实；请以上面的网站判断它是谁。"
+consent.scope_changed: "要的权限刚刚变了，请重新确认。"
 consent.scopes_heading: "请求的范围"
 consent.no_scopes: "这个应用没有细分范围：允许后，对方可以代你使用该应用向你开放的功能。"
 consent.redirect: "授权结果将送往"
