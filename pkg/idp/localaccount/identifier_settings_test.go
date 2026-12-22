@@ -306,7 +306,7 @@ func TestEmailChange_近期认证之后马上改(t *testing.T) {
 		return err
 	}
 	wantCode(t, confirm(stepUpCode), localaccount.CodeInvalidCode)
-	if _, err := h.a.StepUp.WithEmailCode(ctx, begin.Flow, oldCode); localaccount.CodeOf(err) != localaccount.CodeInvalidCode {
+	if _, err := h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: begin.Flow, Code: oldCode}); localaccount.CodeOf(err) != localaccount.CodeInvalidCode {
 		t.Errorf("改邮箱的旧地址确认码过了近期认证: %v", err)
 	}
 	if err := confirm(oldCode); err != nil {

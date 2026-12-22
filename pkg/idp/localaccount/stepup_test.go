@@ -87,17 +87,17 @@ func TestStepUp_邮箱确认码(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := h.codeFor("alice@example.com")
-	if _, err := h.a.StepUp.WithEmailCode(ctx, step.Flow, "000000"); !errors.Is(err, localaccount.CodeInvalidCode) {
+	if _, err := h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: step.Flow, Code: "000000"}); !errors.Is(err, localaccount.CodeInvalidCode) {
 		t.Fatalf("码不对: %v", err)
 	}
-	done, err := h.a.StepUp.WithEmailCode(ctx, step.Flow, code)
+	done, err := h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: step.Flow, Code: code})
 	auth := mustDone(t, done, err, id)
 	if !slices.Equal(auth.Methods, []localaccount.MethodKind{localaccount.MethodEmailCode}) || len(auth.AMR) != 0 || auth.Level != localaccount.AssuranceAAL1 {
 		t.Fatalf("邮箱确认码只到一级、不进 amr: %+v", auth)
 	}
 	// 码只能用一次
 	step, _ = h.a.StepUp.Begin(ctx, localaccount.StepUpRequest{Current: h.stale(string(id))})
-	if _, err := h.a.StepUp.WithEmailCode(ctx, step.Flow, code); !errors.Is(err, localaccount.CodeInvalidCode) {
+	if _, err := h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: step.Flow, Code: code}); !errors.Is(err, localaccount.CodeInvalidCode) {
 		t.Fatalf("用过的码: %v", err)
 	}
 	// 发码受限量约束 (同一地址 60 秒冷却)

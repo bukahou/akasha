@@ -45,7 +45,7 @@ func TestSignIn_验邮箱时账号另有验证过的(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, ""); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow}); err != nil {
 		t.Fatal(err)
 	}
 	code := h.codeFor("first@example.com")

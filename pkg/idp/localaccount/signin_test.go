@@ -264,10 +264,10 @@ func TestSignIn_必须验邮箱(t *testing.T) {
 	if err != nil || step.State != localaccount.StepNeedAction || !slices.Equal(step.Actions, []localaccount.RequiredAction{localaccount.ActionVerifyEmail}) {
 		t.Fatalf("应得到「必须验邮箱」: %+v (%v)", step, err)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, "elsewhere@example.com"); !errors.Is(err, localaccount.CodeInvalidRequest) {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow, Address: "elsewhere@example.com"}); !errors.Is(err, localaccount.CodeInvalidRequest) {
 		t.Fatalf("账号已有邮箱时不能借这项待办换成别的地址: %v", err)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, ""); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow}); err != nil {
 		t.Fatal(err)
 	}
 	code := h.codeFor("alice@example.com")
@@ -288,10 +288,10 @@ func TestSignIn_必须验邮箱(t *testing.T) {
 	// 账号没有邮箱: 给出要加上的地址
 	bob := h.dir.add("bob", "", false, hash)
 	step, _ = h.signIn("bob", strongPassword)
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, ""); !errors.Is(err, localaccount.CodeInvalidRequest) {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow}); !errors.Is(err, localaccount.CodeInvalidRequest) {
 		t.Fatalf("没有邮箱又没给地址: %v", err)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, " Bob@Example.COM "); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow, Address: " Bob@Example.COM "}); err != nil {
 		t.Fatal(err)
 	}
 	done, err = h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.EmailCode(h.codeFor("Bob@example.com")))
@@ -305,7 +305,7 @@ func TestSignIn_必须验邮箱(t *testing.T) {
 	h.clk.advance(2 * time.Minute) // 同一地址发码的冷却
 	carol := h.dir.add("carol", "", false, hash)
 	step, _ = h.signIn("carol", strongPassword)
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, "Bob@example.com"); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow, Address: "Bob@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.EmailCode(h.codeFor("Bob@example.com"))); !errors.Is(err, localaccount.CodeEmailTaken) {

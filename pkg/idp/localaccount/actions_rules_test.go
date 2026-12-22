@@ -97,7 +97,7 @@ func TestResolveAction_验证码不换掉已验证的邮箱(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, "first@example.com"); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow, Address: "first@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	stale := h.codeFor("first@example.com")
@@ -109,7 +109,7 @@ func TestResolveAction_验证码不换掉已验证的邮箱(t *testing.T) {
 	if addr, verified := h.emailOf(id); addr != "owner@example.com" || !verified {
 		t.Fatalf("已验证的邮箱被换成了 %s", addr)
 	}
-	if err := h.a.SignIn.SendVerificationCode(ctx, step.Flow, ""); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: step.Flow}); err != nil {
 		t.Fatal(err)
 	}
 	done, err := h.resolve(step.Flow, localaccount.EmailCode(h.codeFor("owner@example.com")))
@@ -132,12 +132,12 @@ func TestStepUp_旧邮箱收到的确认码作废(t *testing.T) {
 	if err := h.dir.SaveIdentifier(ctx, id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "new@example.org", Verified: true}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.a.StepUp.WithEmailCode(ctx, step.Flow, code)
+	_, err = h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: step.Flow, Code: code})
 	wantCode(t, err, localaccount.CodeInvalidCode)
 	h.clk.advance(h.a.Policy().Send.PerAddress.Cooldown)
 	if err := h.a.StepUp.SendEmailCode(ctx, step.Flow); err != nil {
 		t.Fatal(err)
 	}
-	done, err := h.a.StepUp.WithEmailCode(ctx, step.Flow, h.codeFor("new@example.org"))
+	done, err := h.a.StepUp.WithEmailCode(ctx, localaccount.EmailCodeStepUp{Flow: step.Flow, Code: h.codeFor("new@example.org")})
 	mustDone(t, done, err, id)
 }

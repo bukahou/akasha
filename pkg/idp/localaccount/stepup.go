@@ -199,14 +199,23 @@ func (s *StepUpFlows) SendEmailCode(ctx context.Context, handle string) error {
 	return a.restoreStep(ctx, handle, st, nil)
 }
 
+// EmailCodeStepUp 用邮箱确认码再认证的一步。
+type EmailCodeStepUp struct {
+	// Flow Begin 给的流程句柄
+	Flow string
+	// Code SendEmailCode 发到邮箱的那个
+	Code string
+}
+
 // WithEmailCode 交确认码。码不对、或它发往的已不是账号现在的已验证邮箱 → invalid_code (句柄照旧可用)。邮箱确认码单独只到一级。
-func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*Step, error) {
+func (s *StepUpFlows) WithEmailCode(ctx context.Context, req EmailCodeStepUp) (*Step, error) {
 	a := s.a
+	handle := req.Flow
 	st, err := a.takeStepUp(ctx, handle, MethodEmailCode)
 	if err != nil {
 		return nil, err
 	}
-	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeConfirmIdentity, string(st.UserID), code)
+	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeConfirmIdentity, string(st.UserID), req.Code)
 	if err != nil {
 		return nil, a.failIfRejected(ctx, handle, st, err)
 	}

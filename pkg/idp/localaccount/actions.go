@@ -151,11 +151,20 @@ func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored
 	return hash, out.Advice, nil
 }
 
-// SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: 账号有邮箱时就是它 (address 要空着,
-// 给了别的地址 → invalid_request), 账号还没有邮箱时是 address (要加上的地址)。码在请求之外签发与投递 (失败只发事件); 句柄照旧可用。
+// VerificationCodeRequest 登录流程里要一个验邮箱的码。
+type VerificationCodeRequest struct {
+	// Flow 停在待办上的登录流程的句柄
+	Flow string
+	// Address 账号还没有邮箱时, 要加上的地址; 账号已有邮箱时空着
+	Address string
+}
+
+// SendVerificationCode 登录流程里有「必须验邮箱」这项待办时, 发一个码到要验证的地址: 账号有邮箱时就是它 (Address 要空着,
+// 给了别的地址 → invalid_request), 账号还没有邮箱时是 Address。码在请求之外签发与投递 (失败只发事件); 句柄照旧可用。
 // 用户收到后用 ResolveAction(flow, EmailCode(码)) 完成。登录之后口令换过 → flow_expired, 不发码 (同 ResolveAction)。
-func (s *SignInFlows) SendVerificationCode(ctx context.Context, handle, address string) error {
+func (s *SignInFlows) SendVerificationCode(ctx context.Context, req VerificationCodeRequest) error {
 	a := s.a
+	handle := req.Flow
 	st, err := a.takeFlow(ctx, handle, flow.KindSignIn)
 	if err != nil {
 		return err
@@ -172,7 +181,7 @@ func (s *SignInFlows) SendVerificationCode(ctx context.Context, handle, address 
 	if err := a.deliveryReady(ctx); err != nil {
 		return a.restoreStep(ctx, handle, st, err)
 	}
-	to, err := a.addressToVerify(ctx, st, address)
+	to, err := a.addressToVerify(ctx, st, req.Address)
 	if err != nil {
 		return a.restoreStep(ctx, handle, st, err)
 	}

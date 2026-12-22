@@ -61,7 +61,7 @@ func TestFlow_口令换过之后待办句柄作废(t *testing.T) {
 			return err
 		}},
 		"必须验邮箱, 发码": {requireEmail: true, first: localaccount.ActionVerifyEmail, proceed: func(h *harness, flow string) error {
-			return h.a.SignIn.SendVerificationCode(ctx, flow, "")
+			return h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: flow})
 		}},
 		"必须验邮箱, 交码": {requireEmail: true, first: localaccount.ActionVerifyEmail, proceed: func(h *harness, flow string) error {
 			_, err := h.resolve(flow, localaccount.EmailCode("000000"))
@@ -166,7 +166,7 @@ func TestFlow_最后一步中途口令换了(t *testing.T) {
 	}
 	step, err := h.signIn("alice", strongPassword)
 	flow := mustPend(t, step, err, localaccount.ActionVerifyEmail)
-	if err := h.a.SignIn.SendVerificationCode(context.Background(), flow, ""); err != nil {
+	if err := h.a.SignIn.SendVerificationCode(context.Background(), localaccount.VerificationCodeRequest{Flow: flow}); err != nil {
 		t.Fatal(err)
 	}
 	code := h.codeFor(mail)
@@ -207,7 +207,7 @@ func TestFlow_口令没被别人动过时待办走得完(t *testing.T) {
 					step, err = h.resolve(mustPend(t, step, err, localaccount.ActionChangePassword), localaccount.NewPassword(fresh))
 				}
 				flow := mustPend(t, step, err, localaccount.ActionVerifyEmail)
-				if err := h.a.SignIn.SendVerificationCode(ctx, flow, mail); err != nil {
+				if err := h.a.SignIn.SendVerificationCode(ctx, localaccount.VerificationCodeRequest{Flow: flow, Address: mail}); err != nil {
 					t.Fatal(err)
 				}
 				step, err = h.resolve(flow, localaccount.EmailCode(h.codeFor(mail)))
