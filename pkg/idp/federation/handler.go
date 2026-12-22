@@ -321,6 +321,13 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 
 	// 身份权威裁决: 命中已关联身份即登录, 否则建号。account 不认亲、无 provider 分支
 	user, created, err := h.accounts.SignInWithUpstream(r.Context(), upstream)
+	if errors.Is(err, account.ErrProfileUnavailable) {
+		// 上游那边临时取不到资料: 与换票失败同一种结果, 用户再登录一次就好
+		h.log().WarnContext(r.Context(), "新的上游身份没取全资料, 先不建号", "event", eventCallbackFailed,
+			"provider", name, "reason", ReasonUpstream)
+		h.fail(w, r, name, ReasonUpstream, next)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, account.ErrUserBanned) || errors.Is(err, account.ErrNotAdmitted) {
 			reason := ReasonBanned

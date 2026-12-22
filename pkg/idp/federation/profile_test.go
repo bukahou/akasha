@@ -1,10 +1,12 @@
 package federation
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // profileFixture 应用接手登录结果的联邦端点; signIns 收下每次登录的结果。
@@ -90,5 +92,49 @@ func TestProfile_userinfo临时失败不抹掉资料(t *testing.T) {
 	f.upstream.set(func(u *fakeUpstream) { u.userinfoDown, u.identity.name = false, "Renamed" })
 	if back := f.signInOnce(t, signIns); back.Identity.ProfileIncomplete || back.User.Name != "Renamed" {
 		t.Errorf("恢复之后: %+v", back.Identity)
+	}
+}
+
+// 新来的人赶上没取全资料, 准入因此不放行: 交给应用的原因是 upstream (稍后重试), 不是 not_admitted; 什么都不建。
+func TestProfile_新账号没取全时说成上游的问题(t *testing.T) {
+	up := newFakeUpstream(t)
+	provider := newTestProvider(t, up, spySafeNext, false)
+	if err := provider.Discover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	up.set(func(u *fakeUpstream) { u.bareIDToken, u.userinfoDown = true, true })
+	var failed []UpstreamFailure
+	var signedIn int
+	var events []audit.Event
+	h, err := NewHandler(Deps{
+		Registry: NewRegistry(provider), OP: OPBridge{SafeNext: spySafeNext},
+		Accounts: account.NewService(account.NewMemoryStore(), account.WithPolicy(account.Policy{
+			Admit: func(_ context.Context, id account.UpstreamIdentity) bool { return id.Email != "" }})),
+		Host: &HostHooks{
+			AfterUpstreamSignIn: func(http.ResponseWriter, *http.Request, UpstreamSignIn) { signedIn++ },
+			UpstreamFailed:      func(_ http.ResponseWriter, _ *http.Request, f UpstreamFailure) { failed = append(failed, f) },
+		},
+		Events: func(_ context.Context, e audit.Event) { events = append(events, e) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	f := &fedFixture{mux: mux, upstream: up, provider: provider}
+	f.start(t, fixtureNext)
+	f.callback("code=xyz&state=" + f.state)
+	if len(failed) != 1 || failed[0].Reason != ReasonUpstream || failed[0].Next != fixtureNext || signedIn != 0 {
+		t.Fatalf("失败 %+v, 登录 %d 次; 期望 upstream、带着 next", failed, signedIn)
+	}
+	if len(events) != 1 || events[0].Kind != audit.UpstreamFailed || events[0].Reason != ReasonUpstream {
+		t.Errorf("事件 %+v", events)
+	}
+	// 上游恢复之后再来一次: 建号
+	up.set(func(u *fakeUpstream) { u.userinfoDown = false })
+	f.start(t, fixtureNext)
+	f.callback("code=xyz&state=" + f.state)
+	if signedIn != 1 || len(failed) != 1 {
+		t.Errorf("恢复之后: 登录 %d 次, 失败 %d 次", signedIn, len(failed))
 	}
 }

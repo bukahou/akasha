@@ -18,6 +18,11 @@ var ErrUserBanned = errors.New("账号已封禁")
 // ErrNotAdmitted 账号策略不准这个新的上游身份建号 (Policy.Admit 返回 false)。
 var ErrNotAdmitted = errors.New("账号策略不准这个上游身份建号")
 
+// ErrProfileUnavailable 新的上游身份, 而这次没能从上游取全资料 (UpstreamIdentity.ProfileIncomplete), 缺的正是建号要用的:
+// 账号策略不准它建号 (多半因为没看到邮箱), 或起用户名时邮箱与名字都没有。什么都没建, 再登录一次多半就好 ——
+// 与 ErrNotAdmitted (资料齐全、就是不准) 分开。
+var ErrProfileUnavailable = errors.New("这次没能从上游取全资料, 还不能建号")
+
 // UpstreamIdentity 上游 IdP 验证后的身份断言 (federation 包产出, 本包消费)。
 type UpstreamIdentity struct {
 	Provider      string
@@ -27,7 +32,7 @@ type UpstreamIdentity struct {
 	Name          string
 	AvatarURL     string
 	// ProfileIncomplete 这次没能从上游取全资料 (要去 /userinfo 取, 却没取到): 空着的字段是「这次不知道」, 不是「上游没有」。
-	// 老用户的这些字段留着原来的值。按邮箱准入的应用 (Policy.Admit) 据它分得出「这个人没有邮箱」与「这次没取到」
+	// 老用户的这些字段留着原来的值。新的身份缺了建号要用的资料时先不建 (见 ErrProfileUnavailable)
 	ProfileIncomplete bool
 }
 
@@ -48,7 +53,7 @@ type Policy struct {
 	// 返回空串 = 这个应用不用用户名 (NoUsername)。nil = GenerateUsername: 邮箱前缀或名字 → 清洗 → 冲突时加随机数字
 	Username func(ctx context.Context, id UpstreamIdentity, taken func(username string) (bool, error)) (string, error)
 	// Admit 新的上游身份准不准建号 (已关联的身份不再问)。返回 false 时这次登录以 ErrNotAdmitted 失败,
-	// 什么都不写。nil = 都准
+	// 什么都不写; 资料没取全 (id.ProfileIncomplete) 时改为 ErrProfileUnavailable —— 稍后再登录一次, 再问一遍。nil = 都准
 	Admit func(ctx context.Context, id UpstreamIdentity) bool
 	// OnSignIn 经上游登录成功的通知 (created = 这次新建了账号)。在登录的请求里同步调用, 要尽快返回;
 	// panic 会被拦下并记日志, 不影响这次登录。nil = 不通知
@@ -126,8 +131,11 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 
 	// ② 新面孔建号 (不查已有账号, 不认亲); 账号策略可以不准
 	if s.policy.Admit != nil && !s.policy.Admit(ctx, id) {
-		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider,
-			"profile_incomplete", id.ProfileIncomplete)
+		if id.ProfileIncomplete {
+			// 说「不在允许的名单里」多半是错的: 策略看的邮箱这次没取到。不留「不准建号」的痕
+			return nil, false, ErrProfileUnavailable
+		}
+		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider)
 		return nil, false, ErrNotAdmitted
 	}
 	username, err := s.username(ctx, id)

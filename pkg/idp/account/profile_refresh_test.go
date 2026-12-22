@@ -1,7 +1,11 @@
 package account_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -99,5 +103,62 @@ func TestProfile_没取全的新账号(t *testing.T) {
 	full := account.UpstreamIdentity{Provider: "idp", Subject: "s-1", Email: "a@example.test", EmailVerified: true, Name: "A"}
 	if u, _, err = svc.SignInWithUpstream(ctx, full); err != nil || u.Email != full.Email || !u.EmailVerified || u.Name != "A" {
 		t.Errorf("下次取全了: (%+v, %v)", u, err)
+	}
+}
+
+// 第一次来的人赶上没取全资料, 缺的又是建号要用的: 说成「稍后再试」, 不说「不准」; 什么都不建, 不留「不准建号」的痕。
+// 取全了再被拒的, 照旧是不准。
+func TestProfile_没取全时不当成不准建号(t *testing.T) {
+	ctx := context.Background()
+	byEmail := func(_ context.Context, id account.UpstreamIdentity) bool {
+		return strings.HasSuffix(id.Email, "@example.test")
+	}
+	missing := account.UpstreamIdentity{Provider: "idp", Subject: "s-1", ProfileIncomplete: true}
+	refused := account.UpstreamIdentity{Provider: "idp", Subject: "s-1", Email: "a@elsewhere.example", EmailVerified: true, Name: "A"}
+	welcome := account.UpstreamIdentity{Provider: "idp", Subject: "s-1", Email: "a@example.test", EmailVerified: true, Name: "A"}
+
+	var logs bytes.Buffer
+	store := account.NewMemoryStore()
+	svc := account.NewService(store, account.WithPolicy(account.Policy{Username: account.NoUsername, Admit: byEmail}),
+		account.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+	if _, _, err := svc.SignInWithUpstream(ctx, missing); !errors.Is(err, account.ErrProfileUnavailable) || errors.Is(err, account.ErrNotAdmitted) {
+		t.Fatalf("没取全: %v, 期望 ErrProfileUnavailable", err)
+	}
+	if strings.Contains(logs.String(), "not_admitted") {
+		t.Errorf("留下了「不准建号」的痕: %s", logs.String())
+	}
+	if fi, err := store.GetIdentity(ctx, "idp", "s-1"); err != nil || fi != nil {
+		t.Errorf("建了东西: %+v %v", fi, err)
+	}
+	if _, _, err := svc.SignInWithUpstream(ctx, refused); !errors.Is(err, account.ErrNotAdmitted) || errors.Is(err, account.ErrProfileUnavailable) {
+		t.Errorf("取全了仍不准: %v", err)
+	}
+	u, created, err := svc.SignInWithUpstream(ctx, welcome)
+	if err != nil || !created {
+		t.Fatalf("取全了、准入放行: %v", err)
+	}
+	// 老用户不受影响: 没取全也照常登录, 不再问准不准
+	if again, _, err := svc.SignInWithUpstream(ctx, missing); err != nil || again.ID != u.ID || again.Email != welcome.Email {
+		t.Errorf("老用户没取全: %+v %v", again, err)
+	}
+}
+
+// 用户名只在建号时起一次: 没取全、只剩「身份键_user」可用时先不建号。上游就是没给的, 照旧用它。
+func TestGenerateUsername_没取全时不用身份键凑(t *testing.T) {
+	free := func(string) (bool, error) { return false, nil }
+	for name, c := range map[string]struct {
+		id   account.UpstreamIdentity
+		want string // 空 = ErrProfileUnavailable
+	}{
+		"什么都没取到":     {account.UpstreamIdentity{Provider: "idp", ProfileIncomplete: true}, ""},
+		"名字清洗之后是空的":  {account.UpstreamIdentity{Provider: "idp", Name: "山田", ProfileIncomplete: true}, ""},
+		"有邮箱":        {account.UpstreamIdentity{Provider: "idp", Email: "a@example.test", ProfileIncomplete: true}, "a"},
+		"有名字":        {account.UpstreamIdentity{Provider: "idp", Name: "Some", ProfileIncomplete: true}, "Some"},
+		"对照: 上游就是没给": {account.UpstreamIdentity{Provider: "idp"}, "idp_user"},
+	} {
+		got, err := account.GenerateUsername(t.Context(), c.id, free)
+		if got != c.want || errors.Is(err, account.ErrProfileUnavailable) != (c.want == "") {
+			t.Errorf("%s: %q %v, 期望 %q", name, got, err, c.want)
+		}
 	}
 }

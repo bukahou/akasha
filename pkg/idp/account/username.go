@@ -36,8 +36,14 @@ func NoUsername(context.Context, UpstreamIdentity, func(string) (bool, error)) (
 // 字母、数字、- 与 _; 被占了就加随机数字后缀, 逐次加长。
 //
 // 随机而非递增: 递增的后缀猜得出别的账号, 并发时也会抢同一个。
+//
+// 邮箱与名字都没有、又是因为这次没取全资料时返回 ErrProfileUnavailable: 用户名只在建号时起一次, 之后不再变,
+// 不能为了一次没取到就一直叫「身份键_user」。
 func GenerateUsername(_ context.Context, id UpstreamIdentity, taken func(username string) (bool, error)) (string, error) {
-	base := usernameBase(id)
+	base, named := usernameBase(id)
+	if !named && id.ProfileIncomplete {
+		return "", ErrProfileUnavailable
+	}
 	if isTaken, err := taken(base); err != nil {
 		return "", err
 	} else if !isTaken {
@@ -58,19 +64,19 @@ func GenerateUsername(_ context.Context, id UpstreamIdentity, taken func(usernam
 	return "", errUsernameExhausted
 }
 
-// usernameBase 清洗、限长之后的基名; 不会是空串。
-func usernameBase(id UpstreamIdentity) string {
+// usernameBase 清洗、限长之后的基名; 不会是空串。named = 取自邮箱或名字 (否则是身份键加 _user)。
+func usernameBase(id UpstreamIdentity) (base string, named bool) {
 	raw := id.Name
 	if id.Email != "" {
 		raw, _, _ = strings.Cut(id.Email, "@")
 	}
 	if base := sanitizeUsername(raw); base != "" {
-		return base
+		return base, true
 	}
 	// 身份键可以是网址: 同样清洗, 并给后缀留出位置
 	key := sanitizeUsername(id.Provider)
 	key = key[:min(len(key), usernameBaseLength-len(anonymousSuffix))]
-	return strings.TrimPrefix(key+anonymousSuffix, "_")
+	return strings.TrimPrefix(key+anonymousSuffix, "_"), false
 }
 
 // randomDigits n 位随机数字 (不足的前面补 0)。
