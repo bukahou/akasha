@@ -147,9 +147,9 @@ func TestProtocolErrors_说明只含RFC允许的字符(t *testing.T) {
 		assertProtocolText(t, "error", e.code)
 		assertProtocolText(t, e.err.Error()+" 的说明", e.desc)
 	}
-	code, desc, ok := grantErrorResponse(&MissingParameterError{Name: "code_verifier"})
-	if !ok || code != "invalid_request" {
-		t.Errorf("缺必填参数映射成 (%q, %v), 期望 invalid_request", code, ok)
+	missing, ok := grantErrorResponse(&MissingParameterError{Name: "code_verifier"})
+	if !ok || missing.code != "invalid_request" {
+		t.Errorf("缺必填参数映射成 (%q, %v), 期望 invalid_request", missing.code, ok)
 	}
-	assertProtocolText(t, "缺必填参数的说明", desc)
+	assertProtocolText(t, "缺必填参数的说明", missing.desc)
 }

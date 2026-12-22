@@ -105,6 +105,8 @@ func (e *MissingParameterError) Error() string { return "缺少必填参数 " + 
 // Desc 会进 error_description, 只用 ASCII 可打印字符。
 type InvalidRequestError struct {
 	Desc string
+	// reason 日志里的原因 (见 tokenRejection); 只有后信道的客户端凭证给它
+	reason string
 }
 
 func (e *InvalidRequestError) Error() string { return e.Desc }

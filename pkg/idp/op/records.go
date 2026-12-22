@@ -76,6 +76,14 @@ var (
 	ErrConsentWithdrawn = errors.New("用户已撤销对这个客户端的同意")
 	// errCodeConsentWithdrawn 同上, 兑换授权码时: 只为了对外说的是授权码
 	errCodeConsentWithdrawn = fmt.Errorf("%w (兑换授权码)", ErrConsentWithdrawn)
+
+	// 无效的几种情形: 只有日志分得开, 对外都是「无效」那一句
+	errCodeUnknown            = fmt.Errorf("%w: 没有这一张", ErrCodeInvalid)
+	errCodeExpired            = fmt.Errorf("%w: 已过期", ErrCodeInvalid)
+	errCodeOfAnotherClient    = fmt.Errorf("%w: 签给了别的客户端", ErrCodeInvalid)
+	errRefreshUnknown         = fmt.Errorf("%w: 没有这一张", ErrRefreshInvalid)
+	errRefreshExpired         = fmt.Errorf("%w: 已过期", ErrRefreshInvalid)
+	errRefreshOfAnotherClient = fmt.Errorf("%w: 签给了别的客户端", ErrRefreshInvalid)
 )
 
 // HashOpaque 凭证明文 (授权码、refresh) → 存储里的键: SHA-256 的十六进制。

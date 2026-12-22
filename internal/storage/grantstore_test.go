@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -186,7 +187,7 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 	if n, err := repo.ExpireGrant(ctx, "7", tag, "", time.Now()); err != nil || n != 1 {
 		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
 	}
-	if _, err := optest.NewStore(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); err != op.ErrRefreshInvalid {
+	if _, err := optest.NewStore(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); !errors.Is(err, op.ErrRefreshInvalid) {
 		t.Errorf("作废后再用: %v", err)
 	}
 }

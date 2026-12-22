@@ -10,7 +10,8 @@ const (
 	eventAuthorizeRejected = "authorize.rejected"
 	// eventConsentReused 已有的同意覆盖了这次请求, 没再问
 	eventConsentReused = "consent.reused"
-	// eventTokenRejected 换令牌时请求的资源与授权不一致或没登记, 或续期时同意已撤销
+	// eventTokenRejected 拒绝了 /token 的一次请求 (客户端认证、参数、凭证、范围、资源、账号, 或同意已撤销);
+	// error 是对外的错误码, reason 是内部原因 (见 tokenRejection)。重放与超出限流另有自己的事件名
 	eventTokenRejected = "token.rejected"
 	// eventTokenRevoked 客户端经撤销接口 (RFC 7009) 作废了 refresh
 	eventTokenRevoked = "token.revoked"

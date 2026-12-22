@@ -57,7 +57,7 @@ func (g *Grants) CheckCode(ctx context.Context, code string, verify func(*AuthCo
 		return nil, g.codeReplayed(ctx, ac)
 	}
 	if !ac.ExpiresAt.After(time.Now()) {
-		return nil, ErrCodeInvalid
+		return nil, errCodeExpired
 	}
 	if err := verify(ac); err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func (g *Grants) SettleCode(ctx context.Context, ac *AuthCode, next *RefreshToke
 	if again.Consumed {
 		return g.codeReplayed(ctx, again)
 	}
-	return ErrCodeInvalid
+	return errCodeExpired
 }
 
 // findCode 按哈希取授权码。没有返回 ErrCodeInvalid; 查询出错返回那个错误。
@@ -96,7 +96,7 @@ func (g *Grants) findCode(ctx context.Context, hash string) (*AuthCode, error) {
 		return nil, err
 	}
 	if ac == nil {
-		return nil, ErrCodeInvalid
+		return nil, errCodeUnknown
 	}
 	return ac, nil
 }

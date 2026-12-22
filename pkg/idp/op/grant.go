@@ -93,7 +93,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	ac, err := s.grants.CheckCode(ctx, code, func(ac *AuthCode) error {
 		// 必须是签发给这个 client 的 (不是的话不向它确认这张码存在)
 		if ac.ClientID != clientID {
-			return ErrCodeInvalid
+			return errCodeOfAnotherClient
 		}
 		if ac.RedirectURI != redirectURI {
 			return ErrRedirectURIMismatch
@@ -166,7 +166,7 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, sco
 	now := time.Now()
 	rt, err := s.grants.CheckRefresh(ctx, refreshToken, func(rt *RefreshToken) error {
 		if rt.ClientID != clientID {
-			return ErrRefreshInvalid
+			return errRefreshOfAnotherClient
 		}
 		// 总寿命从这条链第一次签发算起。起始时间未知的 (记录这项之前签发的)
 		// 按已到期处理: 说不清它已经续了多久, 就不让它再续下去

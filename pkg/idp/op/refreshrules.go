@@ -68,7 +68,7 @@ func (g *Grants) CheckRefresh(ctx context.Context, token string, verify func(*Re
 		return rt, nil
 	}
 	if !rt.ExpiresAt.After(time.Now()) {
-		return nil, ErrRefreshInvalid
+		return nil, errRefreshExpired
 	}
 	if err := verify(rt); err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (g *Grants) SettleRefresh(ctx context.Context, rt, next *RefreshToken) erro
 			return err
 		}
 		if !rt.Revoked {
-			return ErrRefreshInvalid
+			return errRefreshExpired
 		}
 	}
 	if next != nil {
@@ -145,7 +145,7 @@ func (g *Grants) findRefresh(ctx context.Context, hash string) (*RefreshToken, e
 		return nil, err
 	}
 	if rt == nil {
-		return nil, ErrRefreshInvalid
+		return nil, errRefreshUnknown
 	}
 	return rt, nil
 }
