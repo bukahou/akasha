@@ -29,7 +29,7 @@ func (a *Accounts) checkChallenge(ctx context.Context, action ChallengeAction, t
 	}
 }
 
-// signInChallengeRequired 登录要不要人机验证: 默认只在来源维度的计数过半之后要 (不打扰正常用户)。
+// signInChallengeRequired 登录要不要人机验证: 默认只在来源维度此刻还剩的计数过半之后要 (不打扰正常用户)。
 func (a *Accounts) signInChallengeRequired(ctx context.Context, source string) bool {
 	if a.cfg.Challenge == nil {
 		return false
@@ -40,7 +40,7 @@ func (a *Accounts) signInChallengeRequired(ctx context.Context, source string) b
 	case ChallengeSignInNever:
 		return false
 	}
-	half, err := a.login.SourceCountAtLeastHalf(ctx, a.cfg.LoginCounters, source)
+	half, err := a.login.SourceCountAtLeastHalf(ctx, a.cfg.LoginCounters, source, a.now())
 	return err == nil && half
 }
 

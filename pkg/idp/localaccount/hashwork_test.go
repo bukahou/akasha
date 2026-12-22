@@ -28,7 +28,7 @@ func TestSignIn_存量哈希与假哈希的工作量相同(t *testing.T) {
 		c.Policy.Password.Argon2Memory, c.Policy.Password.Argon2Time = 256, 3
 		c.Policy.Password.LegacyBcryptCost = bcrypt.MinCost + 1
 		c.Policy.Login.SourceDimension = localaccount.SourceDimensionOff
-		c.Policy.Login.Threshold, c.Policy.Login.Ceiling = 1000, 1000
+		c.Policy.Login.Threshold, c.Policy.Login.Ceiling = 1000, 1001
 	})
 	h.dir.add("dormant", "", false, argon2Row(strongPassword, 64, 1))
 	legacy, _ := bcrypt.GenerateFromPassword([]byte(strongPassword), bcrypt.MinCost)

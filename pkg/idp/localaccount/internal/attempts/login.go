@@ -49,9 +49,6 @@ type LoginPre struct {
 	SourceSkipped bool
 	// StoreErrs 计数存储出错的维度: 那一维这次没有生效 (fail-open, 门面留痕)
 	StoreErrs map[Dimension]error
-
-	// source、account 读到的原始计数 (结算时据此算出「这一次之前」有多少次)
-	source, account State
 }
 
 // Verdict 一次登录尝试的结论。
@@ -88,11 +85,8 @@ func (r LoginRules) Pre(ctx context.Context, store Store, account, source string
 	if r.sourceInUse(source) {
 		if st, err := store.PeekCounter(ctx, DimSource, source); err != nil {
 			p.storeErr(DimSource, err)
-		} else {
-			p.source = st
-			if r.Source.Blocked(st, now) {
-				p.SourceBlocked, p.SourceRetryAfter = true, r.Source.RetryAfter(st, now)
-			}
+		} else if r.Source.Blocked(st, now) {
+			p.SourceBlocked, p.SourceRetryAfter = true, r.Source.RetryAfter(st, now)
 		}
 	} else if !r.SourceOff {
 		p.SourceSkipped = true
@@ -102,11 +96,8 @@ func (r LoginRules) Pre(ctx context.Context, store Store, account, source string
 	}
 	if st, err := store.PeekCounter(ctx, DimAccount, account); err != nil {
 		p.storeErr(DimAccount, err)
-	} else {
-		p.account = st
-		if r.Account.Blocked(st, now) {
-			p.AccountBlocked, p.AccountRetryAfter = true, r.Account.RetryAfter(st, now)
-		}
+	} else if r.Account.Blocked(st, now) {
+		p.AccountBlocked, p.AccountRetryAfter = true, r.Account.RetryAfter(st, now)
 	}
 	return p
 }
@@ -143,9 +134,9 @@ func (r LoginRules) Settle(ctx context.Context, store Store, pre LoginPre, accou
 
 func (r LoginRules) settleWrong(ctx context.Context, store Store, pre LoginPre, account, source string, now time.Time, res LoginResult) LoginResult {
 	if r.sourceInUse(source) {
-		st, err := store.BumpCounter(ctx, DimSource, source, now)
+		st, err := store.BumpCounter(ctx, DimSource, source, now, r.Source.Decay())
 		res.record(DimSource, err)
-		if err == nil && r.Source.reachedBefore(pre.source, st, now) {
+		if err == nil && r.Source.reachedBeforeThis(st) {
 			return res.throttled(DimSource, r.Source.RetryAfter(st, now))
 		}
 	}
@@ -156,9 +147,9 @@ func (r LoginRules) settleWrong(ctx context.Context, store Store, pre LoginPre, 
 	if pre.AccountBlocked {
 		return res.throttled(DimAccount, pre.AccountRetryAfter)
 	}
-	st, err := store.BumpCounter(ctx, DimAccount, account, now)
+	st, err := store.BumpCounter(ctx, DimAccount, account, now, r.Account.Decay())
 	res.record(DimAccount, err)
-	if err == nil && r.Account.reachedBefore(pre.account, st, now) {
+	if err == nil && r.Account.reachedBeforeThis(st) {
 		return res.throttled(DimAccount, r.Account.RetryAfter(st, now))
 	}
 	res.Verdict = VerdictDenied
@@ -208,9 +199,9 @@ func (r *LoginResult) record(dim Dimension, err error) {
 	r.StoreErrs[dim] = err
 }
 
-// SourceCountAtLeastHalf 来源维度的计数是否已过门槛的一半 (登录的人机验证默认从这里开始要求,
+// SourceCountAtLeastHalf 来源维度此刻还剩的次数是否已过门槛的一半 (登录的人机验证默认从这里开始要求,
 // 不打扰正常用户)。来源不生效或存储出错时为 false。
-func (r LoginRules) SourceCountAtLeastHalf(ctx context.Context, store Store, source string) (bool, error) {
+func (r LoginRules) SourceCountAtLeastHalf(ctx context.Context, store Store, source string, now time.Time) (bool, error) {
 	if !r.sourceInUse(source) {
 		return false, nil
 	}
@@ -218,7 +209,7 @@ func (r LoginRules) SourceCountAtLeastHalf(ctx context.Context, store Store, sou
 	if err != nil {
 		return false, err
 	}
-	return st.Count*2 >= r.Source.Threshold, nil
+	return r.Source.Remaining(st, now)*2 >= r.Source.Threshold, nil
 }
 
 // Unlock 清掉一个登录名在账号维度的计数 (管理员解锁)。

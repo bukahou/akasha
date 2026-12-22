@@ -12,7 +12,8 @@ import (
 //
 // 不清零是为了并发: 「读到过了窗口 → 清零 → 计一次」不是一个原子操作, 窗口刚过时同时到达的一批会互相清掉对方的计数,
 // 每一个都以为自己是新窗口的第一次。按段换键之后, 每一次都只是原子自增, 判定按自增之后的值。
-// 过了窗口的段不再有人读, 由 Purge 按最近一次计数清掉。
+// 过了窗口的段不再有人读, 由 Purge 按最近一次计数清掉。这些计数都不衰减 (Decay 的零值): 状态里的 DecayFrom 就是
+// 最近一次计数的时刻。
 
 // WindowKey 第 k 段 (k ≥ 1) 的键: 原键 + NUL + "w" + 段起点的 Unix 秒。地址、来源、登录名里都没有 NUL,
 // 与原键的空间分开。
@@ -59,7 +60,7 @@ func PeekInWindow(ctx context.Context, store Store, dim Dimension, key string, w
 // BumpInWindow 计一次, 交回自增之后的值: 键本身先自增 (定出各段的起点), now 落在第 0 段之后时再给那一段的键自增。
 // 两次自增各自原子, 并发的请求在同一段里各自拿到不同的值。
 func BumpInWindow(ctx context.Context, store Store, dim Dimension, key string, w time.Duration, now time.Time) (WindowCount, error) {
-	anchor, err := store.BumpCounter(ctx, dim, key, now)
+	anchor, err := store.BumpCounter(ctx, dim, key, now, Decay{})
 	if err != nil {
 		return WindowCount{}, err
 	}
@@ -72,7 +73,7 @@ func bumpSegment(ctx context.Context, store Store, dim Dimension, key string, w 
 	if k == 0 {
 		return WindowCount{Anchor: anchor, Count: anchor.Count, Start: start}, nil
 	}
-	seg, err := store.BumpCounter(ctx, dim, WindowKey(key, start), now)
+	seg, err := store.BumpCounter(ctx, dim, WindowKey(key, start), now, Decay{})
 	if err != nil {
 		return WindowCount{Anchor: anchor}, err
 	}

@@ -40,8 +40,8 @@ func TestEpochs_契约(t *testing.T) {
 func TestMemstore_时间截到整秒(t *testing.T) {
 	ctx := context.Background()
 	at := localaccounttest.Base.Add(700 * time.Millisecond)
-	st, err := memstore.NewCounters().BumpCounter(ctx, localaccount.CounterLoginAccount, "k", at)
-	if err != nil || st.LastFailAt.Nanosecond() != 0 || st.FirstFailAt.Nanosecond() != 0 {
+	st, err := memstore.NewCounters().BumpCounter(ctx, localaccount.CounterLoginAccount, "k", at, localaccount.CounterDecay{})
+	if err != nil || st.DecayFrom.Nanosecond() != 0 || st.FirstFailAt.Nanosecond() != 0 {
 		t.Fatalf("计数的时刻没截到整秒: %+v (%v)", st, err)
 	}
 	e := memstore.NewEpochs()

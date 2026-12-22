@@ -28,9 +28,9 @@ func (r *keyRecorder) PeekCounter(ctx context.Context, dim localaccount.CounterD
 	return r.CounterStore.PeekCounter(ctx, dim, key)
 }
 
-func (r *keyRecorder) BumpCounter(ctx context.Context, dim localaccount.CounterDimension, key string, now time.Time) (localaccount.CounterState, error) {
+func (r *keyRecorder) BumpCounter(ctx context.Context, dim localaccount.CounterDimension, key string, now time.Time, decay localaccount.CounterDecay) (localaccount.CounterState, error) {
 	r.note(key)
-	return r.CounterStore.BumpCounter(ctx, dim, key, now)
+	return r.CounterStore.BumpCounter(ctx, dim, key, now, decay)
 }
 
 func (r *keyRecorder) ResetCounter(ctx context.Context, dim localaccount.CounterDimension, key string) error {

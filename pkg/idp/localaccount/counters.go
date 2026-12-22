@@ -54,8 +54,8 @@ func (b boundedCounters) PeekCounter(ctx context.Context, dim CounterDimension, 
 	return b.CounterStore.PeekCounter(ctx, dim, BoundCounterKey(key))
 }
 
-func (b boundedCounters) BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time) (CounterState, error) {
-	return b.CounterStore.BumpCounter(ctx, dim, BoundCounterKey(key), now)
+func (b boundedCounters) BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time, decay CounterDecay) (CounterState, error) {
+	return b.CounterStore.BumpCounter(ctx, dim, BoundCounterKey(key), now, decay)
 }
 
 func (b boundedCounters) ResetCounter(ctx context.Context, dim CounterDimension, key string) error {

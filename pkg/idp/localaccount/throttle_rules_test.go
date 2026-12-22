@@ -14,7 +14,7 @@ func TestThrottleRules_Hold(t *testing.T) {
 	}
 	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	st := func(n int, last time.Time) localaccount.CounterState {
-		return localaccount.CounterState{Count: n, FirstFailAt: last, LastFailAt: last}
+		return localaccount.CounterState{Count: n, FirstFailAt: last, DecayFrom: last}
 	}
 	acct, src := localaccount.CounterLoginAccount, localaccount.CounterLoginSource
 	if h := r.Hold(acct, st(10, now), now); h.Spent || !h.LockedUntil.Equal(now.Add(5*time.Minute)) {

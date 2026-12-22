@@ -48,7 +48,7 @@ type stubCounters struct{}
 func (stubCounters) PeekCounter(context.Context, CounterDimension, string) (CounterState, error) {
 	panic("构造期不该读计数")
 }
-func (stubCounters) BumpCounter(context.Context, CounterDimension, string, time.Time) (CounterState, error) {
+func (stubCounters) BumpCounter(context.Context, CounterDimension, string, time.Time, CounterDecay) (CounterState, error) {
 	panic("构造期不该写计数")
 }
 func (stubCounters) ResetCounter(context.Context, CounterDimension, string) error {

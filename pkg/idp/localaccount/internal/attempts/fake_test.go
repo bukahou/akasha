@@ -34,19 +34,13 @@ func (s *fakeStore) PeekCounter(_ context.Context, dim Dimension, key string) (S
 	return s.m[fakeKey{dim, key}], nil
 }
 
-func (s *fakeStore) BumpCounter(_ context.Context, dim Dimension, key string, now time.Time) (State, error) {
+func (s *fakeStore) BumpCounter(_ context.Context, dim Dimension, key string, now time.Time, decay Decay) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail[dim] {
 		return State{}, errFake
 	}
-	now = now.Truncate(time.Second)
-	st := s.m[fakeKey{dim, key}]
-	if st.Count == 0 {
-		st.FirstFailAt = now
-	}
-	st.Count++
-	st.LastFailAt = now
+	st := decay.Bump(s.m[fakeKey{dim, key}], now)
 	s.m[fakeKey{dim, key}] = st
 	return st, nil
 }

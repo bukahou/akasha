@@ -12,7 +12,7 @@ func TestBackoff(t *testing.T) {
 	cases := []struct {
 		name  string
 		count int
-		since time.Duration // now − LastFailAt
+		since time.Duration // now − DecayFrom
 		want  bool
 	}{
 		{"零计数不拦", 0, 0, false},
@@ -28,7 +28,7 @@ func TestBackoff(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s := State{Count: c.count, LastFailAt: base.Add(-c.since)}
+			s := State{Count: c.count, DecayFrom: base.Add(-c.since)}
 			if got := p.Blocked(s, base); got != c.want {
 				t.Errorf("Blocked(count=%d, since=%v) = %v, 期望 %v", c.count, c.since, got, c.want)
 			}
@@ -38,7 +38,7 @@ func TestBackoff(t *testing.T) {
 
 // 没有封顶时, 一万次突发在 24 小时后仍然锁着 —— 说明封顶不是装饰。
 func TestBackoff_没有封顶会造出超长锁定(t *testing.T) {
-	s := State{Count: 10000, LastFailAt: base.Add(-24 * time.Hour)}
+	s := State{Count: 10000, DecayFrom: base.Add(-24 * time.Hour)}
 	if !(Backoff{Threshold: 10, DecayInterval: 5 * time.Minute}).Blocked(s, base) {
 		t.Fatal("无封顶时一万次计数 24 小时后本应仍被拦: 封顶的必要性论证不成立")
 	}
@@ -49,7 +49,7 @@ func TestBackoff_没有封顶会造出超长锁定(t *testing.T) {
 
 // 不衰减时一年前的失败照样拦人 —— 说明衰减不是可选项。
 func TestBackoff_跨周期累积(t *testing.T) {
-	s := State{Count: 11, LastFailAt: base.Add(-365 * 24 * time.Hour)}
+	s := State{Count: 11, DecayFrom: base.Add(-365 * 24 * time.Hour)}
 	if !(Backoff{Threshold: 10}).Blocked(s, base) {
 		t.Fatal("不衰减时一年前的 11 次失败本应仍拦: 衰减的必要性论证不成立")
 	}
@@ -62,7 +62,11 @@ func TestBackoff_构造期自检(t *testing.T) {
 	for name, p := range map[string]Backoff{
 		"阈值为零":   {Threshold: 0, DecayInterval: time.Minute},
 		"封顶小于阈值": {Threshold: 10, Ceiling: 5, DecayInterval: time.Minute},
+		"封顶等于阈值": {Threshold: 10, Ceiling: 10, DecayInterval: time.Minute},
+		"没有封顶":   {Threshold: 10, DecayInterval: time.Minute},
 		"未设衰减":   {Threshold: 10},
+		"衰减不足一秒": {Threshold: 10, Ceiling: 20, DecayInterval: 999 * time.Millisecond},
+		"衰减不是整秒": {Threshold: 10, Ceiling: 20, DecayInterval: 1500 * time.Millisecond},
 	} {
 		if err := p.Validate(); err == nil {
 			t.Errorf("%s: 期望构造期报错, 实际通过了", name)

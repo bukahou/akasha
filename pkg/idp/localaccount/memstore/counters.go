@@ -28,10 +28,12 @@ func (s *Counters) PeekCounter(_ context.Context, dim localaccount.CounterDimens
 	return s.m[dim][key], nil
 }
 
-func (s *Counters) BumpCounter(ctx context.Context, dim localaccount.CounterDimension, key string, now time.Time) (localaccount.CounterState, error) {
+func (s *Counters) BumpCounter(ctx context.Context, dim localaccount.CounterDimension, key string, now time.Time, decay localaccount.CounterDecay) (localaccount.CounterState, error) {
+	if err := decay.Validate(); err != nil {
+		return localaccount.CounterState{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now = sec(now)
 	m := s.m[dim]
 	if m == nil {
 		m = map[string]localaccount.CounterState{}
@@ -41,16 +43,12 @@ func (s *Counters) BumpCounter(ctx context.Context, dim localaccount.CounterDime
 	if !ok {
 		s.makeRoom(ctx, dim, m)
 	}
-	if st.Count == 0 {
-		st.FirstFailAt = now
-	}
-	st.Count++
-	st.LastFailAt = now
+	st = decay.Bump(st, now)
 	m[key] = st
 	return st, nil
 }
 
-// makeRoom 这一维满了时腾出一个位置: 先清已衰减完的, 还满就挤一条 (没被锁的里最早失败的; 都锁着时最早解锁的)。
+// makeRoom 这一维满了时腾出一个位置: 先清已衰减完的, 还满就挤一条 (没被锁的里最早衰减完的; 都锁着时最早解锁的)。
 func (s *Counters) makeRoom(ctx context.Context, dim localaccount.CounterDimension, m map[string]localaccount.CounterState) {
 	if len(m) < s.opts.maxEntries {
 		return
@@ -72,7 +70,8 @@ func (s *Counters) makeRoom(ctx context.Context, dim localaccount.CounterDimensi
 	s.opts.reportEvicted(ctx, evicted, "counters", dim)
 }
 
-// victim 要挤掉的那一条: 没被锁的优先 (其中最早失败的), 都锁着时挑最早解锁的。
+// victim 要挤掉的那一条: 没被锁的优先 (其中最早衰减完的: 错得多、最近还在错的留得久; 不在退避规则里的维按最早计数的),
+// 都锁着时挑最早解锁的。
 func (s *Counters) victim(dim localaccount.CounterDimension, m map[string]localaccount.CounterState, now time.Time) (string, bool) {
 	var (
 		best       string
@@ -83,9 +82,12 @@ func (s *Counters) victim(dim localaccount.CounterDimension, m map[string]locala
 	for k, st := range m {
 		h := s.opts.rules.Hold(dim, st, now)
 		locked := !h.LockedUntil.IsZero()
-		at := st.LastFailAt
-		if locked {
+		at := st.DecayFrom
+		switch {
+		case locked:
 			at = h.LockedUntil
+		case !h.SpentAt.IsZero():
+			at = h.SpentAt
 		}
 		better := !found ||
 			(bestLocked && !locked) ||
@@ -110,7 +112,7 @@ func (s *Counters) PurgeCounters(_ context.Context, before time.Time) (int64, er
 	var n int64
 	for _, m := range s.m {
 		for k, st := range m {
-			if st.LastFailAt.Before(before) {
+			if st.DecayFrom.Before(before) {
 				delete(m, k)
 				n++
 			}

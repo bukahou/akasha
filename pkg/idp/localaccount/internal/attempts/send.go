@@ -131,13 +131,14 @@ func checkWindow(ctx context.Context, store Store, dim Dimension, key string, w 
 	if err != nil {
 		return 0, err
 	}
-	if w.Cooldown > 0 && pre.Anchor.Count > 0 && now.Sub(pre.Anchor.LastFailAt) < w.Cooldown {
-		return max(pre.Anchor.LastFailAt.Add(w.Cooldown).Sub(now), time.Second), nil
+	// 不衰减的计数: DecayFrom 就是最近一次计数的时刻
+	if w.Cooldown > 0 && pre.Anchor.Count > 0 && now.Sub(pre.Anchor.DecayFrom) < w.Cooldown {
+		return max(pre.Anchor.DecayFrom.Add(w.Cooldown).Sub(now), time.Second), nil
 	}
 	if pre.Count >= w.Limit {
 		return max(pre.Start.Add(w.Window).Sub(now), time.Second), nil
 	}
-	anchor, err := store.BumpCounter(ctx, dim, key, now)
+	anchor, err := store.BumpCounter(ctx, dim, key, now, Decay{})
 	if err != nil {
 		return 0, err
 	}

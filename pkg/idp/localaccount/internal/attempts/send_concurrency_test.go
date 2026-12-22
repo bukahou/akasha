@@ -142,7 +142,7 @@ func TestAllowSend_窗口刚过时同时到达的一批(t *testing.T) {
 			limits.PerAddress = c.w
 			fs := newFakeStore()
 			for i := range 3 {
-				if _, err := fs.BumpCounter(context.Background(), DimSendAddress, key, base.Add(-11*time.Minute+time.Duration(i)*time.Minute)); err != nil {
+				if _, err := fs.BumpCounter(context.Background(), DimSendAddress, key, base.Add(-11*time.Minute+time.Duration(i)*time.Minute), Decay{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -212,8 +212,8 @@ type holdFirstBump struct {
 	release chan struct{}
 }
 
-func (h *holdFirstBump) BumpCounter(ctx context.Context, dim Dimension, key string, now time.Time) (State, error) {
-	st, err := h.gatedStore.BumpCounter(ctx, dim, key, now)
+func (h *holdFirstBump) BumpCounter(ctx context.Context, dim Dimension, key string, now time.Time, decay Decay) (State, error) {
+	st, err := h.gatedStore.BumpCounter(ctx, dim, key, now, decay)
 	if dim == h.dim && key == h.key && st.Count == h.first {
 		select {
 		case <-h.release:
@@ -233,7 +233,7 @@ func TestAllowSend_冷却输了不占这一段的名额(t *testing.T) {
 	limits.PerAddress = Window{Limit: 3, Window: 10 * time.Minute, Cooldown: time.Minute}
 	fs := newFakeStore()
 	for i := range 3 {
-		if _, err := fs.BumpCounter(context.Background(), DimSendAddress, key, base.Add(-11*time.Minute+time.Duration(i)*time.Minute)); err != nil {
+		if _, err := fs.BumpCounter(context.Background(), DimSendAddress, key, base.Add(-11*time.Minute+time.Duration(i)*time.Minute), Decay{}); err != nil {
 			t.Fatal(err)
 		}
 	}

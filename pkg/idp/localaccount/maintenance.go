@@ -27,8 +27,8 @@ type PurgeReport struct {
 	Counters, Codes, Flows, Sessions, Epochs int64
 }
 
-// counterRetention 计数在最近一次计数之后要留多久: 比它还起作用的最长窗口 (退避从封顶衰减完、码的累计失败窗口、
-// 发码的各个窗口) 再长 1 天 —— 清早了, 正在退避的计数会被清零。
+// counterRetention 计数的起点 (衰减从哪一刻起算; 不衰减的是最近一次计数) 过了多久才清: 比它还起作用的最长窗口 (退避从
+// 封顶衰减完、码的累计失败窗口、发码的各个窗口) 再长 1 天 —— 清早了, 正在退避的计数会被清零。
 func (a *Accounts) counterRetention() time.Duration {
 	p := a.policy
 	rules := loginRulesOf(p.Login)

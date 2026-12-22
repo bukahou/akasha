@@ -152,7 +152,7 @@ func TestCounters_超长的键(t *testing.T) {
 			s := fresh(t, b.open(t), b.d, nil)
 			long := strings.Repeat("あ", 200) // 600 字节
 			for _, k := range []string{long + "a", long + "a", long + "b"} {
-				if _, err := s.BumpCounter(ctx, localaccount.CounterLoginAccount, k, localaccounttest.Base); err != nil {
+				if _, err := s.BumpCounter(ctx, localaccount.CounterLoginAccount, k, localaccounttest.Base, localaccount.CounterDecay{}); err != nil {
 					t.Fatal(err)
 				}
 			}

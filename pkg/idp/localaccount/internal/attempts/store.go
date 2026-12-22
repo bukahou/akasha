@@ -30,11 +30,11 @@ func AllDimensions() []Dimension {
 }
 
 // Store 计数的存储。BumpCounter 必须原子自增并返回【本次】自增之后的状态: 读-改-写会在多副本下丢计数,
-// 「自增之后再查一次」会读到别人的自增。
+// 「自增之后再查一次」会读到别人的自增。自增前按 decay 减掉该衰减的 (见 Decay.Bump), 同一个原子操作里做。
 type Store interface {
 	// PeekCounter 只读; 没有这个键时返回零值。
 	PeekCounter(ctx context.Context, dim Dimension, key string) (State, error)
-	BumpCounter(ctx context.Context, dim Dimension, key string, now time.Time) (State, error)
+	BumpCounter(ctx context.Context, dim Dimension, key string, now time.Time, decay Decay) (State, error)
 	// ResetCounter 清掉这个键; 不存在时返回 nil。
 	ResetCounter(ctx context.Context, dim Dimension, key string) error
 }

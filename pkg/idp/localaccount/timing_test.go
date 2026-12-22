@@ -35,7 +35,7 @@ func TestSignIn_四种失败的耗时没有差别(t *testing.T) {
 	}
 	h.dir.add("locked", "", false, hash)
 	for range 10 {
-		if _, err := h.counters.BumpCounter(ctx, localaccount.CounterLoginAccount, "locked", h.clk.now()); err != nil {
+		if _, err := h.counters.BumpCounter(ctx, localaccount.CounterLoginAccount, "locked", h.clk.now(), localaccount.CounterDecay{}); err != nil {
 			t.Fatal(err)
 		}
 	}

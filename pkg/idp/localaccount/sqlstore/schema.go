@@ -32,10 +32,10 @@ var sqliteSteps = []sqlschema.Step{{
   counter_key   TEXT    NOT NULL CHECK (length(CAST(counter_key AS BLOB)) <= 255),
   fail_count    INTEGER NOT NULL,
   first_fail_at INTEGER NOT NULL,
-  last_fail_at  INTEGER NOT NULL,
+  decay_from    INTEGER NOT NULL,
   PRIMARY KEY (dimension, counter_key)
 )`,
-		`CREATE INDEX idp_local_counters_last ON idp_local_counters (last_fail_at)`,
+		`CREATE INDEX idp_local_counters_decay ON idp_local_counters (decay_from)`,
 		`CREATE TABLE idp_local_codes (
   purpose     TEXT    NOT NULL CHECK (length(CAST(purpose AS BLOB)) BETWEEN 1 AND 64),
   subject     TEXT    NOT NULL CHECK (length(CAST(subject AS BLOB)) <= 255),
@@ -105,9 +105,9 @@ var mysqlSteps = []sqlschema.Step{{
   counter_key   VARBINARY(255) NOT NULL,
   fail_count    BIGINT         NOT NULL,
   first_fail_at BIGINT         NOT NULL,
-  last_fail_at  BIGINT         NOT NULL,
+  decay_from    BIGINT         NOT NULL,
   PRIMARY KEY (dimension, counter_key),
-  KEY idp_local_counters_last (last_fail_at),
+  KEY idp_local_counters_decay (decay_from),
   CHECK (LENGTH(dimension) >= 1)
 )` + mysqlTable,
 		`CREATE TABLE idp_local_codes (

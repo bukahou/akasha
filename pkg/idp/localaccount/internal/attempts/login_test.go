@@ -153,17 +153,17 @@ func TestLogin_存储不可用时放行判定并带出错误(t *testing.T) {
 
 func TestBackoff_RetryAfter(t *testing.T) {
 	b := Backoff{Threshold: 10, Ceiling: 20, DecayInterval: 5 * time.Minute}
-	if d := b.RetryAfter(State{Count: 9, LastFailAt: base}, base); d != 0 {
+	if d := b.RetryAfter(State{Count: 9, DecayFrom: base}, base); d != 0 {
 		t.Errorf("没被拦时应为 0, 得到 %v", d)
 	}
-	if d := b.RetryAfter(State{Count: 10, LastFailAt: base}, base); d != 5*time.Minute {
+	if d := b.RetryAfter(State{Count: 10, DecayFrom: base}, base); d != 5*time.Minute {
 		t.Errorf("刚到阈值: 衰减一格即放行, 得到 %v", d)
 	}
-	if d := b.RetryAfter(State{Count: 10000, LastFailAt: base}, base.Add(time.Minute)); d != 54*time.Minute {
+	if d := b.RetryAfter(State{Count: 10000, DecayFrom: base}, base.Add(time.Minute)); d != 54*time.Minute {
 		t.Errorf("封顶后最坏 55 分钟, 已过 1 分钟还剩 54 分钟, 得到 %v", d)
 	}
 	// 与 Blocked 一致: 过了 RetryAfter 就不再被拦
-	st := State{Count: 13, LastFailAt: base}
+	st := State{Count: 13, DecayFrom: base}
 	d := b.RetryAfter(st, base)
 	if !b.Blocked(st, base.Add(d-time.Second)) || b.Blocked(st, base.Add(d)) {
 		t.Errorf("RetryAfter (%v) 与 Blocked 的判定对不上", d)
@@ -182,14 +182,14 @@ func TestLogin_来源计数过半(t *testing.T) {
 	for i := range 4 {
 		attempt(s, r, "u"+string(rune('a'+i)), "203.0.113.8", false, base)
 	}
-	if half, err := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8"); err != nil || half {
+	if half, err := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8", base); err != nil || half {
 		t.Fatalf("4/10 还没过半: (%v, %v)", half, err)
 	}
 	attempt(s, r, "ue", "203.0.113.8", false, base)
-	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8"); !half {
+	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8", base); !half {
 		t.Fatal("5/10 已过半")
 	}
-	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, ""); half {
+	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "", base); half {
 		t.Fatal("来源不明时不算")
 	}
 }

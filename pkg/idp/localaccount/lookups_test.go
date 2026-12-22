@@ -77,9 +77,9 @@ func (s countedCounters) PeekCounter(ctx context.Context, d localaccount.Counter
 	return s.CounterStore.PeekCounter(ctx, d, k)
 }
 
-func (s countedCounters) BumpCounter(ctx context.Context, d localaccount.CounterDimension, k string, now time.Time) (localaccount.CounterState, error) {
+func (s countedCounters) BumpCounter(ctx context.Context, d localaccount.CounterDimension, k string, now time.Time, decay localaccount.CounterDecay) (localaccount.CounterState, error) {
 	s.c.hit()
-	return s.CounterStore.BumpCounter(ctx, d, k, now)
+	return s.CounterStore.BumpCounter(ctx, d, k, now, decay)
 }
 
 // 不变量: 请求路径上的存储调用次数不随「账号在不在」而变 (比耗时测试稳: 内存替身上耗时为零, 次数照样数得出)。

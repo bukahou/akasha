@@ -38,8 +38,10 @@ func DefaultThrottleRules() ThrottleRules {
 
 // CounterHold 一个计数此刻起不起作用 (给有条目上限的存储挑淘汰对象; 只看事实, 不做 I/O)。
 type CounterHold struct {
-	// Spent 已衰减完: 删掉它与留着它的判定结果相同
+	// Spent 已衰减完 (还剩 0 次): 删掉它与留着它的判定结果相同
 	Spent bool
+	// SpentAt 预计到这个时刻衰减完 (按「之后不再有新的失败」估); 零值 = 不知道
+	SpentAt time.Time
 	// LockedUntil 处于退避中时, 预计到这个时刻解除 (按「之后不再有新的失败」估); 零值 = 没被锁
 	LockedUntil time.Time
 }
@@ -60,7 +62,7 @@ func (r ThrottleRules) Hold(dim CounterDimension, st CounterState, now time.Time
 	if b.DecayInterval <= 0 {
 		return CounterHold{} // 零值的规则判不了
 	}
-	h := CounterHold{Spent: b.Spent(st, now)}
+	h := CounterHold{Spent: b.Remaining(st, now) == 0, SpentAt: b.SpentAt(st)}
 	if wait := b.RetryAfter(st, now); wait > 0 {
 		h.LockedUntil = now.Add(wait)
 	}

@@ -22,7 +22,7 @@ type Dialect struct {
 
 // queries 两种方言写法不同的语句。
 type queries struct {
-	putFlow, bumpCounter, issueCode, advanceEpoch string
+	putFlow, bumpCounter, bumpDecaying, issueCode, advanceEpoch string
 }
 
 // SQLite SQLite 3.35 起 (用到 RETURNING 与 ON CONFLICT DO UPDATE)。连接的设置同 store/sqlstore 的包说明
@@ -32,8 +32,13 @@ var SQLite = Dialect{
 	q: queries{
 		putFlow: `INSERT INTO idp_local_flows (flow_key, value, nonce, expires_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT (flow_key) DO UPDATE SET value = excluded.value, nonce = excluded.nonce, expires_at = excluded.expires_at`,
-		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, last_fail_at) VALUES (?, ?, 1, ?, ?)
-			ON CONFLICT (dimension, counter_key) DO UPDATE SET fail_count = fail_count + 1, last_fail_at = excluded.last_fail_at`,
+		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, decay_from) VALUES (?, ?, 1, ?, ?)
+			ON CONFLICT (dimension, counter_key) DO UPDATE SET fail_count = fail_count + 1, decay_from = excluded.decay_from`,
+		// 参数的次序与 MySQL 的那一条相同 (见 decayingArgs)。SQLite 的整数除法舍去小数; SET 里各列看到的都是旧值
+		bumpDecaying: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, decay_from) VALUES (?, ?, 1, ?, ?)
+			ON CONFLICT (dimension, counter_key) DO UPDATE SET
+			fail_count = min(?, max(0, min(?, fail_count) - max(0, (? - decay_from) / ?)) + 1),
+			decay_from = decay_from + max(0, (? - decay_from) / ?) * ?`,
 		issueCode: `INSERT INTO idp_local_codes (purpose, subject, id, code_hash, payload, attempts, expires_at, consumed_at)
 			VALUES (?, ?, ?, ?, ?, 0, ?, NULL)
 			ON CONFLICT (purpose, subject) DO UPDATE SET id = excluded.id, code_hash = excluded.code_hash, payload = excluded.payload,
@@ -48,16 +53,22 @@ var SQLite = Dialect{
 //   - TiDB 用悲观事务 (默认): 乐观事务下并发的自增在提交时冲突, 计数返回错误;
 //   - 不要求 multiStatements: 每项建表语句单独执行。
 //
-// UPDATE 的受影响行数按默认的「实际改变的行数」或 clientFoundRows 的「匹配到的行数」都对: 每条带条件的写在
-// 匹配到时总会改变至少一列。
+// UPDATE 的受影响行数按默认的「实际改变的行数」或 clientFoundRows 的「匹配到的行数」都对: 每条带条件的 UPDATE 在
+// 匹配到时总会改变至少一列; 可能一列都没变的那条插入或更新 (次数已到封顶、又没满一个衰减间隔) 不看受影响行数 (upsertThenRead)。
 var MySQL = Dialect{
 	name: "mysql", steps: mysqlSteps, repeatUpsertArgs: true,
 	q: queries{
 		// ON DUPLICATE KEY UPDATE 里不用 VALUES() (MySQL 8.0.20 起弃用、TiDB 照旧支持): 参数传两遍
 		putFlow: `INSERT INTO idp_local_flows (flow_key, value, nonce, expires_at) VALUES (?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE value = ?, nonce = ?, expires_at = ?`,
-		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, last_fail_at) VALUES (?, ?, 1, ?, ?)
-			ON DUPLICATE KEY UPDATE fail_count = fail_count + 1, last_fail_at = ?`,
+		bumpCounter: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, decay_from) VALUES (?, ?, 1, ?, ?)
+			ON DUPLICATE KEY UPDATE fail_count = fail_count + 1, decay_from = ?`,
+		// ⚠️ 先写 fail_count、后写 decay_from, 不能换: MySQL 与 TiDB 从左到右赋值, 后面的表达式看到的是前面已经改过的值。
+		// 换过来的话, 算次数时起点已经前移过, 间隔数总是 0, 次数只增不减。decay_from 的右边只用它自己, 不受前面影响
+		bumpDecaying: `INSERT INTO idp_local_counters (dimension, counter_key, fail_count, first_fail_at, decay_from) VALUES (?, ?, 1, ?, ?)
+			ON DUPLICATE KEY UPDATE
+			fail_count = LEAST(?, GREATEST(0, LEAST(?, fail_count) - GREATEST(0, (? - decay_from) DIV ?)) + 1),
+			decay_from = decay_from + GREATEST(0, (? - decay_from) DIV ?) * ?`,
 		issueCode: `INSERT INTO idp_local_codes (purpose, subject, id, code_hash, payload, attempts, expires_at, consumed_at)
 			VALUES (?, ?, ?, ?, ?, 0, ?, NULL)
 			ON DUPLICATE KEY UPDATE id = ?, code_hash = ?, payload = ?, attempts = 0, expires_at = ?, consumed_at = NULL`,

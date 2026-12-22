@@ -36,13 +36,13 @@ type racyCounters struct {
 	m  map[string]localaccount.CounterState
 }
 
-func (r *racyCounters) BumpCounter(_ context.Context, _ localaccount.CounterDimension, key string, now time.Time) (localaccount.CounterState, error) {
+func (r *racyCounters) BumpCounter(_ context.Context, _ localaccount.CounterDimension, key string, now time.Time, _ localaccount.CounterDecay) (localaccount.CounterState, error) {
 	r.mu.Lock()
 	st := r.m[key]
 	r.mu.Unlock()
 	runtime.Gosched()
 	st.Count++
-	st.LastFailAt = now
+	st.DecayFrom = now
 	r.mu.Lock()
 	r.m[key] = st
 	r.mu.Unlock()
@@ -61,8 +61,8 @@ type mergedDims struct{ *memstore.Counters }
 func (m mergedDims) PeekCounter(ctx context.Context, _ localaccount.CounterDimension, key string) (localaccount.CounterState, error) {
 	return m.Counters.PeekCounter(ctx, counterAny, key)
 }
-func (m mergedDims) BumpCounter(ctx context.Context, _ localaccount.CounterDimension, key string, now time.Time) (localaccount.CounterState, error) {
-	return m.Counters.BumpCounter(ctx, counterAny, key, now)
+func (m mergedDims) BumpCounter(ctx context.Context, _ localaccount.CounterDimension, key string, now time.Time, decay localaccount.CounterDecay) (localaccount.CounterState, error) {
+	return m.Counters.BumpCounter(ctx, counterAny, key, now, decay)
 }
 func (m mergedDims) ResetCounter(ctx context.Context, _ localaccount.CounterDimension, key string) error {
 	return m.Counters.ResetCounter(ctx, counterAny, key)

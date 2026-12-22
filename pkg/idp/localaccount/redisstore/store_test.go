@@ -140,7 +140,7 @@ func TestKeys_都带过期(t *testing.T) {
 	if err := s.PutFlow(ctx, "f", []byte("v"), time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BumpCounter(ctx, localaccount.CounterLoginAccount, "k", now); err != nil {
+	if _, err := s.BumpCounter(ctx, localaccount.CounterLoginAccount, "k", now, localaccount.CounterDecay{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.IssueCode(ctx, localaccount.CodeRecord{Purpose: "register", Subject: "a@example.com", ExpiresAt: now.Add(10 * time.Minute)}, make([]byte, 32)); err != nil {

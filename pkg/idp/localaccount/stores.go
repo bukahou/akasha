@@ -31,13 +31,18 @@ type FlowStore interface {
 // CounterState 一个计数键的原始事实 (判定结果不在存储里)。
 type CounterState = attempts.State
 
+// CounterDecay 自增时要顺带做的衰减: 每过完整的一段 Interval 次数减一, 次数到 Ceiling 封顶。零值 = 不衰减、不封顶
+// (发码限量与码的累计失败)。登录的两维由门面按 Policy.Login 给出。规则的 Go 写法是它的 Bump 方法 (能在一把锁里读改写的
+// 存储直接用它), Validate 核对取值 (存储拿到不合法的要报错)。
+type CounterDecay = attempts.Decay
+
 // CounterDimension 一个计数属于哪一维。各维互相独立: 同一个键字符串在两维里是两个计数
 // (登录名完全可以填成一个地址)。实现按维度分表、分前缀, 或把维度并进主键。
 type CounterDimension = attempts.Dimension
 
 // 计数的维度 (字符串值稳定; 实现按 AllCounterDimensions 穷举)。
 const (
-	// CounterLoginAccount 登录失败, 键是提交的登录名原文 (与用户名列共用同一条排序规则, 在表结构里写死)
+	// CounterLoginAccount 登录失败, 键是提交的登录名原文、找到的账号的存值, 或折叠大小写之后的键 (门面选好的)
 	CounterLoginAccount = attempts.DimAccount
 	// CounterLoginSource 登录失败, 键是来源
 	CounterLoginSource = attempts.DimSource
@@ -56,21 +61,31 @@ func AllCounterDimensions() []CounterDimension { return attempts.AllDimensions()
 
 // CounterStore 失败计数与限量计数。
 //
-// BumpCounter 必须原子自增并返回【本次】自增之后的状态 (自增与回读在同一个原子区间里): 读-改-写会在
-// 多副本下丢计数, 「自增之后再查一次」会读到别人的自增。键是提交上来的原文 (超过 MaxCounterKeyBytes 的由门面换成
-// 摘要, 交到存储的键不会更长), 对不存在的登录名同样计数;
-// 键空间可被任意扩张, 必须有清理 (PurgeCounters), 且保留期要长于最长的退避窗口。键里含登录名
-// (常常是邮箱), 按个人信息对待。
+// 键最长 MaxCounterKeyBytes (255) 字节 (更长的由门面换成摘要, 交到存储的不会更长), 维度的名字最长 32 字节。键要逐字节比较:
+// 大小写、重音、结尾空格不同的都是不同的计数 (MySQL 用 VARBINARY 或 _bin 的排序规则)。换着大小写试同一个登录名由门面另计一个
+// 折叠过的键来挡; 存储再不分大小写, 同一次失败就会计两回, 门槛减半, 键里的用户编号还会把不同的人并在一起。
+// 键里含登录名 (常常是邮箱), 按个人信息对待; 对不存在的登录名同样计数, 键空间可被任意扩张, 必须有清理 (PurgeCounters),
+// 且保留期要长于最长的退避窗口。
 //
 // 发码限量与码的累计失败是固定窗口、不清零: 窗口从一个键第一次计数起一段接一段地排, 第一段计在键本身,
 // 之后各段另计在「键 + NUL + "w" + 段起点的 Unix 秒」上 (同样由 PurgeCounters 清)。
 type CounterStore interface {
-	// PeekCounter 只读; 没有这个键时返回零值。
+	// PeekCounter 只读 (存着的原值, 不做衰减); 没有这个键时返回零值。
 	PeekCounter(ctx context.Context, dim CounterDimension, key string) (CounterState, error)
-	BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time) (CounterState, error)
+	// BumpCounter 计一次, 返回【本次】计完之后的状态。减掉该衰减的、加一、读回必须在同一个原子操作里: 读-改-写会在多副本下
+	// 丢计数, 「计完之后再查一次」会读到别人的那一次。
+	//
+	// decay 不是零值时 (now 与起点都按整秒), k = 起点到 now 之间完整的间隔数 (now 早于起点时为 0):
+	//
+	//	次数 = min(封顶, max(0, min(封顶, 次数) − k) + 1)
+	//	起点 = 起点 + k × 间隔        ← 减到 0 时也只前移 k 段, 不要设成 now
+	//
+	// decay 是零值时: 次数加一, 起点 = now。新建的键: 次数 1, 首次与起点都是 now。
+	// 只在读的时候减、存储里只加不减的实现, 会让人多的出口几天之后谁都登录不了。
+	BumpCounter(ctx context.Context, dim CounterDimension, key string, now time.Time, decay CounterDecay) (CounterState, error)
 	// ResetCounter 清掉; 不存在时返回 nil。
 	ResetCounter(ctx context.Context, dim CounterDimension, key string) error
-	// PurgeCounters 删掉最近一次计数早于 before 的。
+	// PurgeCounters 删掉起点 (CounterState.DecayFrom) 早于 before 的。起点早于最近一次计数不到一个衰减间隔。
 	PurgeCounters(ctx context.Context, before time.Time) (int64, error)
 }
 

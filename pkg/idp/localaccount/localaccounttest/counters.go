@@ -2,6 +2,7 @@ package localaccounttest
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,10 +15,13 @@ import (
 // 应用按自己的库调 AssertKeysShareBucket 或 AssertKeysDistinct 其中一个。
 func RunCounterStore(t *testing.T, factory func(t *testing.T) localaccount.CounterStore) {
 	t.Helper()
-	run(t, counterCases, func(t *testing.T, _ *Clock) localaccount.CounterStore { return factory(t) })
+	run(t, slices.Concat(counterCases, counterDecayCases), func(t *testing.T, _ *Clock) localaccount.CounterStore { return factory(t) })
 }
 
 const acct = localaccount.CounterLoginAccount
+
+// noDecay 不衰减的计数 (发码限量、码的累计失败)。衰减的契约见 counters_decay.go。
+var noDecay localaccount.CounterDecay
 
 var counterCases = []storeCase[localaccount.CounterStore]{
 	{"没有的键: 零值且无错", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
@@ -28,22 +32,22 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		return nil
 	}},
 	{"Bump 返回自增之后的状态并记录首次与最近一次", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
-		st, err := s.BumpCounter(ctx, acct, "k", Base.Add(700*time.Millisecond))
-		if err != nil || st.Count != 1 || !sameSecond(st.FirstFailAt, Base) || !sameSecond(st.LastFailAt, Base) {
+		st, err := s.BumpCounter(ctx, acct, "k", Base.Add(700*time.Millisecond), noDecay)
+		if err != nil || st.Count != 1 || !sameSecond(st.FirstFailAt, Base) || !sameSecond(st.DecayFrom, Base) {
 			return failf("首次 Bump 得到 (%+v, %v)", st, err)
 		}
 		later := Base.Add(30 * time.Second)
-		if _, err := s.BumpCounter(ctx, acct, "k", later); err != nil {
+		if _, err := s.BumpCounter(ctx, acct, "k", later, noDecay); err != nil {
 			return err
 		}
-		st, err = s.BumpCounter(ctx, acct, "k", later)
-		if err != nil || st.Count != 3 || !sameSecond(st.FirstFailAt, Base) || !sameSecond(st.LastFailAt, later) {
+		st, err = s.BumpCounter(ctx, acct, "k", later, noDecay)
+		if err != nil || st.Count != 3 || !sameSecond(st.FirstFailAt, Base) || !sameSecond(st.DecayFrom, later) {
 			return failf("三次 Bump 后得到 (%+v, %v): 首次不变、最近一次跟着走", st, err)
 		}
 		return nil
 	}},
 	{"Peek 只读", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
-		if _, err := s.BumpCounter(ctx, acct, "k", Base); err != nil {
+		if _, err := s.BumpCounter(ctx, acct, "k", Base, noDecay); err != nil {
 			return err
 		}
 		for range 3 {
@@ -57,13 +61,13 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		if err := s.ResetCounter(ctx, acct, "nobody"); err != nil {
 			return failf("Reset 不存在的键报错: %v", err)
 		}
-		if _, err := s.BumpCounter(ctx, acct, "k", Base); err != nil {
+		if _, err := s.BumpCounter(ctx, acct, "k", Base, noDecay); err != nil {
 			return err
 		}
 		if err := s.ResetCounter(ctx, acct, "k"); err != nil {
 			return err
 		}
-		st, err := s.BumpCounter(ctx, acct, "k", Base.Add(time.Hour))
+		st, err := s.BumpCounter(ctx, acct, "k", Base.Add(time.Hour), noDecay)
 		if err != nil || st.Count != 1 || !sameSecond(st.FirstFailAt, Base.Add(time.Hour)) {
 			return failf("Reset 后重新计数应从 1 开始、首次时刻重置: (%+v, %v)", st, err)
 		}
@@ -74,7 +78,7 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 			dim localaccount.CounterDimension
 			key string
 		}{{acct, "a"}, {acct, "a"}, {acct, "b"}, {localaccount.CounterLoginSource, "a"}} {
-			if _, err := s.BumpCounter(ctx, k.dim, k.key, Base); err != nil {
+			if _, err := s.BumpCounter(ctx, k.dim, k.key, Base, noDecay); err != nil {
 				return err
 			}
 		}
@@ -94,7 +98,7 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 	}},
 	{"每一维都能存取", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
 		for _, d := range localaccount.AllCounterDimensions() {
-			if st, err := s.BumpCounter(ctx, d, "k", Base); err != nil || st.Count != 1 {
+			if st, err := s.BumpCounter(ctx, d, "k", Base, noDecay); err != nil || st.Count != 1 {
 				return failf("维度 %s: (%+v, %v)", d, st, err)
 			}
 		}
@@ -105,7 +109,7 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		seen := make([]int, n+1)
 		var mu = make(chan struct{}, 1)
 		if err := parallel(n, func(int) error {
-			st, err := s.BumpCounter(ctx, acct, "hot", Base)
+			st, err := s.BumpCounter(ctx, acct, "hot", Base, noDecay)
 			if err != nil {
 				return err
 			}
@@ -130,10 +134,10 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 		return nil
 	}},
 	{"Purge 删掉最近一次早于界限的, 幂等", func(ctx context.Context, s localaccount.CounterStore, _ *Clock) error {
-		if _, err := s.BumpCounter(ctx, acct, "old", Base); err != nil {
+		if _, err := s.BumpCounter(ctx, acct, "old", Base, noDecay); err != nil {
 			return err
 		}
-		if _, err := s.BumpCounter(ctx, acct, "new", Base.Add(2*time.Hour)); err != nil {
+		if _, err := s.BumpCounter(ctx, acct, "new", Base.Add(2*time.Hour), noDecay); err != nil {
 			return err
 		}
 		n, err := s.PurgeCounters(ctx, Base.Add(time.Hour))
@@ -156,7 +160,7 @@ var counterCases = []storeCase[localaccount.CounterStore]{
 func AssertKeysShareBucket(t *testing.T, s localaccount.CounterStore, a, b string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.BumpCounter(ctx, acct, a, Base); err != nil {
+	if _, err := s.BumpCounter(ctx, acct, a, Base, noDecay); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := s.PeekCounter(ctx, acct, b); err != nil || st.Count != 1 {
@@ -168,7 +172,7 @@ func AssertKeysShareBucket(t *testing.T, s localaccount.CounterStore, a, b strin
 func AssertKeysDistinct(t *testing.T, s localaccount.CounterStore, a, b string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.BumpCounter(ctx, acct, a, Base); err != nil {
+	if _, err := s.BumpCounter(ctx, acct, a, Base, noDecay); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := s.PeekCounter(ctx, acct, b); err != nil || st.Count != 0 {

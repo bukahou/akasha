@@ -43,7 +43,7 @@ func TestBumpInWindow_窗口刚过时并发(t *testing.T) {
 	store := newFakeStore()
 	ctx := context.Background()
 	for range 9 {
-		if _, err := store.BumpCounter(ctx, DimCodeFailures, "code:p:u", base.Add(-w-time.Second)); err != nil {
+		if _, err := store.BumpCounter(ctx, DimCodeFailures, "code:p:u", base.Add(-w-time.Second), Decay{}); err != nil {
 			t.Fatal(err)
 		}
 	}

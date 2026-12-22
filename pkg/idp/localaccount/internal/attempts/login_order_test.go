@@ -138,23 +138,34 @@ func TestLogin_来源维度有自己的门槛(t *testing.T) {
 	}
 }
 
+// 自增时已经减过该衰减的: 「这一次之前」就是自增之后的次数减一, 读与自增之间别人计上的、清零过的都在里面。
 func TestBackoff_自增之后判这一次之前(t *testing.T) {
 	b := Backoff{Threshold: 3, Ceiling: 10, DecayInterval: 5 * time.Minute}
-	pre := State{Count: 2, LastFailAt: base.Add(-11 * time.Minute)} // 衰减两格: 有效 0
-	if b.reachedBefore(pre, State{Count: 3, LastFailAt: base}, base) {
+	bump := func(s State, times int) State {
+		for range times {
+			s = b.Decay().Bump(s, base)
+		}
+		return s
+	}
+	pre := State{Count: 2, FirstFailAt: base, DecayFrom: base.Add(-11 * time.Minute)} // 衰减两格: 还剩 0
+	if b.reachedBeforeThis(bump(pre, 1)) {
 		t.Error("衰减到 0 之后的第一次不该算到了阈值")
 	}
-	if !b.reachedBefore(pre, State{Count: 6, LastFailAt: base}, base) {
+	if !b.reachedBeforeThis(bump(pre, 4)) {
 		t.Error("读与自增之间别人计了 3 次 (都在此刻), 应算到了阈值")
 	}
-	if !b.reachedBefore(State{Count: 2, LastFailAt: base}, State{Count: 4, LastFailAt: base}, base) {
+	if !b.reachedBeforeThis(bump(State{Count: 2, DecayFrom: base}, 2)) {
 		t.Error("没衰减的 2 次 + 别人 1 次 = 3, 应算到了阈值")
 	}
-	// 读与自增之间被清零过
-	if b.reachedBefore(State{Count: 9, LastFailAt: base}, State{Count: 1, LastFailAt: base}, base) {
+	// 读与自增之间被清零过: 只看清零之后的
+	if b.reachedBeforeThis(bump(State{}, 1)) {
 		t.Error("清零之后的第一次不该算到了阈值")
 	}
-	if !b.reachedBefore(State{Count: 9, LastFailAt: base}, State{Count: 4, LastFailAt: base}, base) {
+	if !b.reachedBeforeThis(bump(State{}, 4)) {
 		t.Error("清零之后已有 3 次, 应算到了阈值")
+	}
+	// 到了封顶: 次数不再涨, 并发的每一次都读到封顶那个数, 仍算到了阈值
+	if full := bump(State{}, 50); full.Count != 10 || !b.reachedBeforeThis(full) || !b.reachedBeforeThis(bump(full, 1)) {
+		t.Errorf("到了封顶 %+v, 应算到了阈值", full)
 	}
 }

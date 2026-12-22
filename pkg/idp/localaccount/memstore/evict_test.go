@@ -47,7 +47,7 @@ func fixedClock(t time.Time) memstore.Option {
 func bump(t *testing.T, s *memstore.Counters, dim localaccount.CounterDimension, key string, times int, at time.Time) {
 	t.Helper()
 	for range times {
-		if _, err := s.BumpCounter(context.Background(), dim, key, at); err != nil {
+		if _, err := s.BumpCounter(context.Background(), dim, key, at, localaccount.CounterDecay{}); err != nil {
 			t.Fatal(err)
 		}
 	}

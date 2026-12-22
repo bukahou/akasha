@@ -59,38 +59,65 @@ func (s *Store) exec(ctx context.Context, query string, args ...any) (int64, err
 	return res.RowsAffected()
 }
 
-// writeThenRead 一条写与随后读回它写的那一行, 在同一个原子区间里 (别的请求插不进两者之间):
+// writeThenRead 一条带条件的 UPDATE 与随后读回它写的那一行, 在同一个原子区间里 (别的请求插不进两者之间):
 // SQLite 是一条带 RETURNING 的语句 (write + " RETURNING " + cols); MySQL 是一个事务, 写先拿到行锁, 读在锁里
 // (read 的条件要定位到同一行)。写没有匹配到任何行时 wrote 为 false、dest 不动。
 func (s *Store) writeThenRead(ctx context.Context, write string, writeArgs []any, cols, read string, readArgs []any, dest ...any) (wrote bool, err error) {
 	if s.d.returning {
-		err := s.db.QueryRowContext(ctx, write+" RETURNING "+cols, writeArgs...).Scan(dest...)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return err == nil, err
+		return s.queryReturning(ctx, write, writeArgs, cols, dest)
 	}
-	// 读已提交: 一致性靠写拿到的行锁, 不靠快照; 可重复读的间隙锁会让并发改唯一索引列 (会话的轮换) 互相死锁
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, write, writeArgs...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		wrote = true
+		return tx.QueryRowContext(ctx, "SELECT "+cols+" "+read+" FOR UPDATE", readArgs...).Scan(dest...)
+	})
+	return wrote && err == nil, err
+}
+
+// upsertThenRead 一条「插入, 已有就更新」与随后读回那一行, 在同一个原子区间里 (做法同 writeThenRead)。写过之后那一行一定在,
+// 所以不看受影响行数: 更新没有改变任何一列时 MySQL 报 0。
+func (s *Store) upsertThenRead(ctx context.Context, upsert string, args []any, cols, read string, readArgs []any, dest ...any) error {
+	if s.d.returning {
+		wrote, err := s.queryReturning(ctx, upsert, args, cols, dest)
+		if err == nil && !wrote {
+			return errors.New("插入或更新没有交回那一行")
+		}
+		return err
+	}
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, upsert, args...); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT "+cols+" "+read+" FOR UPDATE", readArgs...).Scan(dest...)
+	})
+}
+
+func (s *Store) queryReturning(ctx context.Context, write string, args []any, cols string, dest []any) (bool, error) {
+	err := s.db.QueryRowContext(ctx, write+" RETURNING "+cols, args...).Scan(dest...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// inTx 一个读已提交的事务: 一致性靠写拿到的行锁, 不靠快照; 可重复读的间隙锁会让并发改唯一索引列 (会话的轮换) 互相死锁。
+func (s *Store) inTx(ctx context.Context, f func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	res, err := tx.ExecContext(ctx, write, writeArgs...)
-	if err != nil {
-		return false, err
+	if err := f(tx); err != nil {
+		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if n == 0 {
-		return false, tx.Commit()
-	}
-	if err := tx.QueryRowContext(ctx, "SELECT "+cols+" "+read+" FOR UPDATE", readArgs...).Scan(dest...); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
+	return tx.Commit()
 }
 
 // 时刻存成 UTC 的 Unix 秒 (整数)。列里的值都是整秒 E, 与任意时刻 t 比较时: E > t ⇔ E > floor(t) (写入与「未过期」
