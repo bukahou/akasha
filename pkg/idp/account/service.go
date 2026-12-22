@@ -6,24 +6,14 @@ package account
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
-	"regexp"
-	"strings"
 )
 
 var ErrUserBanned = errors.New("账号已封禁")
-
-// NoUsername 给不用用户名的应用: 当 Policy.Username 用, 新账号的用户名一律为空 (账号存储要让多个空用户名
-// 不撞唯一约束)。
-func NoUsername(context.Context, UpstreamIdentity, func(string) (bool, error)) (string, error) {
-	return "", nil
-}
 
 // ErrNotAdmitted 账号策略不准这个新的上游身份建号 (Policy.Admit 返回 false)。
 var ErrNotAdmitted = errors.New("账号策略不准这个上游身份建号")
@@ -52,7 +42,7 @@ type Service struct {
 // 并发首登复用先建好的账号; 每次登录刷新资料; 不可用的账号不放行。
 type Policy struct {
 	// Username 给新账号起用户名。taken 查一个用户名是否已被占用 (账号存储的 ExistsUsername)。
-	// 返回空串 = 这个应用不用用户名。nil = 默认: 邮箱前缀或名字 → 清洗 → 冲突时加 4 位随机数字
+	// 返回空串 = 这个应用不用用户名 (NoUsername)。nil = GenerateUsername: 邮箱前缀或名字 → 清洗 → 冲突时加随机数字
 	Username func(ctx context.Context, id UpstreamIdentity, taken func(username string) (bool, error)) (string, error)
 	// Admit 新的上游身份准不准建号 (已关联的身份不再问)。返回 false 时这次登录以 ErrNotAdmitted 失败,
 	// 什么都不写。nil = 都准
@@ -140,7 +130,9 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	if err != nil {
 		return nil, false, err
 	}
-	profile := profileFrom(id, username)
+	given := cleanUpstreamProfile(id)
+	s.logUnusable(ctx, given, id.Provider)
+	profile := newProfile(given, username)
 	internalID, random, err := s.stableKeyFor(ctx, id)
 	if err != nil {
 		return nil, false, err
@@ -158,7 +150,7 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	fi := &FederatedIdentity{
 		Provider: id.Provider,
 		Subject:  id.Subject,
-		Email:    id.Email,
+		Email:    profile.Email,
 	}
 	err = s.repo.CreateUserWithIdentity(ctx, user, fi)
 	if errors.Is(err, ErrInternalIDTaken) && !random {
@@ -170,7 +162,7 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 			if user.InternalID, err = NewRandomInternalID(); err != nil {
 				return nil, false, err
 			}
-			fi = &FederatedIdentity{Provider: id.Provider, Subject: id.Subject, Email: id.Email}
+			fi = &FederatedIdentity{Provider: id.Provider, Subject: id.Subject, Email: profile.Email}
 			err = s.repo.CreateUserWithIdentity(ctx, user, fi)
 		}
 	}
@@ -211,10 +203,11 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 
 // username 新账号的用户名: 账号策略给了就用它的, 否则用默认算法。
 func (s *Service) username(ctx context.Context, id UpstreamIdentity) (string, error) {
-	if s.policy.Username == nil {
-		return s.generateUsername(ctx, id)
+	generate := s.policy.Username
+	if generate == nil {
+		generate = GenerateUsername
 	}
-	return s.policy.Username(ctx, id, func(name string) (bool, error) { return s.repo.ExistsUsername(ctx, name) })
+	return generate(ctx, id, func(name string) (bool, error) { return s.repo.ExistsUsername(ctx, name) })
 }
 
 // notifySignIn 调账号策略的登录通知; 它 panic 时拦下并留痕, 不影响这次登录。
@@ -237,6 +230,7 @@ var errNoUserIDWritten = errors.New("联邦建号失败: 账号存储没有写�
 const (
 	eventProfileUpdated      = "account.profile_updated"
 	eventProfileUpdateFailed = "account.profile_update_failed"
+	eventProfileUnusable     = "account.profile_unusable"
 	eventNotAdmitted         = "account.not_admitted"
 	eventOnSignInPanicked    = "account.on_sign_in_panicked"
 	eventStableKeyRandomized = "account.stable_key_randomized"
@@ -272,46 +266,4 @@ func (s *Service) loadActiveUser(ctx context.Context, userID UserID) (*User, err
 func DeriveInternalID(provider, upstreamSubject string) string {
 	sum := sha256.Sum256([]byte(provider + "\x00" + upstreamSubject))
 	return hex.EncodeToString(sum[:])
-}
-
-// generateUsername 基名(邮箱前缀/上游名) → 清洗 → 冲突加 4 位随机后缀, 重试 3 次。
-// 随机而非递增: 防枚举猜账号 + 防并发抢同一后缀。
-func (s *Service) generateUsername(ctx context.Context, id UpstreamIdentity) (string, error) {
-	base := id.Name
-	if id.Email != "" {
-		base = strings.SplitN(id.Email, "@", 2)[0]
-	}
-	base = sanitizeUsername(base)
-	if base == "" {
-		base = id.Provider + "_user"
-	}
-
-	if taken, err := s.repo.ExistsUsername(ctx, base); err != nil {
-		return "", err
-	} else if !taken {
-		return base, nil
-	}
-	for range 3 {
-		n, err := rand.Int(rand.Reader, big.NewInt(10000))
-		if err != nil {
-			return "", err
-		}
-		candidate := fmt.Sprintf("%s_%04d", base, n.Int64())
-		if taken, err := s.repo.ExistsUsername(ctx, candidate); err != nil {
-			return "", err
-		} else if !taken {
-			return candidate, nil
-		}
-	}
-	return "", errors.New("用户名生成冲突次数过多, 请重试登录")
-}
-
-var usernameCleaner = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-
-func sanitizeUsername(raw string) string {
-	cleaned := usernameCleaner.ReplaceAllString(raw, "")
-	if len(cleaned) > 32 {
-		cleaned = cleaned[:32]
-	}
-	return cleaned
 }

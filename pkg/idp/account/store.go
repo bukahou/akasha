@@ -24,6 +24,9 @@ type Store interface {
 	ExistsUsername(ctx context.Context, username string) (bool, error)
 	// CreateUserWithIdentity 在【一个事务里】建用户与上游身份关联, 成功后 u.ID 与 fi.UserID 是新用户的编号。
 	// 任一步失败 (含撞唯一约束) 两行都不留, 返回错误 —— 并发首登时由 Service 重查一次。
+	//
+	// 交来的资料不超过 MaxEmailLength、MaxNameLength、MaxAvatarURLLength 个字 (库收拾过), 库起的用户名不超过
+	// MaxUsernameLength 个字: 列至少要有这么宽, 否则资料长的人建不成号。UpdateProfile 收到的资料同样。
 	CreateUserWithIdentity(ctx context.Context, u *User, fi *FederatedIdentity) error
 	// UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。
 	UpdateProfile(ctx context.Context, userID UserID, p Profile) error
