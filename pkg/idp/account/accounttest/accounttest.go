@@ -5,6 +5,8 @@
 // 编号原样存取。开注销时存储另实现 account.Eraser, 它的契约是 RunEraser。任何实现都跑同一组断言: 库里跑内存实现, akasha 外壳用它的数据库实现对着
 // 真实数据库跑。
 //
+// 按上游身份找人要逐字节比较 (不分大小写的排序规则会让一个人登进另一个人的账号)。
+//
 // 用例写入的用户, 用户名与上游编号都以 Env.Tag 开头 (库可能是共用的, 靠它隔离与清理; Env.NoUsernames 的存储没有
 // 用户名, 按上游编号清理); 上游名固定是 Provider。
 package accounttest
@@ -12,6 +14,7 @@ package accounttest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -98,6 +101,13 @@ func Run(t *testing.T, newEnv NewEnv) {
 		}
 		if ok, err := e.Store.ExistsUsername(ctx, e.Tag+"-never"); ok || err != nil {
 			t.Errorf("没有的用户名: (%v, %v), 期望 (false, nil)", ok, err)
+		}
+	})
+
+	t.Run("上游身份按逐字节比较: 形近的编号是另一个人", func(t *testing.T) {
+		e := newEnv(t)
+		for _, problem := range lookalikeProblems(ctx, e) {
+			t.Error(problem)
 		}
 	})
 
@@ -273,4 +283,40 @@ func (e Env) newUser(label string) (*account.User, *account.FederatedIdentity) {
 		Email:    email,
 	}
 	return u, fi
+}
+
+// lookalikeProblems 建一个上游编号以 x 结尾的账号, 再问只差大小写、重音、全半角的编号: 都要查不到, 并且能各自建号。
+// 返回不合约定之处; 问 x 本身要查得到 (否则「查不到」说明不了什么)。
+func lookalikeProblems(ctx context.Context, e Env) []string {
+	var problems []string
+	report := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	create := func(suffix, label string) (*account.FederatedIdentity, error) {
+		u, fi := e.newUser("lookalike-" + label) // 用户名与稳定键各不相同: 只看上游编号这一列怎么比较
+		fi.Subject = e.Tag + "-lookalike-" + suffix
+		return fi, e.Store.CreateUserWithIdentity(ctx, u, fi)
+	}
+	original, err := create("x", "original")
+	if err != nil {
+		return []string{fmt.Sprintf("建号: %v", err)}
+	}
+	if got, err := e.Store.GetIdentity(ctx, Provider, original.Subject); err != nil || got == nil || got.UserID != original.UserID {
+		return []string{fmt.Sprintf("用原来的编号 %q 查到 (%+v, %v), 期望刚建的账号", original.Subject, got, err)}
+	}
+	for label, suffix := range map[string]string{"upper": "X", "accent": "\u1e8d", "fullwidth": "\uff58"} {
+		subject := e.Tag + "-lookalike-" + suffix
+		if got, err := e.Store.GetIdentity(ctx, Provider, subject); err != nil || got != nil {
+			report("只建了 %q, 问 %q 却得到 (%+v, %v), 期望 (nil, nil): provider 与 subject 要按字节比较的排序规则, 否则一个人会登进另一个人的账号",
+				original.Subject, subject, got, err)
+			continue
+		}
+		fi, err := create(suffix, label)
+		if err != nil {
+			report("上游编号 %q 建不成号 (%v): 它与 %q 是两个人", subject, err, original.Subject)
+			continue
+		}
+		if got, err := e.Store.GetIdentity(ctx, Provider, subject); err != nil || got == nil || got.UserID != fi.UserID || got.Subject != subject {
+			report("%q 查到 (%+v, %v), 期望它自己的账号 %q", subject, got, err, fi.UserID)
+		}
+	}
+	return problems
 }

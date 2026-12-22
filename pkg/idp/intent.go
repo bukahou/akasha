@@ -197,7 +197,7 @@ func (a *accountSide) handleIntent(w http.ResponseWriter, r *http.Request, provi
 // completeReauth 上游再认证: 回来的上游身份要绑在这个账号上。
 func (a *accountSide) completeReauth(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string,
 	userID account.UserID, fail func(kind, reason string, userID account.UserID, detail string) bool) bool {
-	fi, err := a.store.GetIdentity(r.Context(), id.Provider, id.Subject)
+	fi, err := account.FindIdentity(r.Context(), a.store, id.Provider, id.Subject)
 	switch {
 	case err != nil:
 		return fail(federation.IntentReauth, federation.ReasonInternal, userID, err.Error())

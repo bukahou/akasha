@@ -124,7 +124,7 @@ func (s *Service) SignInWithUpstream(ctx context.Context, id UpstreamIdentity) (
 // resolve ResolveUpstreamIdentity 的三步; created = 这次新建了账号。
 func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool, error) {
 	// ① 老门客: 身份已关联。资料按这次上游给的刷新 (用户名除外)
-	if fi, err := s.repo.GetIdentity(ctx, id.Provider, id.Subject); err != nil {
+	if fi, err := FindIdentity(ctx, s.repo, id.Provider, id.Subject); err != nil {
 		return nil, false, err
 	} else if fi != nil {
 		u, err := s.loadActiveUserWithProfile(ctx, fi.UserID, id)
@@ -164,7 +164,7 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	if errors.Is(err, ErrInternalIDTaken) && !random {
 		// 派生的稳定键已属于别的用户: 并发首登 (同一个身份, 先来者已经建好) 先按下面的重查认出来;
 		// 不是的话, 是这个身份从原账号解绑之后又来登录 —— 改用随机值再建一次 (见 stablekey.go)
-		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing == nil {
+		if existing, qerr := FindIdentity(ctx, s.repo, id.Provider, id.Subject); qerr == nil && existing == nil {
 			s.log().InfoContext(ctx, "派生的稳定键已被占用, 改用随机值建号", "event", eventStableKeyRandomized,
 				"provider", id.Provider, "reason", "taken")
 			if user.InternalID, err = NewRandomInternalID(); err != nil {
@@ -190,10 +190,14 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 		// 重查可能查不到, 请求以错误结束。
 		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
 		// 同一套补偿逻辑照样成立。
-		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
+		existing, qerr := FindIdentity(ctx, s.repo, id.Provider, id.Subject)
+		if qerr == nil && existing != nil {
 			s.log().InfoContext(ctx, "并发首登, 复用另一请求建好的账号", "provider", id.Provider)
 			u, err := s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 			return u, false, err
+		}
+		if qerr != nil {
+			return nil, false, fmt.Errorf("联邦建号失败: %w (重查上游身份也失败了: %w)", err, qerr)
 		}
 		return nil, false, fmt.Errorf("联邦建号失败: %w", err)
 	}

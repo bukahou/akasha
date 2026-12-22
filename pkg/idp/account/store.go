@@ -1,6 +1,9 @@
 package account
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Store 账号的存储: 用户与上游身份关联 (akasha 的实现是 users 与 federated_identities 两张表)。
 // Service 与协议层只经它读写账号; 规则 (不认亲、一个上游身份一个账号、并发首登复用、资料刷新)
@@ -10,6 +13,10 @@ import "context"
 // 不留作"以后可能有用": 一个现成的按邮箱查用户的方法, 就是在给恢复邮箱认亲留门。
 type Store interface {
 	// GetIdentity 按 (provider, subject) 找上游身份关联; 没有返回 nil 与 nil。
+	//
+	// 逐字节比较: 大小写、重音、全半角不同就是另一个人。数据库默认的排序规则常常不分这些 (例如 MySQL 8 的
+	// utf8mb4_0900_ai_ci), 这两列要指定按字节比较的 (utf8mb4_0900_bin、VARBINARY)。交回的 Provider 与 Subject 必须是
+	// 存着的值: 库逐字节核对它们与问的相同, 不同就以 ErrIdentityMismatch 失败 (不登进别人的账号)。
 	GetIdentity(ctx context.Context, provider, subject string) (*FederatedIdentity, error)
 	// GetUserByID 按用户编号取用户; 没有返回 nil 与 nil。
 	GetUserByID(ctx context.Context, id UserID) (*User, error)
@@ -20,4 +27,25 @@ type Store interface {
 	CreateUserWithIdentity(ctx context.Context, u *User, fi *FederatedIdentity) error
 	// UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。
 	UpdateProfile(ctx context.Context, userID UserID, p Profile) error
+}
+
+// IdentityFinder 按上游身份找关联 (Store 与 IdentityLinker 都满足)。
+type IdentityFinder interface {
+	GetIdentity(ctx context.Context, provider, subject string) (*FederatedIdentity, error)
+}
+
+// ErrIdentityMismatch 存储取回的上游身份不是问的那一个 (多半是表的排序规则不按字节比较, 见 Store.GetIdentity)。
+var ErrIdentityMismatch = errors.New("存储取回的上游身份与要找的不同 (provider 与 subject 要按字节比较)")
+
+// FindIdentity 按 (provider, subject) 找上游身份关联, 并核对交回的就是问的那一个 (逐字节); 没有返回 nil 与 nil,
+// 不同返回 ErrIdentityMismatch。按上游身份认人的地方都走它, 不直接用存储交回的那一行。
+func FindIdentity(ctx context.Context, finder IdentityFinder, provider, subject string) (*FederatedIdentity, error) {
+	fi, err := finder.GetIdentity(ctx, provider, subject)
+	if err != nil || fi == nil {
+		return nil, err
+	}
+	if fi.Provider != provider || fi.Subject != subject {
+		return nil, ErrIdentityMismatch
+	}
+	return fi, nil
 }

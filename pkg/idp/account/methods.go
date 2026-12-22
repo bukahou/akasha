@@ -59,7 +59,7 @@ func LinkIdentity(ctx context.Context, linker IdentityLinker, userID UserID, fi 
 		return false, errors.New("绑定上游身份要带用户编号、上游名与上游编号")
 	}
 	owner := func() (UserID, error) {
-		got, err := linker.GetIdentity(ctx, fi.Provider, fi.Subject)
+		got, err := FindIdentity(ctx, linker, fi.Provider, fi.Subject)
 		if err != nil {
 			return "", fmt.Errorf("查上游身份的归属: %w", err)
 		}
