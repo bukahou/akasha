@@ -65,7 +65,10 @@ func CORS(routes Routes, next http.Handler) http.Handler {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", "*")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			// MCP-Protocol-Version: MCP 客户端取发现文档、换令牌时带的头, 不在里面预检就不通过
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version")
+			// 不列出来, 浏览器里的脚本就读不到这两个头: 认证为什么失败、限流之后多久再来
+			h.Set("Access-Control-Expose-Headers", "WWW-Authenticate, Retry-After")
 			h.Set("Access-Control-Max-Age", "3600")
 			// 预检请求就此结束, 不必进业务 handler
 			if r.Method == http.MethodOptions {
