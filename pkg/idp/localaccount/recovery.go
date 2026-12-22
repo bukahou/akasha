@@ -2,6 +2,9 @@ package localaccount
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -54,10 +57,11 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	}
 	locale := a.locale(ctx)
 	a.background(ctx, audit.Event{Kind: audit.VerificationSendFailed, UserID: userID, Reason: string(messages.PurposeRecoverPassword)}, func(ctx context.Context) error {
-		if ok, err := a.recoverable(ctx, userID); err != nil || !ok {
+		mark, err := a.recoverable(ctx, userID)
+		if err != nil || mark == "" {
 			return err
 		}
-		code, err := a.codes.Issue(ctx, string(messages.PurposeRecoverPassword), string(userID), address)
+		code, err := a.codes.Issue(ctx, string(messages.PurposeRecoverPassword), string(userID), recoveryPayload(mark, address))
 		if err != nil {
 			return err
 		}
@@ -66,18 +70,40 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	return nil
 }
 
-// recoverable 这个账号能不能找回: 可用, 而且已经有口令 (认得出的哈希; 参数过大、凭它登录不了的也算)。在请求之外调:
-// 只在找到账号时才做的读取不能放在请求路径上。
-func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (bool, error) {
+// recoverable 这个账号能找回时返回此刻那份口令的指纹 (记进找回码): 账号可用, 而且已经有口令 (认得出的哈希; 参数过大、
+// 凭它登录不了的也算)。不能找回时为空串。在请求之外调: 只在找到账号时才做的读取不能放在请求路径上。
+func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (string, error) {
 	user, err := a.cfg.Users.GetLocalUser(ctx, userID)
 	if err != nil || !user.Usable() {
-		return false, err
+		return "", err
 	}
 	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return passwordhash.Recognized(rec.Hash), nil
+	return passwordMark(rec.Hash), nil
+}
+
+// passwordMark 一份口令的指纹: 存着的哈希的 SHA-256。哈希带随机盐, 每次设口令都不同, 设回同一个口令也不同; 登录时把
+// 存量哈希换成当前的也会变。认不出的哈希当成没有口令, 返回空串。
+func passwordMark(hash string) string {
+	if !passwordhash.Recognized(hash) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(hash))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// recoveryPayload 找回码里记着的: 发码时那份口令的指纹, 与发往的地址。两样都不含空白。
+func recoveryPayload(mark, address string) string { return mark + " " + address }
+
+// parseRecoveryPayload 只有一个地址、没有指纹的是 gokit localauth 签的码 (换过来时还在途的): 指纹为空, 不按它判。
+func parseRecoveryPayload(p string) (mark, address string) {
+	mark, address, marked := strings.Cut(p, " ")
+	if !marked {
+		return "", p
+	}
+	return mark, address
 }
 
 // RecoveryCompletion 完成找回。
@@ -93,8 +119,8 @@ type RecoveryCompletion struct {
 // 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于退避中 →
 // throttled → 按地址找人 (找不到、地址没验证过时拿一个不存在的主体照样查一次码:
 // 与码不对同一个回答, 存储调用也一样多) → 验码 (不消费; 码不对计进来源维度) → 码发往的地址仍是这个账号此刻的
-// 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻有口令吗 (发码之后被管理员去掉了 → 与码不对同一个
-// 回答, 什么都不写: 之后只有设定码能设口令) → 口令策略 → 认领码 → 写口令 → 吊销全部会话并推进纪元 →
+// 已验证邮箱 (申请与完成之间地址被换了 → 拒绝) → 账号可用吗 → 账号此刻的口令仍是发码时的那一份吗 (发码之后换过、或被管理员
+// 去掉了 → 与码不对同一个回答, 什么都不写: 口令一换, 之前发的找回码都作废) → 口令策略 → 认领码 → 写口令 → 吊销全部会话并推进纪元 →
 // 清零这个账号在账号维度上的登录计数 (被锁的人找回之后马上能用新口令登录; 来源维度不清) → 通知 (不可关)。
 func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*Step, error) {
 	a := r.a
@@ -128,7 +154,8 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
-	if proof.Payload != info.Value {
+	mark, sentTo := parseRecoveryPayload(proof.Payload)
+	if sentTo != info.Value {
 		a.emit(ctx, audit.Event{Kind: audit.RecoveryAddressChanged, UserID: userID})
 		return nil, invalid
 	}
@@ -139,8 +166,9 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.NewPassword, req.Address, resetByRecovery, "", func() error {
-		return a.claimCode(ctx, a.codes, proof, userID)
+	return a.resetPassword(ctx, user, req.NewPassword, req.Address, codeReset{
+		kind: resetByRecovery, issuedFor: mark,
+		claim: func() error { return a.claimCode(ctx, a.codes, proof, userID) },
 	})
 }
 
@@ -166,12 +194,23 @@ const (
 	resetBySetupCode
 )
 
-// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 找回时账号要有口令 (没有 → invalid_code, 什么都不写; 设定码
-// 可以设第一个口令) → 新口令过完整的策略 → claim (认领码; 认领不到 →
+// codeReset 凭的是哪一种码, 与它自己的条件。
+type codeReset struct {
+	kind resetKind
+	// issuedFor 发码时那份口令的指纹 (只有找回码有): 与此刻的不同 → 码已作废。空 = 码里没记 (gokit 签的), 不比对
+	issuedFor string
+	// verifyAddress 设口令时一并记成已验证的地址 (只有发到邮箱的设定码有)
+	verifyAddress string
+	// claim 认领码 (一次性消费)
+	claim func() error
+}
+
+// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 找回时账号此刻的口令要仍是发码时的那一份 (没有口令、换过 →
+// invalid_code, 什么都不写; 设定码可以设第一个口令) → 新口令过完整的策略 → 认领码 (认领不到 →
 // invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
-func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, kind resetKind, verifyAddress string, claim func() error) (*Step, error) {
+func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain, submitted string, by codeReset) (*Step, error) {
 	ids, err := a.listIdentifiers(ctx, user.ID)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -180,18 +219,18 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
-	hadPassword := passwordhash.Recognized(rec.Hash)
-	if kind == resetByRecovery && !hadPassword {
+	current := passwordMark(rec.Hash)
+	if by.kind == resetByRecovery && (current == "" || by.issuedFor != "" && by.issuedFor != current) {
 		return nil, newError(CodeInvalidCode, "码无效或已过期")
 	}
 	hash, advice, err := a.hashNewPassword(ctx, user.ID, plain, identifierValues(ids))
 	if err != nil {
 		return nil, err
 	}
-	if err := claim(); err != nil {
+	if err := by.claim(); err != nil {
 		return nil, err
 	}
-	if err := a.markEmailVerified(ctx, user.ID, ids, verifyAddress); err != nil {
+	if err := a.markEmailVerified(ctx, user.ID, ids, by.verifyAddress); err != nil {
 		return nil, err
 	}
 	at := a.now()
@@ -202,14 +241,14 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 	a.resetAccountCounters(ctx, user.ID, ids, submitted)
 
 	method := MethodEmailCode
-	if kind == resetByRecovery {
+	if by.kind == resetByRecovery {
 		a.emit(ctx, audit.Event{Kind: audit.PasswordReset, UserID: user.ID, Method: string(MethodEmailCode), Count: revoked})
 		a.notifyUser(ctx, user.ID, messages.NoticeRecoveryCompleted)
 	} else {
 		method = MethodPassword
 		a.emit(ctx, audit.Event{Kind: audit.SetupCodeAccepted, UserID: user.ID, Count: revoked})
 		notice, kindEvent := messages.NoticePasswordSet, audit.PasswordInitialized
-		if hadPassword {
+		if current != "" {
 			notice, kindEvent = messages.NoticePasswordChanged, audit.PasswordReset
 		}
 		a.emit(ctx, audit.Event{Kind: kindEvent, UserID: user.ID})

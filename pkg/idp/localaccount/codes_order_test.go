@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
@@ -54,12 +55,46 @@ func (g *gatedCodes) FindPendingCode(ctx context.Context, purpose, subject strin
 	return rec, hash, found, err
 }
 
-// 同一个码并发用两次: 先认领、后写入 ⇒ 只有一方成功 (另一方 invalid_code, 什么都没写)。
+// gatedPasswords 包一层 PasswordStore: arm 之后, LoadPassword 先读出口令, 再等到 n 个调用都到了才一起返回。
+type gatedPasswords struct {
+	localaccount.PasswordStore
+	mu   sync.Mutex
+	n    int
+	open chan struct{}
+}
+
+func (g *gatedPasswords) arm(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.n, g.open = n, make(chan struct{})
+}
+
+func (g *gatedPasswords) LoadPassword(ctx context.Context, id account.UserID) (localaccount.PasswordRecord, error) {
+	rec, err := g.PasswordStore.LoadPassword(ctx, id)
+	g.mu.Lock()
+	open := g.open
+	if g.n > 0 {
+		if g.n--; g.n == 0 {
+			close(open)
+		}
+	}
+	g.mu.Unlock()
+	if open != nil {
+		select {
+		case <-open:
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return rec, err
+}
+
+// 同一个码并发用两次: 先认领、后写入 ⇒ 只有一方成功 (另一方 invalid_code, 什么都没写)。两方都验过了码、都读到换之前的
+// 口令, 才往下走 (否则慢的一方会先因为口令已换被拒, 走不到认领)。
 func TestCodes_同一个码并发只能用一次(t *testing.T) {
-	var gc *gatedCodes
+	var gp *gatedPasswords
 	h := newHarness(t, func(c *localaccount.Config) {
-		gc = &gatedCodes{CodeStore: c.Codes}
-		c.Codes = gc
+		gp = &gatedPasswords{PasswordStore: c.Passwords}
+		c.Passwords = gp
 	})
 	h.user("alice", "alice@example.com", strongPassword)
 	ctx := context.Background()
@@ -67,7 +102,7 @@ func TestCodes_同一个码并发只能用一次(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := h.codeFor("alice@example.com")
-	gc.arm(2)
+	gp.arm(2)
 	var ok, invalid atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 2 {

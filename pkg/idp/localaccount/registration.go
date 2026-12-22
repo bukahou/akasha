@@ -277,7 +277,8 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	return a.resetPassword(ctx, user, req.Password, req.Identifier, resetBySetupCode, sentTo, func() error {
-		return a.claimCode(ctx, a.setupCodes, proof, userID)
+	return a.resetPassword(ctx, user, req.Password, req.Identifier, codeReset{
+		kind: resetBySetupCode, verifyAddress: sentTo,
+		claim: func() error { return a.claimCode(ctx, a.setupCodes, proof, userID) },
 	})
 }

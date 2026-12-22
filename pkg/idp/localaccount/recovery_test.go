@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
@@ -276,6 +277,102 @@ func TestRecovery_发码之后口令被去掉(t *testing.T) {
 		t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
 	}
 	step, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: setup.Identifier, Code: setup.Code, Password: "a brand new passphrase"})
+	mustDone(t, step, err, id)
+}
+
+// 发码之后口令换过 (不论从哪条路): 手上的找回码作废, 与码不对同一个回答, 新口令、事件、信都不动。重新申请的码照样能用。
+func TestRecovery_发码之后口令换过(t *testing.T) {
+	const changed, late = "a brand new passphrase", "yet another passphrase"
+	ctx := context.Background()
+	for name, change := range map[string]func(t *testing.T, h *harness, id account.UserID){
+		"本人改口令": func(t *testing.T, h *harness, id account.UserID) {
+			if _, err := h.change(id, strongPassword, changed, ""); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"登录后必须改口令": func(t *testing.T, h *harness, id account.UserID) {
+			rec := h.dir.password(id)
+			rec.MustChange = true
+			if err := h.dir.SavePassword(ctx, id, rec); err != nil {
+				t.Fatal(err)
+			}
+			step, err := h.signIn("alice", strongPassword)
+			if err != nil {
+				t.Fatal(err)
+			}
+			step, err = h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.NewPassword(changed))
+			mustDone(t, step, err, id)
+		},
+		"管理员立即作废旧口令, 本人凭设定码设了新的": func(t *testing.T, h *harness, id account.UserID) {
+			setup, err := h.a.Admin.IssueSetupCode(ctx, localaccount.SetupRequest{UserID: id, Reason: localaccount.SetupReset, Delivery: localaccount.SetupReturn, RevokeNow: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			step, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: setup.Identifier, Code: setup.Code, Password: changed})
+			mustDone(t, step, err, id)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			id := h.user("alice", "alice@example.com", strongPassword)
+			if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+			old := h.codeFor("alice@example.com")
+			change(t, h, id)
+			h.wait()
+			stored, sent := h.dir.password(id), len(h.box.all())
+			h.ev.reset()
+
+			_, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "alice@example.com", Code: old, NewPassword: late})
+			if !errors.Is(err, localaccount.CodeInvalidCode) {
+				t.Fatalf("口令换过之后旧的找回码: %v, 期望 invalid_code", err)
+			}
+			h.wait()
+			if h.dir.password(id) != stored {
+				t.Fatal("旧的找回码换掉了新口令")
+			}
+			if h.ev.has(audit.PasswordReset) || h.ev.has(audit.SessionRevoked) || len(h.box.all()) != sent {
+				t.Fatalf("被拒时什么都不做: 事件 %v, 信 %d → %d", h.ev.kinds(), sent, len(h.box.all()))
+			}
+
+			h.clk.advance(2 * time.Minute)
+			if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+			step, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "alice@example.com", Code: h.codeFor("alice@example.com"), NewPassword: late})
+			mustDone(t, step, err, id)
+		})
+	}
+}
+
+// 登录时把存量哈希换成当前的 (口令没变) 也让手上的找回码作废: 码认的是存着的哈希。本人刚登录成功, 重新申请就有新码。
+func TestRecovery_登录升级了存量哈希(t *testing.T) {
+	ctx := context.Background()
+	legacy, err := bcrypt.GenerateFromPassword([]byte(strongPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t)
+	id := h.dir.add("bob", "bob@example.com", true, string(legacy))
+	start := func() string {
+		t.Helper()
+		if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "bob@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		return h.codeFor("bob@example.com")
+	}
+	old := start()
+	step, err := h.signIn("bob", strongPassword)
+	mustDone(t, step, err, id)
+	if h.dir.password(id).Hash == string(legacy) {
+		t.Fatal("登录应把存量哈希换成当前的 (这条测试的前提)")
+	}
+	if _, err := h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: old, NewPassword: "a brand new passphrase"}); !errors.Is(err, localaccount.CodeInvalidCode) {
+		t.Fatalf("哈希换过之后旧的找回码: %v, 期望 invalid_code", err)
+	}
+	h.clk.advance(2 * time.Minute)
+	step, err = h.a.Recovery.Complete(ctx, localaccount.RecoveryCompletion{Address: "bob@example.com", Code: start(), NewPassword: "a brand new passphrase"})
 	mustDone(t, step, err, id)
 }
 
