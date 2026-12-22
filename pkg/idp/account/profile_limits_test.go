@@ -68,6 +68,7 @@ func TestProfile_放不下的资料不挡住第一次登录(t *testing.T) {
 		"头像不是 http(s)": {account.UpstreamIdentity{Name: "A", AvatarURL: "javascript:alert(1)"}, account.Profile{Name: "A"}},
 		"头像是 data 网址":  {account.UpstreamIdentity{Name: "A", AvatarURL: "data:image/png;base64,AAAA"}, account.Profile{Name: "A"}},
 		"头像没有主机":       {account.UpstreamIdentity{Name: "A", AvatarURL: "https:///x.png"}, account.Profile{Name: "A"}},
+		"头像是别的协议":      {account.UpstreamIdentity{Name: "A", AvatarURL: "ftp://img.example.test/x.png"}, account.Profile{Name: "A"}},
 		"头像是相对地址":      {account.UpstreamIdentity{Name: "A", AvatarURL: "/x.png"}, account.Profile{Name: "A"}},
 		"头像是明文 http":   {account.UpstreamIdentity{Name: "A", AvatarURL: "http://img.example.test/x.png"}, account.Profile{Name: "A", AvatarURL: "http://img.example.test/x.png"}},
 		"名字过长 (多字节)":   {account.UpstreamIdentity{Name: strings.Repeat("名", 129)}, account.Profile{Name: strings.Repeat("名", 128)}},

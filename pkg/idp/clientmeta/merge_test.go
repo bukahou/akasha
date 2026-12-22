@@ -13,14 +13,17 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/ratelimit"
 )
 
-// gatedServer 收到请求后等 release 关掉才回答的客户端文档服务器。
-func gatedServer(t *testing.T, status int) (srv *clientmetatest.Server, entered chan struct{}, release chan struct{}) {
+// gatedServer 收到请求后等 release 被调才回答的客户端文档服务器 (测试半路失败时也会放行, 免得关服务器时一直等)。
+func gatedServer(t *testing.T, status int) (srv *clientmetatest.Server, entered chan struct{}, release func()) {
 	t.Helper()
 	srv = clientmetatest.NewServer(t)
-	entered, release = make(chan struct{}, 100), make(chan struct{})
+	entered = make(chan struct{}, 100)
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
 	srv.Handle(func(w http.ResponseWriter, _ *http.Request) {
 		entered <- struct{}{}
-		<-release
+		<-gate
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(validDoc))
@@ -90,7 +93,7 @@ func TestDirectory_并发请求合并成一次取文档(t *testing.T) {
 			for range 9 {
 				results = append(results, d.join(t, t.Context(), testDocURL))
 			}
-			close(release)
+			release()
 			var first findResult
 			for i, ch := range results {
 				got := await(t, "等着的请求", ch)
@@ -118,7 +121,7 @@ func TestDirectory_不同的客户端各取各的(t *testing.T) {
 	a, b := d.findAsync(t.Context(), testDocURL), d.findAsync(t.Context(), testDocURL+"-other")
 	<-entered
 	<-entered
-	close(release)
+	release()
 	await(t, "第一个客户端", a)
 	await(t, "第二个客户端", b)
 	if srv.Hits() != 2 {
@@ -140,7 +143,7 @@ func TestDirectory_一个请求取消不影响别人(t *testing.T) {
 		t.Errorf("取消了的等待者得到 (%v, %v)", got.client, got.err)
 	}
 	cancelLeader()
-	close(release)
+	release()
 	if got := await(t, "没取消的等待者", staying); got.err != nil || got.client == nil {
 		t.Errorf("去取的那个请求取消之后, 等着的得到 (%v, %v)", got.client, got.err)
 	}
