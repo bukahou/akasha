@@ -50,21 +50,21 @@ func TestSetup_没验证的邮箱只认发到它的邀请(t *testing.T) {
 	h := newHarness(t, emailOnly)
 	ctx := context.Background()
 	id := h.dir.add("", "dave@example.com", false, "")
-	code, err := localaccount.IssueSetupCodeForTest(ctx, h.a, id)
+	code, err := localaccount.IssueSetupCodeToForTest(ctx, h.a, id, localaccount.SetupInvite, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "dave@example.com", Code: code, Password: strongPassword}); !errors.Is(err, localaccount.CodeInvalidCode) {
 		t.Fatalf("不是发到这个地址的码 (交回给管理员的) 不认: %v", err)
 	}
-	reset, err := localaccount.IssueSetupCodeWithPayloadForTest(ctx, h.a, id, "reset dave@example.com")
+	reset, err := localaccount.IssueSetupCodeToForTest(ctx, h.a, id, localaccount.SetupReset, "dave@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.a.Registration.AcceptSetup(ctx, localaccount.SetupAcceptance{Identifier: "dave@example.com", Code: reset, Password: strongPassword}); !errors.Is(err, localaccount.CodeInvalidCode) {
 		t.Fatalf("发到这个地址的重置 (不是邀请) 也不认: %v", err)
 	}
-	invite, err := localaccount.IssueSetupCodeWithPayloadForTest(ctx, h.a, id, "invite dave@example.com")
+	invite, err := localaccount.IssueSetupCodeToForTest(ctx, h.a, id, localaccount.SetupInvite, "dave@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}

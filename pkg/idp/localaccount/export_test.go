@@ -19,13 +19,17 @@ func HashPasswordForTest(ctx context.Context, a *Accounts, plain string) (string
 
 // IssueSetupCodeForTest 给一个账号签一个设定码 (不经管理面: 不要求账号可用、不发事件)。
 func IssueSetupCodeForTest(ctx context.Context, a *Accounts, userID account.UserID) (string, error) {
-	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), "")
+	return IssueSetupCodeToForTest(ctx, a, userID, SetupReset, "")
 }
 
 // HashWorkForTest 口令哈希到目前为止做过的工作量 (argon2id 的 KiB × 遍数, bcrypt 的轮数)。
 func HashWorkForTest(a *Accounts) (argon, bcrypt uint64) { return a.hasher.Work() }
 
-// IssueSetupCodeWithPayloadForTest 同上, 码里记着给定的附带数据 (原因与发往的地址)。
-func IssueSetupCodeWithPayloadForTest(ctx context.Context, a *Accounts, userID account.UserID, payload string) (string, error) {
-	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), payload)
+// IssueSetupCodeToForTest 同上, 给定原因与发往的地址。
+func IssueSetupCodeToForTest(ctx context.Context, a *Accounts, userID account.UserID, reason SetupReason, to string) (string, error) {
+	mark, err := a.currentPasswordMark(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(userID), setupPayload(reason, mark, to))
 }

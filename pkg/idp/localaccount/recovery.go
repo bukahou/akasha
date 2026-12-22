@@ -2,14 +2,11 @@ package localaccount
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
-	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/passwordhash"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -77,21 +74,7 @@ func (a *Accounts) recoverable(ctx context.Context, userID account.UserID) (stri
 	if err != nil || !user.Usable() {
 		return "", err
 	}
-	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	return passwordMark(rec.Hash), nil
-}
-
-// passwordMark 一份口令的指纹: 存着的哈希的 SHA-256。哈希带随机盐, 每次设口令都不同, 设回同一个口令也不同; 登录时把
-// 存量哈希换成当前的也会变。认不出的哈希当成没有口令, 返回空串。
-func passwordMark(hash string) string {
-	if !passwordhash.Recognized(hash) {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(hash))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return a.currentPasswordMark(ctx, userID)
 }
 
 // recoveryPayload 找回码里记着的: 发码时那份口令的指纹, 与发往的地址。两样都不含空白。
@@ -197,7 +180,7 @@ const (
 // codeReset 凭的是哪一种码, 与它自己的条件。
 type codeReset struct {
 	kind resetKind
-	// issuedFor 发码时那份口令的指纹 (只有找回码有): 与此刻的不同 → 码已作废。空 = 码里没记 (gokit 签的), 不比对
+	// issuedFor 发码时那份口令的指纹, 见 superseded
 	issuedFor string
 	// verifyAddress 设口令时一并记成已验证的地址 (只有发到邮箱的设定码有)
 	verifyAddress string
@@ -205,8 +188,18 @@ type codeReset struct {
 	claim func() error
 }
 
-// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 找回时账号此刻的口令要仍是发码时的那一份 (没有口令、换过 →
-// invalid_code, 什么都不写; 设定码可以设第一个口令) → 新口令过完整的策略 → 认领码 (认领不到 →
+// superseded 发码之后账号的口令变过、这个码已作废。current 是此刻那份口令的指纹 (空 = 此刻没有口令)。
+//   - 找回码: 此刻要有口令, 而且就是发码时的那一份。码里没记指纹的 (gokit 签的) 只看有没有口令
+//   - 设定码: 此刻没有口令时可以设 (邀请、旧口令已被管理员去掉); 有口令时要就是发码时的那一份
+func (c codeReset) superseded(current string) bool {
+	if c.kind == resetByRecovery {
+		return current == "" || c.issuedFor != "" && c.issuedFor != current
+	}
+	return current != "" && c.issuedFor != current
+}
+
+// resetPassword 凭码 (找回码、设定码) 设新口令, 两条路共用: 发码之后口令换过的码已作废 (superseded →
+// invalid_code, 什么都不写) → 新口令过完整的策略 → 认领码 (认领不到 →
 // invalid_code, 什么都不写) → (verifyAddress 不为空时) 把那个地址记成已验证 → 写入 →
 // 吊销这个账号的全部会话并推进纪元 → 清零账号维度的登录计数 (这个账号的各个标识与这次提交的原文; 来源维度不清) →
 // 事件与通知 → 直接登录 (找回记为邮箱验证码; 设定码记为口令, 与注册相同)。
@@ -220,7 +213,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	current := passwordMark(rec.Hash)
-	if by.kind == resetByRecovery && (current == "" || by.issuedFor != "" && by.issuedFor != current) {
+	if by.superseded(current) {
 		return nil, newError(CodeInvalidCode, "码无效或已过期")
 	}
 	hash, advice, err := a.hashNewPassword(ctx, user.ID, plain, identifierValues(ids))

@@ -231,7 +231,7 @@ func sameAddress(a, b string) bool {
 // 顺序: 只看输入的口令规则 (长度、常用口令表、非法字符; 被拒时不碰码, 也不碰任何存储) → 来源维度已处于退避中 →
 // throttled → 按登录名找人 (找不到时拿一个不存在的主体照样查一次码: 与码不对同一个回答,
 // 存储调用也一样多; 邀请发到了还没验证的邮箱时也按那个地址找得到, 见 findSetupAccount) → 验码 (不消费; 码不对计进
-// 来源维度) → 账号可用吗 → 口令策略 → 认领码 → 写口令 →
+// 来源维度) → 账号可用吗 → 发码之后口令换过吗 (换过 → 与码不对同一个回答, 什么都不写) → 口令策略 → 认领码 → 写口令 →
 // 吊销这个账号的全部会话并推进纪元 (原来的口令就此失效) → 清零账号维度的登录计数 → 通知。码是发信送到某个地址的,
 // 那个地址仍是账号的邮箱而还没验证时, 设口令之前把它记成已验证。
 func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance) (*Step, error) {
@@ -262,7 +262,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 	if err != nil {
 		return nil, gate.failed(ctx, err)
 	}
-	reason, sentTo := parseSetupPayload(proof.Payload)
+	reason, mark, sentTo := parseSetupPayload(proof.Payload)
 	if viaUnverified && (reason != SetupInvite || !sameAddress(sentTo, req.Identifier)) {
 		// 按没验证过的邮箱找到的人, 只认发到这个地址的邀请
 		return nil, gate.failed(ctx, invalid)
@@ -278,7 +278,7 @@ func (r *RegistrationFlows) AcceptSetup(ctx context.Context, req SetupAcceptance
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
 	return a.resetPassword(ctx, user, req.Password, req.Identifier, codeReset{
-		kind: resetBySetupCode, verifyAddress: sentTo,
+		kind: resetBySetupCode, issuedFor: mark, verifyAddress: sentTo,
 		claim: func() error { return a.claimCode(ctx, a.setupCodes, proof, userID) },
 	})
 }

@@ -36,7 +36,8 @@ type SetupRequest struct {
 	UserID   account.UserID
 	Reason   SetupReason
 	Delivery SetupDelivery
-	// RevokeNow 立即去掉旧口令并踢掉全部会话、推进纪元 (怀疑被盗时用); 否则旧口令在设定码被用掉之前仍有效
+	// RevokeNow 立即去掉旧口令并踢掉全部会话、推进纪元 (怀疑被盗时用); 否则旧口令在设定码被用掉之前仍有效, 本人在这期间
+	// 自己换了口令 (改口令、找回) 时设定码作废
 	RevokeNow bool
 }
 
@@ -54,10 +55,10 @@ type SetupCode struct {
 }
 
 // IssueSetupCode 生成一次性的设定码 (高强度随机、默认 24 小时; 存法与验证码相同, 一人一码: 重发时旧码作废)。
-// 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设口令 (过完整的口令策略)。
+// 本人凭「登录名 + 码」在 Registration.AcceptSetup 自己设口令 (过完整的口令策略)。发码之后账号的口令换过, 码就作废。
 //
 // 顺序: 账号存在且可用 → (SetupSend) 发信可用、账号有已验证的邮箱 (邀请另可发到还没验证的邮箱) → 有能用来登录的标识
-// → 签发 → (SetupSend) 同步投递
+// → 读此刻的口令 (指纹记进码里) → 签发 → (SetupSend) 同步投递
 // (没配发信 → delivery_unavailable; 投递失败 → delivery_failed) → (RevokeNow) 去掉旧口令、踢掉全部会话并推进纪元 →
 // 事件 → (重置且交回给管理员时) 通知本人。
 func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) (*SetupCode, error) {
@@ -89,7 +90,11 @@ func (o *AdminOperations) IssueSetupCode(ctx context.Context, req SetupRequest) 
 	if out.Identifier = a.setupIdentifier(ids, out.To); out.Identifier == "" {
 		return nil, newError(CodeInvalidRequest, "账号没有能用来登录的标识, 凭设定码设了口令也登录不了")
 	}
-	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), setupPayload(req.Reason, out.To))
+	mark, err := a.currentPasswordMark(ctx, user.ID)
+	if err != nil {
+		return nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	code, err := a.setupCodes.Issue(ctx, string(messages.PurposeSetupPassword), string(user.ID), setupPayload(req.Reason, mark, out.To))
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "签发设定码失败", err)
 	}
@@ -158,17 +163,16 @@ func (a *Accounts) setupIdentifier(ids []IdentifierInfo, sentTo string) string {
 	return unverified
 }
 
-// setupPayload 设定码里记着的: 原因, 与 (发信时) 发往的地址。地址规范化过, 不含空白。
-func setupPayload(reason SetupReason, to string) string {
-	if to == "" {
-		return string(reason)
-	}
-	return string(reason) + " " + to
+// setupPayload 设定码里记着的: 原因, 发码时那份口令的指纹 (空 = 没有口令), 与 (发信时) 发往的地址, 以空格分隔。
+// 三样自己都不含空白 (地址规范化过)。
+func setupPayload(reason SetupReason, mark, to string) string {
+	return string(reason) + " " + mark + " " + to
 }
 
-func parseSetupPayload(p string) (SetupReason, string) {
-	reason, to, _ := strings.Cut(p, " ")
-	return SetupReason(reason), to
+func parseSetupPayload(p string) (reason SetupReason, mark, to string) {
+	r, rest, _ := strings.Cut(p, " ")
+	mark, to, _ = strings.Cut(rest, " ")
+	return SetupReason(r), mark, to
 }
 
 // revokeForSetup RevokeNow: 去掉旧口令 (有的话)、踢掉全部会话并推进纪元。去不掉口令时报错 (怀疑被盗却留着旧口令,

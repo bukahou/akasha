@@ -21,7 +21,7 @@ type Record struct {
 	Purpose string
 	// Subject 归属: 已有用户用用户编号; 注册时用户还不存在, 用地址。
 	Subject string
-	// Payload 附带数据 (如改邮箱时的新地址、找回时发码那一刻的口令指纹与码发往的地址)。
+	// Payload 附带数据 (如改邮箱时的新地址、找回码与设定码里发码那一刻的口令指纹与发往的地址)。
 	Payload   string
 	Attempts  int
 	ExpiresAt time.Time

@@ -2,6 +2,8 @@ package localaccount
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -74,6 +76,25 @@ func rejected(problems []PasswordProblem) *Error {
 	e := newError(CodePasswordRejected, "新口令不符合规则")
 	e.Problems = problems
 	return e
+}
+
+// currentPasswordMark 这个账号此刻那份口令的指纹; 没有口令时为空串。
+func (a *Accounts) currentPasswordMark(ctx context.Context, userID account.UserID) (string, error) {
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return passwordMark(rec.Hash), nil
+}
+
+// passwordMark 一份口令的指纹: 存着的哈希的 SHA-256。找回码与设定码记下发码时的那一份, 口令一换就作废。哈希带随机盐,
+// 每次设口令都不同, 设回同一个口令也不同; 登录时把存量哈希换成当前的也会变。认不出的哈希当成没有口令, 返回空串。
+func passwordMark(hash string) string {
+	if !passwordhash.Recognized(hash) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(hash))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // savePassword 写入新口令 (哈希与修改时刻一起写, MustChange 清掉)。
