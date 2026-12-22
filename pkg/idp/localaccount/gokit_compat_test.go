@@ -144,6 +144,29 @@ func TestGokitCompat_验证码(t *testing.T) {
 	}
 }
 
+// gokit 签的码里没有口令的指纹, 但账号此刻要有口令: 口令已被去掉之后, 在途的找回码不能再设一个。
+func TestGokitCompat_口令已被去掉时在途的找回码无效(t *testing.T) {
+	f := loadGokitFixture(t)
+	ctx := context.Background()
+	h := newHarness(t, func(c *localaccount.Config) {
+		c.Keys = localaccount.KeyRing{Codes: localaccount.KeySet{Current: unhex(t, f.Code.PepperHex)}}
+	})
+	id := h.user("alice", "alice@example.com", strongPassword)
+	if _, err := h.codes.IssueCode(ctx, localaccount.CodeRecord{Purpose: f.Code.Purpose, Subject: f.Code.Subject,
+		Payload: "alice@example.com", ExpiresAt: h.clk.now().Add(10 * time.Minute)}, unhex(t, f.Code.HMACHex)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.dir.RemovePassword(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.recover("alice@example.com", f.Code.Code, "a brand new passphrase")
+	wantCode(t, err, localaccount.CodeInvalidCode)
+	h.ev.wantStaleRejected(t, id, "recover_password")
+	if rec := h.dir.password(id); rec.Hash != "" {
+		t.Fatalf("在途的找回码给没有口令的账号设上了口令: %+v", rec)
+	}
+}
+
 // 计数与限发的键: 与 gokit 写的键逐字相同 (应用沿用原来的表, 正在退避的计数照样生效)。
 func TestGokitCompat_计数与限发的键(t *testing.T) {
 	f := loadGokitFixture(t)

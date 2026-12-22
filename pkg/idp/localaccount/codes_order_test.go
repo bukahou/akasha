@@ -55,18 +55,25 @@ func (g *gatedCodes) FindPendingCode(ctx context.Context, purpose, subject strin
 	return rec, hash, found, err
 }
 
-// gatedPasswords 包一层 PasswordStore: arm 之后, LoadPassword 先读出口令, 再等到 n 个调用都到了才一起返回。
+// gatedPasswords 包一层 PasswordStore: arm 之后, LoadPassword 先读出口令, 再等到 n 个调用都到了才一起返回。saves 数
+// SavePassword 被调了几次 (写没写成都算)。
 type gatedPasswords struct {
 	localaccount.PasswordStore
-	mu   sync.Mutex
-	n    int
-	open chan struct{}
+	saves atomic.Int32
+	mu    sync.Mutex
+	n     int
+	open  chan struct{}
 }
 
 func (g *gatedPasswords) arm(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.n, g.open = n, make(chan struct{})
+}
+
+func (g *gatedPasswords) SavePassword(ctx context.Context, id account.UserID, oldHash string, rec localaccount.PasswordRecord) (bool, error) {
+	g.saves.Add(1)
+	return g.PasswordStore.SavePassword(ctx, id, oldHash, rec)
 }
 
 func (g *gatedPasswords) LoadPassword(ctx context.Context, id account.UserID) (localaccount.PasswordRecord, error) {
@@ -126,6 +133,10 @@ func TestCodes_同一个码并发只能用一次(t *testing.T) {
 	}
 	if !h.ev.has("verification.consume_failed") {
 		t.Fatal("认领输了的一方应发 verification.consume_failed")
+	}
+	// 先认领、后写入: 认领输了的一方走不到写口令那一步
+	if n := gp.saves.Load(); n != 1 {
+		t.Fatalf("写口令被调了 %d 次, 应为 1 次", n)
 	}
 }
 
