@@ -141,8 +141,9 @@ func TestSupervisor_日志带调用栈不带值(t *testing.T) {
 	if entry == nil {
 		t.Fatalf("slog.Default() 里没有 %s 的日志: %s", audit.BackgroundTaskPanicked, logs.String())
 	}
+	// 只认函数名: 内联后的闭包在栈里叫什么, 各版本的 Go 不同
 	stack, _ := entry["stack"].(string)
-	if !strings.Contains(stack, "background.panicky") || entry["task"] != "once" || entry["panic_type"] != "string" {
+	if !strings.Contains(stack, "panicky") || entry["task"] != "once" || entry["panic_type"] != "string" {
 		t.Errorf("日志 %v", entry)
 	}
 	if strings.Contains(logs.String(), "任务里的缺陷") {
