@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,13 +21,16 @@ type OIDCUpstream struct {
 	// 数字、- 与 _; 一个库里不能重复
 	Name string
 	// IdentityKey 交给账号存储的上游身份键 (UpstreamIdentity.Provider; 也参与 internal_id 的派生)。
-	// 空 = Name。沿用已有数据里的键 (例如上游的 issuer 网址) 时填它
+	// 空 = Name。沿用已有数据里的键 (例如上游的 issuer 网址) 时填它。issuer 不同的两个上游不能用同一个键
+	// (编号相同的两个人会登进同一个账号), 装配失败
 	IdentityKey string
-	// IssuerURL 上游的 issuer; 它的发现文档据此取得 (在后台取, 取不到时应用照常启动, 见 OIDCProvider)
+	// IssuerURL 上游的 issuer: https 的绝对地址 (上游就在本机时可以是 http), 不带查询串与片段, 与它发现文档里的 issuer
+	// 逐字节相同。发现文档据此取得 (在后台取并定期重取, 取不到时应用照常启动, 见 OIDCProvider)
 	IssuerURL    string
 	ClientID     string
 	ClientSecret string
-	// Scopes 向上游要的范围; 空 = openid email profile
+	// Scopes 向上游要的范围, 里面要有 openid (没有它上游不签 id_token); 空 = openid email profile。
+	// 邮箱与名字先看 id_token, 里面没有时去取上游的 /userinfo
 	Scopes []string
 	// Prompt 发给上游授权页的 prompt (空 = 不带)
 	Prompt string
@@ -66,7 +72,56 @@ var errCookiePath = errors.New("往返状态 cookie 的 Path 不是回调路径�
 // upstreamName 上游名的形状: 进 URL 路径, 也是日志里的 provider 字段。
 var upstreamName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// Build 按说明与本服务的参数构造上游。不访问网络; 名字、凭证、回调地址不合法时返回错误。
+// 上游配置写错。
+var (
+	// ErrUpstreamIssuer IssuerURL 不是能用的 issuer
+	ErrUpstreamIssuer = errors.New("IssuerURL 要是上游发现文档里的 issuer: https 的绝对地址 (上游就在本机时可以是 http), 不带用户名、查询串与片段")
+	// ErrUpstreamScopes Scopes 里没有 openid
+	ErrUpstreamScopes = errors.New("Scopes 里要有 openid (没有它上游不签 id_token, 谁都登录不了); 不给就是 openid email profile")
+	// ErrSharedIdentityKey 两个上游的身份键相同而 issuer 不同
+	ErrSharedIdentityKey = errors.New("身份键与 issuer 不同的另一个上游相同, 两边编号相同的人会登进同一个账号: 给它们各自的 IdentityKey (空 = Name)")
+)
+
+// checkUpstreamIssuer issuer 的形状。http 只在上游就在本机时允许: 验签的公钥与 client secret 都要经这条连接。
+// 错误里不带地址本身 (可能写着用户名与口令)。
+func checkUpstreamIssuer(issuer string) error {
+	u, err := url.Parse(issuer)
+	switch {
+	case err != nil, u.Hostname() == "", u.User != nil, u.RawQuery != "", u.ForceQuery, strings.Contains(issuer, "#"):
+		return ErrUpstreamIssuer
+	case u.Scheme == "https", u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+		return nil
+	default:
+		return ErrUpstreamIssuer
+	}
+}
+
+// isLoopbackHost 主机就是本机。
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// checkUpstreamScopes 空 = 用默认的 (里面有 openid)。
+func checkUpstreamScopes(scopes []string) error {
+	if len(scopes) == 0 || slices.Contains(strings.Fields(strings.Join(scopes, " ")), "openid") {
+		return nil
+	}
+	return ErrUpstreamScopes
+}
+
+// identityKey 交给账号存储的身份键。
+func (u OIDCUpstream) identityKey() string {
+	if u.IdentityKey != "" {
+		return u.IdentityKey
+	}
+	return u.Name
+}
+
+// Build 按说明与本服务的参数构造上游。不访问网络; 名字、issuer、范围、凭证、回调地址不合法时返回错误。
 func (u OIDCUpstream) Build(host HostSettings) (*OIDCProvider, error) {
 	if !upstreamName.MatchString(u.Name) {
 		return nil, fmt.Errorf("%w: %q", errUpstreamName, u.Name)

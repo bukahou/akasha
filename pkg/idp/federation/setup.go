@@ -28,13 +28,19 @@ func (e *UpstreamSetupError) Unwrap() error { return e.Err }
 var errDuplicateUpstream = errors.New("与前面的上游重名")
 
 // BuildUpstreams 按说明与本服务的参数逐个构造上游 (顺序与 upstreams 相同), 连同按名字查找的注册表。不访问网络。
-// 某个上游构造失败 (名字、凭证、回调地址不合法, 或与前面的重名) 时返回 *UpstreamSetupError。
+// 某个上游构造失败 (名字、issuer、范围、凭证、回调地址不合法, 与前面的重名, 或身份键与 issuer 不同的另一个相同) 时
+// 返回 *UpstreamSetupError。
 func BuildUpstreams(upstreams []OIDCUpstream, host HostSettings) ([]Provider, *Registry, error) {
 	if dups := DuplicateUpstreamNames(upstreams); len(dups) > 0 {
 		return nil, nil, &UpstreamSetupError{Upstream: dups[0], Err: errDuplicateUpstream}
 	}
 	providers := make([]Provider, 0, len(upstreams))
+	byKey := make(map[string]OIDCUpstream, len(upstreams))
 	for _, u := range upstreams {
+		if other, ok := byKey[u.identityKey()]; ok && other.IssuerURL != u.IssuerURL {
+			return nil, nil, &UpstreamSetupError{Upstream: u.Name, Err: fmt.Errorf("%w (身份键 %q, 另一个上游是 %s)", ErrSharedIdentityKey, u.identityKey(), other.Name)}
+		}
+		byKey[u.identityKey()] = u
 		p, err := u.Build(host)
 		if err != nil {
 			return nil, nil, &UpstreamSetupError{Upstream: u.Name, Err: err}

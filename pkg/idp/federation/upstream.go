@@ -179,6 +179,12 @@ func redirectURLOf(s OIDCSettings) (string, error) {
 // newOIDCProvider 校验配置并构造; 不访问网络。配置错误 (凭证、cookie 密钥为空) 在这里
 // 就返回 —— 那种错误重试多少次也不会好, 应当让启动失败。
 func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
+	if err := checkUpstreamIssuer(s.issuerURL); err != nil {
+		return nil, fmt.Errorf("上游 %s: %w", s.name, err)
+	}
+	if err := checkUpstreamScopes(s.scopes); err != nil {
+		return nil, fmt.Errorf("上游 %s: %w", s.name, err)
+	}
 	if s.clientID == "" || s.clientSecret == "" {
 		return nil, fmt.Errorf("%s client 凭证为空", s.name)
 	}
