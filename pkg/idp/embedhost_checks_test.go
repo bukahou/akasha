@@ -71,6 +71,7 @@ func (h *embeddedHost) checkEvents(t *testing.T) {
 	for _, want := range []string{
 		string(audit.UpstreamSignedIn), string(audit.UpstreamFailed) + "/banned",
 		string(audit.ConsentGranted), string(audit.ConsentDenied), string(audit.ConsentRevoked),
+		string(audit.TokenCodeReplayDetected), string(audit.TokenRefreshReplayDetected),
 		string(audit.TokenIssued) + "/authorization_code", string(audit.TokenIssued) + "/refresh_token",
 		string(audit.TokenIssued) + "/authorization_code/resource",
 	} {

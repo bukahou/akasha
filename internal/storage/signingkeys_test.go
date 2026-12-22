@@ -176,3 +176,37 @@ func TestOpen_登记失败(t *testing.T) {
 		t.Errorf("mounted: 登记失败的留痕 %d 条, 期望 1", n)
 	}
 }
+
+// TestOpen_当前公钥已停用 真的数据库上: 换回一把已停用的旧私钥, 启动就失败 (签出的令牌下游都验不过); 去掉停用标记就好。
+// 只认挂载的公钥集时不受影响。
+func TestOpen_当前公钥已停用(t *testing.T) {
+	db := storagetest.OpenMigratedScratchDatabase(t)
+	registry := storage.NewSigningKeyStore(db)
+	old := newRSAKey(t)
+	path := writePrivateKeyFile(t, old)
+	open := func(source keys.KeySetSource) error {
+		_, _, _, err := keys.Open(t.Context(), keys.Settings{PrivateKeyPath: path, Source: source, Registry: registry, Logger: (&logRecorder{}).logger()})
+		return err
+	}
+	if err := open(keys.SourceDatabase); err != nil {
+		t.Fatalf("对照: 没停用时: %v", err)
+	}
+	kid := mustPublicKey(t, &old.PublicKey).Kid
+	if err := db.Exec("UPDATE signing_keys SET retired_at = ? WHERE kid = ?", time.Now().UTC(), kid).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []keys.KeySetSource{keys.SourceDatabase, keys.SourceCompare} {
+		if err := open(source); !errors.Is(err, keys.ErrSigningKeyNotPublished) || !strings.Contains(err.Error(), kid) {
+			t.Errorf("%s: %v, 期望 ErrSigningKeyNotPublished 并写明 kid", source, err)
+		}
+	}
+	if err := open(keys.SourceMounted); err != nil {
+		t.Errorf("只认挂载的: %v", err)
+	}
+	if err := db.Exec("UPDATE signing_keys SET retired_at = NULL WHERE kid = ?", kid).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := open(keys.SourceDatabase); err != nil {
+		t.Errorf("去掉停用标记之后: %v", err)
+	}
+}

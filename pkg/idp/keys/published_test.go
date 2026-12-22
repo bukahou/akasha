@@ -139,6 +139,35 @@ func TestActiveKeySet_请求方断开不算载入失败(t *testing.T) {
 	}
 }
 
+// 同时来的陌生 kid 等同一次载入, 不各开一次。
+func TestActiveKeySet_同时来的陌生kid只载入一次(t *testing.T) {
+	cur := mustPublicKey(t, &testKey().PublicKey)
+	source := &scriptedSource{results: []scriptedLoad{{keys: []PublicKey{cur}}}}
+	clock := newFakeClock()
+	s := newClockedKeySet(t, source, clock)
+	block := make(chan struct{})
+	source.block = block
+	clock.advance(unknownKidMinAge)
+	got := make(chan error, 5)
+	for range cap(got) {
+		go func() {
+			_, err := s.publicKeyByKid(t.Context(), "not-yet-known")
+			got <- err
+		}()
+	}
+	waitFor(t, "载入开始", func() bool { return source.loadCount() == 2 })
+	time.Sleep(50 * time.Millisecond) // 让其余几个也走到等的地方
+	close(block)
+	for range cap(got) {
+		if err := <-got; !errors.Is(err, ErrUnknownKid) {
+			t.Errorf("得到 %v, 期望 ErrUnknownKid", err)
+		}
+	}
+	if n := source.loadCount(); n != 2 {
+		t.Errorf("载入了 %d 次, 期望 2 (打开时一次、这一次)", n)
+	}
+}
+
 // 公钥集取不到最新的: 说「暂时验不了」, 退避期里也一样; 公钥集是新的才说「没见过」。
 func TestVerifyToken_公钥集取不到与令牌不对分得开(t *testing.T) {
 	m := newTestKeys(t)
