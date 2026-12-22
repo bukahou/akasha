@@ -83,23 +83,8 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if got, err := e.Store.GetUserByID(ctx, u2.ID); err != nil || got == nil || *got != *u2 {
 			t.Errorf("第二个账号取回 (%+v, %v), 期望 %+v (没有邮箱与头像的取回空串)", got, err, *u2)
 		}
-	})
-
-	t.Run("没有用户名的存储: 收到用户名不悄悄丢掉", func(t *testing.T) {
-		e := newEnv(t)
-		if !e.NoUsernames {
-			t.Log("Env.NoUsernames 为 false: 建号带用户名, 由上面的「建号」核对")
-			return
-		}
-		u, fi := e.newUser("named")
-		u.Username = fi.Subject
-		if err := e.Store.CreateUserWithIdentity(ctx, u, fi); err != nil {
-			// 报错: 什么都不留
-			e.wantNothingLeft(ctx, t, u)
-			return
-		}
-		if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got == nil || got.Username != u.Username {
-			t.Errorf("收到用户名 %q, 建号成功却取回 (%+v, %v): 要么报错, 要么原样存下", u.Username, got, err)
+		if e.NoUsernames {
+			e.wantUsernameNotDropped(ctx, t)
 		}
 	})
 
@@ -238,6 +223,20 @@ func Run(t *testing.T, newEnv NewEnv) {
 			t.Errorf("再改一次后取回 (%+v, %v), 期望 %+v", got, err, want)
 		}
 	})
+}
+
+// wantUsernameNotDropped 没有用户名的存储收到带用户名的建号: 报错 (什么都不留), 或者原样存下; 不悄悄丢掉。
+func (e Env) wantUsernameNotDropped(ctx context.Context, t *testing.T) {
+	t.Helper()
+	u, fi := e.newUser("named")
+	u.Username = fi.Subject
+	if err := e.Store.CreateUserWithIdentity(ctx, u, fi); err != nil {
+		e.wantNothingLeft(ctx, t, u)
+		return
+	}
+	if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got == nil || got.Username != u.Username {
+		t.Errorf("收到用户名 %q, 建号成功却取回 (%+v, %v): 要么报错, 要么原样存下", u.Username, got, err)
+	}
 }
 
 // wantNothingLeft 建号失败之后, 那个账号 (u 是当时交给存储的) 没有留下来: 用户名没有被占。没有用户名的存储改用稳定键
