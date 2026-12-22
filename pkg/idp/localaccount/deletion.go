@@ -88,7 +88,7 @@ func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hoo
 	case to != "":
 		a.notifyAddress(ctx, userID, to, messages.NoticeAccountDeleted, "")
 	default:
-		detail := "账号没有已验证的邮箱"
+		detail := detailNoAddress
 		if lookupErr != nil {
 			detail = "查不到账号的邮箱: " + lookupErr.Error()
 		}

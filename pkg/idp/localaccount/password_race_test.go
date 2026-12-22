@@ -12,26 +12,28 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// 核对 (旧口令、码) 之后到写入新口令之间隔着泄露检查与一次哈希。这期间口令被别人换了或去掉了, 后写的一方不得盖掉先写的。
+// 核对 (旧口令、码) 之后到写入新口令之间隔着一次哈希 (改口令时还隔着泄露检查)。这期间口令被别人换了或去掉了, 后写的一方不得
+// 盖掉先写的。
 
-// midwayChecker 泄露检查 (在核对之后、写入之前调用): 挂上 then 之后, 下一次检查返回之前先把它跑完 (只跑一次)。
-type midwayChecker struct{ then atomic.Pointer[func()] }
+// midwaySaves 写新口令的那一刻: 挂上 then 之后, 下一次写之前先把它跑完 (只跑一次)。
+type midwaySaves struct {
+	localaccount.PasswordStore
+	then atomic.Pointer[func()]
+}
 
-func (c *midwayChecker) Kind() string { return "midway" }
-
-func (c *midwayChecker) Check(context.Context, string) (localaccount.BreachResult, error) {
+func (c *midwaySaves) SavePassword(ctx context.Context, id account.UserID, oldHash string, rec localaccount.PasswordRecord) (bool, error) {
 	if f := c.then.Swap(nil); f != nil {
 		(*f)()
 	}
-	return localaccount.BreachResult{Verdict: localaccount.BreachClean}, nil
+	return c.PasswordStore.SavePassword(ctx, id, oldHash, rec)
 }
 
-func (c *midwayChecker) next(f func()) { c.then.Store(&f) }
+func (c *midwaySaves) next(f func()) { c.then.Store(&f) }
 
-func midwayHarness(t *testing.T) (*harness, *midwayChecker) {
+func midwayHarness(t *testing.T) (*harness, *midwaySaves) {
 	t.Helper()
-	mid := &midwayChecker{}
-	return newHarness(t, func(c *localaccount.Config) { c.Policy.Password.Breach = mid }), mid
+	mid := &midwaySaves{}
+	return newHarness(t, func(c *localaccount.Config) { mid.PasswordStore, c.Passwords = c.Passwords, mid }), mid
 }
 
 // revokeNow 管理员怀疑被盗: 立即去掉旧口令, 交回一个设定码。

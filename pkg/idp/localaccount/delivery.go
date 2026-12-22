@@ -48,15 +48,14 @@ func (a *Accounts) deliveryReady(ctx context.Context) error {
 	return nil
 }
 
-// locale 这次请求的信用哪种语言 (协商之后的标签)。
+// locale 这次请求的信用哪种语言 (渲染时才协商成模板支持的一种)。
 func (a *Accounts) locale(ctx context.Context) string {
-	l := a.cfg.DefaultLocale
 	if a.cfg.Locale != nil {
 		if got := a.cfg.Locale(ctx); got != "" {
-			l = got
+			return got
 		}
 	}
-	return a.catalog.Locale(l)
+	return a.cfg.DefaultLocale
 }
 
 // background 在请求之外做一件投递的事。failure 是失败时要发的事件 (Detail 填上原因)。名额满了就不做。
@@ -140,11 +139,27 @@ func (a *Accounts) notifyAddress(ctx context.Context, userID account.UserID, to 
 		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: err.Error()})
 		return
 	}
-	locale := a.locale(ctx)
-	a.background(ctx, audit.Event{Kind: audit.EmailNotifyFailed, UserID: userID, Reason: string(n)}, func(ctx context.Context) error {
-		return a.deliver(ctx, messages.Message{Notice: n, To: to, NewAddress: newAddress, Locale: locale})
+	a.notifyLater(ctx, userID, messages.Message{Notice: n, NewAddress: newAddress, Locale: a.locale(ctx)}, func(context.Context, account.UserID) (string, error) { return to, nil })
+}
+
+// notifyLater 在请求之外投递一封通知。调用方已确认发信可用、这种通知没有关。收件地址由 address 在请求之外才取; 没有时发 notify.skipped。
+func (a *Accounts) notifyLater(ctx context.Context, userID account.UserID, m messages.Message, address func(ctx context.Context, userID account.UserID) (string, error)) {
+	a.background(ctx, audit.Event{Kind: audit.EmailNotifyFailed, UserID: userID, Reason: string(m.Notice)}, func(ctx context.Context) error {
+		to, err := address(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("查不到账号的邮箱: %w", err)
+		}
+		if to == "" {
+			a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(m.Notice), Detail: detailNoAddress})
+			return nil
+		}
+		m.To = to
+		return a.deliver(ctx, m)
 	})
 }
+
+// detailNoAddress 通知没发的原因 (notify.skipped 的 Detail)。
+const detailNoAddress = "账号没有已验证的邮箱"
 
 // notifyUser 给账号已验证的邮箱发一封通知 (异步)。账号没有已验证的邮箱 → notify.skipped (应用可以改用站内消息)。
 func (a *Accounts) notifyUser(ctx context.Context, userID account.UserID, n messages.Notice) {
@@ -156,7 +171,7 @@ func (a *Accounts) notifyUser(ctx context.Context, userID account.UserID, n mess
 	case err != nil:
 		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: "查不到账号的邮箱: " + err.Error()})
 	case to == "":
-		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: "账号没有已验证的邮箱"})
+		a.emit(ctx, audit.Event{Kind: audit.NotifySkipped, UserID: userID, Reason: string(n), Detail: detailNoAddress})
 	default:
 		a.notifyAddress(ctx, userID, to, n, "")
 	}

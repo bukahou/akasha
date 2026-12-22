@@ -3,6 +3,7 @@ package localaccount
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
@@ -204,9 +205,10 @@ func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code str
 	return a.saveVerifiedEmail(ctx, st.UserID, proof.Payload)
 }
 
-// allowSend 发码限量 (地址 → 地址每天 → 来源 → 全站); 被拒 → throttled; 留痕降级。
+// allowSend 发码限量 (地址 → 地址每天 → 来源 → 全站); 被拒 → throttled; 留痕降级。地址按小写计: 邮箱服务大多不分大小写,
+// 换着大小写写同一个邮箱不能得到新的名额。
 func (a *Accounts) allowSend(ctx context.Context, purpose messages.Purpose, address string) error {
-	d := attempts.AllowSend(ctx, a.cfg.sendCounters(), a.send, string(purpose), address, a.source(ctx), a.now())
+	d := attempts.AllowSend(ctx, a.cfg.sendCounters(), a.send, string(purpose), strings.ToLower(address), a.source(ctx), a.now())
 	a.emitSendDegraded(ctx, d)
 	if d.Allowed {
 		return nil

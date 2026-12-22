@@ -29,9 +29,12 @@ func (a *Accounts) passwordProblems(plain string, identifiers []string) []Passwo
 	return problems
 }
 
-// precheckNewPassword 凭码设口令的入口 (注册、找回、凭设定码) 在核对码之前先查只看输入的规则: 核对码会先占这个码的
-// 一次尝试名额, 被规则拒掉的新口令不该把码用废。不读存储, 账号在不在走的是同一条路。identifiers 只给请求里本来就有的
-// 标识 (注册时的用户名与邮箱); 要先找到账号才知道的标识与泄露检查仍在核对码之后 (hashNewPassword)。
+// 凭码设口令的三个入口 (注册、找回、凭设定码) 在核对码之前先查新口令: 核对码会先占这个码的一次尝试名额, 不合格的新口令不该把码
+// 用废。先是只看输入的规则 (precheckNewPassword), 再是泄露检查 (checkBreach; 可能是一次外部请求, 找回与凭设定码的放在来源
+// 维度之后)。两样都不读存储, 账号在不在走的是同一条路。
+
+// precheckNewPassword 只看输入的规则。identifiers 只给请求里本来就有的标识 (注册时的用户名与邮箱, 找回的地址, 凭设定码的登录名);
+// 要先找到账号才知道的那些在核对码之后才比 (resetPassword): 码不对就说出「与你的用户名相同」, 等于说出了用户名。
 func (a *Accounts) precheckNewPassword(plain string, identifiers ...string) error {
 	if problems := a.passwordProblems(plain, identifiers); len(problems) > 0 {
 		return rejected(problems)
@@ -39,12 +42,9 @@ func (a *Accounts) precheckNewPassword(plain string, identifiers ...string) erro
 	return nil
 }
 
-// hashNewPassword 新口令: 规则 (长度、常用口令表、与标识相同) → 泄露检查 → 哈希。不写入。
-// 规则不过 → password_rejected (Problems 列出每一个问题); 泄露库命中时按策略拒绝或放行 (放行时提示进 advice)。
-func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, plain string, identifiers []string) (string, *PasswordAdvice, error) {
-	if problems := a.passwordProblems(plain, identifiers); len(problems) > 0 {
-		return "", nil, rejected(problems)
-	}
+// checkBreach 泄露检查: 命中时按策略拒绝 (password_rejected) 或放行 (提示进 advice); 查不了时放行并发事件。
+// userID 是已知这个口令要给谁时的编号 (核对码之前还不知道, 为空)。
+func (a *Accounts) checkBreach(ctx context.Context, userID account.UserID, plain string) (*PasswordAdvice, error) {
 	advice := &PasswordAdvice{}
 	ev := breach.Evaluate(ctx, a.policy.Password.Breach, plain)
 	advice.Checked = ev.Checked
@@ -52,7 +52,7 @@ func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, p
 	case breach.OutcomeBreached:
 		a.emit(ctx, audit.Event{Kind: audit.PasswordBreached, UserID: userID, Count: ev.Count})
 		if a.policy.Password.RejectBreached {
-			return "", nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemBreached, Params: map[string]int{"count": ev.Count}}})
+			return nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemBreached, Params: map[string]int{"count": ev.Count}}})
 		}
 		advice.Breached, advice.BreachCount = true, ev.Count
 	case breach.OutcomeUnavailable:
@@ -62,12 +62,34 @@ func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, p
 		}
 		a.emit(ctx, audit.Event{Kind: audit.PasswordBreachCheckUnavailable, UserID: userID, Detail: detail})
 	}
+	return advice, nil
+}
+
+// hashPassword 哈希一个过了规则的新口令。
+func (a *Accounts) hashPassword(ctx context.Context, userID account.UserID, plain string) (string, error) {
 	hash, err := a.hasher.Hash(ctx, plain)
 	if errors.Is(err, passwordhash.ErrUnusable) {
-		return "", nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemInvalidCharacters}})
+		return "", rejected([]PasswordProblem{{Field: "password", Problem: ProblemInvalidCharacters}})
 	}
 	if err != nil {
-		return "", nil, a.hashError(ctx, userID, err)
+		return "", a.hashError(ctx, userID, err)
+	}
+	return hash, nil
+}
+
+// hashNewPassword 不凭码的几条路 (改口令、登录后的「必须改口令」、启动时建号): 规则 (长度、常用口令表、与标识相同) → 泄露检查 →
+// 哈希。不写入。规则不过 → password_rejected (Problems 列出每一个问题)。
+func (a *Accounts) hashNewPassword(ctx context.Context, userID account.UserID, plain string, identifiers []string) (string, *PasswordAdvice, error) {
+	if err := a.precheckNewPassword(plain, identifiers...); err != nil {
+		return "", nil, err
+	}
+	advice, err := a.checkBreach(ctx, userID, plain)
+	if err != nil {
+		return "", nil, err
+	}
+	hash, err := a.hashPassword(ctx, userID, plain)
+	if err != nil {
+		return "", nil, err
 	}
 	return hash, advice, nil
 }
