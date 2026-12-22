@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
@@ -29,7 +28,7 @@ func newGated(inner localaccount.IdentifierStore, n int) *gatedIdentifiers {
 	return &gatedIdentifiers{IdentifierStore: inner, n: n, open: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (g *gatedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (g *gatedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	g.mu.Lock()
 	g.arrived++
 	if g.arrived == g.n {
@@ -43,7 +42,7 @@ func (g *gatedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount
 		select {
 		case <-ch:
 		case <-time.After(10 * time.Second):
-			return "", localaccount.IdentifierInfo{}, false, errors.New("等齐超时")
+			return localaccount.IdentifierOwner{}, false, errors.New("等齐超时")
 		}
 	}
 	return g.IdentifierStore.FindByIdentifier(ctx, id)

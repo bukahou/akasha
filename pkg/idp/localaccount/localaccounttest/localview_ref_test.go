@@ -51,7 +51,7 @@ func (r *refUserTable) GetLocalUser(_ context.Context, id account.UserID) (*acco
 }
 
 // FindByIdentifier 用户名唯一; 邮箱只认已验证、且只属于一个 (看得见的) 账号的。
-func (r *refUserTable) FindByIdentifier(_ context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (r *refUserTable) FindByIdentifier(_ context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var hits []account.UserID
@@ -66,9 +66,9 @@ func (r *refUserTable) FindByIdentifier(_ context.Context, id localaccount.Ident
 		}
 	}
 	if len(hits) != 1 {
-		return "", localaccount.IdentifierInfo{}, false, nil
+		return localaccount.IdentifierOwner{}, false, nil
 	}
-	return hits[0], localaccount.IdentifierInfo{Kind: id.Kind, Value: id.Value, Verified: true}, true, nil
+	return localaccount.IdentifierOwner{UserID: hits[0], Verified: true}, true, nil
 }
 
 func (r *refUserTable) ListIdentifiers(_ context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {

@@ -18,7 +18,7 @@ func (stubUsers) GetLocalUser(context.Context, account.UserID) (*account.User, e
 
 type stubIdentifiers struct{}
 
-func (stubIdentifiers) FindByIdentifier(context.Context, Identifier) (account.UserID, IdentifierInfo, bool, error) {
+func (stubIdentifiers) FindByIdentifier(context.Context, Identifier) (IdentifierOwner, bool, error) {
 	panic("构造期不该查标识")
 }
 func (stubIdentifiers) ListIdentifiers(context.Context, account.UserID) ([]IdentifierInfo, error) {

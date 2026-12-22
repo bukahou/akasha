@@ -271,22 +271,19 @@ func TestSessions_阳性对照_家族与吊销(t *testing.T) {
 
 // --- 标识
 
-// echoes 按不分大小写找人, 交回的是查询的写法。
-type echoes struct{ *refIdentifiers }
+// neverVerified 按不分大小写找人, 忘了填 Verified。
+type neverVerified struct{ *refIdentifiers }
 
-func (e echoes) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
-	uid, info, found, err := e.refIdentifiers.FindByIdentifier(ctx, localaccount.Identifier{Kind: id.Kind, Value: strings.ToLower(id.Value)})
-	if found {
-		info.Value = id.Value
-	}
-	return uid, info, found, err
+func (e neverVerified) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
+	owner, found, err := e.refIdentifiers.FindByIdentifier(ctx, localaccount.Identifier{Kind: id.Kind, Value: strings.ToLower(id.Value)})
+	return localaccount.IdentifierOwner{UserID: owner.UserID}, found, err
 }
 
-func TestIdentifiers_阳性对照_填回查询值(t *testing.T) {
-	expectRed(t, identifierCases, "交回的是存着的值: 换一种写法找得到人时, info.Value 仍是表里的那一个",
+func TestIdentifiers_阳性对照_忘了填已验证(t *testing.T) {
+	expectRed(t, identifierCases, "换一种写法找得到人时是同一个账号, 找到的都报成验证过的",
 		func(*Clock) IdentifierFixture {
 			r := newRefIdentifiers()
-			return IdentifierFixture{Store: echoes{r}, Seed: r.seed}
+			return IdentifierFixture{Store: neverVerified{r}, Seed: r.seed}
 		},
 		func(*Clock) IdentifierFixture { return identifierFixtureOf(newRefIdentifiers()) })
 }

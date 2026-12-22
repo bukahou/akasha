@@ -105,6 +105,13 @@ func (d *directory) identifiers(id account.UserID) []localaccount.IdentifierInfo
 	return slices.Clone(d.rows[id].ids)
 }
 
+// addIdentifier 给账号另加一条标识 (同一种的也留着)。
+func (d *directory) addIdentifier(id account.UserID, info localaccount.IdentifierInfo) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rows[id].ids = append(d.rows[id].ids, info)
+}
+
 // allIdentifiers 全部账号的标识。
 func (d *directory) allIdentifiers() []localaccount.IdentifierInfo {
 	d.mu.Lock()
@@ -130,12 +137,12 @@ func (d *directory) GetLocalUser(_ context.Context, id account.UserID) (*account
 	return &u, nil
 }
 
-func (d *directory) FindByIdentifier(_ context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (d *directory) FindByIdentifier(_ context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.finds++
 	if d.failFind {
-		return "", localaccount.IdentifierInfo{}, false, errStoreDown
+		return localaccount.IdentifierOwner{}, false, errStoreDown
 	}
 	for uid, r := range d.rows {
 		if d.hidden(r) {
@@ -144,11 +151,11 @@ func (d *directory) FindByIdentifier(_ context.Context, id localaccount.Identifi
 		for _, info := range r.ids {
 			// 守约定: 没验证过的邮箱不拿来找人
 			if info.Kind == id.Kind && info.Value == id.Value && (info.Kind != localaccount.IdentifierEmail || info.Verified) {
-				return uid, info, true, nil
+				return localaccount.IdentifierOwner{UserID: uid, Verified: info.Verified}, true, nil
 			}
 		}
 	}
-	return "", localaccount.IdentifierInfo{}, false, nil
+	return localaccount.IdentifierOwner{}, false, nil
 }
 
 // FindUsersByUnverifiedEmail 按邮箱找人, 没验证过的也算 (UnverifiedEmailFinder)。

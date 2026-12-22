@@ -163,11 +163,11 @@ func (s *IdentifierSettings) ConfirmEmailChange(ctx context.Context, req EmailCh
 // emailFree 地址没有被别的账号占着 (库自己先查: 表里没有唯一约束的应用也挡得住)。已属别的账号 → email_taken
 // (调用方已证明是这个地址的主人, 明说无妨)。
 func (a *Accounts) emailFree(ctx context.Context, userID account.UserID, address string) error {
-	owner, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查询邮箱失败", err)
 	}
-	if found && owner != userID {
+	if found && owner.UserID != userID {
 		return newError(CodeEmailTaken, "邮箱已被占用")
 	}
 	return nil
@@ -216,11 +216,11 @@ func (s *IdentifierSettings) ChangeUsername(ctx context.Context, proof Authentic
 			return err
 		}
 	}
-	owner, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: name})
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: name})
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
 	}
-	if found && owner != user.ID {
+	if found && owner.UserID != user.ID {
 		return newError(CodeUsernameTaken, "用户名已被占用")
 	}
 	if err := a.cfg.Identifiers.SaveIdentifier(ctx, user.ID, IdentifierInfo{Kind: IdentifierUsername, Value: name, Verified: true}); err != nil {

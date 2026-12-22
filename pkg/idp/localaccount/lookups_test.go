@@ -32,7 +32,7 @@ type countedIdentifiers struct {
 	c *callCounter
 }
 
-func (s countedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (s countedIdentifiers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	s.c.hit()
 	return s.IdentifierStore.FindByIdentifier(ctx, id)
 }

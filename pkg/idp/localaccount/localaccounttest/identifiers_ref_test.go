@@ -42,17 +42,17 @@ func (r *refIdentifiers) seed(_ context.Context, username, email string, verifie
 	return id, nil
 }
 
-func (r *refIdentifiers) FindByIdentifier(_ context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (r *refIdentifiers) FindByIdentifier(_ context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for uid, ids := range r.rows {
 		for _, x := range ids {
 			if x.Kind == id.Kind && x.Value == id.Value && (r.leaky || x.Kind != localaccount.IdentifierEmail || x.Verified) {
-				return uid, x, true, nil
+				return localaccount.IdentifierOwner{UserID: uid, Verified: x.Verified}, true, nil
 			}
 		}
 	}
-	return "", localaccount.IdentifierInfo{}, false, nil
+	return localaccount.IdentifierOwner{}, false, nil
 }
 
 func (r *refIdentifiers) ListIdentifiers(_ context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {

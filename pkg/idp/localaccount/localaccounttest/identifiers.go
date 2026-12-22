@@ -26,8 +26,8 @@ func RunIdentifierStore(t *testing.T, factory func(t *testing.T) IdentifierFixtu
 type identifierCase = storeCase[IdentifierFixture]
 
 func findID(ctx context.Context, s localaccount.IdentifierStore, kind localaccount.IdentifierKind, v string) (account.UserID, bool, error) {
-	id, _, found, err := s.FindByIdentifier(ctx, localaccount.Identifier{Kind: kind, Value: v})
-	return id, found, err
+	owner, found, err := s.FindByIdentifier(ctx, localaccount.Identifier{Kind: kind, Value: v})
+	return owner.UserID, found, err
 }
 
 var identifierCases = []identifierCase{
@@ -45,28 +45,27 @@ var identifierCases = []identifierCase{
 		}
 		return nil
 	}},
-	{"交回的是存着的值: 换一种写法找得到人时, info.Value 仍是表里的那一个", func(ctx context.Context, f IdentifierFixture, _ *Clock) error {
+	{"换一种写法找得到人时是同一个账号, 找到的都报成验证过的", func(ctx context.Context, f IdentifierFixture, _ *Clock) error {
 		const name, email = "peggy", "peggy@example.com"
 		id, err := f.Seed(ctx, name, email, true)
 		if err != nil {
 			return err
 		}
 		for _, q := range []struct {
-			kind   localaccount.IdentifierKind
-			stored string
-			asked  []string
+			kind  localaccount.IdentifierKind
+			asked []string
 		}{
-			{localaccount.IdentifierUsername, name, []string{name, "PEGGY", "Peggy", "péggy", "peggy "}},
-			{localaccount.IdentifierEmail, email, []string{email, "Peggy@example.com", "PEGGY@EXAMPLE.COM", "péggy@example.com", "peggy@example.com "}},
+			{localaccount.IdentifierUsername, []string{name, "PEGGY", "Peggy", "péggy", "peggy "}},
+			{localaccount.IdentifierEmail, []string{email, "Peggy@example.com", "PEGGY@EXAMPLE.COM", "péggy@example.com", "peggy@example.com "}},
 		} {
 			for i, v := range q.asked {
-				got, info, found, err := f.Store.FindByIdentifier(ctx, localaccount.Identifier{Kind: q.kind, Value: v})
+				owner, found, err := f.Store.FindByIdentifier(ctx, localaccount.Identifier{Kind: q.kind, Value: v})
 				if err != nil || i == 0 && !found {
 					return failf("找 %q: (%v, %v)", v, found, err)
 				}
-				// 别的写法找不找得到由应用的表定; 找到了就要交回存着的值
-				if found && (got != id || info.Kind != q.kind || info.Value != q.stored || q.kind == localaccount.IdentifierEmail && !info.Verified) {
-					return failf("找 %q 得到 (%q, %+v), 期望账号 %q 与存着的 %q (已验证): 把查询的写法填回去, 别人的信箱就成了这个账号的邮箱", v, got, info, id, q.stored)
+				// 别的写法找不找得到由应用的表定
+				if found && owner != (localaccount.IdentifierOwner{UserID: id, Verified: true}) {
+					return failf("找 %q 得到 %+v, 期望账号 %q、已验证: 报成没验证过的, 这个账号就找不回口令", v, owner, id)
 				}
 			}
 		}

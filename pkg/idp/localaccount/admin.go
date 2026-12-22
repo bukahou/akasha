@@ -146,12 +146,12 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	if username == "" {
 		key = Identifier{Kind: IdentifierEmail, Value: email}
 	}
-	existing, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, key)
+	existing, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, key)
 	if err != nil {
 		return Bootstrapped{}, wrapError(CodeLookupUnavailable, "查询账号失败", err)
 	}
 	if found {
-		return Bootstrapped{UserID: existing}, nil
+		return Bootstrapped{UserID: existing.UserID}, nil
 	}
 	hash, _, err := a.hashNewPassword(ctx, "", req.Password, []string{username, email})
 	if err != nil {
@@ -249,16 +249,16 @@ func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 	keys := []string{id.Value}
 	var userID account.UserID
 	if a.cfg.Identifiers != nil {
-		uid, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, id)
+		owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, id)
 		if err != nil {
 			return wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
 		}
 		if found {
-			ids, err := a.listIdentifiers(ctx, uid)
+			ids, err := a.listIdentifiers(ctx, owner.UserID)
 			if err != nil {
 				return wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
 			}
-			userID, keys = uid, accountCounterKeys(a.policy, uid, ids, id.Value)
+			userID, keys = owner.UserID, accountCounterKeys(a.policy, owner.UserID, ids, id.Value)
 		}
 	}
 	for _, k := range keys {

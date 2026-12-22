@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
@@ -13,7 +12,7 @@ import (
 // Alice、「alice 」也找到 alice。
 type caseInsensitiveNames struct{ localaccount.IdentifierStore }
 
-func (s caseInsensitiveNames) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (s caseInsensitiveNames) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	if id.Kind == localaccount.IdentifierUsername {
 		id.Value = strings.TrimRight(strings.ToLower(id.Value), " ")
 	}

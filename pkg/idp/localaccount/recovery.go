@@ -49,14 +49,15 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	if err := a.allowSend(ctx, messages.PurposeRecoverPassword, address); err != nil {
 		return err
 	}
-	userID, info, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
 	if err != nil {
 		a.emit(ctx, audit.Event{Kind: audit.VerificationSendFailed, Reason: string(messages.PurposeRecoverPassword), Detail: "按地址找人失败: " + err.Error()})
 		return nil
 	}
-	if !found || !info.Verified {
+	if !found || !owner.Verified {
 		return nil
 	}
+	userID := owner.UserID
 	locale := a.locale(ctx)
 	a.background(ctx, audit.Event{Kind: audit.VerificationSendFailed, UserID: userID, Reason: string(messages.PurposeRecoverPassword)}, func(ctx context.Context) error {
 		mark, err := a.recoverable(ctx, userID)
@@ -131,12 +132,13 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 	if err != nil {
 		return nil, err
 	}
-	userID, info, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: address})
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "按地址找人失败", err)
 	}
-	if !found || !info.Verified {
-		userID = ""
+	var userID account.UserID
+	if found && owner.Verified {
+		userID = owner.UserID
 	}
 	// 找不到人时用空编号照样查一次
 	stored, err := a.verifiedEmail(ctx, userID)

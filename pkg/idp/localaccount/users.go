@@ -42,6 +42,13 @@ type IdentifierInfo struct {
 	Verified bool
 }
 
+// IdentifierOwner 一条标识属于哪个账号 (FindByIdentifier 交回的)。
+type IdentifierOwner struct {
+	UserID account.UserID
+	// Verified 查询的那条标识是本应用验证过的 (用户名一律为 true)
+	Verified bool
+}
+
 // IdentifierStore 按标识找人、列出与改写一个账号的标识 (开登录时必填; 开改邮箱、改用户名时还要能写)。
 //
 // 比较规则 (大小写、排序规则) 由应用的表定, 库不在 Go 侧另做一份 (两份规则会漂移)。
@@ -51,9 +58,9 @@ type IdentifierInfo struct {
 type IdentifierStore interface {
 	// FindByIdentifier 找到时 found 为 true; 没有这个标识不是错误。
 	//
-	// info.Value 是表里存着的值, 不要把查询的 id.Value 填回去: 表按忽略大小写、忽略重音的规则比较时 (MySQL 8 的默认排序规则),
-	// 查 àlice@example.com 也找得到 alice@example.com, 填回去就把别人的信箱说成了这个账号的邮箱。从同一行里把列查出来再交回。
-	FindByIdentifier(ctx context.Context, id Identifier) (userID account.UserID, info IdentifierInfo, found bool, err error)
+	// 只交回是谁, 不交回标识的值: 表按忽略大小写、忽略重音的规则比较时 (MySQL 8 的默认排序规则), 查 àlice@example.com 也找得到
+	// alice@example.com, 查询的写法可能是别人的信箱。要用账号存着的地址时, 库一律经 ListIdentifiers 取。
+	FindByIdentifier(ctx context.Context, id Identifier) (owner IdentifierOwner, found bool, err error)
 	// ListIdentifiers 一个账号的全部标识 (表里只有一个邮箱列、一个用户名列的应用返回至多两条)。没有这个账号、或编号为空时
 	// 返回空列表、不报错, 且要像查一个不存在的编号那样真的查一次: 登录名找不到人时库也调它一次 (调用次数不随账号在不在而变)。
 	ListIdentifiers(ctx context.Context, userID account.UserID) ([]IdentifierInfo, error)

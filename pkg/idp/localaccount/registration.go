@@ -44,12 +44,12 @@ func (r *RegistrationFlows) Start(ctx context.Context, req RegistrationStart) er
 	if err := a.usernameFree(ctx, username); err != nil {
 		return err
 	}
-	owner, _, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: email})
+	owner, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierEmail, Value: email})
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查询邮箱失败", err)
 	}
 	if taken {
-		a.notifyAddress(ctx, owner, email, messages.NoticeExistingAccount, "")
+		a.notifyAddress(ctx, owner.UserID, email, messages.NoticeExistingAccount, "")
 		return nil
 	}
 	a.sendCodeLater(ctx, "", codeJob{codes: a.codes, purpose: messages.PurposeRegister, subject: email, to: email, ttl: a.policy.Codes.TTL})
@@ -166,7 +166,7 @@ func (a *Accounts) usernameFree(ctx context.Context, username string) error {
 	if username == "" {
 		return nil
 	}
-	_, _, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: username})
+	_, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: username})
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
 	}
@@ -199,14 +199,14 @@ type SetupAcceptance struct {
 // 找不到时 userID 为空 (不是错误)。
 func (a *Accounts) findSetupAccount(ctx context.Context, identifier string) (userID account.UserID, viaUnverified bool, err error) {
 	kind := a.identifierFor(identifier)
-	id, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
 	if err != nil {
 		return "", false, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
 	}
 	finder, ok := a.cfg.Identifiers.(UnverifiedEmailFinder)
 	if !ok || kind.Kind != IdentifierEmail {
 		if found {
-			return id, false, nil
+			return owner.UserID, false, nil
 		}
 		return "", false, nil
 	}
@@ -215,7 +215,7 @@ func (a *Accounts) findSetupAccount(ctx context.Context, identifier string) (use
 	case err != nil:
 		return "", false, wrapError(CodeLookupUnavailable, "按邮箱找人失败", err)
 	case found:
-		return id, false, nil
+		return owner.UserID, false, nil
 	case len(candidates) == 1:
 		return candidates[0], true, nil
 	}

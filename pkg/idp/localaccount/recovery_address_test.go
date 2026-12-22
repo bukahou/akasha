@@ -5,38 +5,29 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// looseEmails 应用的表按忽略大小写与重音的排序规则找人 (MySQL 8 的默认)。echo 为 true 时交回的是查询的写法, 不是存着的值
-// (应用只查出编号, 把查询的值填回去)。
-type looseEmails struct {
-	*directory
-	echo bool
-}
+// looseEmails 应用的表按忽略大小写与重音的排序规则找人 (MySQL 8 的默认)。
+type looseEmails struct{ *directory }
 
 var looseFold = strings.NewReplacer("à", "a", "á", "a", "é", "e")
 
-func (s looseEmails) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (s looseEmails) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	fold := func(v string) string { return looseFold.Replace(strings.ToLower(v)) }
 	for _, stored := range s.directory.allIdentifiers() {
 		if stored.Kind != id.Kind || fold(stored.Value) != fold(id.Value) {
 			continue
 		}
-		uid, info, found, err := s.directory.FindByIdentifier(ctx, localaccount.Identifier{Kind: id.Kind, Value: stored.Value})
-		if found && s.echo {
-			info.Value = id.Value
-		}
-		return uid, info, found, err
+		return s.directory.FindByIdentifier(ctx, localaccount.Identifier{Kind: id.Kind, Value: stored.Value})
 	}
 	return s.directory.FindByIdentifier(ctx, id)
 }
 
-func looseHarness(t *testing.T, echo bool) *harness {
+func looseHarness(t *testing.T) *harness {
 	return newHarness(t, func(c *localaccount.Config) {
-		c.Identifiers = looseEmails{directory: c.Identifiers.(*directory), echo: echo}
+		c.Identifiers = looseEmails{c.Identifiers.(*directory)}
 	})
 }
 
@@ -48,51 +39,46 @@ func TestRecovery_换大小写申请也能完成(t *testing.T) {
 		{"alice@example.com", "ALICE@example.com", "alice@example.com"},
 		{"Alice@example.com", "alice@example.com", "alice@example.com"},
 	} {
-		for _, echo := range []bool{false, true} {
-			h := looseHarness(t, echo)
-			id := h.user("alice", c.stored, strongPassword)
-			if err := h.a.Recovery.Start(context.Background(), localaccount.RecoveryStart{Address: c.asked}); err != nil {
-				t.Fatal(err)
-			}
-			h.wait()
-			sent := h.box.last(t, c.stored) // 寄给存着的地址
-			step, err := h.recover(c.completed, sent.Code, fresh)
-			if err != nil {
-				t.Errorf("存 %s、申请 %s、完成 %s (echo=%v): %v", c.stored, c.asked, c.completed, echo, err)
-				continue
-			}
-			mustDone(t, step, err, id)
-		}
-	}
-}
-
-// 形近的邮箱 (重音不同, 是另一个人的信箱) 找得到人: 码不寄到申请的写法那里, 只寄到账号存着的地址 ——
-// 不论应用交回的是存着的值, 还是把查询的写法原样填了回来。
-func TestRecovery_形近的邮箱收不到别人的找回码(t *testing.T) {
-	ctx := context.Background()
-	const lookalike = "àlice@example.com"
-	for _, echo := range []bool{false, true} {
-		h := looseHarness(t, echo)
-		id := h.user("alice", "alice@example.com", strongPassword)
-		if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: lookalike}); err != nil {
+		h := looseHarness(t)
+		id := h.user("alice", c.stored, strongPassword)
+		if err := h.a.Recovery.Start(context.Background(), localaccount.RecoveryStart{Address: c.asked}); err != nil {
 			t.Fatal(err)
 		}
 		h.wait()
-		for _, m := range h.box.all() {
-			if m.To != "alice@example.com" {
-				t.Fatalf("echo=%v: 找回码寄到了 %s", echo, m.To)
-			}
+		sent := h.box.last(t, c.stored) // 寄给存着的地址
+		step, err := h.recover(c.completed, sent.Code, fresh)
+		if err != nil {
+			t.Errorf("存 %s、申请 %s、完成 %s: %v", c.stored, c.asked, c.completed, err)
+			continue
 		}
-		// 码记着的地址与账号此刻存着的比, 不与交回的比: 地址换了之后, 之前寄出去的码作废
-		code := h.box.last(t, "alice@example.com").Code
-		if err := h.dir.SaveIdentifier(ctx, id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "Alice@example.com", Verified: true}); err != nil {
-			t.Fatal(err)
+		mustDone(t, step, err, id)
+	}
+}
+
+// 形近的邮箱 (重音不同, 是另一个人的信箱) 找得到人: 码不寄到申请的写法那里, 只寄到账号存着的地址。
+func TestRecovery_形近的邮箱收不到别人的找回码(t *testing.T) {
+	ctx := context.Background()
+	const lookalike = "àlice@example.com"
+	h := looseHarness(t)
+	id := h.user("alice", "alice@example.com", strongPassword)
+	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: lookalike}); err != nil {
+		t.Fatal(err)
+	}
+	h.wait()
+	for _, m := range h.box.all() {
+		if m.To != "alice@example.com" {
+			t.Fatalf("找回码寄到了 %s", m.To)
 		}
-		_, err := h.recover("alice@example.com", code, "the owner's new passphrase")
-		wantCode(t, err, localaccount.CodeInvalidCode)
-		if !h.ev.has(audit.RecoveryAddressChanged) {
-			t.Errorf("echo=%v: 没有留下「地址换了」的事件", echo)
-		}
+	}
+	// 码记着的地址与账号此刻存着的比: 地址换了之后, 之前寄出去的码作废
+	code := h.box.last(t, "alice@example.com").Code
+	if err := h.dir.SaveIdentifier(ctx, id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "Alice@example.com", Verified: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.recover("alice@example.com", code, "the owner's new passphrase")
+	wantCode(t, err, localaccount.CodeInvalidCode)
+	if !h.ev.has(audit.RecoveryAddressChanged) {
+		t.Error("没有留下「地址换了」的事件")
 	}
 }
 
@@ -113,10 +99,47 @@ func TestRecovery_账号没有已验证的邮箱时不寄(t *testing.T) {
 // claimsVerified 按没验证过的邮箱也找得到人, 还说它验证过了。
 type claimsVerified struct{ *directory }
 
-func (s claimsVerified) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
+func (s claimsVerified) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
 	ids, err := s.directory.FindUsersByUnverifiedEmail(ctx, id.Value)
 	if err != nil || len(ids) != 1 {
-		return "", localaccount.IdentifierInfo{}, false, err
+		return localaccount.IdentifierOwner{}, false, err
 	}
-	return ids[0], localaccount.IdentifierInfo{Kind: id.Kind, Value: id.Value, Verified: true}, true, nil
+	return localaccount.IdentifierOwner{UserID: ids[0], Verified: true}, true, nil
+}
+
+// anyEmail 按账号的任何一个邮箱都找得到人, 如实说明验证过没有。
+type anyEmail struct{ *directory }
+
+func (s anyEmail) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
+	owner, found, err := s.directory.FindByIdentifier(ctx, id)
+	if err != nil || found {
+		return owner, found, err
+	}
+	ids, err := s.directory.FindUsersByUnverifiedEmail(ctx, id.Value)
+	if err != nil || len(ids) != 1 {
+		return localaccount.IdentifierOwner{}, false, err
+	}
+	return localaccount.IdentifierOwner{UserID: ids[0]}, true, nil
+}
+
+// 找到人靠的是一个没验证过的邮箱 (账号另有验证过的): 不当成这个账号的找回, 也不给它完成。
+func TestRecovery_没验证过的邮箱不算找到(t *testing.T) {
+	h := newHarness(t, func(c *localaccount.Config) { c.Identifiers = anyEmail{c.Identifiers.(*directory)} })
+	id := h.user("alice", "alice@example.com", strongPassword)
+	h.dir.addIdentifier(id, localaccount.IdentifierInfo{Kind: localaccount.IdentifierEmail, Value: "pending@example.com"})
+	start := func(address string) int {
+		if err := h.a.Recovery.Start(context.Background(), localaccount.RecoveryStart{Address: address}); err != nil {
+			t.Fatal(err)
+		}
+		h.wait()
+		return len(h.box.all())
+	}
+	if n := start("pending@example.com"); n != 0 {
+		t.Fatalf("凭没验证过的邮箱寄出了 %d 封找回信", n)
+	}
+	if n := start("alice@example.com"); n != 1 {
+		t.Fatalf("对照: 验证过的邮箱应寄出 1 封, 得到 %d", n)
+	}
+	_, err := h.recover("pending@example.com", h.box.last(t, "alice@example.com").Code, "the owner's new passphrase")
+	wantCode(t, err, localaccount.CodeInvalidCode)
 }

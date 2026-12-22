@@ -21,13 +21,13 @@ func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID
 		return "", PasswordRecord{}, []string{raw}, nil
 	}
 	kind := a.identifierFor(raw)
-	id, _, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
 	if err != nil {
 		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
 	}
 	var userID account.UserID
 	if found {
-		userID = id
+		userID = owner.UserID
 	}
 	ids, err := a.cfg.Identifiers.ListIdentifiers(ctx, userID)
 	if err != nil {

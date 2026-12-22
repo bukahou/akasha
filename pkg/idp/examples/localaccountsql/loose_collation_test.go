@@ -16,7 +16,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/examples/dbtest"
 )
 
-// looseUsers 应用的用户表用 MySQL 8 的默认排序规则 (忽略大小写与重音): 换一种写法也找得到人, 交回的是存着的值。
+// looseUsers 应用的用户表用 MySQL 8 的默认排序规则 (忽略大小写与重音): 换一种写法也找得到人。
 type looseUsers struct{ db *sql.DB }
 
 const looseUsersTable = `CREATE TABLE app_users (
@@ -36,20 +36,20 @@ func (u looseUsers) seed(ctx context.Context, username, email string, verified b
 	return account.UserID(fmt.Sprint(id)), err
 }
 
-func (u looseUsers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (account.UserID, localaccount.IdentifierInfo, bool, error) {
-	query := "SELECT id, username FROM app_users WHERE username = ?"
+func (u looseUsers) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
+	query := "SELECT id FROM app_users WHERE username = ?"
 	if id.Kind == localaccount.IdentifierEmail {
-		query = "SELECT id, email FROM app_users WHERE email = ? AND email_verified = 1"
+		query = "SELECT id FROM app_users WHERE email = ? AND email_verified = 1"
 	}
-	var userID, stored string
-	err := u.db.QueryRowContext(ctx, query, id.Value).Scan(&userID, &stored)
+	var userID string
+	err := u.db.QueryRowContext(ctx, query, id.Value).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", localaccount.IdentifierInfo{}, false, nil
+		return localaccount.IdentifierOwner{}, false, nil
 	}
 	if err != nil {
-		return "", localaccount.IdentifierInfo{}, false, err
+		return localaccount.IdentifierOwner{}, false, err
 	}
-	return account.UserID(userID), localaccount.IdentifierInfo{Kind: id.Kind, Value: stored, Verified: true}, true, nil
+	return localaccount.IdentifierOwner{UserID: account.UserID(userID), Verified: true}, true, nil
 }
 
 func (u looseUsers) ListIdentifiers(ctx context.Context, id account.UserID) ([]localaccount.IdentifierInfo, error) {
@@ -85,7 +85,7 @@ func (u looseUsers) SaveIdentifier(ctx context.Context, id account.UserID, info 
 	return err
 }
 
-// 标识存储的契约在忽略大小写与重音的表上照样成立 —— 前提是交回存着的值。
+// 标识存储的契约在忽略大小写与重音的表上照样成立。
 func TestIdentifiers_忽略大小写与重音的表(t *testing.T) {
 	db := dbtest.Scratch(t, dbtest.MySQL)
 	if _, err := db.ExecContext(t.Context(), looseUsersTable); err != nil {
@@ -104,8 +104,8 @@ func TestIdentifiers_忽略大小写与重音的表(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, v := range []string{"Alice@example.com", "àlice@example.com"} {
-		if got, info, found, err := u.FindByIdentifier(t.Context(), localaccount.Identifier{Kind: localaccount.IdentifierEmail, Value: v}); err != nil || !found || got != id || info.Value != "alice@example.com" {
-			t.Errorf("找 %s: (%q, %+v, %v, %v)", v, got, info, found, err)
+		if owner, found, err := u.FindByIdentifier(t.Context(), localaccount.Identifier{Kind: localaccount.IdentifierEmail, Value: v}); err != nil || !found || owner.UserID != id {
+			t.Errorf("找 %s: (%+v, %v, %v)", v, owner, found, err)
 		}
 	}
 }
