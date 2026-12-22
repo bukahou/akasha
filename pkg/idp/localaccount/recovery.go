@@ -7,6 +7,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/flow"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
@@ -53,11 +54,14 @@ func (r *RecoveryFlows) Start(ctx context.Context, req RecoveryStart) error {
 	}
 	var userID account.UserID
 	var findErr error
+	var known device.Credential
+	var onKnownDevice bool
 	lookedUp := a.plausibleDevice(req.Device)
 	if lookedUp {
-		userID, findErr = a.recoveryOwner(ctx, address)
+		if userID, findErr = a.recoveryOwner(ctx, address); findErr == nil {
+			known, onKnownDevice, findErr = a.loadKnownDevice(ctx, req.Device, userID)
+		}
 	}
-	known, onKnownDevice := a.knownDevice(req.Device, userID)
 	if onKnownDevice {
 		err = a.allowSendOnDevice(ctx, messages.PurposeRecoverPassword, known)
 	} else {
@@ -146,13 +150,17 @@ func (r *RecoveryFlows) Complete(ctx context.Context, req RecoveryCompletion) (*
 		return nil, err
 	}
 	var target recoveryTarget
+	var known device.Credential
+	var onKnownDevice bool
 	lookedUp := a.plausibleDevice(req.Device)
 	if lookedUp {
 		if target, err = a.findRecoveryTarget(ctx, address); err != nil {
 			return nil, err
 		}
+		if known, onKnownDevice, err = a.loadKnownDevice(ctx, req.Device, target.userID); err != nil {
+			return nil, err
+		}
 	}
-	known, onKnownDevice := a.knownDevice(req.Device, target.userID)
 	var gate *sourceGate // nil = 不看来源维度
 	if !onKnownDevice {
 		if gate, err = a.openSourceGate(ctx, string(messages.PurposeRecoverPassword)); err != nil {

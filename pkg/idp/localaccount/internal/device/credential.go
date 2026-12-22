@@ -131,15 +131,16 @@ func (k Keys) Plausible(text string, now time.Time) bool {
 	return k.On() && len(parse(text, now)) > 0
 }
 
-// Find 找出签给 userID 的那一份; 几份都是它的时取最新的。没开、没有、过期、改过、是别的账号的都是 false。
-func (k Keys) Find(text, userID string, now time.Time) (Credential, bool) {
+// Find 找出签给 userID 的那一份; 几份都是它的时取最新的。没开、没有、过期、改过、是别的账号的都是 false; 签发时刻早于 since
+// (账号最近一次设口令的时刻; 零值 = 不比) 的也是。
+func (k Keys) Find(text, userID string, since, now time.Time) (Credential, bool) {
 	if !k.On() {
 		return Credential{}, false
 	}
 	var found Credential
 	ok := false
 	for _, c := range parse(text, now) {
-		if k.signedFor(c, userID) && (!ok || c.issuedAt().After(found.issuedAt())) {
+		if k.signedFor(c, userID) && !c.issuedAt().Before(since) && (!ok || c.issuedAt().After(found.issuedAt())) {
 			found, ok = c, true
 		}
 	}
@@ -166,7 +167,12 @@ func (k Keys) issue(userID string, now time.Time) Credential {
 	var c Credential
 	c.raw[0] = version
 	_, _ = rand.Read(c.raw[1 : 1+nonceBytes]) // 不会失败: 取不到随机数时整个进程退出 (crypto/rand 的约定)
-	binary.BigEndian.PutUint64(c.raw[1+nonceBytes:signedBytes], uint64(now.Unix()))
+	// 签发时刻进到整秒: 设口令的同时签的这一份不能早于「设口令的时刻」, 而那个时刻在应用的表里可能进位成了下一秒 (见 Find 的 since)
+	issued := now.Truncate(time.Second)
+	if issued.Before(now) {
+		issued = issued.Add(time.Second)
+	}
+	binary.BigEndian.PutUint64(c.raw[1+nonceBytes:signedBytes], uint64(issued.Unix()))
 	copy(c.raw[signedBytes:], sign(k.Current, c.signed(), userID))
 	return c
 }

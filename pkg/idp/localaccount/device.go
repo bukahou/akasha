@@ -1,7 +1,9 @@
 package localaccount
 
 import (
+	"context"
 	"log/slog"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/device"
@@ -18,7 +20,8 @@ import (
 // 取原文用 string(c); fmt 与 slog 打印出来的是占位文字。
 //
 // 一段文字里最多装 5 个账号的 (家里共用一台电脑), 走完登录时换掉这个账号自己的那一份, 别人的留着, 满了丢最旧的 —— 所以走完登录的
-// 那次请求也要把原来的带上。过期 (180 天)、改过、别的账号的, 一律当没有。
+// 那次请求也要把原来的带上。过期 (180 天)、改过、别的账号的, 与账号最近一次设口令之前签的, 一律当没有: 换过口令之后, 别的设备要
+// 重新登录一次才又认得, 换口令的这一台当场得到新的。
 type DeviceCredentials string
 
 // DeviceCredentialsMaxAge 一份凭据有效多久: cookie 的有效期取它 (每次走完登录都是新的)。
@@ -38,16 +41,35 @@ func (a *Accounts) plausibleDevice(held DeviceCredentials) bool {
 	return a.devices.Plausible(string(held), a.now())
 }
 
-// knownDevice 这段文字里签给 userID 的那一份 (userID 为空时总是没有, 做的工作一样多)。
-func (a *Accounts) knownDevice(held DeviceCredentials, userID account.UserID) (device.Credential, bool) {
-	return a.devices.Find(string(held), string(userID), a.now())
+// knownDevice 这段文字里签给 userID 的那一份 (userID 为空时总是没有, 做的工作一样多)。passwordSetAt 是账号最近一次设口令的时刻:
+// 比它早签的不认 —— 登录成功不限次, 知道旧口令的人可以先囤一批, 每份各有自己的次数。零值 (存量的行) 时不比。
+func (a *Accounts) knownDevice(held DeviceCredentials, userID account.UserID, passwordSetAt time.Time) (device.Credential, bool) {
+	return a.devices.Find(string(held), string(userID), passwordSetAt, a.now())
+}
+
+// loadKnownDevice 同 knownDevice, 给手里没有口令记录的路用 (找回)。只在文字里真有签给这个账号的那一份时才去读一次口令记录:
+// 凭据是别的账号的、是编的, 存储往返与没带时一样多。
+func (a *Accounts) loadKnownDevice(ctx context.Context, held DeviceCredentials, userID account.UserID) (device.Credential, bool, error) {
+	if _, signed := a.knownDevice(held, userID, time.Time{}); !signed {
+		return device.Credential{}, false, nil
+	}
+	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
+	if err != nil {
+		return device.Credential{}, false, wrapError(CodeLookupUnavailable, "读取口令失败", err)
+	}
+	c, ok := a.knownDevice(held, userID, rec.ChangedAt)
+	return c, ok, nil
 }
 
 // rememberDevice 登录走完时给出设备该存的新的整段文字; 还有待办的不给。
 func (a *Accounts) rememberDevice(step *Step, held DeviceCredentials) {
 	if step.State == StepDone && step.Done != nil {
-		step.Device = DeviceCredentials(a.devices.Renew(string(held), string(step.Done.UserID), a.now()))
+		step.Device = a.renewDevice(held, step.Done.UserID)
 	}
+}
+
+func (a *Accounts) renewDevice(held DeviceCredentials, userID account.UserID) DeviceCredentials {
+	return DeviceCredentials(a.devices.Renew(string(held), string(userID), a.now()))
 }
 
 // deviceKey 这台设备自己的键 (登录计数、发信名额、待用的码; NUL 开头, 与提交的登录名、地址、用户编号都不会撞)。换过一次凭据就是

@@ -51,7 +51,7 @@ func (s *SignInFlows) WithPassword(ctx context.Context, req PasswordSignIn) (*St
 	if err != nil {
 		return nil, err
 	}
-	known, onKnownDevice := a.knownDevice(req.Device, userID)
+	known, onKnownDevice := a.knownDevice(req.Device, userID, rec.ChangedAt)
 	if err := a.checkChallenge(ctx, ChallengeSignIn, req.Challenge, source, postponed && !onKnownDevice); err != nil {
 		return nil, err
 	}
