@@ -115,6 +115,7 @@ type PasswordRecord struct {
 type PasswordStore interface {
 	// LoadPassword 没有口令时返回空的记录, 不是错误。userID 为空时同样返回空记录、不报错, 且要像查一个不存在的编号
 	// 那样真的查一次: 登录名找不到人时库也调它一次, 让请求路径上的调用与耗时不随账号在不在而变。
+	// 要读得到刚写进去的值 (不能读有延迟的从库): 库写完口令之后马上会再读一次来比对, 读到旧的会当成口令换过、拒掉本人。
 	LoadPassword(ctx context.Context, userID account.UserID) (PasswordRecord, error)
 	// SavePassword 设口令: 只在存着的口令仍是 oldHash (作判断时 LoadPassword 读到的那一份) 时, 把 rec 整份写进去; 写了返回
 	// true。oldHash 为空 = 此刻必须没有口令, 口令列是 NULL 或空串都算 (LoadPassword 当成没有的, 这里也要当成没有)。对不上

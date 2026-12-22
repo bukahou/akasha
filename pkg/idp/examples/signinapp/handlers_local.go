@@ -72,7 +72,8 @@ func (a *App) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 	a.finishLocalStep(w, r, step, "")
 }
 
-// finishLocalStep 流程走完 → 记登录、建会话、回到 next。登录后的待办 (首次登录改口令之类) 这个示例不处理:
+// finishLocalStep 流程走完 → 建会话、记登录、回到 next。会话由应用自己管, 所以拿到结果先建会话, 中间不隔别的步骤:
+// 库在交出结果之前比对过一次口令, 之后到会话写进去之间口令换掉的拦不住。登录后的待办 (首次登录改口令之类) 这个示例不处理:
 // 策略里没开要待办的项, 走不到这里; 开了的应用在这里接着画待办的页面 (见 examples/localapp)。
 func (a *App) finishLocalStep(w http.ResponseWriter, r *http.Request, step *localaccount.Step, next string) {
 	if step.State != localaccount.StepDone || step.Done == nil {
@@ -80,11 +81,11 @@ func (a *App) finishLocalStep(w http.ResponseWriter, r *http.Request, step *loca
 		return
 	}
 	auth := *step.Done
-	if err := a.users.LogSignIn(r.Context(), auth.UserID, KindLocal, auth.At); err != nil {
-		a.serverError(w, r, "记登录", err)
-		return
-	}
 	a.sessions.start(w, r, appSession{UserID: auth.UserID, Kind: KindLocal, At: auth.At, Proof: auth})
+	if err := a.users.LogSignIn(r.Context(), auth.UserID, KindLocal, auth.At); err != nil {
+		// 人已经登录了, 少一条记录不挡
+		a.logger.ErrorContext(r.Context(), "登录记录没有写进去", "err", err)
+	}
 	redirectNext(w, r, next)
 }
 
