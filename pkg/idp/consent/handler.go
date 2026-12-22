@@ -124,6 +124,8 @@ const (
 	eventRejected = "consent.rejected" // 凭证缺失、过期、被改动, 或防跨站令牌不对
 	eventFailed   = "consent.failed"   // 停车的请求已失效, 或服务端出错
 	eventRevoked  = "consent.revoked"
+	// eventReprompted 页面打开之后要的范围变了, 重新显示
+	eventReprompted = "consent.reprompted"
 )
 
 // consentTicket 同意页的凭证 (加密 cookie 的内容)。
@@ -224,7 +226,7 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "consent.html", consentPageData{
 		Ticket:        id,
-		CSRF:          t.CSRF,
+		CSRF:          formToken(t.CSRF, p.Scope),
 		AccountLabel:  p.AccountLabel,
 		ClientName:    p.ClientName,
 		ClientByURL:   p.ClientByURL,
@@ -254,7 +256,8 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
-	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
+	csrf, shown, ok := splitFormToken(r.PostForm.Get("csrf"), len(t.CSRF))
+	if !ok || !sameToken(csrf, t.CSRF) {
 		h.log().WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
@@ -264,17 +267,24 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
+	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
+	if err != nil {
+		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
+		h.consents.clear(w, consentCookiePrefix+id)
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
+		return
+	}
+	// 页面打开之后登记变了 (要的范围不全在页面上): 不记下没显示过的, 按新的重新显示一次; 凭证留着
+	if decision == "allow" && shown != nil && !covers(*shown, p.Scope) {
+		h.log().InfoContext(r.Context(), "页面打开之后要的范围变了, 重新显示同意页", "event", eventReprompted, "client_id", p.ClientID,
+			"resource", p.Resource, "shown", *shown, "scope", p.Scope)
+		http.Redirect(w, r, consentPath+"?ticket="+id, http.StatusSeeOther)
+		return
+	}
 	// 让浏览器删掉这张凭证: 正常的重复提交 (双击、后退再交) 带不上它。服务端不记用过的编号,
 	// 有效期 (consentTTL) 内原样重放同一张 cookie 仍会被接受 —— 只有 cookie 的持有者自己做得到,
 	// 结果是多记一行同意、多签一张授权码
 	h.consents.clear(w, consentCookiePrefix+id)
-
-	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
-	if err != nil {
-		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
-		return
-	}
 	if decision == "deny" {
 		LogDenied(r.Context(), h.log(), h.deps.Events, account.UserID(t.UserID), p)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
