@@ -44,7 +44,7 @@ var (
 	errBadHost         = errors.New("主机只能由小写字母、数字、- . 组成, 可带端口 (IPv6 用 [ ])")
 	errNoPath          = errors.New("必须带路径")
 	errRootPath        = errors.New("路径不能只是 /")
-	errBadPathChar     = errors.New("路径里有不允许的字符 (不收百分号编码、反斜杠、空白与非 ASCII 字符)")
+	errBadPathChar     = errors.New("路径里有不允许的字符 (不收百分号编码、分号、反斜杠、空白与非 ASCII 字符)")
 	errDotSegment      = errors.New("路径里不得有 . 或 .. 段")
 	errEmptySegment    = errors.New("路径里不得有空段 (//)")
 	errTooLong         = fmt.Errorf("不得超过 %d 字节", client.MaxClientIDLength)
@@ -259,14 +259,15 @@ func validHost(host string) bool {
 	return true
 }
 
-// pathChar 路径里允许的字符: RFC 3986 的 unreserved、sub-delims、":"、"@" 与 "/"。
-// 不收 "%" (百分号编码)、"\"、空白与非 ASCII。
+// pathChar 路径里允许的字符: RFC 3986 的 unreserved、sub-delims (";" 除外)、":"、"@" 与 "/"。
+// 不收 "%" (百分号编码)、"\"、空白与非 ASCII; 也不收 ";": 有的服务器把它之后的当成这一段的参数去掉,
+// "/oauth/..;/x" 在那里就是 "/x", 逃出了可信前缀。
 func pathChar(c byte) bool {
 	switch {
 	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
 		return true
 	}
-	return strings.IndexByte("-._~!$&'()*+,;=:@/", c) >= 0
+	return strings.IndexByte("-._~!$&'()*+,=:@/", c) >= 0
 }
 
 // displayHost client_id 网址的主机 (带端口时含端口)。同意页、登录页据它告诉用户「这是谁」。

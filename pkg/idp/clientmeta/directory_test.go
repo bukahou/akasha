@@ -77,6 +77,9 @@ func TestDirectory_只认可信前缀下的(t *testing.T) {
 		"https://client.example.test/oauth-evil/doc",
 		"https://evil.example.test/oauth/doc",
 		"https://client.example.test/oauth/../doc",
+		"https://client.example.test/oauth/..;/doc",
+		"https://client.example.test/oauth/..;a=b/evil/doc",
+		"https://client.example.test/oauth/doc;v=1",
 		"https://client.example.test/oauth/" + strings.Repeat("a", client.MaxClientIDLength),
 	} {
 		if _, err := d.FindByClientID(t.Context(), id); !errors.Is(err, client.ErrClientNotFound) {
