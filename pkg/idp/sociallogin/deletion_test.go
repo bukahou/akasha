@@ -1,6 +1,7 @@
 package sociallogin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -189,6 +190,51 @@ func TestDeleteAccount_每一步失败后重跑都能走完(t *testing.T) {
 				t.Errorf("重跑之后最后一个事件 %v", got)
 			}
 		})
+	}
+}
+
+// 管理员删人的事件带操作者 (audit.WithActor 放进 ctx 的): 开始、失败、删掉三种都带; 没放时为空 (对照: 本人注销)。
+func TestAdminDeleteAccount_事件带操作者(t *testing.T) {
+	h := newHarness(t)
+	user := newUser("actor-")
+	who := h.signedIn(t, user)
+	ctx := audit.WithActor(t.Context(), "admin-1")
+	failing := account.DeleteHooks{After: func(context.Context, account.UserID) error { return errors.New("业务数据没删掉 (测试注入)") }}
+	if _, err := h.social.AdminDeleteAccount(ctx, who.UserID, failing); err == nil {
+		t.Fatal("After 失败, 注销却成功了")
+	}
+	if _, err := h.social.AdminDeleteAccount(ctx, who.UserID, account.DeleteHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	self := h.signedIn(t, newUser("self-"))
+	if _, err := h.social.DeleteAccount(t.Context(), self, account.DeleteHooks{}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	got := map[audit.Kind]map[account.UserID]int{}
+	for _, e := range h.events {
+		want := account.UserID("admin-1")
+		switch e.Kind {
+		case audit.AccountDeletionStarted, audit.AccountDeletionFailed, audit.AccountDeleted:
+		default:
+			continue
+		}
+		if e.UserID == self.UserID {
+			want = ""
+		}
+		if e.Actor != want {
+			t.Errorf("%s (账号 %q) 的操作者 %q, 期望 %q", e.Kind, e.UserID, e.Actor, want)
+		}
+		if got[e.Kind] == nil {
+			got[e.Kind] = map[account.UserID]int{}
+		}
+		got[e.Kind][e.UserID]++
+	}
+	if got[audit.AccountDeletionStarted][who.UserID] != 2 || got[audit.AccountDeletionFailed][who.UserID] != 1 ||
+		got[audit.AccountDeleted][who.UserID] != 1 || got[audit.AccountDeleted][self.UserID] != 1 {
+		t.Errorf("事件的条数 %v", got)
 	}
 }
 

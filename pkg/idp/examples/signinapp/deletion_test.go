@@ -186,10 +186,10 @@ func TestSignInApp_删用户之后中途失败能重跑(t *testing.T) {
 	}
 }
 
-// 应用的删人入口按种类交给对应的入口: 两种都删得干净。
+// 应用的删人入口按种类交给对应的入口: 两种都删得干净, 事件都带操作者。
 func TestSignInApp_管理员按种类删人(t *testing.T) {
 	ta := newTestApp(t)
-	ctx := context.Background()
+	ctx := audit.WithActor(context.Background(), "admin-1")
 	user := newUpstreamUser("nina-")
 	ta.newBrowser().socialSignIn(user).want(t, http.StatusSeeOther)
 	social := ta.userIDByEmail(signinapp.KindSocial, user.Email)
@@ -202,6 +202,15 @@ func TestSignInApp_管理员按种类删人(t *testing.T) {
 		}
 		if n := ta.rowsOf(id); n != 0 {
 			t.Fatalf("删 %s 之后还留着 %d 行", id, n)
+		}
+	}
+	deleted := ta.ev.find(audit.AccountDeleted)
+	if len(deleted) != 2 || deleted[0].UserID != social || deleted[1].UserID != local {
+		t.Fatalf("删掉的事件 %+v, 期望先 %s 后 %s", deleted, social, local)
+	}
+	for _, e := range deleted {
+		if e.Actor != "admin-1" {
+			t.Errorf("删 %s 的事件里操作者 %q, 期望 admin-1", e.UserID, e.Actor)
 		}
 	}
 }

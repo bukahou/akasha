@@ -42,6 +42,7 @@ func (s *SocialLogin) DeleteAccount(ctx context.Context, who SignedIn, hooks acc
 
 // AdminDeleteAccount 管理员删人: 与 DeleteAccount 同一个编排, 免「刚登录过」(调用方自己核对操作者的权限)。
 // 应用自己删第三方账号的任何路径 (管理页、批处理、合规删除、自助注销中途失败后的重试) 都走它。
+// 操作者经 audit.WithActor 放进 ctx, 注销的事件带上它 (Event.Actor)。
 func (s *SocialLogin) AdminDeleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
 	if s.eraser == nil {
 		return nil, fmt.Errorf("%w: 注销要 Config.Deletion.Eraser", ErrNotConfigured)
@@ -64,13 +65,14 @@ func (s *SocialLogin) signedInRecently(at time.Time) error {
 	return nil
 }
 
-// deleteAccount 跑编排, 发事件。Before 否决时它的错误原样交还。
+// deleteAccount 跑编排, 发事件 (带 ctx 里的操作者)。Before 否决时它的错误原样交还。
 func (s *SocialLogin) deleteAccount(ctx context.Context, userID account.UserID, hooks account.DeleteHooks) (*account.DeletionReport, error) {
+	actor := audit.ActorFrom(ctx)
 	d := account.Deletion{
 		Eraser: s.eraser,
 		Progress: func(ctx context.Context, step account.DeletionStep) {
 			if step == account.DeletionDisable {
-				s.emit(ctx, audit.Event{Kind: audit.AccountDeletionStarted, UserID: userID})
+				s.emit(ctx, audit.Event{Kind: audit.AccountDeletionStarted, UserID: userID, Actor: actor})
 			}
 		},
 	}
@@ -80,12 +82,12 @@ func (s *SocialLogin) deleteAccount(ctx context.Context, userID account.UserID, 
 		if !errors.As(err, &de) {
 			de = &account.DeletionError{Err: err}
 		}
-		s.emit(ctx, audit.Event{Kind: audit.AccountDeletionFailed, UserID: userID, Reason: string(de.Step), Detail: err.Error()})
+		s.emit(ctx, audit.Event{Kind: audit.AccountDeletionFailed, UserID: userID, Reason: string(de.Step), Actor: actor, Detail: err.Error()})
 		if de.Step == account.DeletionBefore && hooks.Before != nil {
 			return report, de.Err
 		}
 		return report, err
 	}
-	s.emit(ctx, audit.Event{Kind: audit.AccountDeleted, UserID: userID})
+	s.emit(ctx, audit.Event{Kind: audit.AccountDeleted, UserID: userID, Actor: actor})
 	return report, nil
 }

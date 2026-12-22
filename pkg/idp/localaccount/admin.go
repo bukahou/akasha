@@ -15,18 +15,14 @@ import (
 // 操作者经 WithActor 放进 ctx, 管理面的事件带上它 (Actor)。
 // 管理员不直接写别人的口令: 重置是「发起」—— 发一个设定码, 本人凭码自己设 (Registration.AcceptSetup)。
 
-type actorKey struct{}
-
-// WithActor 把管理面的操作者 (应用自己的用户编号) 放进 ctx: 管理面的方法发的事件带上它。
+// WithActor 把管理面的操作者 (应用自己的用户编号) 放进 ctx: 管理面的方法发的事件带上它。就是 audit.WithActor
+// (第三方登录入口的 AdminDeleteAccount 也认同一个)。
 func WithActor(ctx context.Context, actor account.UserID) context.Context {
-	return context.WithValue(ctx, actorKey{}, actor)
+	return audit.WithActor(ctx, actor)
 }
 
 // actorOf ctx 里的操作者; 没有时为空。
-func actorOf(ctx context.Context) account.UserID {
-	actor, _ := ctx.Value(actorKey{}).(account.UserID)
-	return actor
-}
+func actorOf(ctx context.Context) account.UserID { return audit.ActorFrom(ctx) }
 
 // Methods 列出这个人的登录方式 (管理页显示「有没有口令」: 没有口令的账号不能自己找回, 要发设定码)。停用的账号也列。
 func (o *AdminOperations) Methods(ctx context.Context, userID account.UserID) ([]SignInMethod, error) {

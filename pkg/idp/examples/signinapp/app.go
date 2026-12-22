@@ -199,8 +199,9 @@ func (a *App) Run(ctx context.Context) {
 	<-done
 }
 
-// AdminDeleteAccount 管理员删人: 按账号的种类交给对应的入口 (本地账号还要清口令与待用的码)。删用户成功之后中途失败的,
-// 账号已读不到: 再调一次时按第三方账号的编排走完剩下的 (两边最后一步都是删应用的业务数据)。
+// AdminDeleteAccount 管理员删人: 按账号的种类交给对应的入口 (本地账号还要清口令与待用的码)。操作者经 audit.WithActor 放进
+// ctx, 两个入口的事件都带上它。删用户成功之后中途失败的, 账号已读不到: 再调一次时按第三方账号的编排走完剩下的 (两边最后一步
+// 都是删应用的业务数据)。
 func (a *App) AdminDeleteAccount(ctx context.Context, id account.UserID) error {
 	kind, err := a.users.KindOf(ctx, id)
 	switch {
@@ -236,7 +237,7 @@ func (a *App) observe(ctx context.Context, e audit.Event) {
 		level = slog.LevelWarn
 	}
 	a.logger.Log(ctx, level, "账号事件", "kind", string(e.Kind), "user", string(e.UserID), "provider", e.Provider,
-		"reason", e.Reason, "created", e.Created)
+		"reason", e.Reason, "created", e.Created, "actor", string(e.Actor))
 	if a.cfg.Events != nil {
 		a.cfg.Events(ctx, e)
 	}

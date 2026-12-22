@@ -70,7 +70,7 @@ type Event struct {
 
 	// Method 用的哪种认证方式: password、upstream、email_code (第二阶段加 totp、recovery_code、passkey)
 	Method string
-	// Actor 管理面的操作者 (应用自己的用户编号); 空 = 不是管理面的操作或不知道是谁
+	// Actor 管理面的操作者 (应用自己的用户编号, 经 WithActor 放进 ctx); 空 = 不是管理面的操作或不知道是谁
 	Actor account.UserID
 	// Attempted 提交上来的登录名: 不可信输入, 截到 64 个字符, 只在登录失败与被限的事件里有
 	// (登录名不存在时没有用户编号, 运维要靠它看出在试哪个名字)
