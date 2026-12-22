@@ -56,6 +56,9 @@ type Signer struct {
 
 // NewSigner 用已加载的私钥构造签名门面。装配见 Open。
 func NewSigner(private *rsa.PrivateKey) (*Signer, error) {
+	if private == nil || private.N == nil {
+		return nil, errNoPrivateKey
+	}
 	kid, _, err := fingerprint(&private.PublicKey)
 	if err != nil {
 		return nil, err

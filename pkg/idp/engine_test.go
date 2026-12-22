@@ -17,6 +17,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
 	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
@@ -216,5 +217,24 @@ func TestClientDirectories_按网址认客户端(t *testing.T) {
 	}
 	if _, ok := front.(client.Chain); !ok {
 		t.Errorf("前信道不是名单 + 按网址认: %T", front)
+	}
+}
+
+// 签名用的这把不在公布的公钥集里: 不启动 (签出的令牌下游都验不过)。
+func TestNewEngine_签名公钥没公布就不启动(t *testing.T) {
+	private, err := keys.GenerateSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := minimalConfig(t)
+	if cfg.PublicKeys, err = keys.OpenSigningKeyOnly(private, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewEngine(cfg); !errors.Is(err, keys.ErrSigningKeyNotPublished) {
+		t.Errorf("公布的是另一把: %v", err)
+	}
+	cfg.SigningKey = private
+	if _, err := NewEngine(cfg); err != nil {
+		t.Errorf("对照: 公布的就是这把: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,8 +34,8 @@ func readyz(checks ...server.Check) *httptest.ResponseRecorder {
 	return w
 }
 
-// TestReadiness_签名公钥要在公布的公钥集里 当前签名公钥不在 /jwks 里时不就绪 (经身份内核的检查项与
-// 外壳的 /readyz)。
+// TestReadiness_签名公钥要在公布的公钥集里 当前签名公钥在 /jwks 里才就绪 (经身份内核的检查项与外壳的 /readyz);
+// 一开始就不在的, 装配不起来, 走不到就绪检查。
 func TestReadiness_签名公钥要在公布的公钥集里(t *testing.T) {
 	signing, other := testRSAKey(t), testRSAKey(t)
 	// 在用公钥集里有签名公钥 (另有一把旧的)
@@ -50,9 +51,8 @@ func TestReadiness_签名公钥要在公布的公钥集里(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := readyz(readinessChecks(testEngine(t, signing, mountedKeySet(t, onlyOther)))...)
-	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "not ready: signing-key" {
-		t.Errorf("不在公钥集里应 503 并指名: %d %q", w.Code, w.Body.String())
+	if _, err := idp.NewEngine(testEngineConfig(signing, mountedKeySet(t, onlyOther))); !errors.Is(err, keys.ErrSigningKeyNotPublished) {
+		t.Errorf("不在公钥集里: %v, 期望装配失败", err)
 	}
 }
 
@@ -79,16 +79,20 @@ func mountedKeySet(t *testing.T, list []keys.PublicKey) *keys.ActiveKeySet {
 // testEngine 只为就绪检查装配的身份内核 (内存存储、空的客户端名单、没有上游)。
 func testEngine(t *testing.T, signing *rsa.PrivateKey, keySet *keys.ActiveKeySet) *idp.Engine {
 	t.Helper()
-	engine, err := idp.NewEngine(idp.Config{
-		Issuer: "https://idp.example.test", SigningKey: signing, PublicKeys: keySet,
-		Secret: strings.Repeat("s", idp.MinSecretBytes), Accounts: account.NewMemoryStore(), Records: store.NewMemory(),
-		Clients: &client.Registry{}, DefaultLocale: "en",
-		TTL: op.TTLConfig{IDToken: time.Minute, AccessToken: time.Minute, Refresh: time.Hour, AuthCode: time.Minute, RefreshMaxLifetime: time.Hour},
-	})
+	engine, err := idp.NewEngine(testEngineConfig(signing, keySet))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return engine
+}
+
+func testEngineConfig(signing *rsa.PrivateKey, keySet *keys.ActiveKeySet) idp.Config {
+	return idp.Config{
+		Issuer: "https://idp.example.test", SigningKey: signing, PublicKeys: keySet,
+		Secret: strings.Repeat("s", idp.MinSecretBytes), Accounts: account.NewMemoryStore(), Records: store.NewMemory(),
+		Clients: &client.Registry{}, DefaultLocale: "en",
+		TTL: op.TTLConfig{IDToken: time.Minute, AccessToken: time.Minute, Refresh: time.Hour, AuthCode: time.Minute, RefreshMaxLifetime: time.Hour},
+	}
 }
 
 // TestReadiness_数据库 数据库真的去探: 能连上 200; 连接池已关、地址不通都是 503, 而且在

@@ -29,7 +29,7 @@ func GenerateSigningKey() (*rsa.PrivateKey, error) {
 // MarshalPrivateKey 私钥 → PEM (PKCS#8)。结果就是私钥本身: 调用方负责加密保存, 不写日志。
 func MarshalPrivateKey(private *rsa.PrivateKey) ([]byte, error) {
 	if private == nil {
-		return nil, errors.New("私钥为空")
+		return nil, errNoPrivateKey
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
@@ -93,7 +93,7 @@ func ParsePublicKeys(raw []byte) ([]*rsa.PublicKey, error) {
 // 或彼此相同的公钥时返回错误。自己保管密钥的应用用它得到 Config.PublicKeys。
 func OpenStaticKeySet(private *rsa.PrivateKey, additional []*rsa.PublicKey, logger *slog.Logger) (*ActiveKeySet, error) {
 	if private == nil {
-		return nil, errors.New("私钥为空")
+		return nil, errNoPrivateKey
 	}
 	mounted, err := MountedKeySet(&private.PublicKey, additional)
 	if err != nil {

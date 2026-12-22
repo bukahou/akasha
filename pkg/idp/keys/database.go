@@ -51,7 +51,7 @@ type InvalidKeyRow struct {
 // ReadActivePublicKeys 读登记簿里全部未停用的公钥, 按登记先后排列。
 //
 // 这是登记簿唯一的读取与容错之处: /jwks 与验签用的都是它的结果。一条用不了
-// (PEM 坏了、不是 RSA、kid 与公钥对不上) 就跳过, 放进 invalid 由调用方留痕 ——
+// (PEM 坏了、不是 RSA、模长太短、kid 与公钥对不上) 就跳过, 放进 invalid 由调用方留痕 ——
 // 一条坏数据不能让所有下游都拿不到公钥。读取本身失败才返回 err。
 func ReadActivePublicKeys(ctx context.Context, registry KeyRegistry) (valid []PublicKey, invalid []InvalidKeyRow, err error) {
 	if registry == nil {
@@ -75,6 +75,9 @@ func ReadActivePublicKeys(ctx context.Context, registry KeyRegistry) (valid []Pu
 func publicKeyFromRecord(rec KeyRecord) (PublicKey, error) {
 	pub, err := parsePublicPEM(rec.PublicPEM)
 	if err != nil {
+		return PublicKey{}, err
+	}
+	if err := checkPublicKeyBits(pub); err != nil {
 		return PublicKey{}, err
 	}
 	k, err := NewPublicKey(pub)

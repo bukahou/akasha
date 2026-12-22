@@ -9,9 +9,16 @@ import (
 	"os"
 )
 
-// minPublicKeyBits 附加公钥文件里每把公钥的最短模长。
-// 文件里的公钥直接成为信任根: 一把太短、能被分解的公钥, 等于把签发能力交给了能分解它的人。
+// minPublicKeyBits 在用公钥集里每把公钥的最短模长 (附加公钥文件与登记簿同一条)。
+// 这些公钥直接成为信任根: 一把太短、能被分解的公钥, 等于把签发能力交给了能分解它的人。
 const minPublicKeyBits = 2048
+
+func checkPublicKeyBits(pub *rsa.PublicKey) error {
+	if bits := pub.N.BitLen(); bits < minPublicKeyBits {
+		return fmt.Errorf("模长 %d 位, 至少要 %d 位", bits, minPublicKeyBits)
+	}
+	return nil
+}
 
 // publicKeyPEMType 文件里唯一认的块类型 (PKIX; openssl pkey -pubout 的产出,
 // 也是 signing_keys.public_pem 的形式)。
@@ -69,8 +76,8 @@ func parsePublicKeysPEM(raw []byte) ([]*rsa.PublicKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 把公钥: %w", n, err)
 		}
-		if pub.N.BitLen() < minPublicKeyBits {
-			return nil, fmt.Errorf("第 %d 把公钥: 模长 %d 位, 至少要 %d 位", n, pub.N.BitLen(), minPublicKeyBits)
+		if err := checkPublicKeyBits(pub); err != nil {
+			return nil, fmt.Errorf("第 %d 把公钥: %w", n, err)
 		}
 		out = append(out, pub)
 		rest = after

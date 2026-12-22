@@ -91,6 +91,10 @@ func NewEngine(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, setupFailed("初始化签名密钥失败", err)
 	}
+	// 签名用的这把不在公布的里面, 签出的令牌下游都验不过: 不启动; 之后的刷新也不许把它刷没
+	if err := keySet.RequirePublished(signer.Kid()); err != nil {
+		return nil, setupFailed("初始化签名密钥失败", err)
+	}
 	verifier, err := keys.NewVerifier(&cfg.SigningKey.PublicKey, keySet)
 	if err != nil {
 		return nil, setupFailed("初始化签名密钥失败", err)
