@@ -24,7 +24,7 @@ const (
 
 	// SessionReplayDetected 已被换走的 refresh 又被拿来换: 该用户全部会话已吊销 (Count = 吊销条数)
 	SessionReplayDetected Kind = "session.replay_detected"
-	// SessionRefreshRejected 续期被拒但不是重放 (已登出、已过期、查无来历)
+	// SessionRefreshRejected 续期被拒但不是重放 (已登出、已过期、查无来历、交来的不像一张令牌)
 	SessionRefreshRejected Kind = "session.refresh_rejected"
 	// SessionAccountInactive 续期时账号已不可用
 	SessionAccountInactive Kind = "session.account_inactive"
