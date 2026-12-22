@@ -10,15 +10,17 @@ import (
 )
 
 // sessionHooks 包一层 SessionStore: CreateSession 写完之后跑一次 then; RevokeUserSessions 踢之前跑一次 beforeRevoke;
-// ReissueSession (宽限期内再发) 换完之后跑一次 afterReissue。
+// FindSessionByHash 找到会话之后跑一次 afterFound。
 type sessionHooks struct {
 	localaccount.SessionStore
-	then, beforeRevoke, afterReissue func()
+	then, beforeRevoke, afterFound func()
 }
 
-func (s *sessionHooks) ReissueSession(ctx context.Context, id string, prevHash []byte, next localaccount.RefreshHashes, expiresAt, now time.Time) (localaccount.SessionRecord, bool, error) {
-	rec, ok, err := s.SessionStore.ReissueSession(ctx, id, prevHash, next, expiresAt, now)
-	runOnce(&s.afterReissue)
+func (s *sessionHooks) FindSessionByHash(ctx context.Context, hash []byte) (localaccount.SessionRecord, bool, error) {
+	rec, ok, err := s.SessionStore.FindSessionByHash(ctx, hash)
+	if ok {
+		runOnce(&s.afterFound)
+	}
 	return rec, ok, err
 }
 
@@ -202,13 +204,14 @@ func TestSessions_建会话与换口令交错时令牌也失效(t *testing.T) {
 		}
 		wantDead(t, h, id, tok)
 	})
-	t.Run("宽限期内再发的途中", func(t *testing.T) {
+	t.Run("宽限期内交回同一张的途中", func(t *testing.T) {
 		h, hooks, id, _ := setup(t)
 		used := h.start(id).RefreshToken
 		if _, err := h.refresh(used); err != nil {
 			t.Fatal(err)
 		}
-		hooks.sessions.afterReissue = func() {
+		// 旧的那一张已经找不到会话, 第一次找到的就是由它算出的那一张
+		hooks.sessions.afterFound = func() {
 			if _, err := h.change(id, strongPassword, fresh, ""); err != nil {
 				t.Error(err)
 			}

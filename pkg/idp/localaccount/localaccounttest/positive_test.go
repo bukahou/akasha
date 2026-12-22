@@ -209,7 +209,7 @@ func TestSessions_阳性对照(t *testing.T) {
 		func(c *Clock) localaccount.SessionStore {
 			return revokeNotDelete{memstore.NewSessions(memstore.WithClock(c.Now))}
 		}, good)
-	expectRed(t, cases, "过期 (没吊销) 的会话不轮换、不再发、不提升: Rotate 为 Revoked",
+	expectRed(t, cases, "过期 (没吊销) 的会话不轮换、不提升: Rotate 为 Revoked",
 		func(c *Clock) localaccount.SessionStore {
 			return rotateIgnoresExpiry{Sessions: memstore.NewSessions(memstore.WithClock(func() time.Time { return Base })), now: c.Now}
 		}, good)

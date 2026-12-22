@@ -141,7 +141,7 @@ func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh ses
 //
 // 顺序: 令牌的长度与字符集 (不对的不查库) → 按哈希找有效会话 → 没过期 (存储交出了过期的也不认)、账号可用、没超过总时长与闲置上限、不早于「登出所有人」的
 // 时刻 → 签 access → 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 这条会话用过的令牌、会话还有效 = 重放 (吊销这个用户的
-// 全部会话并推进纪元; 刚换掉的那一张在重用宽限期内则按同一会话再发一次); 会话已失效 = 已登出 (只拒绝这一次);
+// 全部会话并推进纪元; 刚换掉的那一张在重用宽限期内则交回已经发过的同一张); 会话已失效 = 已登出 (只拒绝这一次);
 // 查无来历 = 只拒绝; 竟然换到了 = 存储前后不一致 (吊销这一条、拒绝)。
 // 对外都是 invalid_credentials; 存储故障是 lookup_unavailable, 不当重放。
 //
@@ -161,9 +161,9 @@ func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*Sess
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
 	}
-	newToken, err := presented.Next()
+	newToken, err := a.nextRefresh(presented)
 	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+		return nil, err
 	}
 	next := newToken.Hashes()
 	if !found {
@@ -263,6 +263,9 @@ func (s *SessionService) RevokeOthers(ctx context.Context, userID account.UserID
 
 // Elevate 近期认证 (StepUp) 走完之后: 会话记下新的认证信息 (方式、等级、认证时刻), 同时换新的 refresh
 // (再认证之后换新令牌), 签一张带新信息的 access。认证结果要够新、是这条会话的人。
+//
+// 开着续期的重用宽限时, 换令牌的做法与续期相同: 没收到响应、拿旧的那一张与同一个认证结果再来, 交回已经发过的同一张。旧的那一张
+// 是被一次续期换掉的 (会话还没提升) 时照旧只拒绝: 拿新的那一张与同一个认证结果再来即可。
 func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*SessionTokens, error) {
 	a := s.a
 	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
@@ -279,7 +282,7 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
 	}
 	if !found {
-		return nil, newError(CodeInvalidCredentials, "凭据无效")
+		return a.elevatedAgain(ctx, presented, req.Auth, now)
 	}
 	if rec.UserID != req.Auth.UserID {
 		return nil, newError(CodeReauthRequired, "凭证不是这条会话的人")
@@ -288,9 +291,9 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
 		return nil, err
 	}
-	newToken, err := presented.Next()
+	newToken, err := a.nextRefresh(presented)
 	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+		return nil, err
 	}
 	raised := rec
 	raised.Methods, raised.Level, raised.AuthenticatedAt = slices.Clone(req.Auth.Methods), req.Auth.Level, req.Auth.At
@@ -303,7 +306,7 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 		return nil, wrapError(CodeLookupUnavailable, "更新会话失败", err)
 	}
 	if !ok {
-		return nil, newError(CodeInvalidCredentials, "凭据无效")
+		return a.elevatedAgain(ctx, presented, req.Auth, now)
 	}
 	signed.Session = elevated
 	return signed, nil

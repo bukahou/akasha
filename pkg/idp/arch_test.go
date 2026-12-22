@@ -93,8 +93,8 @@ var declaredDeps = map[string][]string{
 	// 本地账号模块 (不嵌 Engine, 不认识上游身份): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
 	// 用户编号是 account.UserID, 注销的编排在 account, 事件经 audit 通知 (引用闭包另见 entries_arch_test.go);
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
-	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema, 死锁的重试用 internal/deadlock
-	// (internal 里只引用这一个: 引用闭包里有 federation 时 entries_arch_test.go 会红)
+	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema, 死锁的重试用 internal/deadlock,
+	// 续期的重用宽限用 internal/refreshreuse (internal 里只引用这两个: 引用闭包里有 federation 时 entries_arch_test.go 会红)
 	"localaccount": {"account", "audit", "i18n", "internal", "sqlschema"},
 
 	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,

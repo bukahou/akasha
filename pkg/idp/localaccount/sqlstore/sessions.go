@@ -11,7 +11,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// 会话 (idp_local_sessions)。轮换、再发、提升都是一条带条件的 UPDATE (「有效」= 没吊销且没过期, 条件里带此刻),
+// 会话 (idp_local_sessions)。轮换与提升都是一条带条件的 UPDATE (「有效」= 没吊销且没过期, 条件里带此刻),
 // 写与读回在同一个原子区间: 并发拿同一个旧哈希只有一方匹配得上, 一条会话不会分裂成两条。
 //
 // ⚠️ SET 里 prev_hash = refresh_hash 必须写在 refresh_hash = ? 之前: MySQL 的单表 UPDATE 从左到右赋值,
@@ -154,21 +154,6 @@ func (s *Store) classifyMiss(ctx context.Context, old localaccount.RefreshHashes
 		return rec, by.outcome, nil
 	}
 	return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
-}
-
-func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next localaccount.RefreshHashes, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
-	var row sessionRow
-	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET refresh_hash = ?, family_hash = ?, expires_at = ?, last_active_at = ?, rotated_at = ?
-		WHERE id = ? AND prev_hash = ? AND revoked = 0 AND expires_at > ?`,
-		[]any{next.Token, nullableHash(next.Family), unixFloor(newExpiry), unixFloor(at), unixFloor(at), sessionID, prevHash, unixFloor(s.now())},
-		sessionCols, "FROM idp_local_sessions WHERE id = ?", []any{sessionID}, row.dest()...)
-	if err != nil {
-		return localaccount.SessionRecord{}, false, wrap("再发会话", err)
-	}
-	if !wrote {
-		return localaccount.SessionRecord{}, false, nil
-	}
-	return row.record(), true, nil
 }
 
 func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {

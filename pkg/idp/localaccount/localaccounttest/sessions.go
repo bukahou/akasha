@@ -187,36 +187,6 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
-		{"ReissueSession 只在上一个哈希对得上、会话有效时生效", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
-			c, err := create(ctx, s, u1, "t1")
-			if err != nil {
-				return err
-			}
-			if _, _, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil {
-				return err
-			}
-			if _, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("wrong"), refreshOf("t3"), Base.Add(time.Hour), Base); err != nil || ok {
-				return failf("上一个哈希对不上也再发了 (%v, %v)", ok, err)
-			}
-			got, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshOf("t3"), Base.Add(2*time.Hour), Base.Add(time.Second))
-			if err != nil || !ok || got.ID != c.ID {
-				return failf("宽限期的再发应生效: %+v (%v, %v)", got, ok, err)
-			}
-			if found(ctx, s, "t2") || !found(ctx, s, "t3") {
-				return failf("再发之后当前哈希应换成新的")
-			}
-			// 上一个哈希不动: 宽限期内再来一次仍认得是重放 (由门面按时刻判宽限)
-			if _, out, _ := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t4"), Base.Add(time.Hour), Base, localaccount.Device{}); out != localaccount.RotateJustReplaced {
-				return failf("再发之后上一个哈希应仍认得, 得到 %v", out)
-			}
-			if _, err := s.RevokeSession(ctx, u1, c.ID); err != nil {
-				return err
-			}
-			if _, ok, _ := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshOf("t5"), Base.Add(time.Hour), Base); ok {
-				return failf("已吊销的会话不能再发")
-			}
-			return nil
-		}},
 		{"ElevateSession 更新认证信息并换新的 refresh, 只认本人与当前哈希", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			if _, err := create(ctx, s, u1, "t1"); err != nil {
 				return err
@@ -310,5 +280,5 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
-	}, slices.Concat(sessionLifecycleCases(uid), sessionFamilyCases(uid))...)
+	}, slices.Concat(sessionLifecycleCases(uid), sessionFamilyCases(uid), sessionReuseCases(uid))...)
 }

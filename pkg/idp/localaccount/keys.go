@@ -21,9 +21,14 @@ type KeyRing struct {
 	// Codes 验证码与设定码的 HMAC 密钥 (配了 Codes 存储时必填, 每把至少 16 字节; 新配的用 DeriveKey 得到 32 字节)。
 	// 从 gokit localauth 换过来的应用: 原来的 pepper 原样放进 Current, 在途的码照常可用。
 	Codes KeySet
+	// RefreshTokens 续期重用宽限的密钥 (库管会话、又开着 SessionPolicy.RefreshReuseGrace 时必填, 每把至少 32 字节; 用 DeriveKey
+	// 得到): 宽限开着时, 下一张 refresh 由它从交来的那一张算出来, 同一张再来才交得回同一张。续期只用 Current; 宽限期内的重试先试
+	// Current、再依次试 Previous。轮换: 先把新密钥加进每个副本的 Previous, 再换成 Current、旧的移进 Previous, 等宽限期过去即可拿掉。
+	// 泄露了它、又偷到过某条会话旧令牌的人, 能算出那条会话现在的令牌: 与根秘密同级保管。
+	RefreshTokens KeySet
 }
 
-// minKeyBytes 一把密钥的最短长度: 与 gokit localauth 对 pepper 的要求相同, 原来的 pepper 能原样放进来。
+// minKeyBytes 验证码的密钥的最短长度: 与 gokit localauth 对 pepper 的要求相同, 原来的 pepper 能原样放进来。
 const minKeyBytes = 16
 
 // minRootBytes DeriveKey 的根秘密的最短长度。
@@ -31,13 +36,13 @@ const minRootBytes = 32
 
 var errKey = errors.New("密钥不合法")
 
-func (k KeySet) validate(name string) error {
-	if len(k.Current) < minKeyBytes {
-		return fmt.Errorf("%w: %s.Current 至少 %d 字节", errKey, name, minKeyBytes)
+func (k KeySet) validate(name string, minBytes int) error {
+	if len(k.Current) < minBytes {
+		return fmt.Errorf("%w: %s.Current 至少 %d 字节", errKey, name, minBytes)
 	}
 	for i, prev := range k.Previous {
-		if len(prev) < minKeyBytes {
-			return fmt.Errorf("%w: %s.Previous[%d] 至少 %d 字节", errKey, name, i, minKeyBytes)
+		if len(prev) < minBytes {
+			return fmt.Errorf("%w: %s.Previous[%d] 至少 %d 字节", errKey, name, i, minBytes)
 		}
 	}
 	return nil

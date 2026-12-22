@@ -103,7 +103,7 @@ const (
 	SessionRevoked Kind = "session.revoked"
 	// SessionsRevokedEveryone 登出了所有人 (推进了全站纪元; Count = 吊销的会话条数; Detail 不为空 = 会话没有吊销完)
 	SessionsRevokedEveryone Kind = "sessions.revoked_everyone"
-	// SessionReuseGrace 刚轮换掉的 refresh 在重用宽限期内又来了, 按同一会话再发了一次
+	// SessionReuseGrace 刚轮换掉的 refresh 在重用宽限期内又来了, 交回了同一张
 	SessionReuseGrace Kind = "session.reuse_grace"
 	// IdentityLinked 绑定了一个上游身份 (Provider)
 	IdentityLinked Kind = "identity.linked"

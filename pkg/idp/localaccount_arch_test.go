@@ -14,10 +14,10 @@ import (
 // localAccountDeps 本地账号模块各子包 (认到子目录) 的依赖声明: 键与值都是本模块下的包路径 (相对模块根)。
 // 上面的 declaredDeps 把子目录算进顶层包, 看不出规则层的叶子之间有没有互相引用; 这张表补上这一层。
 //
-// 规则层 (internal/*) 都是叶子: 互不引用, 只有用到用户编号的引用 account。门面 (localaccount) 调它们;
+// 规则层 (internal/*) 都是叶子: 互不引用, 只有用到用户编号的引用 account、会话的重用宽限引用与签发共用的那一份规则。门面 (localaccount) 调它们;
 // 存储实现与契约测试只依赖门面的公开类型 (内存实现另经 audit 发淘汰事件, SQL 实现另用死锁的重试)。
 var localAccountDeps = map[string][]string{
-	"localaccount":                       {"account", "audit", "localaccount/internal/admission", "localaccount/internal/attempts", "localaccount/internal/breach", "localaccount/internal/flow", "localaccount/internal/passwordhash", "localaccount/internal/session", "localaccount/internal/verification", "localaccount/messages"},
+	"localaccount":                       {"account", "audit", "internal/refreshreuse", "localaccount/internal/admission", "localaccount/internal/attempts", "localaccount/internal/breach", "localaccount/internal/flow", "localaccount/internal/passwordhash", "localaccount/internal/session", "localaccount/internal/verification", "localaccount/messages"},
 	"localaccount/messages":              {"i18n"},
 	"localaccount/memstore":              {"account", "audit", "localaccount"},
 	"localaccount/sqlstore":              {"account", "internal/deadlock", "localaccount", "sqlschema"},
@@ -27,7 +27,7 @@ var localAccountDeps = map[string][]string{
 	"localaccount/internal/breach":       {},
 	"localaccount/internal/flow":         {"account"},
 	"localaccount/internal/passwordhash": {},
-	"localaccount/internal/session":      {},
+	"localaccount/internal/session":      {"internal/refreshreuse"},
 	"localaccount/internal/verification": {},
 }
 

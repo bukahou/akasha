@@ -1,6 +1,7 @@
 package localaccount_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -54,6 +55,7 @@ func newSessionHarness(t *testing.T, mutate ...func(c *localaccount.Config)) (*h
 	h := newHarness(t, append([]func(c *localaccount.Config){func(c *localaccount.Config) {
 		c.Revoker, c.IssueAccess = nil, iss.issue
 		c.Sessions = memstore.NewSessions(memstore.WithClock(c.Clock))
+		c.Keys.RefreshTokens.Current = bytes.Repeat([]byte{11}, 32) // 只在开着重用宽限时用到
 	}}, mutate...)...)
 	return h, iss
 }
@@ -277,7 +279,8 @@ func TestSessions_重用宽限期(t *testing.T) {
 	id := h.user("alice", "alice@example.com", strongPassword)
 	old := h.start(id).RefreshToken
 	h.clk.advance(time.Minute)
-	if _, err := h.refresh(old); err != nil {
+	first, err := h.refresh(old)
+	if err != nil {
 		t.Fatal(err)
 	}
 	h.clk.advance(10 * time.Second)
@@ -285,8 +288,11 @@ func TestSessions_重用宽限期(t *testing.T) {
 	if err != nil || !h.ev.has(audit.SessionReuseGrace) {
 		t.Fatalf("宽限期内拿旧令牌重试: %v", err)
 	}
+	if again.RefreshToken != first.RefreshToken || again.AccessToken == "" || !again.Session.RotatedAt.Equal(first.Session.RotatedAt) {
+		t.Fatalf("宽限期内应交回同一张、会话的行不动: %+v", again.Session)
+	}
 	if _, err := h.refresh(again.RefreshToken); err != nil {
-		t.Fatalf("宽限期内再发的令牌能用: %v", err)
+		t.Fatalf("宽限期内交回的令牌能用: %v", err)
 	}
 	h.clk.advance(31 * time.Second)
 	if _, err := h.refresh(again.RefreshToken); err == nil {

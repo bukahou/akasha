@@ -133,7 +133,7 @@ func (s *countingSessions) RevokeSessionByHash(ctx context.Context, hash []byte)
 	return s.SessionStore.RevokeSessionByHash(ctx, hash)
 }
 
-// 宽限期只给刚换掉的那一张; 更早用过的、以及再发时被换下来的那一张, 在宽限期内再来也是重放。
+// 宽限期只给刚换掉的那一张, 而且只在它的下一张还没被用过时; 更早用过的在宽限期内再来也是重放。
 func TestSessions_宽限期只宽限刚换掉的(t *testing.T) {
 	setup := func(t *testing.T) (*harness, string, string) {
 		h, _ := newSessionHarness(t, func(c *localaccount.Config) { c.Policy.Sessions.RefreshReuseGrace = 30 * time.Second })
@@ -155,16 +155,24 @@ func TestSessions_宽限期只宽限刚换掉的(t *testing.T) {
 			t.Fatalf("隔了一次的旧令牌在宽限期内: %v", err)
 		}
 	})
-	t.Run("再发时换下来的", func(t *testing.T) {
+	t.Run("偷到旧令牌的在宽限期内来: 拿到同一张, 一方续过、另一方再来就认出重放", func(t *testing.T) {
 		h, first, second := setup(t)
 		again, err := h.refresh(first)
 		if err != nil || !h.ev.has(audit.SessionReuseGrace) {
 			t.Fatalf("刚换掉的那一张应宽限: %v", err)
 		}
-		if _, err := h.refresh(second); err == nil || !h.ev.has(audit.SessionReplayDetected) {
-			t.Fatalf("两边各拿到一张之后, 没被认作当前的那一方再来: %v", err)
+		if again.RefreshToken != second {
+			t.Fatal("交回了另一张: 两边各续各的, 一方掉线, 或再也认不出分叉")
 		}
-		if _, err := h.refresh(again.RefreshToken); err == nil {
+		third, err := h.refresh(second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.clk.advance(time.Minute)
+		if _, err := h.refresh(again.RefreshToken); err == nil || !h.ev.has(audit.SessionReplayDetected) {
+			t.Fatalf("另一方过了宽限期再来: %v", err)
+		}
+		if _, err := h.refresh(third.RefreshToken); err == nil {
 			t.Fatal("认出重放之后另一方还能续")
 		}
 	})

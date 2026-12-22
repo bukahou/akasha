@@ -140,18 +140,6 @@ func (s *Sessions) find(match func(r *sessionRow) bool) *sessionRow {
 	return nil
 }
 
-func (s *Sessions) ReissueSession(_ context.Context, sessionID string, prevHash []byte, next localaccount.RefreshHashes, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.rows[sessionID]
-	if !ok || !s.usable(r) || !bytes.Equal(r.prev, prevHash) {
-		return localaccount.SessionRecord{}, false, nil
-	}
-	r.hash, r.family = slices.Clone(next.Token), slices.Clone(next.Family)
-	r.rec.ExpiresAt, r.rec.LastActiveAt, r.rec.RotatedAt = sec(newExpiry), sec(at), sec(at)
-	return cloneRecord(r.rec), true, nil
-}
-
 func (s *Sessions) ElevateSession(_ context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

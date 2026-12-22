@@ -95,21 +95,6 @@ end
 return owner(T..'p:'..ARGV[1], 2) or (ARGV[2] ~= '' and owner(T..'g:'..ARGV[2], 4)) or owner(T..'h:'..ARGV[1], 3) or {0}
 `)
 
-// reissue: ARGV = 编号、上一个哈希、新哈希、新家族、新过期、此次时刻、此刻、保留到。上一个哈希不动。
-var reissueSessionScript = redis.NewScript(sessionLuaHelpers + `
-local id = ARGV[1]
-local rec = load(id)
-if not rec or rec.p ~= ARGV[2] or not valid(rec, ARGV[7]) then return {0} end
-redis.call('DEL', T..'h:'..rec.h)
-redis.call('HSET', T..'r:'..id, 'h', ARGV[3], 'e', ARGV[5], 'la', ARGV[6], 'ra', ARGV[6])
-redis.call('SET', T..'h:'..ARGV[3], id)
-setFamily(id, rec, ARGV[4])
-redis.call('ZADD', T..'x', ARGV[5], id)
-local cur, flat = load(id)
-keepAll(id, cur, tonumber(ARGV[8]))
-return {1, id, flat}
-`)
-
 // elevate: ARGV = 用户、旧哈希、新哈希、新家族、方式、等级、此次时刻、此刻。
 var elevateSessionScript = redis.NewScript(sessionLuaHelpers + `
 local id = redis.call('GET', T..'h:'..ARGV[2])

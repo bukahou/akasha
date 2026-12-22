@@ -15,7 +15,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
-// 会话: 键的布局与脚本见 sessions_lua.go。轮换、再发、提升、吊销都是一个脚本 (条件判断与改写在 Redis 里一次做完):
+// 会话: 键的布局与脚本见 sessions_lua.go。轮换、提升、吊销都是一个脚本 (条件判断与改写在 Redis 里一次做完):
 // 并发拿同一个旧哈希只有一方匹配得上。
 
 func (s *Store) sessionBase() string { return s.prefix + kindSession }
@@ -180,12 +180,6 @@ func missedRecord(res []any) localaccount.SessionRecord {
 		}
 	}
 	return rec
-}
-
-func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next localaccount.RefreshHashes, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
-	res, err := reissueSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, sessionID, hex.EncodeToString(prevHash), hex.EncodeToString(next.Token),
-		hex.EncodeToString(next.Family), newExpiry.Unix(), at.Unix(), s.now().Unix(), s.keepUntil(newExpiry)).Slice()
-	return s.updated(res, err, "再发会话")
 }
 
 func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {

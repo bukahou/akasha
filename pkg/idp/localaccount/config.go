@@ -9,6 +9,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -163,8 +164,13 @@ func (c Config) validate(p Policy) error {
 		return configErr("库管会话要 IssueAccess (签 access 令牌)")
 	}
 	if c.Codes != nil {
-		if err := c.Keys.Codes.validate("Keys.Codes"); err != nil {
+		if err := c.Keys.Codes.validate("Keys.Codes", minKeyBytes); err != nil {
 			return wrapError(CodeMisconfigured, "开发码的流程要验证码的 HMAC 密钥", err)
+		}
+	}
+	if c.Sessions != nil && p.Sessions.RefreshReuseGrace > 0 {
+		if err := c.Keys.RefreshTokens.validate("Keys.RefreshTokens", refreshreuse.MinKeyBytes); err != nil {
+			return wrapError(CodeMisconfigured, "开续期的重用宽限要派生 refresh 的密钥", err)
 		}
 	}
 	return nil

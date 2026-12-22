@@ -163,27 +163,5 @@ func sessionFamilyCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return expect(ctx, s, "n/0", localaccount.RotateReplayed, legacy.ID, u1)
 		}},
-		{"ReissueSession 换下来的当前那一张不留: 再来是 Replayed; 宽限的那一张仍是 JustReplaced", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
-			c, err := create(ctx, s, u1, "legacy")
-			if err != nil {
-				return err
-			}
-			if err := rotate(ctx, s, "legacy", "a/1", Base); err != nil {
-				return err
-			}
-			// 旧令牌没有家族, 再发时起的是另一个家族
-			for _, next := range []string{"b/1", "b/2"} {
-				if _, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("legacy"), refreshOf(next), Base.Add(time.Hour), Base); err != nil || !ok {
-					return failf("再发成 %s: (%v, %v)", next, ok, err)
-				}
-			}
-			if !found(ctx, s, "b/2") || found(ctx, s, "b/1") {
-				return failf("再发之后当前的应是最后一次发的那一张")
-			}
-			if err := expect(ctx, s, "b/1", localaccount.RotateReplayed, c.ID, u1); err != nil {
-				return err
-			}
-			return expect(ctx, s, "legacy", localaccount.RotateJustReplaced, c.ID, u1)
-		}},
 	}
 }

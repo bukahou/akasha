@@ -1,6 +1,10 @@
 package session
 
-import "time"
+import (
+	"time"
+
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
+)
 
 // RotateOutcome 一次轮换的结果: 「重放」与「已登出」的分水岭。
 //
@@ -55,17 +59,15 @@ const (
 	// ActionRevokeAll 重放: 拒绝这一次, 并吊销该用户全部会话。没有开关 —— 能关掉的安全机制,
 	// 在需要它的那天一定还没开。代价是用户全部登出且不知道为什么, 所以必须发事件。
 	ActionRevokeAll
-	// ActionGraceReissue 刚被轮换掉的旧令牌在重用宽限期内又来了 (客户端没收到上一次的响应就重试):
-	// 不算重放, 按同一会话的当前状态再发一次 (refresh 再轮换一次)。
-	ActionGraceReissue
+	// ActionReuseGrace 刚被轮换掉的旧令牌在重用宽限期内又来了 (没收到响应就重试, 或几个请求同时续期):
+	// 不算重放, 交回已经发过的同一张 refresh, 另签一张 access; 会话的行不动。
+	ActionReuseGrace
 )
 
 // OnRotate 轮换结果 → 处置。grace 为 0 (默认) 时没有宽限期; rotatedAt 是那条会话上一次轮换的时刻
 // (只在 RotateJustReplaced 时有意义; 零值 = 存储不知道, 按重放处理)。
 //
-// 宽限期的代价: 期间偷到旧令牌的一方能和合法客户端「分叉」(各拿到一张), 到没被认作当前的那一方下一次续期时才发现,
-// 所以默认关、开也要短。
-// 判据用 Before (严格小于): 刚好到宽限期的那一刻起就按重放处理。
+// 宽限期的代价: 期间偷到旧令牌的一方也拿得到当前的那一张, 要到两边里的一方续过、另一方再来时才认出重放, 所以默认关、开也要短。
 func OnRotate(outcome RotateOutcome, rotatedAt, now time.Time, grace time.Duration) Action {
 	switch outcome {
 	case RotateRotated:
@@ -73,8 +75,8 @@ func OnRotate(outcome RotateOutcome, rotatedAt, now time.Time, grace time.Durati
 	case RotateReplayed:
 		return ActionRevokeAll
 	case RotateJustReplaced:
-		if grace > 0 && !rotatedAt.IsZero() && !now.Before(rotatedAt) && now.Before(rotatedAt.Add(grace)) {
-			return ActionGraceReissue
+		if refreshreuse.Within(rotatedAt, now, grace) {
+			return ActionReuseGrace
 		}
 		return ActionRevokeAll
 	default:

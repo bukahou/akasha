@@ -47,10 +47,11 @@ func TestOnRotate_重用宽限期(t *testing.T) {
 		want  Action
 	}{
 		{"默认没有宽限期: 重放", base.Add(time.Second), 0, ActionRevokeAll},
-		{"宽限期内: 按当前状态再发一次", base.Add(10 * time.Second), 30 * time.Second, ActionGraceReissue},
+		{"宽限期内: 交回同一张", base.Add(10 * time.Second), 30 * time.Second, ActionReuseGrace},
 		{"刚好到宽限期: 重放", base.Add(30 * time.Second), 30 * time.Second, ActionRevokeAll},
 		{"超过宽限期: 重放", base.Add(time.Minute), 30 * time.Second, ActionRevokeAll},
-		{"时钟回拨 (现在早于轮换时刻): 重放", base.Add(-time.Second), 30 * time.Second, ActionRevokeAll},
+		{"现在比轮换时刻早一点 (同时来的请求、几台机器的钟): 交回同一张", base.Add(-time.Second), 30 * time.Second, ActionReuseGrace},
+		{"时钟回拨 (现在比轮换时刻早得多): 重放", base.Add(-time.Minute), 30 * time.Second, ActionRevokeAll},
 	}
 	for _, c := range cases {
 		if got := OnRotate(RotateJustReplaced, rotated, c.now, c.grace); got != c.want {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
 
@@ -168,6 +169,9 @@ type FlowPolicy struct {
 	MaxFailures int
 }
 
+// MaxRefreshReuseGrace SessionPolicy.RefreshReuseGrace 的上限。
+const MaxRefreshReuseGrace = refreshreuse.MaxGrace
+
 // SessionPolicy 库管的会话。
 type SessionPolicy struct {
 	// RefreshTTL refresh 的滚动有效期。0 = 30 天。
@@ -176,10 +180,10 @@ type SessionPolicy struct {
 	MaxLifetime time.Duration
 	// IdleTimeout 闲置上限; 0 = 不设。
 	IdleTimeout time.Duration
-	// RefreshReuseGrace 刚被轮换掉的那一张 refresh 在这段时间内再来, 不算重放 (按同一会话再发一次)。给客户端没收到上一次的
-	// 响应就重试用。0 = 不给宽限 (默认); 开也建议不超过 30 秒: 宽限期内偷到旧令牌的一方能和合法客户端分叉, 到其中一方下一次
-	// 续期时才发现。两个请求同时拿同一张来续时各得到一张, 只有后发的那一张算数, 另一张再来就是重放 (踢掉全部会话):
-	// 客户端要自己避免同时续期, 不要靠宽限期。
+	// RefreshReuseGrace 续期的重用宽限: 刚被换掉的那一张 refresh 在这段时间内再来, 不算重放, 交回已经发过的同一张 (另签 access)。
+	// 给客户端没收到响应就重试、几个请求同时拿同一张来续用: 两边拿到的一样, 之后谁续都不掉线。下一张已经被用过、更早用过的、
+	// 过了这段时间的, 照旧是重放。0 = 不开 (默认); 开着时 1 秒到 MaxRefreshReuseGrace, 建议 10 秒上下 (时刻存成整秒, 实际最多短
+	// 一秒), 并给 Keys.RefreshTokens。代价: 这段时间里偷到旧令牌的一方也拿得到当前的那一张, 要到其中一方续过、另一方再来时才认出。
 	RefreshReuseGrace time.Duration
 }
 

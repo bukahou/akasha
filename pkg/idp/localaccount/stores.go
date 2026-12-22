@@ -203,10 +203,6 @@ type SessionStore interface {
 	//   - 命中家族 → RotateReplayed;
 	//   - 都没有 → RotateUnknown。
 	RotateSession(ctx context.Context, old, next RefreshHashes, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
-	// ReissueSession 重用宽限期内的再发: 只在这条会话有效、且上一个哈希仍是 prevHash 时, 把当前哈希换成 next.Token、家族记成
-	// next.Family (上一个哈希不动, 宽限期内再来一次仍认得)。被换下来的那个当前哈希不留, 它再来就按家族认成 RotateReplayed。
-	// 原子; 条件不满足时 ok 为 false。
-	ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next RefreshHashes, newExpiry, at time.Time) (SessionRecord, bool, error)
 	// ElevateSession 近期认证之后更新会话带着的认证信息, 同时换新的 refresh (再认证后换新令牌): 与 RotateSession 一样, 旧哈希
 	// 要挪进「上一个」、家族记成 next.Family、更新最近活动与轮换时刻 —— 漏了的话, 提升之前就被偷走的那张旧令牌再来时认不出
 	// 是重放。只在这条会话属于 userID、有效、当前哈希是 oldHash 时生效; 否则 ok 为 false。

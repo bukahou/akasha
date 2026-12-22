@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 )
 
 // refresh 令牌 = 家族密钥 + "." + 本次随机数, 各 32 字节随机、base64url 无填充 (43 个字符)。
@@ -70,6 +72,19 @@ func ParseRefreshToken(s string) (RefreshToken, bool) {
 		return RefreshToken{family: s[:partChars], secret: s[partChars+1:]}, true
 	}
 	return RefreshToken{}, false
+}
+
+// Successor 同一条会话的下一张, 由服务端的密钥 key 从这一张算出来 (续期的重用宽限开着时, 见 refreshreuse): 同一张再来,
+// 算出的就是同一张。旧格式的没有家族, 家族也由它算出。
+func (t RefreshToken) Successor(key []byte) RefreshToken {
+	derive := func(purpose string) string {
+		return base64.RawURLEncoding.EncodeToString(refreshreuse.Derive(key, purpose, t.Plaintext()))
+	}
+	next := RefreshToken{family: t.family, secret: derive("session-refresh-secret")}
+	if next.family == "" {
+		next.family = derive("session-refresh-family")
+	}
+	return next
 }
 
 func isPart(s string) bool {

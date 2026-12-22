@@ -2,10 +2,12 @@ package localaccount
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/session"
 )
 
@@ -90,14 +92,29 @@ func (a *Accounts) rejectSession(ctx context.Context, rec SessionRecord, hash []
 }
 
 // rotateMissed 轮换没成 (旧哈希不是任何有效会话的当前哈希): 按结果处置。
-//   - 重放 (这条有效会话用过的令牌): 刚换掉的那一张、又在重用宽限期内 → 按同一会话再发一次; 否则吊销这个用户的全部会话并
+//   - 重放 (这条有效会话用过的令牌): 刚换掉的那一张、又在重用宽限期内 → 交回已经发过的同一张; 否则吊销这个用户的全部会话并
 //     推进纪元 (把拿着偷来令牌的一方踢出去; 代价是本人也要重新登录, 所以一定发事件)。
 //   - 已登出 (会话已失效)、查无来历: 只拒绝这一次 (已登出的会话再来续期是正常事件, 吊销全部 = 把用户自己踢掉;
 //     处置过一次的重放也归到这里, 同一张旧令牌再来不会反复踢人)。
 func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome RotateOutcome, presented session.RefreshToken, now time.Time) (*SessionTokens, error) {
-	switch session.OnRotate(outcome, rec.RotatedAt, now, a.policy.Sessions.RefreshReuseGrace) {
-	case session.ActionGraceReissue:
-		return a.graceReissue(ctx, rec, presented, now)
+	action := session.OnRotate(outcome, rec.RotatedAt, now, a.policy.Sessions.RefreshReuseGrace)
+	if action == session.ActionReuseGrace {
+		tokens, err := a.sameAgain(ctx, rec.UserID, presented, now, func(SessionRecord) bool { return true })
+		if err != nil || tokens != nil {
+			return tokens, err
+		}
+		// 交不回: 下一张这一刻刚被用过、会话刚失效, 或下一张不是由现在的密钥算出来的。再分辨一次, 这次不给宽限
+		// (刚登出的只拒绝, 不能当成重放把别的设备也踢掉)
+		next := presented.Successor(a.cfg.Keys.RefreshTokens.Current).Hashes()
+		if rec, outcome, err = a.cfg.Sessions.RotateSession(ctx, presented.Hashes(), next, now, now, Device{}); err != nil {
+			return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
+		}
+		if outcome == RotateRotated {
+			return nil, a.lateRotate(ctx, rec, next.Token)
+		}
+		action = session.OnRotate(outcome, rec.RotatedAt, now, 0)
+	}
+	switch action {
 	case session.ActionRevokeAll:
 		ctx, cancel := settling(ctx)
 		defer cancel()
@@ -125,34 +142,65 @@ func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome 
 	return nil, newError(CodeInvalidCredentials, "凭据无效")
 }
 
-// graceReissue 刚被轮换掉的旧 refresh 在重用宽限期内又来了 (客户端没收到上一次的响应就重试): 按这条会话的当前状态
-// 再发一次 —— 换一个新的当前哈希 (上一个哈希不动, 宽限期内再来仍认得), 签一张 access。上一次发出去、没被用过的那一张就此
-// 作废: 它再来 (两个请求同时续期、各拿到一张时) 按重放处置。
-func (a *Accounts) graceReissue(ctx context.Context, rec SessionRecord, presented session.RefreshToken, now time.Time) (*SessionTokens, error) {
-	token, err := presented.Next()
+// nextRefresh 取代 presented 的下一张: 重用宽限开着时由它算出 (同一张再来, 算出的就是同一张), 没开时是随机数。
+func (a *Accounts) nextRefresh(presented session.RefreshToken) (session.RefreshToken, error) {
+	if a.policy.Sessions.RefreshReuseGrace > 0 {
+		return presented.Successor(a.cfg.Keys.RefreshTokens.Current), nil
+	}
+	next, err := presented.Next()
 	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
+		return session.RefreshToken{}, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
-	next := token.Hashes()
-	// 纪元在再发之前读 (与续期、建会话相同): 再发之后才推的纪元读不到, 签发时刻不会被它往后挪
-	ep := a.loadEpochs(ctx, rec.UserID)
-	re, ok, err := a.cfg.Sessions.ReissueSession(ctx, rec.ID, presented.Hashes().Token, next, now.Add(a.policy.Sessions.RefreshTTL), now)
-	if err != nil {
-		return nil, wrapError(CodeLookupUnavailable, "再发会话失败", err)
+	return next, nil
+}
+
+// sameAgain 重用宽限期内, 刚被换掉的 presented 又来了 (没收到响应就重试, 或几个请求同时续期): 由它算出的下一张 (先用现在的密钥、
+// 再用轮换之前的) 仍是那条会话当前的令牌时, 交回这一张, 另签一张 access, 会话的行不动。accept 是调用方另外的条件。
+// 不在宽限期内、下一张已经被用过或会话已失效时返回 nil 与 nil。
+//
+// 纪元在查会话之前读: 这里之后没有写会话这一步来核对它还有效, 查到之后才被踢的会话, 签出的 access 要早于随后推进的纪元而失效。
+func (a *Accounts) sameAgain(ctx context.Context, userID account.UserID, presented session.RefreshToken, now time.Time, accept func(SessionRecord) bool) (*SessionTokens, error) {
+	ep := a.loadEpochs(ctx, userID)
+	keys := a.cfg.Keys.RefreshTokens
+	for _, key := range append([][]byte{keys.Current}, keys.Previous...) {
+		token := presented.Successor(key)
+		hash := token.Hashes().Token
+		rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, hash)
+		if err != nil {
+			return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
+		}
+		if !found {
+			continue
+		}
+		// 由 presented 算出的那一张是当前的 ⇒ 会话最近一次轮换换掉的就是 presented
+		if rec.UserID != userID || !refreshreuse.Within(rec.RotatedAt, now, a.policy.Sessions.RefreshReuseGrace) || !accept(rec) {
+			return nil, nil
+		}
+		if err := a.checkSession(ctx, rec, hash, now, ep); err != nil {
+			return nil, err
+		}
+		out, err := a.signSession(ctx, rec, token, now, ep)
+		if err != nil {
+			return nil, err
+		}
+		a.emit(ctx, audit.Event{Kind: audit.SessionReuseGrace, UserID: rec.UserID})
+		return out, nil
 	}
-	if !ok {
-		a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, UserID: rec.UserID, Reason: reasonReplay})
-		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	return nil, nil
+}
+
+// elevatedAgain 提升时交来的不是当前的令牌: 会话已经按同一个认证结果提升过、又在重用宽限期内 → 交回那次的令牌; 其余只拒绝。
+func (a *Accounts) elevatedAgain(ctx context.Context, presented session.RefreshToken, auth Authentication, now time.Time) (*SessionTokens, error) {
+	if a.policy.Sessions.RefreshReuseGrace > 0 {
+		tokens, err := a.sameAgain(ctx, auth.UserID, presented, now, func(rec SessionRecord) bool {
+			// 存储只存到整秒
+			return rec.AuthenticatedAt.Unix() == auth.At.Unix() && rec.Level == auth.Level && slices.Equal(rec.Methods, auth.Methods)
+		})
+		if err != nil || tokens != nil {
+			return tokens, err
+		}
 	}
-	if err := a.checkSession(ctx, re, next.Token, now, ep); err != nil {
-		return nil, err
-	}
-	out, err := a.signSession(ctx, re, token, now, ep)
-	if err != nil {
-		return nil, err
-	}
-	a.emit(ctx, audit.Event{Kind: audit.SessionReuseGrace, UserID: re.UserID})
-	return out, nil
+	return nil, newError(CodeInvalidCredentials, "凭据无效")
 }
 
 // lateRotate 预查没找到、轮换却换到了: 存储前后不一致 (按契约, 查不到的会话 —— 已吊销、已过期 —— 轮换不了;

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/breach"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/messages"
 )
@@ -157,8 +158,11 @@ func (p Policy) resolve() (Policy, error) {
 			return p, policyErr("%s 必须为正", name)
 		}
 	}
-	if ss.IdleTimeout < 0 || ss.RefreshReuseGrace < 0 {
-		return p, policyErr("会话的闲置上限与重用宽限期不得为负")
+	if ss.IdleTimeout < 0 {
+		return p, policyErr("会话的闲置上限不得为负")
+	}
+	if err := refreshreuse.CheckGrace(ss.RefreshReuseGrace); err != nil {
+		return p, policyErr("Sessions.RefreshReuseGrace: %v", err)
 	}
 	for name, n := range map[string]int{
 		"Login.Threshold": l.Threshold, "Login.SourceThreshold": l.SourceThreshold, "Codes.MaxAttempts": c.MaxAttempts, "Codes.FailureLimit": c.FailureLimit,
