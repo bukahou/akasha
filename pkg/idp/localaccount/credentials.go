@@ -128,7 +128,7 @@ func mergeStoreErrs(dst, src map[attempts.Dimension]error) map[attempts.Dimensio
 }
 
 // resetAccountCounters 清零一个账号在账号维度上的计数 (找回完成、凭设定码设了口令: 证明了是本人)。
-// 来源维度不清。失败只发事件。
+// 来源维度不清; 登录过的设备自己的也不清 (走完之后换新凭据, 就是新的键)。失败只发事件。
 func (a *Accounts) resetAccountCounters(ctx context.Context, userID account.UserID, ids []IdentifierInfo, submitted string) {
 	if a.cfg.LoginCounters == nil {
 		return

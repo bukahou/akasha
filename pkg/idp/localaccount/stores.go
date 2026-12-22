@@ -55,11 +55,12 @@ type CounterDimension = attempts.Dimension
 
 // 计数的维度 (字符串值稳定; 实现按 AllCounterDimensions 穷举)。
 const (
-	// CounterLoginAccount 登录失败, 键是提交的登录名原文、找到的账号的存值, 或折叠大小写之后的键 (门面选好的)
+	// CounterLoginAccount 登录失败, 键是提交的登录名原文、它的规范写法、找到的账号的存值, 或以 NUL 开头的: 折叠大小写之后的、
+	// 登录过的设备自己的 (门面选好的)
 	CounterLoginAccount = attempts.DimAccount
 	// CounterLoginSource 登录失败, 键是来源
 	CounterLoginSource = attempts.DimSource
-	// CounterSendAddress 发码, 键是 send:<用途>:<地址> 与 send:day:<地址>
+	// CounterSendAddress 发码, 键是 send:<用途>:<地址> 与 send:day:<地址>; 登录过的设备申请找回时, 地址换成它自己的键
 	CounterSendAddress = attempts.DimSendAddress
 	// CounterSendSource 发码, 键是 send:ip:<来源>
 	CounterSendSource = attempts.DimSendSource
@@ -110,7 +111,8 @@ const MaxCodePayloadBytes = verification.MaxPayloadBytes
 
 // CodeStore 验证码与设定码。参数里只有哈希, 「存明文」在类型上写不出来; 哈希是 32 字节的 HMAC-SHA256。
 // 用途最长 MaxCodePurposeBytes 字节, 主体最长 MaxCodeSubjectBytes 字节; 一个 (用途, 主体) 只有一行。主体不都是用户编号:
-// 也有地址, 与以 NUL 开头的占位 (每个进程每种用途十几行, 一天过期) —— 不要给它加指向用户表的外键。
+// 也有地址, 与以 NUL 开头的: 占位 (每个进程每种用途十几行, 一天过期)、登录过的设备名下的找回码、找回信里的链接 (每封一行) ——
+// 不要给它加指向用户表的外键。
 type CodeStore interface {
 	// IssueCode 写入一条新记录 (次数从 0 起), 返回存储生成的新编号。同 (主体, 用途) 的旧行就此作废: 一人一码, 重发即覆盖,
 	// 旧编号不能再计次、再消费, 也动不到新的这条。

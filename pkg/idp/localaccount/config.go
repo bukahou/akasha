@@ -74,7 +74,8 @@ type Config struct {
 	// 那个页面要做到:
 	//   - ⛔ 打开链接只显示填新口令的表单, 提交时才调 Recovery.Complete: 邮箱的安全扫描会预先打开信里的链接, 一打开就用掉的话本人
 	//     就用不了了;
-	//   - 收到之后先把随机串从地址栏去掉 (history.replaceState, 或存进短期 cookie 再跳转一次), 响应带 Referrer-Policy: no-referrer;
+	//   - 收到之后先把随机串从地址栏去掉 (history.replaceState, 或存进短期 cookie 再跳转一次); 地址里带着随机串的那个响应带
+	//     Referrer-Policy: no-referrer;
 	//   - 这个地址的查询串不写进访问日志。
 	RecoveryLink func(token string) string
 

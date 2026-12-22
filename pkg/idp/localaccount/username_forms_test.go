@@ -71,36 +71,41 @@ func TestSetup_登录名是用户名的另一种写法(t *testing.T) {
 // 换着大小写猜: 有没有这个账号、存成什么写法, 都计进同一个桶, 恰好在门槛处被限 (同一次失败在一个键上只计一回); 按另一种写法
 // 解锁就都解开; 存储往返只看提交的内容。
 func TestUsername_换写法的计数与往返(t *testing.T) {
-	ctx := context.Background()
 	for _, stored := range []string{"alice", "Alice", ""} {
-		calls := &callCounter{}
-		h := newHarness(t, func(c *localaccount.Config) {
-			c.Identifiers = countedIdentifiers{c.Identifiers, calls}
-			c.LoginCounters = countedCounters{c.LoginCounters, calls}
-			c.Passwords = countedPasswords{c.Passwords, calls}
-		})
-		if stored != "" {
-			h.user(stored, "", strongPassword)
+		for _, written := range [][]string{{"Alice"}, {"Alice", "aLICE"}} {
+			t.Run(stored+"/"+written[len(written)-1], func(t *testing.T) { countForms(t, stored, written) })
 		}
+	}
+}
+
+func countForms(t *testing.T, stored string, written []string) {
+	calls := &callCounter{}
+	h := newHarness(t, func(c *localaccount.Config) {
+		c.Identifiers = countedIdentifiers{c.Identifiers, calls}
+		c.LoginCounters = countedCounters{c.LoginCounters, calls}
+		c.Passwords = countedPasswords{c.Passwords, calls}
+	})
+	if stored != "" {
+		h.user(stored, "", strongPassword)
+	}
+	for i := range h.a.ThrottleRules().Threshold {
 		calls.take()
-		for i := range h.a.ThrottleRules().Threshold {
-			_, err := h.signIn([]string{"Alice", "aLICE"}[i%2], "wrong passphrase")
-			wantCode(t, err, localaccount.CodeInvalidCredentials)
-			// 找人两次、标识、口令; 三个键各读一次、写一次, 来源读一次、写一次
-			if n := calls.take(); n != 12 {
-				t.Fatalf("存成 %q, 第 %d 次: %d 次存储往返", stored, i+1, n)
-			}
+		_, err := h.signIn(written[i%len(written)], "wrong passphrase")
+		wantCode(t, err, localaccount.CodeInvalidCredentials)
+		// 找人两次、标识、口令; 三个键各读一次、写一次, 来源读一次、写一次
+		if n := calls.take(); n != 12 {
+			t.Fatalf("第 %d 次: %d 次存储往返", i+1, n)
 		}
-		for _, name := range []string{"Alice", "alice", "ALICE"} {
-			_, err := h.signIn(name, strongPassword)
-			wantCode(t, err, localaccount.CodeThrottled)
-		}
-		if err := h.a.Admin.Unlock(ctx, localaccount.Identifier{Kind: localaccount.IdentifierUsername, Value: "Alice"}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.signIn("ALICE", strongPassword); localaccount.CodeOf(err) == localaccount.CodeThrottled {
-			t.Errorf("存成 %q: 解锁之后换一种写法仍被限", stored)
-		}
+	}
+	for _, name := range []string{"Alice", "alice", "ALICE"} {
+		_, err := h.signIn(name, strongPassword)
+		wantCode(t, err, localaccount.CodeThrottled)
+	}
+	if err := h.a.Admin.Unlock(context.Background(), localaccount.Identifier{Kind: localaccount.IdentifierUsername, Value: "Alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.signIn("ALICE", strongPassword); localaccount.CodeOf(err) == localaccount.CodeThrottled {
+		t.Error("解锁之后换一种写法仍被限")
 	}
 }
 

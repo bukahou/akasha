@@ -240,7 +240,8 @@ func (o *AdminOperations) RevokeEveryone(ctx context.Context, reason string) (Ev
 }
 
 // Unlock 清零账号维度的登录失败计数 (锁定 ≠ 封禁: 锁定是计数到了阈值, 会自己衰减; 这里提前解除)。
-// 交来的登录名 (连同折叠之后的键) 与 (找得到账号时) 这个账号能登录的每个标识都清; 来源维度不清。
+// 交来的登录名 (连同折叠之后的键) 与 (找得到账号时) 这个账号能登录的每个标识都清; 来源维度不清, 登录过的设备自己的计数也
+// 不清 (认不出是哪几台; 它们不受别人影响, 自己输错的到时自己衰减)。
 func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 	a := o.a
 	if a.cfg.LoginCounters == nil {
