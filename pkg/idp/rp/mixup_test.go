@@ -94,6 +94,7 @@ func TestComplete_回调的iss必须是这个上游(t *testing.T) {
 		"别的上游":   {[]string{"https://evil.example.test"}, ReasonState},
 		"多一个斜杠":  {[]string{fi.srv.URL + "/"}, ReasonState},
 		"空的":     {[]string{""}, ReasonState},
+		"只差大小写":  {[]string{strings.ToUpper(fi.srv.URL)}, ReasonState},
 		"两个不一样的": {[]string{fi.srv.URL, "https://evil.example.test"}, ReasonState},
 	} {
 		t.Run(name, func(t *testing.T) {

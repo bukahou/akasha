@@ -2,6 +2,7 @@ package localaccount_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -67,6 +68,39 @@ func TestChangeUsername_自己的旧写法不算被占(t *testing.T) {
 	if got := other.dir.identifiers(lower); len(got) != 1 || got[0].Value != "alice" {
 		t.Errorf("别人的标识变成 %v", got)
 	}
+}
+
+// foldedNames 不分大小写的用户名列, 存着的可以是首字母大写的 (Alice)。
+type foldedNames struct{ localaccount.IdentifierStore }
+
+func (s foldedNames) FindByIdentifier(ctx context.Context, id localaccount.Identifier) (localaccount.IdentifierOwner, bool, error) {
+	if id.Kind != localaccount.IdentifierUsername || id.Value == "" {
+		return s.IdentifierStore.FindByIdentifier(ctx, id)
+	}
+	lower := strings.ToLower(id.Value)
+	id.Value = lower
+	if owner, found, err := s.IdentifierStore.FindByIdentifier(ctx, id); found || err != nil {
+		return owner, found, err
+	}
+	id.Value = strings.ToUpper(lower[:1]) + lower[1:]
+	return s.IdentifierStore.FindByIdentifier(ctx, id)
+}
+
+// 表不分大小写时, 提交的写法与规范写法都找到本人自己: 不算被占, 照样改成规范写法。属于别人的照样拒绝。
+func TestChangeUsername_两种写法都是自己的不算被占(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, func(c *localaccount.Config) { c.Identifiers = foldedNames{c.Identifiers} })
+	id, other := h.user("Alice", "", strongPassword), h.user("Bob", "", strongPassword)
+	for _, form := range []string{"ALICE", "alice"} {
+		owner, found, err := foldedNames{h.dir}.FindByIdentifier(ctx, localaccount.Identifier{Kind: localaccount.IdentifierUsername, Value: form})
+		if err != nil || !found || owner.UserID != id {
+			t.Fatalf("装置不对: 按 %s 找到 (%v, %v, %v)", form, owner, found, err)
+		}
+	}
+	if err := h.a.Identifiers.ChangeUsername(ctx, h.proof(id), "ALICE"); err != nil {
+		t.Errorf("改成自己名字的规范写法: %v", err)
+	}
+	wantCode(t, h.a.Identifiers.ChangeUsername(ctx, h.proof(other), "ALICE"), localaccount.CodeUsernameTaken)
 }
 
 // failingPasswords 读口令记录会失败的 PasswordStore。

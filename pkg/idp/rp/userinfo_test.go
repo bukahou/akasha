@@ -109,6 +109,21 @@ func TestUserinfo_取不到不挡住登录(t *testing.T) {
 	}
 }
 
+// 状态码不是 200 的响应不用, 哪怕响应体长得像资料。
+func TestUserinfo_状态码不对的响应不用(t *testing.T) {
+	for _, status := range []int{http.StatusAccepted, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusBadGateway} {
+		fi, c, hits, _ := userinfoFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"sub":"subject-1","email":"info@example.test","email_verified":true,"name":"Info"}`))
+		})
+		res, err := completeWith(t, fi, c)
+		if err != nil || res.Identity != (Identity{Subject: "subject-1", ProfileIncomplete: true}) || hits.Load() != 1 {
+			t.Errorf("%d: (%+v, %v), 取了 %d 次; 期望不用它的内容", status, res.Identity, err, hits.Load())
+		}
+	}
+}
+
 // 卡住的 /userinfo 有自己的时限。
 func TestUserinfo_有时限(t *testing.T) {
 	release := make(chan struct{})

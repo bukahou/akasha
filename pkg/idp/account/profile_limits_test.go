@@ -1,6 +1,7 @@
 package account_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"strings"
@@ -63,20 +64,23 @@ func TestProfile_放不下的资料不挡住第一次登录(t *testing.T) {
 		in   account.UpstreamIdentity
 		want account.Profile
 	}{
-		"头像网址过长":       {account.UpstreamIdentity{Name: "A", AvatarURL: longAvatar}, account.Profile{Name: "A"}},
-		"头像网址刚好":       {account.UpstreamIdentity{Name: "A", AvatarURL: fullAvatar}, account.Profile{Name: "A", AvatarURL: fullAvatar}},
-		"头像不是 http(s)": {account.UpstreamIdentity{Name: "A", AvatarURL: "javascript:alert(1)"}, account.Profile{Name: "A"}},
-		"头像是 data 网址":  {account.UpstreamIdentity{Name: "A", AvatarURL: "data:image/png;base64,AAAA"}, account.Profile{Name: "A"}},
-		"头像没有主机":       {account.UpstreamIdentity{Name: "A", AvatarURL: "https:///x.png"}, account.Profile{Name: "A"}},
-		"头像是别的协议":      {account.UpstreamIdentity{Name: "A", AvatarURL: "ftp://img.example.test/x.png"}, account.Profile{Name: "A"}},
-		"头像是相对地址":      {account.UpstreamIdentity{Name: "A", AvatarURL: "/x.png"}, account.Profile{Name: "A"}},
-		"头像是明文 http":   {account.UpstreamIdentity{Name: "A", AvatarURL: "http://img.example.test/x.png"}, account.Profile{Name: "A", AvatarURL: "http://img.example.test/x.png"}},
-		"名字过长 (多字节)":   {account.UpstreamIdentity{Name: strings.Repeat("名", 129)}, account.Profile{Name: strings.Repeat("名", 128)}},
-		"名字刚好":         {account.UpstreamIdentity{Name: strings.Repeat("名", 128)}, account.Profile{Name: strings.Repeat("名", 128)}},
-		"名字里有控制字符":     {account.UpstreamIdentity{Name: "A\x00li\nce\u0085"}, account.Profile{Name: "Alice"}},
-		"截在连接符上":       {account.UpstreamIdentity{Name: strings.Repeat("a", 127) + "\u200d\U0001F466"}, account.Profile{Name: strings.Repeat("a", 127)}},
-		"邮箱过长":         {account.UpstreamIdentity{Name: "A", Email: longEmail, EmailVerified: true}, account.Profile{Name: "A"}},
-		"邮箱刚好":         {account.UpstreamIdentity{Name: "A", Email: fullEmail, EmailVerified: true}, account.Profile{Name: "A", Email: fullEmail, EmailVerified: true}},
+		"头像网址过长":          {account.UpstreamIdentity{Name: "A", AvatarURL: longAvatar}, account.Profile{Name: "A"}},
+		"头像网址刚好":          {account.UpstreamIdentity{Name: "A", AvatarURL: fullAvatar}, account.Profile{Name: "A", AvatarURL: fullAvatar}},
+		"头像不是 http(s)":    {account.UpstreamIdentity{Name: "A", AvatarURL: "javascript:alert(1)"}, account.Profile{Name: "A"}},
+		"头像是 data 网址":     {account.UpstreamIdentity{Name: "A", AvatarURL: "data:image/png;base64,AAAA"}, account.Profile{Name: "A"}},
+		"头像没有主机":          {account.UpstreamIdentity{Name: "A", AvatarURL: "https:///x.png"}, account.Profile{Name: "A"}},
+		"头像是别的协议":         {account.UpstreamIdentity{Name: "A", AvatarURL: "ftp://img.example.test/x.png"}, account.Profile{Name: "A"}},
+		"头像是相对地址":         {account.UpstreamIdentity{Name: "A", AvatarURL: "/x.png"}, account.Profile{Name: "A"}},
+		"头像是明文 http":      {account.UpstreamIdentity{Name: "A", AvatarURL: "http://img.example.test/x.png"}, account.Profile{Name: "A", AvatarURL: "http://img.example.test/x.png"}},
+		"名字过长 (多字节)":      {account.UpstreamIdentity{Name: strings.Repeat("名", 129)}, account.Profile{Name: strings.Repeat("名", 128)}},
+		"名字按字数算 (字节超过上限)": {account.UpstreamIdentity{Name: strings.Repeat("名", 100)}, account.Profile{Name: strings.Repeat("名", 100)}},
+		"邮箱与头像按字数算": {account.UpstreamIdentity{Name: "A", Email: strings.Repeat("名", 200) + "@example.test", AvatarURL: avatarBase + strings.Repeat("名", 300)},
+			account.Profile{Name: "A", Email: strings.Repeat("名", 200) + "@example.test", AvatarURL: avatarBase + strings.Repeat("名", 300)}},
+		"名字刚好":     {account.UpstreamIdentity{Name: strings.Repeat("名", 128)}, account.Profile{Name: strings.Repeat("名", 128)}},
+		"名字里有控制字符": {account.UpstreamIdentity{Name: "A\x00li\nce\u0085"}, account.Profile{Name: "Alice"}},
+		"截在连接符上":   {account.UpstreamIdentity{Name: strings.Repeat("a", 127) + "\u200d\U0001F466"}, account.Profile{Name: strings.Repeat("a", 127)}},
+		"邮箱过长":     {account.UpstreamIdentity{Name: "A", Email: longEmail, EmailVerified: true}, account.Profile{Name: "A"}},
+		"邮箱刚好":     {account.UpstreamIdentity{Name: "A", Email: fullEmail, EmailVerified: true}, account.Profile{Name: "A", Email: fullEmail, EmailVerified: true}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -120,5 +124,31 @@ func TestProfile_放不下的不覆盖老用户原来的值(t *testing.T) {
 	again.Name = "\x00\n"
 	if u, _, err = svc.SignInWithUpstream(ctx, again); err != nil || u.Name != "New" {
 		t.Errorf("名字只有控制字符: (%q, %v), 期望保持 New", u.Name, err)
+	}
+}
+
+// 用不了的资料留一条痕: 只有列名, 没有值。都用得了时不留。
+func TestProfile_用不了的留一条日志(t *testing.T) {
+	logs := &bytes.Buffer{}
+	svc := account.NewService(account.NewMemoryStore(), account.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	id := account.UpstreamIdentity{Provider: "idp", Subject: "secret-subject", Name: "\x00", Email: "secret-mail" + strings.Repeat("a", 300),
+		AvatarURL: "javascript:secret-avatar"}
+	for i := range 2 { // 建号与再登录各留一条
+		logs.Reset()
+		if _, _, err := svc.SignInWithUpstream(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		got := logs.String()
+		if strings.Count(got, "account.profile_unusable") != 1 || !strings.Contains(got, `fields="[email name avatar_url]"`) {
+			t.Errorf("第 %d 次登录的日志没写清哪些用不了:\n%s", i+1, got)
+		}
+		if strings.Contains(got, "secret-") {
+			t.Errorf("第 %d 次登录的日志带出了值:\n%s", i+1, got)
+		}
+	}
+	logs.Reset()
+	id.Name, id.Email, id.AvatarURL = "A", "a@example.test", avatarBase+"a.png"
+	if _, _, err := svc.SignInWithUpstream(context.Background(), id); err != nil || strings.Contains(logs.String(), "account.profile_unusable") {
+		t.Errorf("都用得了却留了痕 (%v):\n%s", err, logs)
 	}
 }
