@@ -3,7 +3,7 @@ module github.com/bukahou/akasha/pkg/idp/localaccount/redisstore
 go 1.26.6
 
 require (
-	github.com/bukahou/akasha/pkg/idp v0.0.0-00010101000000-000000000000
+	github.com/bukahou/akasha/pkg/idp v0.8.0
 	github.com/redis/go-redis/v9 v9.19.0
 )
 
