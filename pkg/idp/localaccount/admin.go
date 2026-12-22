@@ -250,13 +250,13 @@ func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 		return newError(CodeInvalidRequest, "要带登录名")
 	}
 	submitted := id.Value
-	id = lookupForm(id)
-	keys := []string{submitted, id.Value, foldedCounterKey(id.Value)}
+	forms := lookupForms(id)
+	keys := []string{submitted, canonicalForm(forms), foldedCounterKey(canonicalForm(forms))}
 	var userID account.UserID
 	if a.cfg.Identifiers != nil {
-		owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, id)
+		owner, found, err := a.findByForms(ctx, forms)
 		if err != nil {
-			return wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+			return err
 		}
 		if found {
 			ids, err := a.listIdentifiers(ctx, owner.UserID)

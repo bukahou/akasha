@@ -210,19 +210,19 @@ type SetupAcceptance struct {
 // 没验证的邮箱找人时, 另按没验证的邮箱找一次 (恰好一个才算; 两次查找总是都做, 调用次数不随账号在不在而变)。
 // 找不到时 userID 为空 (不是错误)。
 func (a *Accounts) findSetupAccount(ctx context.Context, identifier string) (userID account.UserID, viaUnverified bool, err error) {
-	kind := a.policy.identifierFor(identifier)
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	forms := a.policy.loginForms(identifier)
+	owner, found, err := a.findByForms(ctx, forms)
 	if err != nil {
-		return "", false, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+		return "", false, err
 	}
 	finder, ok := a.cfg.Identifiers.(UnverifiedEmailFinder)
-	if !ok || kind.Kind != IdentifierEmail {
+	if !ok || forms[0].Kind != IdentifierEmail {
 		if found {
 			return owner.UserID, false, nil
 		}
 		return "", false, nil
 	}
-	candidates, err := finder.FindUsersByUnverifiedEmail(ctx, kind.Value)
+	candidates, err := finder.FindUsersByUnverifiedEmail(ctx, forms[0].Value)
 	switch {
 	case err != nil:
 		return "", false, wrapError(CodeLookupUnavailable, "按邮箱找人失败", err)

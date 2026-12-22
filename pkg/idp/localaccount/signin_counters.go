@@ -2,28 +2,30 @@ package localaccount
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
 )
 
-// signInLookup 按登录名找人、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的原文 (与 gokit 的键相同);
-// 找人时用的写法 (见 identifierFor: 邮箱规范化过域名) 与原文不同时, 接着是它; 登录名不为空时最后另有一个:
-//   - 找到了账号、且它这一种标识的存值与找人时的写法不同 (应用的表不分大小写, Alice 找到了 alice) → 存值: 换着大小写试的都计进
+// signInLookup 按登录名找人 (每种写法都找, 见 lookupForms)、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的
+// 原文 (与 gokit 的键相同); 规范写法与原文不同时, 接着是它; 登录名不为空时最后另有一个:
+//   - 找到了账号、且它这一种标识的存值不是前面那几个键 (应用的表不分大小写, aLICE 找到了 Alice) → 存值: 换着大小写试的都计进
 //     同一个账号的桶, 账号维度照样在门槛处限住;
-//   - 否则 (找不到、或存值就是它) → 找人时的写法按大小写折叠后的键: 不存在的名字换着大小写试, 同样计进一个桶、同样被限 ——
+//   - 否则 (找不到、或存值已经在前面) → 规范写法按大小写折叠后的键: 不存在的名字换着大小写试, 同样计进一个桶、同样被限 ——
 //     被限与否不泄露「这个名字的某种写法对应着账号」。
 //
+// 几个键互不相同 (同一次失败在一个键上计两回, 门槛就减半了), 有几个只看提交的内容。
 // 找不到时 ListIdentifiers 与 LoadPassword 都用空编号照样调一次: 请求路径上的调用次数不随账号在不在而变。
 func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID, PasswordRecord, []string, error) {
 	if raw == "" {
 		return "", PasswordRecord{}, []string{raw}, nil
 	}
-	asked := a.policy.identifierFor(raw)
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, asked)
+	forms := a.policy.loginForms(raw)
+	owner, found, err := a.findByForms(ctx, forms)
 	if err != nil {
-		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
+		return "", PasswordRecord{}, nil, err
 	}
 	var userID account.UserID
 	if found {
@@ -38,15 +40,16 @@ func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID
 		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	keys := []string{raw}
-	if asked.Value != raw { // 只看提交的内容, 与账号在不在无关
-		keys = append(keys, asked.Value)
+	canonical := canonicalForm(forms)
+	if canonical != raw {
+		keys = append(keys, canonical)
 	}
-	last := foldedCounterKey(asked.Value)
+	last := foldedCounterKey(canonical)
 	if !found {
 		return "", PasswordRecord{}, append(keys, last), nil
 	}
 	for _, info := range ids {
-		if info.Kind == asked.Kind && info.Value != "" && info.Value != asked.Value {
+		if info.Kind == forms[0].Kind && info.Value != "" && !slices.Contains(keys, info.Value) {
 			last = info.Value
 			break
 		}

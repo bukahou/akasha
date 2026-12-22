@@ -11,8 +11,9 @@ import (
 
 // PasswordSignIn 一次口令登录。
 type PasswordSignIn struct {
-	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers), 交原文。用户名原样拿去找 (比较规则由应用的表定), 邮箱先把域名
-	// 换成存进去时的写法 (小写、xn--); 账号维度按原文与找人时的写法计, 另计找到的账号的存值 (或大小写折叠之后的键)
+	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers), 交原文。用户名按原文与规范写法 (小写) 都找一遍, 邮箱先把域名换成
+	// 存进去时的写法 (小写、xn--): 照注册时的写法一定找得到。账号维度按原文与规范写法计, 另计找到的账号的存值 (或大小写折叠
+	// 之后的键)
 	Identifier string
 	Password   string
 	// Challenge 页面交上来的人机验证结果 (只在要求时核对, 见 Policy.Challenge.SignIn)
