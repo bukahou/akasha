@@ -116,13 +116,17 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, r
 //   - sub 按资源登记的 sector 算 (= 那个应用登录客户端的 client_id), 与这个人登录
 //     该应用时拿到的 sub 相同; 不写 pairwise_subs —— /userinfo 不认这种令牌 (aud 不是 issuer)
 //   - aud 是资源地址, 时长按资源登记; 令牌里没有任何用户资料
-//   - 范围按资源现在的登记收窄一次 (登记里删掉的范围不再签进去), 响应里回实际给的范围
+//   - 范围按资源现在的登记收窄一次 (登记里删掉的范围不再签进去), 响应里回实际给的范围。收窄到一项都不剩时不签,
+//     返回 ErrScopeUnregistered: 没有范围的令牌说的是「整个资源」, 只有授权时与现在都不分范围的资源才签得出来
 //   - refresh 一律签, 不要求 offline_access: 外部程序代用户长期调接口, 本来就要续期
 func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.User, res *resource.Resource, refresh string) (*TokenSet, *RefreshToken, error) {
 	now := time.Now()
-	g.Scope = res.RetainScope(g.Scope)
 	issued := g
 	issued.Scope = res.RetainScope(scope)
+	if issued.Scope == "" && (g.Scope != "" || len(res.Scopes) > 0) {
+		return nil, nil, ErrScopeUnregistered
+	}
+	g.Scope = res.RetainScope(g.Scope)
 	base := jwt.MapClaims{
 		"iss": s.issuer,
 		"sub": PairwiseSub(res.Sector, u.InternalID, s.pairwiseSalt),

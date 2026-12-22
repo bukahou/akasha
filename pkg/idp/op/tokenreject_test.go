@@ -130,6 +130,14 @@ func TestToken_每次拒绝记一行原因(t *testing.T) {
 		"没授权过的范围": {func(_ *testing.T, f *fixture) *httptest.ResponseRecorder {
 			return f.token(with(refreshForm(f.refresh), "scope", madeUp), &appA)
 		}, appA.id, "invalid_scope", "scope_not_granted", ""},
+		"授权过的范围登记里没有了": {func(t *testing.T, f *fixture) *httptest.ResponseRecorder {
+			f.resources.reg = loadTestResources(t, strings.ReplaceAll(testResourcesYAML, "- name: api.", "- name: v2."), flowClientRegistry(t))
+			return f.token(resourceRefreshForm(mcpClient, f.resourceRefresh, resAPI), nil)
+		}, mcpClient.id, "invalid_grant", "scope_not_registered", ""},
+		"要的范围登记里没有了": {func(t *testing.T, f *fixture) *httptest.ResponseRecorder {
+			f.resources.reg = loadTestResources(t, strings.Replace(testResourcesYAML, "      - name: api.write\n", "", 1), flowClientRegistry(t))
+			return f.token(with(resourceRefreshForm(mcpClient, f.resourceRefresh, resAPI), "scope", "api.write"), nil)
+		}, mcpClient.id, "invalid_scope", "scope_not_registered", ""},
 		"用户停用了": {func(_ *testing.T, f *fixture) *httptest.ResponseRecorder {
 			f.users.byID[f.user.ID].Enabled = false
 			return f.token(refreshForm(f.refresh), &appA)

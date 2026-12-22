@@ -91,7 +91,11 @@ var (
 	ErrUserUnavailable     = errors.New("用户不存在或已封禁")
 	ErrRefreshExpired      = errors.New("refresh 令牌链已超过总寿命")
 	ErrResourceMismatch    = errors.New("请求的资源与授权时的不一致")
-	ErrScopeExceeded       = errors.New("续期要的范围超出了原来授权的")
+	ErrScopeExceeded       = errors.New("续期要的范围没有一项是原来授权过的")
+	// ErrScopeUnregistered 授权过的范围, 资源现在的登记里一项都没有了
+	ErrScopeUnregistered = errors.New("授权过的范围都不在资源的登记里了")
+	// errRequestedScopeUnregistered 同上, 续期时指明了要哪几项: 对外是 invalid_scope
+	errRequestedScopeUnregistered = fmt.Errorf("%w (续期指明的几项)", ErrScopeUnregistered)
 )
 
 // MissingParameterError 缺少必填参数。RFC 6749 §3.1 / §3.2: 空值等同未提供。

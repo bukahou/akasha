@@ -88,18 +88,20 @@ func joinScopes(scope string, keep func(name string) bool) string {
 	return strings.Join(kept, " ")
 }
 
-// narrowScope 续期时带的范围 (RFC 6749 §6): 不带就是原来授权的全部, 带了只能是它的一部分, 否则 ErrScopeExceeded。
+// narrowScope 续期时带的范围 (RFC 6749 §6): 不带就是原来授权的全部; 带了只留原来授权过的那几项, 一项都没有才 ErrScopeExceeded。
+//
+// 与授权请求同一条规则 (认不得的忽略, 给的可以比要的少, §3.3), 实际给了什么写在响应里: 客户端续期时把当初要的范围
+// 原样再带一遍, 里面有授权时就忽略了的, 不能因此续不了。授权时就不分范围的 (granted 为空), 带什么都忽略。
 func narrowScope(granted, requested string) (string, error) {
-	names, allowed := strings.Fields(requested), strings.Fields(granted)
-	if len(names) == 0 {
+	allowed := strings.Fields(granted)
+	if len(allowed) == 0 || strings.TrimSpace(requested) == "" {
 		return granted, nil
 	}
-	for _, name := range names {
-		if !slices.Contains(allowed, name) {
-			return "", ErrScopeExceeded
-		}
+	kept := joinScopes(requested, func(name string) bool { return slices.Contains(allowed, name) })
+	if kept == "" {
+		return "", ErrScopeExceeded
 	}
-	return joinScopes(requested, func(string) bool { return true }), nil
+	return kept, nil
 }
 
 // accountLabel 同意页与「已授权的应用」页上「当前账号」那一行: 名字与邮箱。

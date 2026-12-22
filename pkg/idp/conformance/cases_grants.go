@@ -111,8 +111,9 @@ func (s *suite) testRefresh(t *testing.T) {
 		if !slices.Equal(scopeSet(ts.Scope), scopeSet(fullScope)) {
 			t.Errorf("响应的 scope = %q, 期望 %q", ts.Scope, fullScope)
 		}
-		mustTokenError(t, s.refreshScoped(t, ts.RefreshToken, login, fullScope+" conformance:admin"), http.StatusBadRequest, "invalid_scope", "要更大的范围")
-		narrow := mustTokens(t, s.refreshScoped(t, ts.RefreshToken, login, "openid email"), "只要一部分")
+		mustTokenError(t, s.refreshScoped(t, ts.RefreshToken, login, "conformance:admin"), http.StatusBadRequest, "invalid_scope", "一项授权过的都没有")
+		// 没授权过的忽略, 与授权请求里认不得的范围一样
+		narrow := mustTokens(t, s.refreshScoped(t, ts.RefreshToken, login, "openid email conformance:admin"), "只要一部分")
 		at := s.verifyJWT(t, "access_token", narrow.AccessToken)
 		if !slices.Equal(scopeSet(narrow.Scope), scopeSet("openid email")) || !slices.Equal(scopeSet(at.str("scope")), scopeSet("openid email")) {
 			t.Errorf("响应的 scope = %q, 令牌的 = %q", narrow.Scope, at.str("scope"))

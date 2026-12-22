@@ -3,6 +3,8 @@ package op
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -155,8 +157,9 @@ type ConsentCheck func(ctx context.Context, userID account.UserID, clientID, res
 // consented 在签发之前核对用户的同意还在 (nil = 这个客户端不用同意)。撤销同意时已让它签出的 refresh 过期, 这里再看一次:
 // 撤销的那一刻正在途中、没被作废掉的, 用户在「已授权的应用」页上已经看不到、点不着了, 不能让它一直续下去。
 //
-// scope 是这次要的范围 (RFC 6749 §6): 空 = 原来授权的全部; 带了只能是其中一部分, 只影响这次签出的令牌, 续期令牌仍记着
-// 原来的全部。超出时返回 ErrScopeExceeded, 旧的那张没动 (宽限内再来的也一样, 不算重放)。
+// scope 是这次要的范围 (RFC 6749 §6): 空 = 原来授权的全部; 带了就只给其中原来授权过的那几项, 只影响这次签出的令牌,
+// 续期令牌仍记着原来的全部。一项授权过的都没有时返回 ErrScopeExceeded; 给资源的, 要给的几项都不在登记里了时返回
+// ErrScopeUnregistered。两种都没有动旧的那张 (宽限内再来的也一样, 不算重放)。
 func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, scope string, res *resource.Resource, consented ConsentCheck) (*TokenSet, error) {
 	if refreshToken == "" {
 		return nil, &MissingParameterError{Name: "refresh_token"}
@@ -199,6 +202,9 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, sco
 		return nil, err
 	}
 	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), narrowed, res, refresh)
+	if errors.Is(err, ErrScopeUnregistered) && strings.TrimSpace(scope) != "" {
+		return nil, errRequestedScopeUnregistered
+	}
 	if err != nil {
 		return nil, err
 	}
