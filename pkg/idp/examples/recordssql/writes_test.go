@@ -82,8 +82,7 @@ func TestPurge_分批(t *testing.T) {
 	}
 }
 
-// 许多人各自兑换、续期、撤销、注销, 互不相干, 没有一个报错: 只锁动到的行, 不锁行与行之间的间隔 (可重复读的间隙锁会让
-// 不同用户的撤销也互相死锁), 几处锁表的先后又都一样。
+// 许多人各自兑换、续期、撤销、注销, 互不相干, 没有一个报错 (几处锁表的先后都一样, 只锁动到的行)。
 func TestWrites_各人的续期撤销注销互不死锁(t *testing.T) {
 	for _, b := range []backend{backends[1], backends[3]} {
 		t.Run(b.name, func(t *testing.T) {
@@ -103,8 +102,8 @@ func TestWrites_各人的续期撤销注销互不死锁(t *testing.T) {
 			var wg sync.WaitGroup
 			for w := range workers {
 				wg.Go(func() {
-					user := account.UserID(fmt.Sprint("u", w))
 					for i := range rounds {
+						user := account.UserID(fmt.Sprintf("u%d-%d", w, i)) // 每一轮换一个人: 新的行插进别人两行之间
 						now, later := time.Now(), time.Now().Add(time.Hour)
 						code, first := op.HashOpaque(fmt.Sprintf("c-%d-%d", w, i)), op.HashOpaque(fmt.Sprintf("n-%d-%d", w, i))
 						rt := func(hash string) *op.RefreshToken {
