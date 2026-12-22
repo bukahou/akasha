@@ -260,3 +260,26 @@ func TestAdmin_Unlock(t *testing.T) {
 		t.Fatalf("没有登录名: %v", err)
 	}
 }
+
+// 存量的用户表按字节比较、里面的管理员带大写: 启动参数照原样写时认得出它已经存在, 不再另建一个小写的。
+func TestAdmin_Bootstrap_存量的大写用户名(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	legacy := h.user("Admin", "", strongPassword)
+	for _, written := range []string{"Admin", "Admin"} { // 每次启动都调一次
+		out, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: written, Password: strongPassword})
+		if err != nil || out.Created || out.UserID != legacy {
+			t.Errorf("%s: %+v, %v", written, out, err)
+		}
+	}
+	// 对照: 都没有时照旧按规范写法建, 下次启动用哪种写法都认得
+	first, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: "Root", Password: strongPassword})
+	if err != nil || !first.Created || h.dir.user(first.UserID).Username != "root" {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	for _, written := range []string{"Root", "root", "ROOT"} {
+		if out, err := h.a.Admin.Bootstrap(ctx, localaccount.BootstrapAccount{Username: written, Password: strongPassword}); err != nil || out.Created || out.UserID != first.UserID {
+			t.Errorf("%s: %+v, %v", written, out, err)
+		}
+	}
+}

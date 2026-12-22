@@ -117,7 +117,8 @@ type Bootstrapped struct {
 	Created bool
 }
 
-// Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 交回它的编号 (Created 为 false); 否则口令过完整的策略
+// Bootstrap 启动时建第一个管理员: 用户名 (没有时是邮箱) 已存在就什么都不做, 交回它的编号 (Created 为 false; 用户名按原文与规范
+// 写法各找一遍: 存量的表里可以有大写的); 否则口令过完整的策略
 // (过不了 → password_rejected, 应用应据此拒绝启动), 建号 (给了邮箱时记为已验证)、写口令。不受注册方式限制。
 // 只给部署者给自己建号用。
 //
@@ -142,13 +143,13 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	if err != nil {
 		return Bootstrapped{}, err
 	}
-	key := Identifier{Kind: IdentifierUsername, Value: username}
+	key := Identifier{Kind: IdentifierUsername, Value: req.Username}
 	if username == "" {
 		key = Identifier{Kind: IdentifierEmail, Value: email}
 	}
-	existing, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, key)
+	existing, found, err := a.findByForms(ctx, lookupForms(key))
 	if err != nil {
-		return Bootstrapped{}, wrapError(CodeLookupUnavailable, "查询账号失败", err)
+		return Bootstrapped{}, err
 	}
 	if found {
 		return Bootstrapped{UserID: existing.UserID}, nil
