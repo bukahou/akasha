@@ -103,6 +103,8 @@ type Deps struct {
 type HostHooks struct {
 	// AfterUpstream 上游登录成功、账号可用 (与 AfterUpstreamSignIn 至少给一个)。next 是发起时带的、过了回跳判据的地址;
 	// 没有时为空串
+	//
+	// Deprecated: 内置签发形的一部分 (不再提供); 用 AfterUpstreamSignIn。
 	AfterUpstream func(w http.ResponseWriter, r *http.Request, user *account.User, next string)
 	// AfterUpstreamSignIn 同 AfterUpstream, 收一次成功的上游登录的全部结果 (含上游身份; 给了它就不调 AfterUpstream)
 	AfterUpstreamSignIn func(w http.ResponseWriter, r *http.Request, s UpstreamSignIn)
@@ -110,15 +112,24 @@ type HostHooks struct {
 	// 本服务出错)。nil = FailedPage
 	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f UpstreamFailure)
 	// FailedPage UpstreamFailed 为 nil 时显示的提示页 (reason 是 Reason* 之一)
+	//
+	// Deprecated: 内置签发形的一部分 (不再提供); 给 UpstreamFailed。
 	FailedPage func(w http.ResponseWriter, r *http.Request, reason string)
 	// PackNext 可选: 上游登录出发前, 把 next 换成短的形式再放进往返状态 cookie (换下来的部分可另写 cookie);
 	// 回调时 UnpackNext 换回, 换回之后才交给 AfterUpstream / UpstreamFailed。浏览器对单个 cookie 有约 4KB 的
 	// 上限, 内置形的 next 里带着停车请求的句柄, 原样放进状态 cookie 可能超限 (超了浏览器悄悄丢掉)。
-	PackNext   func(w http.ResponseWriter, provider, next string) string
+	//
+	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
+	PackNext func(w http.ResponseWriter, provider, next string) string
+	// UnpackNext 见 PackNext
+	//
+	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
 	UnpackNext func(w http.ResponseWriter, r *http.Request, provider, next string) string
 	// Intent 可选: 回调验完上游身份之后、裁决账号之前, 先问这次往返是不是带意图的 (绑定、上游再认证; 内置形由
 	// Engine.BeginLink / BeginReauth 发起)。是 → 由它处理并写完响应, 返回 true: 库不建号、不刷新资料、不调
 	// AfterUpstream; 不是 → false, 照常登录。
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
 	Intent func(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string) bool
 }
 
@@ -151,17 +162,25 @@ type UpstreamFailure struct {
 	// Handle 这次登录是为了一次停车的授权请求时, 那个请求的句柄 (库在 Next 的查询参数里认出自己签过的、
 	// 未过期的句柄; ResumeURL 把句柄放在查询参数里时才认得出)。非空时应用可以直接调
 	// Engine.DenyAuthorize(ctx, Handle, …) 把拒绝回投给客户端; 空 = 不是为了授权, 或句柄已过期
+	//
+	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
 	Handle string
 	// Intent 这次往返的意图: IntentLink (绑定)、IntentReauth (上游再认证); 空 = 普通的上游登录
 	// (或意图已认不出: 状态丢了、不是同一个用户)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
 	Intent string
 }
 
 // 带意图的往返 (内置形的 Engine.BeginLink / BeginReauth)。
 const (
 	// IntentLink 把上游身份绑到已登录的账号
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
 	IntentLink = "link"
 	// IntentReauth 已登录的用户经上游再认证一次 (近期认证)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
 	IntentReauth = "reauth"
 )
 
