@@ -173,10 +173,12 @@ redis.call('DEL', T..'u:'..ARGV[1])
 return n
 `)
 
-// purge: ARGV = 截止时刻 (过期早于它的删)。
+// purge: ARGV = 截止时刻 (过期早于它的删)、这一次最多处理几条。返回 {处理了几条, 删了几条}。处理过的每一条都离开了
+// 「早于截止时刻」这一段 (删掉、去掉已不存在的编号, 或按记录里的过期改正索引), 所以一次次跑下去一定会完。
 var purgeSessionsScript = redis.NewScript(sessionLuaHelpers + dropLua + `
+local ids = redis.call('ZRANGEBYSCORE', T..'x', '-inf', '(' .. ARGV[1], 'LIMIT', 0, ARGV[2])
 local n = 0
-for _, id in ipairs(redis.call('ZRANGEBYSCORE', T..'x', '-inf', '(' .. ARGV[1])) do
+for _, id in ipairs(ids) do
   local rec = load(id)
   if rec and tonumber(rec.e) < tonumber(ARGV[1]) then
     drop(id, rec)
@@ -185,6 +187,19 @@ for _, id in ipairs(redis.call('ZRANGEBYSCORE', T..'x', '-inf', '(' .. ARGV[1]))
     redis.call('ZADD', T..'x', rec.e, id)
   else
     redis.call('ZREM', T..'x', id)
+  end
+end
+return {#ids, n}
+`)
+
+// revokeCreatedBefore: ARGV = 界限、编号…… 返回这几条里吊销了几条 (建立得早于界限、原来没吊销的)。
+var revokeCreatedBeforeScript = redis.NewScript(sessionLuaHelpers + `
+local n = 0
+for i = 2, #ARGV do
+  local r = redis.call('HMGET', T..'r:'..ARGV[i], 'c', 'rv')
+  if r[1] and r[2] == '0' and tonumber(r[1]) < tonumber(ARGV[1]) then
+    redis.call('HSET', T..'r:'..ARGV[i], 'rv', '1')
+    n = n + 1
   end
 end
 return n

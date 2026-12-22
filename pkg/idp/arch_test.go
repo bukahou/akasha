@@ -35,7 +35,8 @@ var declaredDeps = map[string][]string{
 	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "internal", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
 
 	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
-	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造
+	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造。
+	// 另有两个 database/sql 实现共用的死锁重试 (internal/deadlock), 只用标准库
 	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
@@ -91,8 +92,9 @@ var declaredDeps = map[string][]string{
 	// 本地账号模块 (不嵌 Engine, 不认识上游身份): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
 	// 用户编号是 account.UserID, 注销的编排在 account, 事件经 audit 通知 (引用闭包另见 entries_arch_test.go);
 	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
-	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema
-	"localaccount": {"account", "audit", "i18n", "sqlschema"},
+	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema, 死锁的重试用 internal/deadlock
+	// (internal 里只引用这一个: 引用闭包里有 federation 时 entries_arch_test.go 会红)
+	"localaccount": {"account", "audit", "i18n", "internal", "sqlschema"},
 
 	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,
 	// 后台任务的看守与就绪检查项的类型在 internal (与 Engine 共用), 注销的事件经 audit 通知 (引用闭包另见 entries_arch_test.go)

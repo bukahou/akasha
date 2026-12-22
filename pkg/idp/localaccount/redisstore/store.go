@@ -112,7 +112,7 @@ func NewStore(c redis.UniversalClient, opts ...Option) (*Store, error) {
 	return s, nil
 }
 
-// scanKeys 对前缀为 prefix 的每个键调 fn (集群逐个主节点扫)。清理用: 量大时慢, 但不阻塞 Redis (SCAN 分批)。
+// scanKeys 对前缀为 prefix 的每个键调 fn (集群里几个主节点同时扫: fn 会被并发调用)。清理用: 量大时慢, 但不阻塞 Redis (SCAN 分批)。
 func (s *Store) scanKeys(ctx context.Context, prefix string, fn func(ctx context.Context, c redis.Cmdable, key string) error) error {
 	pattern := globEscape(prefix) + "*"
 	scan := func(ctx context.Context, c redis.Cmdable) error {

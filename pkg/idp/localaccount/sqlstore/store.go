@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bukahou/akasha/pkg/idp/internal/deadlock"
 	"github.com/bukahou/akasha/pkg/idp/localaccount"
 )
 
@@ -51,12 +52,18 @@ func NewStore(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 	return s, nil
 }
 
+// exec 一条自动提交的写, 返回受影响行数; 被数据库选成死锁的牺牲者时重来一次。
 func (s *Store) exec(ctx context.Context, query string, args ...any) (int64, error) {
-	res, err := s.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	var n int64
+	err := deadlock.RetryOnce(func() error {
+		res, err := s.db.ExecContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
 }
 
 // writeThenRead 一条带条件的 UPDATE 与随后读回它写的那一行, 在同一个原子区间里 (别的请求插不进两者之间):
@@ -67,6 +74,7 @@ func (s *Store) writeThenRead(ctx context.Context, write string, writeArgs []any
 		return s.queryReturning(ctx, write, writeArgs, cols, dest)
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		wrote = false // 死锁之后整个重来
 		res, err := tx.ExecContext(ctx, write, writeArgs...)
 		if err != nil {
 			return err
@@ -107,17 +115,20 @@ func (s *Store) queryReturning(ctx context.Context, write string, args []any, co
 	return err == nil, err
 }
 
-// inTx 一个读已提交的事务: 一致性靠写拿到的行锁, 不靠快照; 可重复读的间隙锁会让并发改唯一索引列 (会话的轮换) 互相死锁。
+// inTx 一个读已提交的事务: 一致性靠写拿到的行锁, 不靠快照; 可重复读的间隙锁会让并发改唯一索引列 (会话的轮换)、清理与
+// 写入互相死锁。读已提交下仍可能死锁 (锁几行的次序不同), 被选成牺牲者时整个事务重来一次。
 func (s *Store) inTx(ctx context.Context, f func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	if err := f(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return deadlock.RetryOnce(func() error {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
+		if err := f(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 // 时刻存成 UTC 的 Unix 秒 (整数)。列里的值都是整秒 E, 与任意时刻 t 比较时: E > t ⇔ E > floor(t) (写入与「未过期」

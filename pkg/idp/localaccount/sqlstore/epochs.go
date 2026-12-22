@@ -31,9 +31,9 @@ func (s *Store) AdvanceEpoch(ctx context.Context, key string, epoch time.Time) e
 }
 
 func (s *Store) PurgeEpochs(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM idp_local_epochs WHERE epoch < ?`, unixCeil(before))
+	n, err := s.deleteBefore(ctx, "idp_local_epochs", "epoch", before)
 	if err != nil {
-		return 0, wrap("清理吊销纪元", err)
+		return n, wrap("清理吊销纪元", err)
 	}
 	return n, nil
 }

@@ -47,9 +47,9 @@ func (s *Store) TakeFlow(ctx context.Context, key string) ([]byte, bool, error) 
 }
 
 func (s *Store) PurgeFlows(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM idp_local_flows WHERE expires_at < ?`, unixCeil(before))
+	n, err := s.deleteBefore(ctx, "idp_local_flows", "expires_at", before)
 	if err != nil {
-		return 0, wrap("清理流程状态", err)
+		return n, wrap("清理流程状态", err)
 	}
 	return n, nil
 }

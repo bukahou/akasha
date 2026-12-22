@@ -73,9 +73,9 @@ func (s *Store) DeleteCodesBySubject(ctx context.Context, subject string) (int64
 }
 
 func (s *Store) PurgeCodes(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM idp_local_codes WHERE expires_at < ?`, unixCeil(before))
+	n, err := s.deleteBefore(ctx, "idp_local_codes", "expires_at", before)
 	if err != nil {
-		return 0, wrap("清理码", err)
+		return n, wrap("清理码", err)
 	}
 	return n, nil
 }

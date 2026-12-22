@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -67,16 +68,16 @@ func (s *Store) PurgeFlows(ctx context.Context, before time.Time) (int64, error)
 	return s.purgeByScan(ctx, s.prefix+kindFlow, purgeFlowScript, unixCeil(before), "清理流程状态")
 }
 
-// purgeByScan 扫一类键, 每个键跑一次 script (返回删了几条)。
+// purgeByScan 扫一类键, 每个键跑一次 script (返回删了几条)。集群里几个主节点同时扫, 条数用原子加。
 func (s *Store) purgeByScan(ctx context.Context, prefix string, script *redis.Script, before int64, what string) (int64, error) {
-	var n int64
+	var n atomic.Int64
 	err := s.scanKeys(ctx, prefix, func(ctx context.Context, c redis.Cmdable, key string) error {
 		d, err := script.Run(ctx, c, []string{key}, before).Int64()
-		n += d
+		n.Add(d)
 		return err
 	})
 	if err != nil {
-		return n, wrap(what, err)
+		return n.Load(), wrap(what, err)
 	}
-	return n, nil
+	return n.Load(), nil
 }

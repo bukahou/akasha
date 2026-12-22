@@ -17,7 +17,9 @@ type Dialect struct {
 	returning bool
 	// repeatUpsertArgs 插入或更新的「更新」部分要把值再传一遍 (MySQL 的 ON DUPLICATE KEY UPDATE; SQLite 用 excluded)
 	repeatUpsertArgs bool
-	q                queries
+	// limitedDelete DELETE 能直接带 ORDER BY … LIMIT (MySQL; SQLite 默认没编进去)
+	limitedDelete bool
+	q             queries
 }
 
 // queries 两种方言写法不同的语句。
@@ -56,7 +58,7 @@ var SQLite = Dialect{
 // UPDATE 的受影响行数按默认的「实际改变的行数」或 clientFoundRows 的「匹配到的行数」都对: 每条带条件的 UPDATE 在
 // 匹配到时总会改变至少一列; 可能一列都没变的那条插入或更新 (次数已到封顶、又没满一个衰减间隔) 不看受影响行数 (upsertThenRead)。
 var MySQL = Dialect{
-	name: "mysql", steps: mysqlSteps, repeatUpsertArgs: true,
+	name: "mysql", steps: mysqlSteps, repeatUpsertArgs: true, limitedDelete: true,
 	q: queries{
 		// ON DUPLICATE KEY UPDATE 里不用 VALUES() (MySQL 8.0.20 起弃用、TiDB 照旧支持): 参数传两遍
 		putFlow: `INSERT INTO idp_local_flows (flow_key, value, nonce, expires_at) VALUES (?, ?, ?, ?)
@@ -106,6 +108,15 @@ func (d Dialect) check() error {
 		return errNoDialect
 	}
 	return nil
+}
+
+// deleteOldest 删掉 table 里 column 早于参数一的、最早的那几行 (最多参数二行)。
+func (d Dialect) deleteOldest(table, column string) string {
+	oldest := " WHERE " + column + " < ? ORDER BY " + column + " LIMIT ?"
+	if d.limitedDelete {
+		return "DELETE FROM " + table + oldest
+	}
+	return "DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + oldest + ")"
 }
 
 // upsertArgs MySQL 的 ON DUPLICATE KEY UPDATE 要把更新的值再传一遍; SQLite 用 excluded, 不用。

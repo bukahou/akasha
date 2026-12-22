@@ -60,9 +60,9 @@ func (s *Store) ResetCounter(ctx context.Context, dim localaccount.CounterDimens
 }
 
 func (s *Store) PurgeCounters(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM idp_local_counters WHERE decay_from < ?`, unixCeil(before))
+	n, err := s.deleteBefore(ctx, "idp_local_counters", "decay_from", before)
 	if err != nil {
-		return 0, wrap("清理计数", err)
+		return n, wrap("清理计数", err)
 	}
 	return n, nil
 }

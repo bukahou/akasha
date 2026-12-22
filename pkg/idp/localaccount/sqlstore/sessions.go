@@ -220,6 +220,33 @@ func (s *Store) RevokeOtherSessions(ctx context.Context, userID account.UserID, 
 	return int(n), nil
 }
 
+// RevokeSessionsCreatedBefore 沿主键一段一段走 (每段 batchRows 行, 各自提交), 段里建立得早于 before 的标成吊销。
+// 按「还没吊销的前几行」取批的话, 后面的每一批都要把前面已经吊销的再扫一遍。
+func (s *Store) RevokeSessionsCreatedBefore(ctx context.Context, before time.Time) (int, error) {
+	total, after := 0, ""
+	for {
+		var last string
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM idp_local_sessions WHERE id > ? ORDER BY id LIMIT 1 OFFSET ?`, after, batchRows-1).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return total, wrap("吊销全部会话", err)
+		}
+		where, args := "id > ?", []any{after}
+		if err == nil {
+			where, args = "id > ? AND id <= ?", []any{after, last}
+		}
+		n, uerr := s.execReadCommitted(ctx, `UPDATE idp_local_sessions SET revoked = 1 WHERE `+where+` AND revoked = 0 AND created_at < ?`,
+			append(args, unixCeil(before))...)
+		total += int(n)
+		if uerr != nil {
+			return total, wrap("吊销全部会话", uerr)
+		}
+		if err != nil { // 不满一段: 走完了
+			return total, nil
+		}
+		after = last
+	}
+}
+
 func (s *Store) DeleteUserSessions(ctx context.Context, userID account.UserID) (int, error) {
 	n, err := s.exec(ctx, `DELETE FROM idp_local_sessions WHERE user_id = ?`, string(userID))
 	if err != nil {
@@ -250,9 +277,9 @@ func (s *Store) ListUserSessions(ctx context.Context, userID account.UserID) ([]
 }
 
 func (s *Store) PurgeSessions(ctx context.Context, before time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM idp_local_sessions WHERE expires_at < ?`, unixCeil(before))
+	n, err := s.deleteBefore(ctx, "idp_local_sessions", "expires_at", before)
 	if err != nil {
-		return 0, wrap("清理会话", err)
+		return n, wrap("清理会话", err)
 	}
 	return n, nil
 }
