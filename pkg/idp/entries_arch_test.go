@@ -12,9 +12,11 @@ import (
 )
 
 // localAccountMustNotReach 本地账号模块 (含子包与它下面的独立模块 redisstore) 经任何一层间接引用都不能带进来的包:
-// 它不认识上游身份 (federation、rp), 也不签发 (入口包、op、keys、consent、store、login), 与第三方登录入口互不引用。
+// 它不认识上游身份 (federation、rp), 也不签发 (入口包、op、keys、consent、client、clientmeta、resource、store、login), 与第三方登录
+// 入口互不引用。
 // 只看直接依赖的 declaredDeps 管不到间接的一层, 所以按 go list 的闭包查。
-var localAccountMustNotReach = []string{rootPackage, "federation", "rp", "op", "keys", "consent", "store", "login", "sociallogin"}
+var localAccountMustNotReach = []string{rootPackage, "federation", "rp", "op", "keys", "consent", "client", "clientmeta", "resource",
+	"store", "login", "sociallogin"}
 
 // socialLoginMustNotReach 第三方登录入口经任何一层间接引用都不能带进来的包: 它不签发 (入口包、op、keys、consent、
 // client、clientmeta、resource、store、login 与页面文案 i18n、协议状态的建表 sqlschema), 与本地账号模块互不引用。
@@ -68,7 +70,8 @@ func TestLocalAccount_引用闭包不含上游与签发的包(t *testing.T) {
 func TestLocalAccount_引用闭包不含上游与签发的包_阳性对照(t *testing.T) {
 	got := reachedPackages(listDeps(t, ".", "."), localAccountMustNotReach)
 	for _, want := range []string{modulePath, modulePath + "/federation", modulePath + "/rp", modulePath + "/op", modulePath + "/keys",
-		modulePath + "/consent", modulePath + "/store", modulePath + "/login"} {
+		modulePath + "/consent", modulePath + "/client", modulePath + "/clientmeta", modulePath + "/resource", modulePath + "/store",
+		modulePath + "/login"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("入口包的闭包里没认出 %s (认出的: %v)", want, got)
 		}
