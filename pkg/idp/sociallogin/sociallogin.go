@@ -189,7 +189,7 @@ func (s *SocialLogin) StartURL(upstream, next string) string {
 // UpstreamNames 配了哪些上游, 按名字排序 (应用据此画按钮; 每次返回一份新的切片)。
 func (s *SocialLogin) UpstreamNames() []string { return append([]string(nil), s.names...) }
 
-// Run 后台取还没取到的各上游的发现文档 (有退避, 取到即停), 阻塞到 ctx 取消且全部任务退出。任务 panic 时拦下、
+// Run 后台取各上游的发现文档 (取到之前有退避地重试, 之后定期重取), 阻塞到 ctx 取消且全部任务退出。任务 panic 时拦下、
 // 记日志与事件 (engine.task_panicked, 算降级)、退避之后重启。
 func (s *SocialLogin) Run(ctx context.Context) {
 	background.Supervisor{Logger: s.logger, Events: s.events, Backoff: s.taskRestart}.

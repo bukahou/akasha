@@ -326,7 +326,7 @@ func (e *Engine) Register(mux *http.ServeMux) {
 func (e *Engine) Endpoints() []Endpoint { return op.EndpointsAt(e.mount) }
 
 // Run 后台任务, 阻塞到 ctx 取消且全部任务退出: 定期删除过期的一次性凭证; 定期刷新在用公钥集;
-// 还没取到发现文档的上游接着取 (有退避, 取到即停)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (background.Supervisor):
+// 各上游取发现文档 (取到之前有退避地重试, 之后定期重取)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (background.Supervisor):
 // 任务会调宿主给的实现 (Records 等), 那里的 panic 不能带倒宿主进程。重启不设次数上限; 事件 engine.task_panicked
 // 算降级 (日志里带调用栈), 宿主要对它告警: 拦下之后宿主实现里的状态 (没释放的锁等) 不可知。
 func (e *Engine) Run(ctx context.Context) {

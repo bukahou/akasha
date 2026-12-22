@@ -85,6 +85,12 @@ func (e *CallbackError) Error() string {
 
 func (e *CallbackError) Unwrap() error { return e.Err }
 
+// SameDiscovery 两个 Client 取到的发现文档里, 登录用得到的内容是否相同 (端点、公钥地址、签名算法)。
+// 定期重取发现文档的调用方据此决定要不要换: 没变就留着旧的, 它已经缓存了验签的公钥。
+func (c *Client) SameDiscovery(other *Client) bool {
+	return other != nil && c.provider.metadata.equal(other.provider.metadata)
+}
+
 // Complete 处理 provider 的回调: 校验 state → 核对 iss → 换票 → 验 id_token, 返回已验签的身份
 // 与发起时的回跳目标。
 //

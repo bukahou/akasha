@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -43,6 +44,20 @@ type providerMetadata struct {
 	SigningAlgs           []string `json:"id_token_signing_alg_values_supported"`
 }
 
+// check 走完一次登录少不了的端点都在。
+func (m providerMetadata) check() error {
+	for _, e := range []struct{ name, value string }{
+		{"authorization_endpoint", m.AuthorizationEndpoint}, {"token_endpoint", m.TokenEndpoint}, {"jwks_uri", m.JWKSURI},
+	} {
+		if e.value == "" {
+			return fmt.Errorf("发现文档里没有 %s", e.name)
+		}
+	}
+	return nil
+}
+
+func (m providerMetadata) equal(other providerMetadata) bool { return reflect.DeepEqual(m, other) }
+
 // newProvider 拉取 discovery 文档并组装。
 //
 // 构造时就拉 discovery (而非首次登录时懒加载) 是有意的: 配置写错、网络不通、
@@ -59,6 +74,9 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 	var metadata providerMetadata
 	if err := oidcProvider.Claims(&metadata); err != nil {
 		return nil, fmt.Errorf("解析 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
+	}
+	if err := metadata.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", cfg.IssuerURL, err)
 	}
 
 	return &provider{

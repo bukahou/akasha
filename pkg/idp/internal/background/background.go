@@ -23,7 +23,7 @@ type Task struct {
 	Name string
 	// Provider 上游名 (上游发现的任务; 别的任务为空)
 	Provider string
-	// Run 跑到 ctx 取消, 或自己做完 (上游的发现文档取到即停)
+	// Run 跑到 ctx 取消, 或自己做完
 	Run func(context.Context)
 }
 
@@ -108,16 +108,16 @@ func (s Supervisor) log() *slog.Logger {
 
 // discoverer 后台取发现文档的上游 (federation.OIDCProvider)。
 type discoverer interface {
-	RunDiscovery(ctx context.Context)
+	MaintainDiscovery(ctx context.Context)
 }
 
-// UpstreamDiscoveryTasks 各上游「还没取到发现文档就接着取」的任务 (有退避, 取到即停), 顺序与 providers 相同;
+// UpstreamDiscoveryTasks 各上游取发现文档的任务 (取到之前有退避地重试, 之后定期重取), 顺序与 providers 相同;
 // 不用发现文档的上游不在里面。
 func UpstreamDiscoveryTasks(providers []federation.Provider) []Task {
 	var tasks []Task
 	for _, p := range providers {
 		if d, ok := p.(discoverer); ok {
-			tasks = append(tasks, Task{Name: TaskUpstreamDiscovery, Provider: p.Name(), Run: d.RunDiscovery})
+			tasks = append(tasks, Task{Name: TaskUpstreamDiscovery, Provider: p.Name(), Run: d.MaintainDiscovery})
 		}
 	}
 	return tasks

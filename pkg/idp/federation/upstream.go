@@ -22,6 +22,9 @@ import (
 // 有节制地重试) 去取; 取到之前这个上游不可用: Begin 返回 ErrUpstreamUnavailable,
 // Ready 报未就绪。本服务其余端点 (/token、/jwks、/userinfo、刷新) 不依赖上游,
 // 照常工作 —— 上游或出站网络抖动时, 重启中的实例不会因此起不来。
+//
+// 取到之后 MaintainDiscovery 接着定期重取: 上游换了端点, 不用重启就跟得上。重取失败 (包括文档里的 issuer
+// 对不上、缺端点) 时留着旧的。
 type OIDCProvider struct {
 	name string
 	// identityKey 交给账号存储的上游身份键 (UpstreamIdentity.Provider)
@@ -30,9 +33,10 @@ type OIDCProvider struct {
 	// prompt 发给这个上游授权页的 prompt (空 = 不带)
 	prompt string
 
-	client atomic.Pointer[rp.Client]
-	retry  retryPolicy
-	log    *slog.Logger
+	client  atomic.Pointer[rp.Client]
+	retry   retryPolicy
+	refresh refreshPolicy
+	log     *slog.Logger
 }
 
 // retryPolicy 取发现文档失败后的重试间隔: 从 initial 起每次翻倍, 不超过 max。
@@ -45,8 +49,21 @@ type retryPolicy struct {
 // 失败期间每个实例的出站请求不多于每分钟一次。
 var discoveryRetry = retryPolicy{initial: time.Second, max: time.Minute}
 
+// refreshPolicy 取到发现文档之后多久重取一次: 平时隔 interval; 重取失败时隔 retry 再试。
+type refreshPolicy struct {
+	interval time.Duration
+	retry    time.Duration
+}
+
+// discoveryRefresh 默认的重取间隔。端点很少变, 变的时候上游一般让新旧并存一段时间。
+var discoveryRefresh = refreshPolicy{interval: time.Hour, retry: 5 * time.Minute}
+
 // 留痕日志的事件名 (固定, 便于检索)。
 const (
+	// eventUpstreamRefreshFailed 重取发现文档失败, 继续用旧的
+	eventUpstreamRefreshFailed = "federation.discovery_refresh_failed"
+	// eventUpstreamChanged 重取到的发现文档变了, 换用新的
+	eventUpstreamChanged = "federation.upstream_changed"
 	// eventUpstreamDiscoveryFailed 取上游的发现文档失败, 稍后重试
 	eventUpstreamDiscoveryFailed = "federation.discovery_failed"
 	// eventUpstreamReady 取到了上游的发现文档, 这个上游可以用了
@@ -206,9 +223,10 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 			SafeNext: s.safeNext,
 			Logger:   log,
 		},
-		prompt: s.prompt,
-		retry:  discoveryRetry,
-		log:    log,
+		prompt:  s.prompt,
+		retry:   discoveryRetry,
+		refresh: discoveryRefresh,
+		log:     log,
 	}, nil
 }
 
@@ -257,6 +275,40 @@ func (p *OIDCProvider) RunDiscovery(ctx context.Context) {
 		}
 		delay = min(delay*2, p.retry.max)
 	}
+}
+
+// MaintainDiscovery 取发现文档直到成功 (同 RunDiscovery), 之后定期重取, 直到 ctx 取消。
+func (p *OIDCProvider) MaintainDiscovery(ctx context.Context) {
+	p.RunDiscovery(ctx)
+	for delay := p.refresh.interval; ; {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		delay = p.refresh.interval
+		if err := p.refreshDiscovery(ctx); err != nil && ctx.Err() == nil {
+			delay = p.refresh.retry
+			p.log.WarnContext(ctx, "重取上游的发现文档失败, 继续用旧的", "event", eventUpstreamRefreshFailed,
+				"retry_in", delay.String(), "err", err)
+		}
+	}
+}
+
+// refreshDiscovery 重取一次发现文档。内容变了才换用新的 (旧的缓存着验签的公钥)。
+func (p *OIDCProvider) refreshDiscovery(ctx context.Context) error {
+	fresh, err := rp.NewClient(ctx, p.cfg)
+	if err != nil {
+		return err
+	}
+	if fresh.SameDiscovery(p.client.Load()) {
+		return nil
+	}
+	p.client.Store(fresh)
+	p.log.InfoContext(ctx, "上游的发现文档变了, 换用新的", "event", eventUpstreamChanged)
+	return nil
 }
 
 // Begin 见 Provider。
