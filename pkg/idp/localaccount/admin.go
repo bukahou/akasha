@@ -237,7 +237,7 @@ func (o *AdminOperations) RevokeEveryone(ctx context.Context, reason string) (Ev
 }
 
 // Unlock 清零账号维度的登录失败计数 (锁定 ≠ 封禁: 锁定是计数到了阈值, 会自己衰减; 这里提前解除)。
-// 交来的登录名原文与 (找得到账号时) 这个账号能登录的每个标识都清; 来源维度不清。
+// 交来的登录名 (连同折叠之后的键) 与 (找得到账号时) 这个账号能登录的每个标识都清; 来源维度不清。
 func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 	a := o.a
 	if a.cfg.LoginCounters == nil {
@@ -246,7 +246,9 @@ func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 	if id.Value == "" {
 		return newError(CodeInvalidRequest, "要带登录名")
 	}
-	keys := []string{id.Value}
+	submitted := id.Value
+	id = lookupForm(id)
+	keys := []string{submitted, id.Value, foldedCounterKey(id.Value)}
 	var userID account.UserID
 	if a.cfg.Identifiers != nil {
 		owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, id)
@@ -258,7 +260,7 @@ func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 			if err != nil {
 				return wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
 			}
-			userID, keys = owner.UserID, accountCounterKeys(a.policy, owner.UserID, ids, id.Value)
+			userID, keys = owner.UserID, accountCounterKeys(a.policy, owner.UserID, ids, submitted)
 		}
 	}
 	for _, k := range keys {
@@ -266,6 +268,6 @@ func (o *AdminOperations) Unlock(ctx context.Context, id Identifier) error {
 			return wrapError(CodeLookupUnavailable, "清零计数失败", err)
 		}
 	}
-	a.emit(ctx, audit.Event{Kind: audit.AccountUnlocked, UserID: userID, Attempted: attemptedName(id.Value), Actor: actorOf(ctx)})
+	a.emit(ctx, audit.Event{Kind: audit.AccountUnlocked, UserID: userID, Attempted: attemptedName(submitted), Actor: actorOf(ctx)})
 	return nil
 }

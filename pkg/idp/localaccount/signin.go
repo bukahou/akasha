@@ -11,8 +11,8 @@ import (
 
 // PasswordSignIn 一次口令登录。
 type PasswordSignIn struct {
-	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers)。原文, 不做规范化: 查找用它 (比较规则由应用的表定);
-	// 账号维度按它计, 另计找到的账号的存值 (或大小写折叠之后的键)
+	// Identifier 登录名 (用户名或邮箱, 按 Policy.Identifiers), 交原文。用户名原样拿去找 (比较规则由应用的表定), 邮箱先把域名
+	// 换成存进去时的写法 (小写、xn--); 账号维度按原文与找人时的写法计, 另计找到的账号的存值 (或大小写折叠之后的键)
 	Identifier string
 	Password   string
 	// Challenge 页面交上来的人机验证结果 (只在要求时核对, 见 Policy.Challenge.SignIn)
@@ -22,7 +22,7 @@ type PasswordSignIn struct {
 // WithPassword 口令登录。
 //
 // 顺序: 人机验证 (要求时) → 按登录名找人、列出它的标识、读口令 (找不到也用空编号各调一次) → 读计数 (来源维度; 账号维度按
-// 提交的原文与另一个键, 见 signInLookup) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
+// 提交的原文与另外的键, 见 signInLookup) → 唯一一次口令校验 (用户不存在、没有口令、存的值认不出时照样做满等量的工作) →
 // 结算计数 (按各键里最严的) → 被限 / 凭据无效 → 账号可用吗 → 升级哈希 → 待办 → (没有待办时) 再比对一次口令: 核对期间
 // 换过或被去掉了 → 与口令不对同一个回答。
 //

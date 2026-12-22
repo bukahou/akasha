@@ -13,14 +13,25 @@ import (
 )
 
 // identifierFor 登录时报上来的名字按哪一种标识去找: 允许邮箱登录且名字里有 @ (或只允许邮箱) → 邮箱, 否则用户名。
-// 用户名里不许有 @ (normalizeUsername), 所以两种不会混。名字原样交给 IdentifierStore: 比较规则由应用的表定。
-func (a *Accounts) identifierFor(raw string) Identifier {
-	email := slices.Contains(a.policy.Identifiers, IdentifierEmail)
-	username := slices.Contains(a.policy.Identifiers, IdentifierUsername)
+// 用户名里不许有 @ (normalizeUsername), 所以两种不会混。用户名原样交给 IdentifierStore: 比较规则由应用的表定。
+func (p Policy) identifierFor(raw string) Identifier {
+	email := slices.Contains(p.Identifiers, IdentifierEmail)
+	username := slices.Contains(p.Identifiers, IdentifierUsername)
 	if email && (strings.Contains(raw, "@") || !username) {
-		return Identifier{Kind: IdentifierEmail, Value: raw}
+		return lookupForm(Identifier{Kind: IdentifierEmail, Value: raw})
 	}
 	return Identifier{Kind: IdentifierUsername, Value: raw}
+}
+
+// lookupForm 按标识找人之前: 邮箱换成存进去时的写法 (normalizeEmail: 域名转成小写与 xn--), 否则按字节比较的表上, 照注册时的
+// 写法登录找不到人; 不像邮箱的用原文。
+func lookupForm(id Identifier) Identifier {
+	if id.Kind == IdentifierEmail {
+		if normalized, err := normalizeEmail(id.Value); err == nil {
+			id.Value = normalized
+		}
+	}
+	return id
 }
 
 // listIdentifiers 一个账号的全部标识 (没配 IdentifierStore 时为空)。
@@ -56,8 +67,8 @@ func identifierValues(ids []IdentifierInfo) []string {
 	return out
 }
 
-// accountCounterKeys 一个账号在账号维度上的计数键: 它能用来登录的每个标识 (按策略允许的种类), 另加 extra 里的原文
-// (这次提交上来的登录名); 每一个都连同它大小写折叠之后的键 (foldedCounterKey)。已登录的人再交口令 (近期认证、改口令) 时与登录共用这些计数; 找回完成时清零它们。
+// accountCounterKeys 一个账号在账号维度上的计数键: 它能用来登录的每个标识 (按策略允许的种类), 另加 extra 里的
+// (这次提交上来的登录名: 原文与找人时的写法); 每一个都连同它大小写折叠之后的键 (foldedCounterKey)。已登录的人再交口令 (近期认证、改口令) 时与登录共用这些计数; 找回完成时清零它们。
 //
 // 账号一个能登录的标识都没有时, 用一个由用户编号派生、以 NUL 开头的键 (提交上来的登录名不会以 NUL 开头),
 // 再交口令照样受计数约束。
@@ -76,8 +87,10 @@ func accountCounterKeys(policy Policy, userID account.UserID, ids []IdentifierIn
 	}
 	for _, k := range extra {
 		if k != "" {
+			name := policy.identifierFor(k).Value
 			add(k)
-			add(foldedCounterKey(k))
+			add(name)
+			add(foldedCounterKey(name))
 		}
 	}
 	if len(keys) == 0 {

@@ -8,11 +8,11 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
 )
 
-// signInLookup 按登录名找人、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的原文 (与 gokit 的键相同),
-// 登录名不为空时另有一个:
-//   - 找到了账号、且它这一种标识的存值与原文不同 (应用的表不分大小写, Alice 找到了 alice) → 存值: 换着大小写试的都计进
+// signInLookup 按登录名找人、列出它的标识、读口令, 并给出账号维度上的计数键: keys[0] 是提交的原文 (与 gokit 的键相同);
+// 找人时用的写法 (见 identifierFor: 邮箱规范化过域名) 与原文不同时, 接着是它; 登录名不为空时最后另有一个:
+//   - 找到了账号、且它这一种标识的存值与找人时的写法不同 (应用的表不分大小写, Alice 找到了 alice) → 存值: 换着大小写试的都计进
 //     同一个账号的桶, 账号维度照样在门槛处限住;
-//   - 否则 (找不到、或存值就是原文) → 原文按大小写折叠后的键: 不存在的名字换着大小写试, 同样计进一个桶、同样被限 ——
+//   - 否则 (找不到、或存值就是它) → 找人时的写法按大小写折叠后的键: 不存在的名字换着大小写试, 同样计进一个桶、同样被限 ——
 //     被限与否不泄露「这个名字的某种写法对应着账号」。
 //
 // 找不到时 ListIdentifiers 与 LoadPassword 都用空编号照样调一次: 请求路径上的调用次数不随账号在不在而变。
@@ -20,8 +20,8 @@ func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID
 	if raw == "" {
 		return "", PasswordRecord{}, []string{raw}, nil
 	}
-	kind := a.identifierFor(raw)
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, kind)
+	asked := a.policy.identifierFor(raw)
+	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, asked)
 	if err != nil {
 		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "按登录名找人失败", err)
 	}
@@ -37,17 +37,21 @@ func (a *Accounts) signInLookup(ctx context.Context, raw string) (account.UserID
 	if err != nil {
 		return "", PasswordRecord{}, nil, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
-	second := foldedCounterKey(raw)
+	keys := []string{raw}
+	if asked.Value != raw { // 只看提交的内容, 与账号在不在无关
+		keys = append(keys, asked.Value)
+	}
+	last := foldedCounterKey(asked.Value)
 	if !found {
-		return "", PasswordRecord{}, []string{raw, second}, nil
+		return "", PasswordRecord{}, append(keys, last), nil
 	}
 	for _, info := range ids {
-		if info.Kind == kind.Kind && info.Value != "" && info.Value != raw {
-			second = info.Value
+		if info.Kind == asked.Kind && info.Value != "" && info.Value != asked.Value {
+			last = info.Value
 			break
 		}
 	}
-	return userID, rec, []string{raw, second}, nil
+	return userID, rec, append(keys, last), nil
 }
 
 // signInPre preSignIn 读到的各键计数。
