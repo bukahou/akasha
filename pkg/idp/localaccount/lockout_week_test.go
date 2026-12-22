@@ -15,6 +15,8 @@ type siege struct {
 	*harness
 	password string
 	tick     int
+	// register 对方不替他申请找回 (那会让信箱里多一个能用的链接), 改拿他的邮箱去注册, 用光那边的名额
+	register bool
 }
 
 // attack 对方在这五分钟里做的: 总在本人之前动手, 每次换一个来源。
@@ -27,7 +29,11 @@ func (s *siege) attack() {
 		for range wrong {
 			_, _ = s.signIn("alice", "wrong passphrase")
 		}
-		_ = s.startOn("", aliceMail)
+		if s.register {
+			_ = s.harness.register("zed", aliceMail)
+		} else {
+			_ = s.startOn("", aliceMail)
+		}
 		s.wait()
 		for range s.a.Policy().Codes.MaxAttempts {
 			_, _ = s.recover(aliceMail, "000000", strongPassword)
@@ -85,9 +91,17 @@ func TestLockout_七天里登录过的设备(t *testing.T) {
 	}
 }
 
-// 新设备 (没有凭据): 直接登录被限, 申请找回被限; 凭信箱里对方替他要来的链接, 每天都换得了口令、登得进去。
+// 新设备 (没有凭据): 直接登录被限。对方替他申请找回的, 自己再申请就被限, 凭信箱里对方替他要来的链接; 对方拿他的邮箱去注册的,
+// 自己申请得到。两种打法下每天都换得了口令、登得进去。
 func TestLockout_七天里的新设备(t *testing.T) {
+	for name, register := range map[string]bool{"对方替他申请找回": false, "对方拿他的邮箱去注册": true} {
+		t.Run(name, func(t *testing.T) { newDeviceUnderSiege(t, register) })
+	}
+}
+
+func newDeviceUnderSiege(t *testing.T, register bool) {
 	s := newSiege(t, withDevices, withLinks)
+	s.register = register
 	done := 0
 	s.week(func(hour int) {
 		if day := hour / 24; hour%24 != 1+(day*5)%23 {
@@ -95,7 +109,10 @@ func TestLockout_七天里的新设备(t *testing.T) {
 		}
 		_, err := s.signIn("alice", s.password)
 		wantCode(t, err, localaccount.CodeThrottled)
-		wantCode(t, s.startOn("", aliceMail), localaccount.CodeThrottled)
+		if err := s.startOn("", aliceMail); (err == nil) != register {
+			t.Fatalf("第 %d 小时申请找回: %v", hour, err)
+		}
+		s.wait()
 		next := s.nextPassword(hour)
 		step, err := s.recoverByLink(linkToken(t, s.lastRecovery()), next)
 		if err != nil {

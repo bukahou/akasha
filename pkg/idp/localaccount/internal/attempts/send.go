@@ -20,6 +20,8 @@ type SendLimits struct {
 	PerAddress Window
 	// PerAddressDaily 同一地址所有用途合计。
 	PerAddressDaily Window
+	// OwnDaily 这一种用途每天合计的单独算一份 (上限相同), 不与别的用途合计。
+	OwnDaily bool
 	// PerSource 同一来源。
 	PerSource Window
 	// Global 全站合计: 换着地址、换着来源发时, 前几维都拦不住, 这一维兜住发信配额。
@@ -58,6 +60,12 @@ func SendKeySource(source string) string { return "send:ip:" + source }
 // SendKeyAddressDaily 地址每天合计的键。
 func SendKeyAddressDaily(address string) string { return "send:day:" + address }
 
+// SendKeyAddressOwnDaily 单独算每天合计的用途 (SendLimits.OwnDaily) 的键。不写成 send:day:<用途>:<地址>: 地址里可以有冒号, 那样
+// 「<用途>:某地址」这样的一个地址就用得掉别人的名额。
+func SendKeyAddressOwnDaily(purpose, address string) string {
+	return "send:" + purpose + "_day:" + address
+}
+
 // SendKeyGlobal 全站合计的键。
 const SendKeyGlobal = "send:global"
 
@@ -89,9 +97,13 @@ func AllowSend(ctx context.Context, store Store, limits SendLimits, purpose, add
 		key string
 		w   Window
 	}
+	daily := SendKeyAddressDaily(address)
+	if limits.OwnDaily {
+		daily = SendKeyAddressOwnDaily(purpose, address)
+	}
 	steps := []step{
 		{DimSendAddress, SendKeyAddress(purpose, address), limits.PerAddress},
-		{DimSendAddress, SendKeyAddressDaily(address), limits.PerAddressDaily},
+		{DimSendAddress, daily, limits.PerAddressDaily},
 	}
 	if source == "" {
 		d.SourceSkipped = true

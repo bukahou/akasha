@@ -67,7 +67,7 @@
 // 认得原来的持久格式 (换过来不让任何人重新登录): bcrypt 口令哈希照样校验并在登录成功时升级成 argon2id;
 // refresh 令牌与它的哈希照样认 (搬会话行时家族那一列留空), 续一次换成带家族的新格式; 验证码的 HMAC 输入 (用途 \0 主体 \0 码) 与三个用途的字符串
 // (原来的 pepper 放进 Config.Keys.Codes.Current; 在途的找回码里没有口令的指纹, 不随口令作废); 登录计数的键 (账号维度 = 登录名原文、来源维度 = 来源原文);
-// 发码限量的键 (send:<用途>:<地址>、send:ip:<来源>; 新加 send:day:<地址> 与 send:global); 吊销纪元的语义。
+// 发码限量的键 (send:<用途>:<地址>、send:ip:<来源>; 新加 send:day:<地址>、send:recover_password_day:<地址> 与 send:global); 吊销纪元的语义。
 // 计数存储现在按维度 (CounterDimension) 调用: 原来分开的两张计数表各对应一维; 原来的「最近一次失败」就是衰减的起点
 // (CounterState.DecayFrom)。键要逐字节比较, 见 CounterStore。
 //

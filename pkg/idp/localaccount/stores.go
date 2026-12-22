@@ -60,7 +60,8 @@ const (
 	CounterLoginAccount = attempts.DimAccount
 	// CounterLoginSource 登录失败, 键是来源
 	CounterLoginSource = attempts.DimSource
-	// CounterSendAddress 发码, 键是 send:<用途>:<地址> 与 send:day:<地址>; 登录过的设备申请找回时, 地址换成它自己的键
+	// CounterSendAddress 发码, 键是 send:<用途>:<地址> 与 send:day:<地址> (找回是 send:recover_password_day:<地址>); 登录过的设备
+	// 申请找回时, 地址换成它自己的键
 	CounterSendAddress = attempts.DimSendAddress
 	// CounterSendSource 发码, 键是 send:ip:<来源>
 	CounterSendSource = attempts.DimSendSource

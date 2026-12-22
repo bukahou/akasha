@@ -37,7 +37,7 @@ func (h *harness) exhaustSends(address string) {
 	h.t.Helper()
 	h.from(attacker, func() {
 		for range 200 {
-			if err := h.startOn("", address); err != nil && h.a.Policy().Send.PerAddressDaily.Limit <= h.loginCount(localaccount.CounterSendAddress, "send:day:"+address) {
+			if err := h.startOn("", address); err != nil && h.a.Policy().Send.PerAddressDaily.Limit <= h.loginCount(localaccount.CounterSendAddress, "send:recover_password_day:"+address) {
 				h.wait()
 				return
 			}
@@ -124,7 +124,7 @@ func TestRecoveryDevice_自己的名额也有上限(t *testing.T) {
 	if e := wantCode(t, h.startOn(held, aliceMail), localaccount.CodeThrottled); e.Dimension != localaccount.DimensionGlobal {
 		t.Errorf("全站的总量应照样计: %+v", e)
 	}
-	if n := h.loginCount(localaccount.CounterSendAddress, "send:day:"+aliceMail); n != 0 {
+	if n := h.loginCount(localaccount.CounterSendAddress, "send:recover_password_day:"+aliceMail); n != 0 {
 		t.Errorf("设备的申请计进了地址的名额 %d 次", n)
 	}
 }

@@ -135,7 +135,8 @@ const (
 type SendPolicy struct {
 	// PerAddress 同一 (用途, 地址): 默认 10 分钟 3 次且间隔 60 秒
 	PerAddress SendWindow
-	// PerAddressDaily 同一地址所有用途合计: 默认每天 10 次
+	// PerAddressDaily 同一地址所有用途合计: 默认每天 10 次。找回单独算一份、上限相同: 别人拿这个邮箱去注册, 用不掉本人找回的名额
+	// (所以一个邮箱一天最多可能收到这么多的两倍)
 	PerAddressDaily SendWindow
 	// PerSource 同一来源: 默认每小时 20 次
 	PerSource SendWindow

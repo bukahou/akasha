@@ -270,7 +270,9 @@ func (a *Accounts) allowSendOnDevice(ctx context.Context, purpose messages.Purpo
 	return a.countSend(ctx, limits, purpose, deviceKey(c))
 }
 
+// countSend 找回每天的名额单独算: 与别的用途合计的话, 别人拿这个邮箱去注册几次就用光了, 本人申请不到找回, 信箱里也没有链接。
 func (a *Accounts) countSend(ctx context.Context, limits attempts.SendLimits, purpose messages.Purpose, address string) error {
+	limits.OwnDaily = purpose == messages.PurposeRecoverPassword
 	d := attempts.AllowSend(ctx, a.cfg.sendCounters(), limits, string(purpose), address, a.source(ctx), a.now())
 	a.emitSendDegraded(ctx, d)
 	if d.Allowed {
