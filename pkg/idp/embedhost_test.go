@@ -94,6 +94,7 @@ type embeddedHost struct {
 	records  *store.Memory
 	failStep string
 	revoked  [][]account.FederatedIdentity
+	onRevoke func()
 }
 
 // appSession 应用自己的登录状态。

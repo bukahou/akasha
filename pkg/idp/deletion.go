@@ -39,7 +39,8 @@ func (d DeletionConfig) configured() bool {
 // 同意记录、pairwise 映射; Deletion.Grants) → ⑥ 上游撤销 (Deletion.RevokeUpstream, 可选) → ⑦ 删用户
 // (Deletion.Eraser.DeleteUser) → ⑧ hooks.After (应用删业务数据)。每一步幂等; 某一步失败就停, 返回 *account.DeletionError
 // (errors.As 取 Step) 并发 account.deletion_failed; 再调一次从头走。第 ③ 步最先动数据, 所以中途失败的账号也已经不能用了:
-// 自助注销在那之后失败时本人已登录不了, 由应用在服务端重试 AdminDeleteAccount。
+// 自助注销在那之后失败时本人已登录不了, 由应用在服务端重试 AdminDeleteAccount。从第 ③ 步起不随 ctx 取消, 总时限是
+// account.DeletionTimeout。
 //
 // 已签出的 access token 在有效期内仍能被离线验过。没开注销 (Deletion.Eraser) → ErrNotConfigured; 托管形 → ErrNotEmbedded。
 //
@@ -103,6 +104,8 @@ func (a *accountSide) deleteAccount(ctx context.Context, userID account.UserID, 
 		}
 	}
 	report, err := d.Run(ctx, userID, hooks)
+	// 注销从停用起不随请求取消 (account.Deletion), 结果也照样要留下: 用户关掉页面时, 应用的观察者拿到的不是已取消的 ctx
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		var de *account.DeletionError
 		if !errors.As(err, &de) {

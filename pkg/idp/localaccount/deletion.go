@@ -25,7 +25,8 @@ type (
 	DeletionError = account.DeletionError
 )
 
-// Delete 自助注销: 要近期认证 (任何一种方式的都行)。
+// Delete 自助注销: 要近期认证 (任何一种方式的都行)。从停用起不随 ctx 取消 (用户关掉页面也做完), 总时限是
+// account.DeletionTimeout, hooks.After 也算在内。
 func (d *AccountDeletion) Delete(ctx context.Context, proof Authentication, hooks DeleteHooks) (*DeletionReport, error) {
 	if err := d.a.checkProof(proof, "", AssuranceAAL1); err != nil {
 		return nil, err
@@ -70,6 +71,8 @@ func (a *Accounts) deleteAccount(ctx context.Context, userID account.UserID, hoo
 		},
 	}
 	report, err := d.Run(ctx, userID, hooks)
+	// 注销从停用起不随请求取消 (account.Deletion), 结果也照样要留下: 用户关掉页面时, 应用的观察者拿到的不是已取消的 ctx
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		var de *DeletionError
 		if !errors.As(err, &de) {

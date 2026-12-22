@@ -27,6 +27,7 @@ const signInSkew = time.Minute
 // 跑 hooks.Before (返回错误即否决, 原样交还, 什么都不动) → 停用 → 删用户 → hooks.After。每一步幂等; 某一步失败就停,
 // 返回 *account.DeletionError (errors.As 取 Step) 并发 account.deletion_failed; 再调一次从头走。停用最先动数据, 所以
 // 中途失败的账号已经登录不了: 那之后的重试由应用在服务端调 AdminDeleteAccount。没开注销 → ErrNotConfigured。
+// 从停用起不随 ctx 取消 (用户关掉页面也做完), 总时限是 account.DeletionTimeout, hooks.After 也算在内。
 func (s *SocialLogin) DeleteAccount(ctx context.Context, who SignedIn, hooks account.DeleteHooks) (*account.DeletionReport, error) {
 	if s.eraser == nil {
 		return nil, fmt.Errorf("%w: 注销要 Config.Deletion.Eraser", ErrNotConfigured)
@@ -77,6 +78,8 @@ func (s *SocialLogin) deleteAccount(ctx context.Context, userID account.UserID, 
 		},
 	}
 	report, err := d.Run(ctx, userID, hooks)
+	// 注销从停用起不随请求取消 (account.Deletion), 结果也照样要留下: 用户关掉页面时, 应用的观察者拿到的不是已取消的 ctx
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		var de *account.DeletionError
 		if !errors.As(err, &de) {

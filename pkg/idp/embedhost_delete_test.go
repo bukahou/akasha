@@ -69,7 +69,17 @@ func (h *embeddedHost) revokeUpstream(_ context.Context, _ account.UserID, ids [
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.revoked = append(h.revoked, ids)
+	if h.onRevoke != nil {
+		h.onRevoke()
+	}
 	return nil
+}
+
+// onRevokeUpstream 撤销上游授权那一步做完时调 f。
+func (h *embeddedHost) onRevokeUpstream(f func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onRevoke = f
 }
 
 func (h *embeddedHost) deletionHooks(calls *[]string) account.DeleteHooks {
