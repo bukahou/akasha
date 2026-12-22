@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/keys"
@@ -24,10 +25,29 @@ func setValidEnv(t *testing.T) {
 		"AKASHA_GOOGLE_CLIENT_ID":       "placeholder-client-id",
 		"AKASHA_GOOGLE_CLIENT_SECRET":   "placeholder-client-secret",
 		"AKASHA_PUBLIC_KEY_SOURCE":      "",
+		"AKASHA_REFRESH_REUSE_GRACE":    "",
 		"AKASHA_OPERATOR_NAME":          "",
 		"AKASHA_OPERATOR_CONTACT_EMAIL": "",
 	} {
 		t.Setenv(key, value)
+	}
+}
+
+// TestLoadSettings_续期重用宽限 不配 = 不开; 写错、超出范围拒绝启动并指出变量名。
+func TestLoadSettings_续期重用宽限(t *testing.T) {
+	setValidEnv(t)
+	for value, want := range map[string]time.Duration{"": 0, "0s": 0, "10s": 10 * time.Second, "1m": time.Minute} {
+		t.Setenv("AKASHA_REFRESH_REUSE_GRACE", value)
+		s, err := loadSettings()
+		if err != nil || s.cfg.RefreshReuseGrace != want {
+			t.Errorf("%q → %v (%v), 期望 %v", value, s, err, want)
+		}
+	}
+	for _, value := range []string{"10", "on", "-10s", "61s", "10ms", "1h"} {
+		t.Setenv("AKASHA_REFRESH_REUSE_GRACE", value)
+		if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "REFRESH_REUSE_GRACE") && !strings.Contains(err.Error(), "RefreshReuseGrace") {
+			t.Errorf("%q: %v, 期望拒绝并指出是哪一项", value, err)
+		}
 	}
 }
 

@@ -252,6 +252,7 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_FEDERATION_TTL` | 一次上游往返的有效期 | `10m` |
 | `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期 | `10m` / `1h` / `720h` / `60s` |
 | `AKASHA_REFRESH_MAX_LIFETIME` | 一条 refresh 链从第一次签发起的总寿命 | `2160h` |
+| `AKASHA_REFRESH_REUSE_GRACE` | 续期的重用宽限：刚换掉的 refresh 在这段时间内又来，交回已经发过的同一张，不当重放（`1s`–`1m`） | `0s` = 不开 |
 | `AKASHA_RATE_LIMIT_ENABLED` | 应用内限流的总开关 | `true` |
 | `AKASHA_RATE_LIMIT_MAX_KEYS` | 每一类限流表最多记多少个键 | `10000` |
 | `AKASHA_RATE_LIMIT_{TOKEN,CLIENT,USERINFO,PUBLIC,BROWSER}_{RATE,BURST}` | 各类端点的每秒平均放行数与突发上限（每个实例各算各的） | 见 `.env.example` |

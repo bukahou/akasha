@@ -85,6 +85,9 @@ type Config struct {
 	// RefreshMaxLifetime 一条 refresh 链的总寿命, 从第一次签发算起; 到期后刷新被拒,
 	// 要重新登录。滚动续期只续单张的有效期, 不续这条链。
 	RefreshMaxLifetime time.Duration `env:"AKASHA_REFRESH_MAX_LIFETIME" envDefault:"2160h"` // 90d
+	// RefreshReuseGrace 续期的重用宽限: 刚换掉的那一张 refresh 在这段时间内又来, 交回已经发过的同一张,
+	// 不当重放。0 = 不开; 取值范围由身份内核定 (op.CheckRefreshReuseGrace), 启动前核对。
+	RefreshReuseGrace time.Duration `env:"AKASHA_REFRESH_REUSE_GRACE" envDefault:"0s"`
 	// ※ 没有会话 TTL —— akasha 不保留登录态, 每次 authorize 都重新走一遍上游认证。
 	AuthCodeTTL time.Duration `env:"AKASHA_AUTH_CODE_TTL"    envDefault:"60s"` // 一次性提货券, 短命是安全属性
 

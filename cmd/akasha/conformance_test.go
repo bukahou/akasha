@@ -96,7 +96,8 @@ const (
 	confResourceTTL    = 15 * time.Minute
 )
 
-func startAkasha(t *testing.T) *akashaHost {
+// startAkasha extra 是在这套装置的配置之外另给的环境变量 (几份依次覆盖)。
+func startAkasha(t *testing.T, extra ...map[string]string) *akashaHost {
 	t.Helper()
 	logs := captureDefaultLog(t)
 
@@ -167,6 +168,11 @@ func startAkasha(t *testing.T) *akashaHost {
 		"AKASHA_RATE_LIMIT_ENABLED": "false",
 	} {
 		t.Setenv(key, value)
+	}
+	for _, more := range extra {
+		for key, value := range more {
+			t.Setenv(key, value)
+		}
 	}
 	settings, err := loadSettings()
 	if err != nil {

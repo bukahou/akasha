@@ -329,6 +329,7 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 
 			RefreshMaxLifetime: cfg.RefreshMaxLifetime,
 		},
+		RefreshReuseGrace: cfg.RefreshReuseGrace,
 		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
 		ClientLimiter: wire.clientLimiter,
 		DefaultLocale: cfg.DefaultLocale,
@@ -512,6 +513,9 @@ func loadSettings() (*settings, error) {
 	prefixes, err := clientmeta.ParseTrustedPrefixes(cfg.ClientMetadataPrefixes)
 	if err != nil {
 		return nil, fmt.Errorf("AKASHA_CLIENT_METADATA_TRUSTED_PREFIXES: %w", err)
+	}
+	if err := op.CheckRefreshReuseGrace(cfg.RefreshReuseGrace); err != nil {
+		return nil, fmt.Errorf("AKASHA_REFRESH_REUSE_GRACE: %w", err)
 	}
 	tracing, err := telemetry.ConfigFromEnv(os.Getenv)
 	if err != nil {
