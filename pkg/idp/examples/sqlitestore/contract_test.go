@@ -41,7 +41,10 @@ func openDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	scripts := []string{sqlstore.SQLite.RecordsSchema(), sqlstore.SQLite.AccountsSchema()}
-	adopt, err := sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords)
+	if err := sqlitedb.Migrate(t.Context(), db, scripts); err != nil {
+		t.Fatalf("按旧的建表语句建表: %v", err)
+	}
+	adopt, err := sqlstore.SQLite.AdoptExistingSchema(t.Context(), db, sqlstore.ComponentRecords)
 	if err != nil {
 		t.Fatal(err)
 	}

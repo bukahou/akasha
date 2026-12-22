@@ -71,7 +71,7 @@ var sqliteRecordsStep2 = []string{
 }
 
 // mysqlRecordsStep2 只有一张新表: 那些列与索引在第 1 步的建表语句里。MySQL / TiDB 的 DDL 不在事务里, 一步里不动已有的表,
-// 做到一半断掉就只需要删掉这张还空着的新表再来。
+// 做到一半断掉就只需要删掉这张还空着的新表再来 (见 sqlschema 的包说明)。
 var mysqlRecordsStep2 = []string{
 	`CREATE TABLE idp_stable_key_tombstones (
   key_digest VARBINARY(64) NOT NULL PRIMARY KEY,
@@ -97,12 +97,28 @@ func (d Dialect) Migrations(c Component) []sqlschema.Step {
 
 // AdoptExistingSchema 补登版本的语句: 已经按 RecordsSchema / AccountsSchema 建好表 (还没有版本表) 的库执行它们,
 // 把这一组记为第 1 步, 之后从第 2 步起照常迁移。只执行一次 (再执行一次撞版本表的主键)。
-func (d Dialect) AdoptExistingSchema(c Component) ([]string, error) {
+//
+// 先只读地核对第 1 步的表都在 (缺哪张就报错, 不交出语句): 没建过表的库补登了版本, CheckSchema 照样通过, 到第一次用才报错。
+func (d Dialect) AdoptExistingSchema(ctx context.Context, db *sql.DB, c Component) ([]string, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
-	if c != ComponentRecords && c != ComponentAccounts {
+	steps := d.Migrations(c)
+	if len(steps) == 0 {
 		return nil, fmt.Errorf("sqlstore: 不认识的组 %q", c)
+	}
+	if db == nil {
+		return nil, errNoDB
+	}
+	for _, table := range steps[0].CreatedTables() {
+		// 只看读不读得了; 表名来自本包写死的建表语句
+		rows, err := db.QueryContext(ctx, "SELECT 1 FROM "+table+" WHERE 1 = 0")
+		if err == nil {
+			err = errors.Join(rows.Err(), rows.Close())
+		}
+		if err != nil {
+			return nil, fmt.Errorf("sqlstore: 读不了表 %s, 不能补登 %s 的第 1 步 (没建过表的库从第 1 步起执行): %w", table, c, err)
+		}
 	}
 	return []string{sqlschema.CreateVersionTable(d.flavor), sqlschema.RecordVersion(string(c), 1)}, nil
 }

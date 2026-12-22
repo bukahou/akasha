@@ -7,7 +7,18 @@
 //
 // 每一步的最后一句往版本表里登记 (组, 第几步)。版本表由每组的第 1 步建 (CREATE TABLE IF NOT EXISTS, 几组共用一张)。
 //
-// MySQL 与 TiDB 的 DDL 不在事务里: 一步执行到一半失败, 已建的表留在库里、版本没登记; 修好原因、删掉那几张表再执行这一步。
+// # 一步做到一半断掉
+//
+// SQLite 的 DDL 在事务里: 一步放在一个事务里执行, 断掉就什么都没留下, 再执行一次即可。
+//
+// MySQL 与 TiDB 的 DDL 不在事务里: 断掉时已执行的语句留在库里、版本没登记 (应用这时起不来: CheckSchema 不通过)。
+// 修好原因之后二选一:
+//
+//   - 接着做: 从断掉的那一句起, 把这一步剩下的 Statements 依次执行完 (最后一句登记版本)。哪些执行过了, 看迁移工具报的是
+//     第几句, 或对照 Statements 看库里已有哪些表。
+//   - 撤掉重来: 用 DROP TABLE 删掉【这一步】已经建出的表 (它们还是空的), 再从头执行这一步。⛔ 更早的步骤建的表不能删, 里面有数据。
+//     这一步如果还给已有的表加了列或索引, 先撤掉它们 (ALTER TABLE 表 DROP INDEX 名字、DROP COLUMN 名字) —— 不撤的话重跑报重名。
+//     库里现有的 MySQL / TiDB 步骤都只建新表, 没有这种语句。
 package sqlschema
 
 import (
@@ -49,6 +60,22 @@ func (s Step) Checksum() string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// CreatedTables 这一步建出的表的名字, 按先后 (不含版本表)。补登版本之前核对它们在不在、断掉之后撤掉重来时要用。
+func (s Step) CreatedTables() []string {
+	var out []string
+	for _, st := range s.Statements {
+		for _, m := range createTable.FindAllStringSubmatch(st, -1) {
+			if m[1] != VersionTable {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+// createTable 本仓的建表语句都是行首的 CREATE TABLE [IF NOT EXISTS] 名字。
+var createTable = regexp.MustCompile(`(?m)^CREATE TABLE (?:IF NOT EXISTS )?([a-z0-9_]+)`)
 
 // Script 各项连成一段脚本 (给收一段 SQL 文本的迁移工具; MySQL / TiDB 的连接要开多语句才能一次执行它)。
 func (s Step) Script() string {

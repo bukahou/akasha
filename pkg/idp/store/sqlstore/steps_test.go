@@ -87,19 +87,6 @@ func TestMigrations_SQLite第1步就是原来的建表语句(t *testing.T) {
 	}
 }
 
-var createTable = func(stmts []string) []string {
-	var out []string
-	for _, st := range stmts {
-		for _, line := range strings.Split(st, "\n") {
-			if rest, ok := strings.CutPrefix(line, "CREATE TABLE "); ok {
-				out = append(out, strings.Fields(strings.TrimPrefix(rest, "IF NOT EXISTS "))[0])
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 func TestMigrations_两种方言一一对应(t *testing.T) {
 	for _, c := range components {
 		a, b := sqlstore.SQLite.Migrations(c), sqlstore.MySQL.Migrations(c)
@@ -107,24 +94,40 @@ func TestMigrations_两种方言一一对应(t *testing.T) {
 			t.Fatalf("%s: 步数 %d / %d", c, len(a), len(b))
 		}
 		for i := range a {
-			if a[i].Name != b[i].Name || !slices.Equal(createTable(a[i].Statements), createTable(b[i].Statements)) {
-				t.Errorf("%s 第 %d 步: %v / %v", c, i+1, createTable(a[i].Statements), createTable(b[i].Statements))
+			if a[i].Name != b[i].Name || !slices.Equal(a[i].CreatedTables(), b[i].CreatedTables()) {
+				t.Errorf("%s 第 %d 步: %v / %v", c, i+1, a[i].CreatedTables(), b[i].CreatedTables())
 			}
 		}
 	}
 }
 
-func TestAdoptExistingSchema(t *testing.T) {
-	stmts, err := sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords)
-	if err != nil || len(stmts) != 2 || stmts[1] != sqlschema.RecordVersion("records", 1) ||
-		!strings.HasPrefix(stmts[0], "CREATE TABLE IF NOT EXISTS idp_schema_versions") {
-		t.Errorf("补登版本: %q (%v)", stmts, err)
+// MySQL / TiDB 的步骤只建新表 (最后登记版本), 不动已有的表: DDL 不在事务里, 做到一半断掉时只要删掉这一步建的空表就能重来
+// (见 sqlschema 的包说明)。以后要给已有的表加列时, 那一步的「撤掉重来」要写进说明, 再改这里。
+func TestMigrations_MySQL的步骤只建新表(t *testing.T) {
+	for _, c := range components {
+		for _, s := range sqlstore.MySQL.Migrations(c) {
+			for i, st := range s.Statements[:len(s.Statements)-1] {
+				if !strings.HasPrefix(st, "CREATE TABLE ") {
+					t.Errorf("%s 第 %d 步第 %d 句不是建表: %.60s", c, s.Version, i+1, st)
+				}
+			}
+		}
 	}
-	if _, err := sqlstore.SQLite.AdoptExistingSchema("nope"); err == nil {
-		t.Error("不认识的组没报错")
-	}
-	if _, err := (sqlstore.Dialect{}).AdoptExistingSchema(sqlstore.ComponentRecords); err == nil {
-		t.Error("零值方言没报错")
+}
+
+func TestAdoptExistingSchema_参数(t *testing.T) {
+	for name, adopt := range map[string]func() ([]string, error){
+		"不认识的组": func() ([]string, error) { return sqlstore.SQLite.AdoptExistingSchema(t.Context(), nil, "nope") },
+		"零值方言": func() ([]string, error) {
+			return (sqlstore.Dialect{}).AdoptExistingSchema(t.Context(), nil, sqlstore.ComponentRecords)
+		},
+		"没给连接": func() ([]string, error) {
+			return sqlstore.SQLite.AdoptExistingSchema(t.Context(), nil, sqlstore.ComponentRecords)
+		},
+	} {
+		if stmts, err := adopt(); err == nil || stmts != nil {
+			t.Errorf("%s: (%q, %v), 期望报错", name, stmts, err)
+		}
 	}
 }
 

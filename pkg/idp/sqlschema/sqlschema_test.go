@@ -100,3 +100,11 @@ func TestCreateVersionTable(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatedTables(t *testing.T) {
+	s := step(1, sqlschema.CreateVersionTable(sqlschema.FlavorMySQL),
+		"-- CREATE TABLE in_a_comment\nCREATE TABLE a (x INTEGER);\nCREATE TABLE IF NOT EXISTS b_2x (y INTEGER);\n", "CREATE INDEX i ON a (x)", "CREATE TABLE c (z INTEGER)")
+	if got := s.CreatedTables(); !slices.Equal(got, []string{"a", "b_2x", "c"}) {
+		t.Errorf("得到 %v, 期望 a、b_2x、c (不含版本表)", got)
+	}
+}

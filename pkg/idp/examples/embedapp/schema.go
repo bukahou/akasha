@@ -60,7 +60,7 @@ func Migrations() []string {
 }
 
 // checkSchema 协议状态表的结构版本不够就拒绝启动 (迁移没跑)。早先按 RecordsSchema 的整段语句建好表的库:
-// 先执行 sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords) 给的语句补登版本。
+// 先执行 sqlstore.SQLite.AdoptExistingSchema(ctx, db, sqlstore.ComponentRecords) 给的语句补登版本。
 func checkSchema(ctx context.Context, db *sql.DB) error {
 	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
 		return fmt.Errorf("embedapp: 协议状态表的结构版本不够 (先执行 Migrations): %w", err)

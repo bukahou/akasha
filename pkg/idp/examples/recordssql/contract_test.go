@@ -128,7 +128,11 @@ func TestCheckSchema_补登版本(t *testing.T) {
 	if err := sqlstore.CheckSchema(ctx, db, sqlstore.SQLite, sqlstore.ComponentRecords); err == nil || errors.Is(err, sqlschema.ErrSchemaBehind) {
 		t.Fatalf("还没有版本表: %v, 期望「读不了版本表」", err)
 	}
-	stmts, err := sqlstore.SQLite.AdoptExistingSchema(sqlstore.ComponentRecords)
+	// 账号那一组还没建过表: 不交出补登的语句 (补登了的话核对照样通过, 第一次用才报错)
+	if stmts, err := sqlstore.SQLite.AdoptExistingSchema(ctx, db, sqlstore.ComponentAccounts); err == nil || stmts != nil {
+		t.Errorf("没建过表就要补登: (%q, %v), 期望报错", stmts, err)
+	}
+	stmts, err := sqlstore.SQLite.AdoptExistingSchema(ctx, db, sqlstore.ComponentRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
