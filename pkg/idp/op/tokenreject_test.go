@@ -239,23 +239,23 @@ func TestToken_已经留过痕的拒绝不重复记(t *testing.T) {
 			}
 		}
 	})
-	t.Run("同意已撤销", func(t *testing.T) {
-		f := newResourceFixture(t)
-		login := func(verifier string) url.Values {
-			code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifier, resAPI, ""), f.user.ID)
-			return resourceExchangeForm(mcpClient, code, verifier, mcpClient.redirect(), resAPI)
-		}
-		first := mustResourceTokens(t, f.token(login(verifierA), nil))
-		pending := login(verifierB)
-		f.handler.consent = consentGone{}
-		for what, form := range map[string]url.Values{"续期": resourceRefreshForm(mcpClient, first.RefreshToken, resAPI), "兑换": pending} {
+	// 两种各用一套装置: 任一种都会让这个人对这个客户端的整个授权作废, 排在后面的就只是「已过期」了
+	for _, what := range []string{"兑换", "续期"} {
+		t.Run("同意已撤销/"+what, func(t *testing.T) {
+			f := newResourceFixture(t)
+			code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierA, resAPI, ""), f.user.ID)
+			form := resourceExchangeForm(mcpClient, code, verifierA, mcpClient.redirect(), resAPI)
+			if what == "续期" {
+				form = resourceRefreshForm(mcpClient, mustResourceTokens(t, f.token(form, nil)).RefreshToken, resAPI)
+			}
+			f.handler.consent = consentGone{}
 			logs := f.recordTokenLogs()
 			mustInvalidGrant(t, f.token(form, nil), what)
 			if lines := logLines(t, logs); len(lines) != 1 || lines[0]["reason"] != "consent_withdrawn" || lines[0]["event"] != "token.rejected" {
-				t.Errorf("%s: 日志 = %s", what, logs)
+				t.Errorf("日志 = %s", logs)
 			}
-		}
-	})
+		})
+	}
 	t.Run("超出限流", func(t *testing.T) {
 		f, lim := newLimitedFixture(t, 1)
 		logs := f.recordTokenLogs()
