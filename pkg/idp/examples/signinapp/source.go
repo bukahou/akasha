@@ -28,7 +28,8 @@ func sourceFromContext(ctx context.Context) string {
 }
 
 // requestSource 对端地址算哪个来源: IPv4 是它自己, IPv6 是它所在的 /64 (拿到一个 /64 的人有 2^64 个地址可换)。
-// 认不出时为空串: 库跳过来源维度并发事件。
+// 认不出时为空串: 库跳过来源维度并发事件。对端地址请求方改不了, 所以这里可以这样做; ⚠️ 改成读代理头之后不行 —— 头认不出时要
+// 退回代理的地址, 否则弄坏那个头就能绕过来源计数 (examples/localapp 的 SourcePolicy 是这样做的)。
 func requestSource(r *http.Request) string {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {

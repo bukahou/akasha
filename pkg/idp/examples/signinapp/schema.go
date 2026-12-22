@@ -13,7 +13,8 @@ import (
 //   - kind: local = 经本地注册入口建的 (有口令), social = 经第三方登录入口建的 (没有口令)。建号时定下, 之后不变。
 //     两种账号互不相通: 同一个邮箱可以在两边各有一个账号, 不合并、不互相找
 //   - 用户名只有本地账号有, 在本地账号之间唯一; 第三方账号没有 (表约束管着, 页面显示名字或邮箱)。原因: 库默认按上游邮箱的
-//     前缀起用户名, 谁都能弄一个前缀与某个本地用户名相同的邮箱, 两个账号在页面上就分不清
+//     前缀起用户名, 谁都能弄一个前缀与某个本地用户名相同的邮箱, 两个账号的用户名就分不清。
+//     显示的名字同样是本人随便起的, 可以重名: 要认准人的地方 (批准、授权、删人) 用账号编号, 并标出是哪一种账号
 //   - 邮箱: 本地账号验证过的邮箱在本地账号之间唯一 (找回、邮箱登录只认它); 第三方账号的邮箱只是上游的说法, 不加约束
 //   - approval: 只有第三方账号有 (先建、再审), 必填, 没有默认值: 建号的语句漏写它就建不出来
 //   - internal_id: 只有第三方账号有 (account.Store 的约定: 库按上游身份派生, 要唯一)。这个应用不签发令牌, 存了不用
@@ -31,7 +32,7 @@ CREATE TABLE app_users (
   approval       TEXT    CHECK (approval IN ('approved', 'pending')),
   state          TEXT    NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'suspended', 'deleting')),
   created_at     INTEGER NOT NULL,
-  CHECK (kind = 'social' OR (username IS NOT NULL AND internal_id IS NULL)),
+  CHECK (kind = 'social' OR (username IS NOT NULL AND internal_id IS NULL AND approval IS NULL)),
   CHECK (kind = 'local' OR (username IS NULL AND internal_id IS NOT NULL AND approval IS NOT NULL))
 );
 

@@ -81,9 +81,10 @@ var recoveryPage = page("recovery", `<h1>找回口令</h1>
 <form method="post" action="/recovery/start">
 <p><label>注册时验证过的邮箱 <input name="address" type="email" autocomplete="email" required></label></p>
 <p><button>发验证码</button></p></form>
-<p>用第三方登录的账号没有口令, 不能在这里找回: 直接用那个按钮登录。</p>`)
+<p>用第三方登录的账号没有口令, 不能在这里找回: 直接用那个按钮登录。</p>
+<p>还没设过口令的账号收不到验证码: 请联系管理员发设定码。</p>`)
 
-var recoveryCodePage = page("recovery-code", `<h1>找回口令</h1><p>如果 {{.Address}} 是某个账号验证过的邮箱, 验证码已发过去。</p>
+var recoveryCodePage = page("recovery-code", `<h1>找回口令</h1><p>如果 {{.Address}} 是某个账号验证过的邮箱, 而且那个账号设过口令, 验证码已发过去。</p>
 <form method="post" action="/recovery/complete"><input type="hidden" name="address" value="{{.Address}}">
 <p><label>验证码 <input name="code" autocomplete="one-time-code" required></label></p>
 <p><label>新口令 <input name="new_password" type="password" autocomplete="new-password" required></label></p>

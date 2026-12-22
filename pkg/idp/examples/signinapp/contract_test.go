@@ -86,6 +86,24 @@ func TestSocialAccounts_只看第三方账号(t *testing.T) {
 	}
 }
 
+// 审批状态只有第三方账号有, 也是表结构管的: 带审批状态的本地账号插不进去。对照: 同一行不带审批状态插得进去。
+func TestUserTable_本地账号没有审批状态(t *testing.T) {
+	ta := newTestApp(t)
+	insert := func(id string, approval any) error {
+		_, err := ta.db.ExecContext(context.Background(), `INSERT INTO app_users (id, kind, username, approval, created_at) VALUES (?, 'local', ?, ?, 0)`,
+			id, id, approval)
+		return err
+	}
+	if err := insert("rosa", nil); err != nil {
+		t.Fatalf("对照: 不带审批状态的本地账号应插得进去: %v", err)
+	}
+	for _, approval := range []string{"pending", "approved"} {
+		if err := insert("rosa-"+approval, approval); err == nil {
+			t.Errorf("审批状态是 %q 的本地账号插进去了, 期望被表约束拒绝", approval)
+		}
+	}
+}
+
 // 第三方账号没有用户名是表结构管的: 交来带用户名的建号报错 (不悄悄丢掉用户名), 什么都不留; 不带用户名的照常建, 建多少个都不相撞。
 func TestSocialAccounts_带用户名的建号被表约束拒绝(t *testing.T) {
 	ctx := context.Background()
