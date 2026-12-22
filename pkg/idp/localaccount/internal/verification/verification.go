@@ -15,13 +15,18 @@ import (
 	"time"
 )
 
+// MaxPayloadBytes 库放进 Record.Payload 的最长多少字节: 设定码的原因 (6)、口令指纹 (43)、地址 (254) 与两个空格。
+const MaxPayloadBytes = 305
+
 // Record 一条码的非机密视图: 不含码, 不含哈希。
 type Record struct {
 	ID      string
 	Purpose string
 	// Subject 归属: 已有用户用用户编号; 注册时用户还不存在, 用地址。
 	Subject string
-	// Payload 附带数据 (如改邮箱时的新地址、找回码与设定码里发码那一刻的口令指纹与发往的地址)。
+	// Payload 附带数据 (如改邮箱时的新地址、找回码与设定码里发码那一刻的口令指纹与发往的地址)。最长 MaxPayloadBytes
+	// (305) 字节, 列宽至少留 512 字节。原样存取: 不截断, 不去首尾空白
+	// (交回给管理员的设定码以空格结尾)。写不下时要报错, 不能存成别的值。
 	Payload   string
 	Attempts  int
 	ExpiresAt time.Time

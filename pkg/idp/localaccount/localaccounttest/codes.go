@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,19 @@ var codeCases = []storeCase[localaccount.CodeStore]{
 		}
 		if !sameSecond(got.ExpiresAt, want.ExpiresAt) || !bytes.Equal(hash, codeHash("1")) {
 			return failf("过期时刻或哈希不一致: %v / %x", got.ExpiresAt, hash)
+		}
+		return nil
+	}},
+	{"附带数据原样存取: 最长 305 字节, 不截断、不去空白", func(ctx context.Context, s localaccount.CodeStore, _ *Clock) error {
+		want := codeRec("setup_password", "u1")
+		// 与最长的设定码同样长, 开头有连着的空格、结尾有一个空格
+		want.Payload = "invite  " + strings.Repeat("a", localaccount.MaxCodePayloadBytes-len("invite  ")-len("@example.com ")) + "@example.com "
+		if _, err := s.IssueCode(ctx, want, codeHash("1")); err != nil {
+			return failf("写入 %d 字节的附带数据: %v (列宽至少留 512)", len(want.Payload), err)
+		}
+		got, _, found, err := s.FindPendingCode(ctx, want.Purpose, want.Subject)
+		if err != nil || !found || got.Payload != want.Payload {
+			return failf("附带数据变了: 写入 %d 字节, 读回 %d 字节 (found=%v, %v): 找回码、设定码会用不了", len(want.Payload), len(got.Payload), found, err)
 		}
 		return nil
 	}},

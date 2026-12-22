@@ -3,6 +3,7 @@ package localaccounttest
 import (
 	"context"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -106,8 +107,23 @@ type reusableCodes struct{ *memstore.Codes }
 
 func (reusableCodes) ConsumeCode(context.Context, string, time.Time) (bool, error) { return true, nil }
 
+// lossyCodes 附带数据没有原样存进去 (列宽 255 截断、去掉首尾空白)。
+type lossyCodes struct {
+	*memstore.Codes
+	lose func(string) string
+}
+
+func (l lossyCodes) IssueCode(ctx context.Context, rec localaccount.CodeRecord, hash []byte) (string, error) {
+	rec.Payload = l.lose(rec.Payload)
+	return l.Codes.IssueCode(ctx, rec, hash)
+}
+
 func TestCodes_阳性对照(t *testing.T) {
 	good := func(*Clock) localaccount.CodeStore { return memstore.NewCodes() }
+	for _, lose := range []func(string) string{func(s string) string { return s[:min(len(s), 255)] }, strings.TrimSpace} {
+		expectRed(t, codeCases, "附带数据原样存取: 最长 305 字节, 不截断、不去空白",
+			func(*Clock) localaccount.CodeStore { return lossyCodes{memstore.NewCodes(), lose} }, good)
+	}
 	expectRed(t, codeCases, "一人一码: 同 (主体, 用途) 再 Issue 作废旧行",
 		func(*Clock) localaccount.CodeStore {
 			return &manyCodes{Codes: memstore.NewCodes(), extra: map[string][]byte{}}

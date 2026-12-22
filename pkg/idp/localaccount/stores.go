@@ -77,6 +77,9 @@ type CounterStore interface {
 // CodeRecord 一条码的非机密视图 (不含码, 不含哈希)。
 type CodeRecord = verification.Record
 
+// MaxCodePayloadBytes 库放进 CodeRecord.Payload 的最长多少字节。自己实现 CodeStore 时列宽至少留 512。
+const MaxCodePayloadBytes = verification.MaxPayloadBytes
+
 // CodeStore 验证码与设定码。参数里只有哈希, 「存明文」在类型上写不出来; 哈希是 32 字节的 HMAC-SHA256。
 type CodeStore interface {
 	// IssueCode 写入一条新记录, 返回存储生成的编号。必须先作废同 (主体, 用途) 的未消费行: 一人一码, 重发即覆盖。
