@@ -225,22 +225,23 @@ func (s *Store) RevokeOtherSessions(ctx context.Context, userID account.UserID, 
 func (s *Store) RevokeSessionsCreatedBefore(ctx context.Context, before time.Time) (int, error) {
 	total, after := 0, ""
 	for {
-		var last string
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM idp_local_sessions WHERE id > ? ORDER BY id LIMIT 1 OFFSET ?`, after, batchRows-1).Scan(&last)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return total, wrap("吊销全部会话", err)
-		}
 		where, args := "id > ?", []any{after}
-		if err == nil {
+		var last string // 这一段的最后一行; 不满一段时没有, 一直做到表尾
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM idp_local_sessions WHERE id > ? ORDER BY id LIMIT 1 OFFSET ?`, after, batchRows-1).Scan(&last)
+		tail := errors.Is(err, sql.ErrNoRows)
+		switch {
+		case err != nil && !tail:
+			return total, wrap("吊销全部会话", err)
+		case !tail:
 			where, args = "id > ? AND id <= ?", []any{after, last}
 		}
-		n, uerr := s.execReadCommitted(ctx, `UPDATE idp_local_sessions SET revoked = 1 WHERE `+where+` AND revoked = 0 AND created_at < ?`,
+		n, err := s.execReadCommitted(ctx, `UPDATE idp_local_sessions SET revoked = 1 WHERE `+where+` AND revoked = 0 AND created_at < ?`,
 			append(args, unixCeil(before))...)
 		total += int(n)
-		if uerr != nil {
-			return total, wrap("吊销全部会话", uerr)
+		if err != nil {
+			return total, wrap("吊销全部会话", err)
 		}
-		if err != nil { // 不满一段: 走完了
+		if tail {
 			return total, nil
 		}
 		after = last

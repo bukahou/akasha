@@ -2,7 +2,6 @@ package localaccount
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -284,32 +283,4 @@ type MessageSender interface {
 // 对外的流程在任何账号查找之前先问它, 不可用就直接回 CodeDeliveryUnavailable (全站状态, 与账号无关)。
 type MessageAvailability interface {
 	MessageAvailable(ctx context.Context) bool
-}
-
-// ChallengeAction 人机验证用在哪个动作上 (字符串值稳定)。
-type ChallengeAction string
-
-const (
-	ChallengeRegister ChallengeAction = "register"
-	ChallengeSendCode ChallengeAction = "send_code"
-	ChallengeRecover  ChallengeAction = "recover"
-	ChallengeSignIn   ChallengeAction = "sign_in"
-)
-
-// ChallengeRequest 一次人机验证。
-type ChallengeRequest struct {
-	Action ChallengeAction
-	// Token 页面交上来的人机验证结果
-	Token string
-	// Source 请求来源
-	Source string
-}
-
-// ErrChallengeUnavailable 人机验证服务不可用。ChallengeVerifier 返回包着它的错误时按策略放行或拒绝
-// (默认放行并发降级事件); 返回别的错误一律算没通过。
-var ErrChallengeUnavailable = errors.New("人机验证服务不可用")
-
-// ChallengeVerifier 人机验证 (可选)。返回 nil = 通过。
-type ChallengeVerifier interface {
-	VerifyChallenge(ctx context.Context, req ChallengeRequest) error
 }

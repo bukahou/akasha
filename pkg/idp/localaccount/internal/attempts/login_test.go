@@ -189,6 +189,10 @@ func TestLogin_来源计数过半(t *testing.T) {
 	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8", base); !half {
 		t.Fatal("5/10 已过半")
 	}
+	// 按此刻还剩的算, 不按存着的次数: 之后一直没有新的失败, 过一个衰减间隔就不到一半了
+	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "203.0.113.8", base.Add(time.Minute)); half {
+		t.Fatal("衰减之后剩 4/10, 不该算过半")
+	}
 	if half, _ := r.SourceCountAtLeastHalf(context.Background(), s, "", base); half {
 		t.Fatal("来源不明时不算")
 	}

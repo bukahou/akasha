@@ -114,6 +114,9 @@ func sessionFamilyCases(uid func(string) account.UserID) []sessionCase {
 			if err := expect(ctx, s, "legacy-a", localaccount.RotateJustReplaced, a.ID, u1); err != nil {
 				return err
 			}
+			if err := expect(ctx, s, "n/0", localaccount.RotateReplayed, a.ID, u1); err != nil {
+				return failf("%w (换成新格式的那一次就要把家族记下来)", err)
+			}
 			if err := rotate(ctx, s, "n/1", "n/2", Base); err != nil {
 				return err
 			}
@@ -121,7 +124,7 @@ func sessionFamilyCases(uid func(string) account.UserID) []sessionCase {
 				return err
 			}
 			if err := expect(ctx, s, "n/1", localaccount.RotateReplayed, a.ID, u1); err != nil {
-				return failf("%w (换成新格式的那一次要把家族记下来)", err)
+				return err
 			}
 			if !found(ctx, s, "legacy-b") {
 				return failf("别的旧会话受了影响")
