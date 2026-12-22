@@ -31,7 +31,7 @@ func newTable(t *testing.T) *signinapp.UserTable {
 
 func TestSocialAccounts_账号存储契约(t *testing.T) {
 	accounttest.Run(t, func(t *testing.T) accounttest.Env {
-		return accounttest.Env{Store: newTable(t).Social(), Tag: "t" + rand.Text()[:8], ReportsInternalIDTaken: true, NoUsernames: true}
+		return accounttest.Env{Store: newTable(t).Social(), Tag: "t" + rand.Text()[:8], NoUsernames: true}
 	})
 }
 

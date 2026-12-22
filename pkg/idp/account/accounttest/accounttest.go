@@ -26,9 +26,6 @@ type Env struct {
 	Store account.Store
 	// Tag 本用例独有; 用例写入的用户名与上游编号都以它开头。
 	Tag string
-	// ReportsInternalIDTaken 实现撞稳定键时返回 account.ErrInternalIDTaken (可以包一层): 内置 Engine 的应用要它 ——
-	// 上游身份解绑之后又来登录时, 库据此改用随机值建号。false = 只核对建号报错、什么都不留 (旧的实现)
-	ReportsInternalIDTaken bool
 	// NoUsernames 这个存储的账号没有用户名 (应用的 Policy.Username 用 account.NoUsername): 用例建的账号用户名都为空,
 	// 另核对多个空用户名不相撞、收到用户名时不悄悄丢掉 (报错, 或原样存下)。false = 用例建的账号带用户名
 	NoUsernames bool
@@ -133,17 +130,15 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if err == nil {
 			t.Fatal("两个用户建成了同一个内部稳定标识 —— 他们在每个客户端看到的 sub 相同, 会被当成一个人")
 		}
-		switch {
-		case !e.ReportsInternalIDTaken:
-			t.Log("Env.ReportsInternalIDTaken 为 false: 不核对错误是不是 account.ErrInternalIDTaken")
-		case !errors.Is(err, account.ErrInternalIDTaken):
+		// 可以包一层。上游身份从原账号解绑、或注销之后又来登录时, 库据此改用随机值建号; 认不出就登录不了
+		if !errors.Is(err, account.ErrInternalIDTaken) {
 			t.Errorf("撞稳定键返回 %v, 期望 account.ErrInternalIDTaken", err)
 		}
 		// 撞上游身份 (稳定键不同) 不是 ErrInternalIDTaken: 两种冲突的处理不同 (前者复用已有的账号, 后者改用随机值)
 		other, _ := e.newUser("other-key")
 		if err := e.Store.CreateUserWithIdentity(ctx, other, &account.FederatedIdentity{Provider: Provider, Subject: fi.Subject}); err == nil {
 			t.Error("同一个上游身份建了第二个账号")
-		} else if e.ReportsInternalIDTaken && errors.Is(err, account.ErrInternalIDTaken) {
+		} else if errors.Is(err, account.ErrInternalIDTaken) {
 			t.Errorf("撞上游身份返回了 ErrInternalIDTaken (%v): 两种冲突要分开", err)
 		}
 		if ok, err := e.Store.ExistsUsername(ctx, dup.Username); !e.NoUsernames && (err != nil || ok) {

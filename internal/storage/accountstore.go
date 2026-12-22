@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -56,36 +57,55 @@ func (r *AccountStore) ExistsUsername(ctx context.Context, username string) (boo
 // 事务让这两步同生共死: identity 建不成, user 也不留。
 //
 // 新账号的状态由 u.Enabled 映射 (库建号时是能用的 → statusActive)。
+// 稳定键已属于别的用户时返回的错误包着 account.ErrInternalIDTaken。编号在提交之后才写回 u 与 fi。
 func (r *AccountStore) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		userTx := tx
-		if u.Email == "" {
-			userTx = tx.Omit("email")
-		}
-		user, err := userRowFrom(u)
-		if err != nil {
+	var (
+		user     userRow
+		identity federatedIdentityRow
+	)
+	err := inTx(ctx, r.db, func(tx *gorm.DB) error {
+		var err error
+		if user, err = userRowFrom(u); err != nil {
 			return err
 		}
-		if err := userTx.Create(&user).Error; err != nil {
+		if err := omitEmptyEmail(tx, u.Email).Create(&user).Error; err != nil {
 			return err
 		}
 		// 主键由上一步填回, 关联行才知道该指向谁
-		u.ID = userIDOf(user.ID)
-		fi.UserID = u.ID
-		idTx := tx
-		if fi.Email == "" {
-			idTx = tx.Omit("email")
-		}
-		identity, err := identityRowFrom(fi)
-		if err != nil {
+		linked := *fi
+		linked.UserID = userIDOf(user.ID)
+		if identity, err = identityRowFrom(&linked); err != nil {
 			return err
 		}
-		if err := idTx.Create(&identity).Error; err != nil {
-			return err
-		}
-		fi.ID, fi.CreatedAt = identity.ID, identity.CreatedAt
-		return nil
+		return omitEmptyEmail(tx, fi.Email).Create(&identity).Error
 	})
+	if err != nil {
+		return r.classifyCreateError(ctx, u.InternalID, err)
+	}
+	u.ID = userIDOf(user.ID)
+	fi.ID, fi.UserID, fi.CreatedAt = identity.ID, u.ID, identity.CreatedAt
+	return nil
+}
+
+// omitEmptyEmail 邮箱为空时不写这一列 (落 NULL)。
+func omitEmptyEmail(tx *gorm.DB, email string) *gorm.DB {
+	if email == "" {
+		return tx.Omit("email")
+	}
+	return tx
+}
+
+// classifyCreateError 建号失败之后重查一次稳定键 (不按驱动的错误码猜撞了哪个约束): 已属于别的用户 →
+// 包上 account.ErrInternalIDTaken (Service 先看是不是并发首登, 不是的话改用随机值再建); 否则原样。
+func (r *AccountStore) classifyCreateError(ctx context.Context, internalID string, err error) error {
+	var n int64
+	if qerr := r.db.WithContext(ctx).Model(&userRow{}).Where("internal_id = ?", internalID).Count(&n).Error; qerr != nil {
+		return fmt.Errorf("%w (重查稳定键也失败了: %w)", err, qerr)
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %w", account.ErrInternalIDTaken, err)
+	}
+	return err
 }
 
 // UpdateProfile 用 p 覆盖用户的资料 (邮箱、是否验证、名字、头像); 用户名与状态不动。

@@ -124,7 +124,7 @@ func TestGrantContract_SQLite(t *testing.T) {
 func TestAccountsContract_SQLite(t *testing.T) {
 	accounts := newAccounts(t, openDB(t))
 	newEnv := func(*testing.T) accounttest.Env {
-		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
+		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
 	}
 	accounttest.Run(t, newEnv)
 	accounttest.RunEraser(t, newEnv)
@@ -147,7 +147,7 @@ func TestAccounts_没开外键时停用与删除契约(t *testing.T) {
 	}
 	accounts := newAccounts(t, db)
 	accounttest.RunEraser(t, func(*testing.T) accounttest.Env {
-		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano()), ReportsInternalIDTaken: true}
+		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
 	})
 }
 
