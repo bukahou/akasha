@@ -41,7 +41,8 @@ type AdminCreate struct {
 }
 
 // CreateAccount 管理员建号 (Policy.Registration 不是 closed 时可用)。不过准入 (管理员的权限本身就是那个决定), 留事件。
-// 至少要有一个按策略能用来登录的标识。撞唯一约束 → username_taken / email_taken。
+// 至少要有一个按策略能用来登录的标识。用户名已有人用 (按提交的写法与规范写法各查一遍), 或撞唯一约束 → username_taken /
+// email_taken。
 func (o *AdminOperations) CreateAccount(ctx context.Context, req AdminCreate) (account.UserID, error) {
 	a := o.a
 	if a.cfg.Creator == nil {
@@ -53,6 +54,11 @@ func (o *AdminOperations) CreateAccount(ctx context.Context, req AdminCreate) (a
 	username, email, err := a.adminIdentifiers(req.Username, req.Email)
 	if err != nil {
 		return "", err
+	}
+	if a.cfg.Identifiers != nil { // 没配时只能靠应用的唯一约束
+		if err := a.usernameFree(ctx, req.Username, ""); err != nil {
+			return "", err
+		}
 	}
 	id, err := a.createLocal(ctx, NewLocalUser{Username: username, Email: email, EmailVerified: req.EmailVerified && email != "", Name: req.Name, AppData: req.AppData})
 	if err != nil {

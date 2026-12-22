@@ -31,7 +31,7 @@ func (r *RegistrationFlows) Start(ctx context.Context, req RegistrationStart) er
 	if err := a.deliveryReady(ctx); err != nil {
 		return err
 	}
-	email, username, err := a.registrationIdentifiers(req.Email, req.Username)
+	email, _, err := a.registrationIdentifiers(req.Email, req.Username)
 	if err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func (r *RegistrationFlows) Start(ctx context.Context, req RegistrationStart) er
 	if err := a.Admit(ctx, AdmitRequest{Email: email}); err != nil {
 		return err
 	}
-	if err := a.usernameFree(ctx, username); err != nil {
+	if err := a.usernameFree(ctx, req.Username, ""); err != nil {
 		return err
 	}
 	if err := a.allowSend(ctx, messages.PurposeRegister, email); err != nil {
@@ -147,7 +147,7 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	if err := gate.settle(ctx, true); err != nil {
 		return nil, err
 	}
-	if err := a.usernameFree(ctx, username); err != nil {
+	if err := a.usernameFree(ctx, req.Username, ""); err != nil {
 		return nil, err
 	}
 	hash, err := a.hashPassword(ctx, "", req.Password)
@@ -183,17 +183,20 @@ func (r *RegistrationFlows) Complete(ctx context.Context, req Registration) (*Re
 	return out, err
 }
 
-// usernameFree 用户名还没被占 (空 = 不要用户名)。已占 → username_taken (用户名本来就公开)。
-func (a *Accounts) usernameFree(ctx context.Context, username string) error {
-	if username == "" {
+// usernameFree 用户名还没被占 (空 = 不要用户名): 提交的写法与规范写法各查一遍 (存量的表里可以有没规范化过的, 只查规范写法会
+// 建出一个只差大小写的账号)。属于 self 的不算 (改用户名时是本人的编号; 建号时为空)。已占 → username_taken (用户名本来就公开)。
+func (a *Accounts) usernameFree(ctx context.Context, submitted string, self account.UserID) error {
+	if submitted == "" {
 		return nil
 	}
-	_, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: username})
-	if err != nil {
-		return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
-	}
-	if taken {
-		return newError(CodeUsernameTaken, "用户名已被占用")
+	for _, form := range lookupForms(Identifier{Kind: IdentifierUsername, Value: submitted}) {
+		owner, taken, err := a.cfg.Identifiers.FindByIdentifier(ctx, form)
+		if err != nil {
+			return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
+		}
+		if taken && owner.UserID != self {
+			return newError(CodeUsernameTaken, "用户名已被占用")
+		}
 	}
 	return nil
 }

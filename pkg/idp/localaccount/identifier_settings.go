@@ -219,12 +219,8 @@ func (s *IdentifierSettings) ChangeUsername(ctx context.Context, proof Authentic
 			return err
 		}
 	}
-	owner, found, err := a.cfg.Identifiers.FindByIdentifier(ctx, Identifier{Kind: IdentifierUsername, Value: name})
-	if err != nil {
-		return wrapError(CodeLookupUnavailable, "查询用户名失败", err)
-	}
-	if found && owner.UserID != user.ID {
-		return newError(CodeUsernameTaken, "用户名已被占用")
+	if err := a.usernameFree(ctx, username, user.ID); err != nil {
+		return err
 	}
 	if err := a.cfg.Identifiers.SaveIdentifier(ctx, user.ID, IdentifierInfo{Kind: IdentifierUsername, Value: name, Verified: true}); err != nil {
 		if CodeOf(err) == CodeUsernameTaken {
