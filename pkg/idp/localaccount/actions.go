@@ -110,10 +110,20 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 
 // resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知)。
 // 吊销全部: 拿旧口令登进来的其它会话一并踢掉。口令泄露时不靠这项待办 (见 PasswordRecord.MustChange)。
-// stored 是比对时读到的那一份。返回存进去的新哈希。
+// 交回和现在相同的口令 → password_rejected (same_as_current): 要改的正是它。stored 是比对时读到的那一份。返回存进去的新哈希。
 func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored, plain string) (string, *PasswordAdvice, error) {
 	if a.hasher == nil {
 		return "", nil, configErr("没有配置口令 (Passwords)")
+	}
+	if err := a.precheckNewPassword(plain); err != nil { // 先于哈希: 太长的不去核对
+		return "", nil, err
+	}
+	same, err := a.verifyPassword(ctx, st.UserID, stored, plain)
+	if err != nil {
+		return "", nil, err
+	}
+	if same.OK {
+		return "", nil, rejected([]PasswordProblem{{Field: "password", Problem: ProblemSameAsCurrent}})
 	}
 	out, hash, err := a.replacePassword(ctx, st.UserID, stored, plain, "")
 	if errors.Is(err, errPasswordMoved) {
@@ -172,13 +182,11 @@ func (a *Accounts) addressToVerify(ctx context.Context, st flow.State, address s
 	if err != nil {
 		return "", wrapError(CodeLookupUnavailable, "读取账号的邮箱失败", err)
 	}
-	for _, id := range ids {
-		if id.Kind == IdentifierEmail && id.Value != "" {
-			if address != "" {
-				return "", newError(CodeInvalidRequest, "账号已有邮箱: 验证它, 换邮箱走 StartEmailChange")
-			}
-			return id.Value, nil
+	if current := emailAmong(ids); current != "" {
+		if address != "" {
+			return "", newError(CodeInvalidRequest, "账号已有邮箱: 验证它, 换邮箱走 StartEmailChange")
 		}
+		return current, nil
 	}
 	if address == "" {
 		return "", newError(CodeInvalidRequest, "账号还没有邮箱: 要给出要验证的地址")
@@ -186,8 +194,29 @@ func (a *Accounts) addressToVerify(ctx context.Context, st flow.State, address s
 	return normalizeEmail(address)
 }
 
-// resolveEmailCode 「必须验邮箱」: 核对码 (用途 change_email, 主体是用户编号, 码里记着发往的地址) → 地址已属别的账号
-// → email_taken → 认领码 → 把那个地址记成已验证。
+// emailAmong 账号的邮箱 (验证过的优先); 没有时为空串。
+func emailAmong(ids []IdentifierInfo) string {
+	var unverified string
+	for _, id := range ids {
+		switch {
+		case id.Kind != IdentifierEmail || id.Value == "":
+		case id.Verified:
+			return id.Value
+		default:
+			unverified = id.Value
+		}
+	}
+	return unverified
+}
+
+// codeAddressMoved 码是对的, 但它发往的地址已经不是账号现在的邮箱: 码作废, 对外与码不对同一个回答。
+func (a *Accounts) codeAddressMoved(ctx context.Context, userID account.UserID, purpose messages.Purpose) error {
+	a.emit(ctx, audit.Event{Kind: audit.VerificationCodeMismatch, UserID: userID, Reason: string(purpose), Detail: "码发往的地址已不是账号现在的邮箱"})
+	return newError(CodeInvalidCode, "码无效或已过期")
+}
+
+// resolveEmailCode 「必须验邮箱」: 核对码 (用途 change_email, 主体是用户编号, 码里记着发往的地址) → 发码之后账号有了别的邮箱 →
+// 码作废 (这项待办只验证, 不换邮箱: 换邮箱要通知旧地址) → 地址已属别的账号 → email_taken → 认领码 → 把那个地址记成已验证。
 func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code string) error {
 	if a.codes == nil {
 		return configErr("没有配置验证码 (Codes)")
@@ -195,6 +224,13 @@ func (a *Accounts) resolveEmailCode(ctx context.Context, st flow.State, code str
 	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeChangeEmail, string(st.UserID), code)
 	if err != nil {
 		return err
+	}
+	ids, err := a.listIdentifiers(ctx, st.UserID)
+	if err != nil {
+		return wrapError(CodeLookupUnavailable, "读取账号的邮箱失败", err)
+	}
+	if current := emailAmong(ids); current != "" && current != proof.Payload {
+		return a.codeAddressMoved(ctx, st.UserID, messages.PurposeChangeEmail)
 	}
 	if err := a.emailFree(ctx, st.UserID, proof.Payload); err != nil {
 		return err

@@ -189,7 +189,7 @@ func (s *StepUpFlows) SendEmailCode(ctx context.Context, handle string) error {
 	return a.restoreStep(ctx, handle, st, nil)
 }
 
-// WithEmailCode 交确认码。码不对 → invalid_code (句柄照旧可用)。邮箱确认码单独只到一级。
+// WithEmailCode 交确认码。码不对、或它发往的已不是账号现在的已验证邮箱 → invalid_code (句柄照旧可用)。邮箱确认码单独只到一级。
 func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*Step, error) {
 	a := s.a
 	st, err := a.takeStepUp(ctx, handle, MethodEmailCode)
@@ -199,6 +199,13 @@ func (s *StepUpFlows) WithEmailCode(ctx context.Context, handle, code string) (*
 	proof, err := a.verifyCode(ctx, a.codes, messages.PurposeConfirmIdentity, string(st.UserID), code)
 	if err != nil {
 		return nil, a.failIfRejected(ctx, handle, st, err)
+	}
+	current, err := a.verifiedEmail(ctx, st.UserID)
+	if err != nil {
+		return nil, a.restoreStep(ctx, handle, st, wrapError(CodeLookupUnavailable, "读取账号的邮箱失败", err))
+	}
+	if proof.Payload != current {
+		return nil, a.failIfRejected(ctx, handle, st, a.codeAddressMoved(ctx, st.UserID, messages.PurposeConfirmIdentity))
 	}
 	if err := a.claimCode(ctx, a.codes, proof, st.UserID); err != nil {
 		return nil, a.failIfRejected(ctx, handle, st, err)

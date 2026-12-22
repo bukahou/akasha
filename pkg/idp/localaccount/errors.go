@@ -128,6 +128,7 @@ const (
 	ProblemCommon            = passwordhash.ProblemCommon            // 在常用口令表里
 	ProblemSameAsIdentifier  = passwordhash.ProblemSameAsIdentifier  // 与用户名、邮箱 (或其 @ 之前的部分) 相同
 	ProblemInvalidCharacters = passwordhash.ProblemInvalidCharacters // 含不允许的字符 (控制字符等)
+	ProblemSameAsCurrent     = "same_as_current"                     // 与现在的口令相同 (只有「必须改口令」查)
 	ProblemBreached          = "breached"                            // 出现在泄露库里 (策略是拒绝时); Params: count
 )
 

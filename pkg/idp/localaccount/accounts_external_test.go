@@ -40,7 +40,7 @@ func TestNewAccounts_用内存实现配齐口令与发码(t *testing.T) {
 	}
 	counters := memstore.NewCounters()
 	cfg := localaccount.Config{
-		Users:         newDirectory(),
+		Users: newDirectory(), Identifiers: newDirectory(), Messages: &inbox{},
 		LoginCounters: counters, Codes: memstore.NewCodes(), Flows: memstore.NewFlows(),
 		Keys:   localaccount.KeyRing{Codes: localaccount.KeySet{Current: key}},
 		Policy: localaccount.Policy{RequireVerifiedEmail: true},

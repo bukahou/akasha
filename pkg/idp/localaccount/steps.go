@@ -44,10 +44,27 @@ func (a *Accounts) pendingActions(ctx context.Context, user *account.User, facto
 			return nil, wrapError(CodeLookupUnavailable, "应用的待办钩子出错", err)
 		}
 		for _, act := range acts {
+			if !a.completable(act) {
+				return nil, configErr("Hooks.RequiredActions 交回了 %q, 现在的配置与版本完成不了它", act)
+			}
 			add(act)
 		}
 	}
 	return out, nil
+}
+
+// completable 这项待办做不做得完: 应用自己的由应用做; 库自己的要有对应的配置, 第二因素这个版本还没有。
+func (a *Accounts) completable(act RequiredAction) bool {
+	switch act {
+	case ActionChangePassword:
+		return a.hasher != nil
+	case ActionVerifyEmail:
+		return a.codes != nil && a.cfg.Messages != nil && a.cfg.Identifiers != nil
+	case ActionEnableSecondFactor:
+		return false
+	default:
+		return true
+	}
 }
 
 // passedSignIn 登录的认证通过之后得到的。

@@ -37,8 +37,7 @@ type Config struct {
 
 	// —— 短期状态 (每一样单独选后端) ——
 
-	// Flows 流程状态。只开「口令、无待办」时可以不给; Policy.RequireVerifiedEmail、Hooks.RequiredActions、
-	// 必须开第二因素的策略都要它。
+	// Flows 流程状态。只开「口令、无待办」时可以不给; Policy.RequireVerifiedEmail、Hooks.RequiredActions 都要它。
 	Flows FlowStore
 	// LoginCounters 登录失败计数 (开口令时必填)。
 	LoginCounters CounterStore
@@ -103,8 +102,9 @@ type Config struct {
 
 // Hooks 应用的钩子。
 type Hooks struct {
-	// RequiredActions 登录的认证通过之后, 应用要求的待办 (同意条款、按角色必须开第二因素之类)。
-	// 返回错误时这次登录失败 (CodeLookupUnavailable)。
+	// RequiredActions 登录的认证通过之后, 应用要求的待办 (同意条款之类, 名字由应用起)。
+	// 返回错误时这次登录失败 (CodeLookupUnavailable)。也可以交回库自己的 ActionChangePassword、ActionVerifyEmail; 交回现在完成
+	// 不了的 (ActionEnableSecondFactor, 或没配发信却要验邮箱) 时登录报 CodeMisconfigured, 不把人放进做不完的待办里。
 	RequiredActions func(ctx context.Context, user *account.User, auth Authentication) ([]RequiredAction, error)
 	// BeforeUsernameChange 改用户名之前问一声; 返回错误即否决 (原样交还给调用方)。
 	BeforeUsernameChange func(ctx context.Context, userID account.UserID, newUsername string) error
@@ -153,6 +153,8 @@ func (c Config) validate(p Policy) error {
 		return configErr("注册方式 %q 要 Passwords (本人设口令)", p.Registration)
 	case p.RequireVerifiedEmail && c.Flows == nil:
 		return configErr("Policy.RequireVerifiedEmail 要 Flows (登录后的待办)")
+	case p.RequireVerifiedEmail && (c.Identifiers == nil || c.Codes == nil || c.Messages == nil):
+		return configErr("Policy.RequireVerifiedEmail 要 Identifiers、Codes 与 Messages (发验证码; 缺了的话没验证过的人永远登录不了)")
 	case c.Hooks.RequiredActions != nil && c.Flows == nil:
 		return configErr("Hooks.RequiredActions 要 Flows (登录后的待办)")
 	case p.SecondFactor == SecondFactorRequired:

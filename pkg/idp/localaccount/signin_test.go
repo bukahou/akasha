@@ -343,15 +343,15 @@ func TestSignIn_应用的待办钩子(t *testing.T) {
 	done, err := h.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.ActionCompleted("accept_terms"))
 	mustDone(t, done, err, id)
 
-	// 钩子要求了库自己的待办 (这里是必须开第二因素): 应用不能自己宣布它做完了
+	// 钩子要求了库自己的待办 (这里是必须验邮箱): 应用不能自己宣布它做完了
 	reserved := newHarness(t, func(c *localaccount.Config) {
 		c.Hooks.RequiredActions = func(context.Context, *account.User, localaccount.Authentication) ([]localaccount.RequiredAction, error) {
-			return []localaccount.RequiredAction{localaccount.ActionEnableSecondFactor}, nil
+			return []localaccount.RequiredAction{localaccount.ActionVerifyEmail}, nil
 		}
 	})
 	reserved.user("alice", "", strongPassword)
 	step, _ = reserved.signIn("alice", strongPassword)
-	if _, err := reserved.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.ActionCompleted(localaccount.ActionEnableSecondFactor)); !errors.Is(err, localaccount.CodeInvalidRequest) {
+	if _, err := reserved.a.SignIn.ResolveAction(ctx, step.Flow, localaccount.ActionCompleted(localaccount.ActionVerifyEmail)); !errors.Is(err, localaccount.CodeInvalidRequest) {
 		t.Fatalf("库自己的待办不能用 ActionCompleted 跳过: %v", err)
 	}
 
