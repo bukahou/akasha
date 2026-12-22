@@ -30,7 +30,8 @@ type SessionInfo struct {
 const ClockSkewAllowance = session.ClockSkewAllowance
 
 // IssueAccess 应用签 access 令牌: iat 用 issuedAt, 不要另取现在 (吊销纪元按它判)。它通常比现在早 ClockSkewAllowance;
-// 刚吊销过之后签的定到纪元那一刻, 比现在晚不到一秒 (早了会当场失效) —— 所以 nbf 不要设成它, 有的核对方不认还没到的 nbf。
+// 刚吊销过之后签的定到纪元那一刻, 比现在晚不到一秒 (早了会当场失效; 同一秒里连着吊销过几次的, 每次再晚一秒) —— 所以 nbf
+// 不要设成它, 有的核对方不认还没到的 nbf。
 type IssueAccess func(ctx context.Context, s SessionInfo, issuedAt time.Time) (token string, expiresAt time.Time, err error)
 
 // SessionTokens 交给客户端的一对令牌与会话记录。
@@ -121,14 +122,17 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 	return out, nil
 }
 
-// signFirst 会话写进去之后: 比对口令, 签第一张 access。
+// signFirst 会话写进去之后: 再看一次账号能不能用, 比对口令, 签第一张 access。
 //
-// 换口令的一方先写口令、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下用得了的东西 (同一秒里对同一个人吊销两次除外:
-// 两次推到同一刻, 夹在中间签出的 access 令牌活到它的有效期结束):
-//   - 会话写进去之后才比对: 比对时口令还没换的, 换的一方踢会话时这一条已经在了;
+// 换口令的一方先写口令、再踢会话、再推纪元; 封禁的一方先改账号状态、再踢会话、再推纪元。这里的次序让两边怎么交错都不留下
+// 用得了的东西:
+//   - 会话写进去之后才看账号状态、才比对口令: 这时还没变的, 对方踢会话时这一条已经在了;
 //   - 纪元 (ep) 在建会话之前就读好: 之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 session.IssuedAt), 签出的令牌早于它而
 //     失效; 会话的建立时刻同样只被之前就有的全站纪元往后挪。
 func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh session.RefreshToken, now time.Time, ep epochPair, auth Authentication) (*SessionTokens, error) {
+	if _, err := a.usableUser(ctx, rec.UserID); err != nil {
+		return nil, err
+	}
 	if auth.passwordMark != nil {
 		if _, err := a.samePassword(ctx, rec.UserID, *auth.passwordMark, staleSessionStart, newError(CodeInvalidCredentials, "凭据无效")); err != nil {
 			return nil, err

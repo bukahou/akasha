@@ -272,7 +272,7 @@ func (a *Accounts) resetPassword(ctx context.Context, user *account.User, plain,
 		return nil, err
 	}
 	at := a.now()
-	if err := a.savePassword(ctx, user.ID, rec.Hash, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
+	if err := a.savePassword(ctx, user.ID, rec, PasswordRecord{Hash: hash, ChangedAt: at}); err != nil {
 		if errors.Is(err, errPasswordMoved) {
 			return nil, stale()
 		}

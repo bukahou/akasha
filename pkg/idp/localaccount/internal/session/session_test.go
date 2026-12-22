@@ -175,7 +175,7 @@ func TestEpochThrough_同一秒签发的令牌必须失效(t *testing.T) {
 func TestCheck_全站纪元与用户纪元取较晚者(t *testing.T) {
 	store := newFakeEpochs()
 	ctx := context.Background()
-	if err := RevokeUser(ctx, store, "u1", base); err != nil {
+	if _, err := RevokeUser(ctx, store, "u1", base); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RevokeEveryone(ctx, store, base.Add(time.Hour)); err != nil {
@@ -203,7 +203,7 @@ func TestCheck_全站纪元与用户纪元取较晚者(t *testing.T) {
 func TestEpoch_用户编号为空时拒绝(t *testing.T) {
 	store := newFakeEpochs()
 	ctx := context.Background()
-	if err := RevokeUser(ctx, store, "", base); !errors.Is(err, ErrNoUser) {
+	if _, err := RevokeUser(ctx, store, "", base); !errors.Is(err, ErrNoUser) {
 		t.Fatalf("空的用户编号会推进全站纪元 (把所有人登出), 必须拒绝: %v", err)
 	}
 	if len(store.epochs) != 0 {

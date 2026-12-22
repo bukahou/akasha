@@ -111,7 +111,7 @@ func (a *Accounts) eraseLocal(ctx context.Context, userID account.UserID) error 
 		}
 	}
 	if a.cfg.Epochs != nil {
-		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), a.now()); err != nil {
+		if _, err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), a.now()); err != nil {
 			return wrapError(CodeLookupUnavailable, "推进吊销纪元失败", err)
 		}
 	}

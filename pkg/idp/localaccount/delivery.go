@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -76,11 +77,11 @@ func (a *Accounts) background(ctx context.Context, failure audit.Event, job func
 		return
 	}
 	detached := context.WithoutCancel(ctx)
-	a.inflight.Add(1)
+	a.inflight.add()
 	go func() {
 		defer func() {
 			<-a.sendSlots
-			a.inflight.Done()
+			a.inflight.done()
 		}()
 		jobCtx, cancel := context.WithTimeout(detached, a.policy.SendTimeout)
 		defer cancel()
@@ -89,6 +90,60 @@ func (a *Accounts) background(ctx context.Context, failure audit.Event, job func
 			a.emit(detached, failure)
 		}
 	}()
+}
+
+// WaitDeliveries 等请求之外进行中的投递 (验证码、通知) 都做完。重启之前、停止接请求之后调它: 不等的话在途的信就丢了 (库不重发)。
+// 一件投递最多做 Policy.SendTimeout; ctx 先结束时返回它的错误。
+func (a *Accounts) WaitDeliveries(ctx context.Context) error {
+	if left, err := a.inflight.wait(ctx); err != nil {
+		return fmt.Errorf("还有 %d 封信没有发完: %w", left, err)
+	}
+	return nil
+}
+
+// inflight 进行中的投递有几件。不用 sync.WaitGroup: 等的时候还可能有新的开始, 而且要能按 ctx 放弃。
+type inflight struct {
+	mu sync.Mutex
+	n  int
+	// idle 有人在等时不为 nil; 归零时关上
+	idle chan struct{}
+}
+
+func (f *inflight) add() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n++
+}
+
+func (f *inflight) done() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n--; f.n == 0 && f.idle != nil {
+		close(f.idle)
+		f.idle = nil
+	}
+}
+
+// wait 等到归零; ctx 先结束时返回还剩几件与它的错误。
+func (f *inflight) wait(ctx context.Context) (int, error) {
+	f.mu.Lock()
+	if f.n == 0 {
+		f.mu.Unlock()
+		return 0, nil
+	}
+	if f.idle == nil {
+		f.idle = make(chan struct{})
+	}
+	idle := f.idle
+	f.mu.Unlock()
+	select {
+	case <-idle:
+		return 0, nil
+	case <-ctx.Done():
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.n, ctx.Err()
+	}
 }
 
 // runJob 跑一件投递的事, 把 panic 变成错误 (投递方是应用的代码: 它 panic 不能带倒整个进程)。

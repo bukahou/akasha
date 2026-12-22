@@ -54,7 +54,7 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 	if !user.Usable() {
 		return nil, newError(CodeAccountDisabled, "账号不可用")
 	}
-	out, _, err := a.replacePassword(ctx, req.UserID, rec.Hash, req.New, req.KeepSession)
+	out, _, err := a.replacePassword(ctx, req.UserID, rec, req.New, req.KeepSession)
 	if errors.Is(err, errPasswordMoved) {
 		return nil, a.staleCredential(ctx, req.UserID, staleChangePassword, newError(CodeInvalidCredentials, "凭据无效"))
 	}
@@ -62,9 +62,9 @@ func (p *PasswordSettings) Change(ctx context.Context, req PasswordChange) (*Pas
 }
 
 // replacePassword 改口令的后半段 (改口令、登录后的「必须改口令」): 新口令过策略 → 写入 → 吊销其它会话 (留下 keep) 并推进纪元 →
-// 事件与通知。oldHash 是作判断时读到的那一份; 写的时候已经不是它了 → errPasswordMoved, 什么都不写。
+// 事件与通知。judged 是作判断时读到的那一份; 写的时候口令已经换过 → errPasswordMoved, 什么都不写。
 // 另返回存进去的新哈希 (登录的流程要记它的指纹)。
-func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, oldHash, plain, keep string) (*PasswordChanged, string, error) {
+func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, judged PasswordRecord, plain, keep string) (*PasswordChanged, string, error) {
 	ids, err := a.listIdentifiers(ctx, userID)
 	if err != nil {
 		return nil, "", wrapError(CodeLookupUnavailable, "读取账号的标识失败", err)
@@ -75,7 +75,7 @@ func (a *Accounts) replacePassword(ctx context.Context, userID account.UserID, o
 	}
 	ctx, cancel := settling(ctx)
 	defer cancel()
-	if err := a.savePassword(ctx, userID, oldHash, PasswordRecord{Hash: hash, ChangedAt: a.now()}); err != nil {
+	if err := a.savePassword(ctx, userID, judged, PasswordRecord{Hash: hash, ChangedAt: a.now()}); err != nil {
 		return nil, "", err
 	}
 	out := &PasswordChanged{Advice: advice}

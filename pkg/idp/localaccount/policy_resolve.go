@@ -21,7 +21,8 @@ func DefaultPolicy() Policy {
 	return p
 }
 
-// PasswordOnlyPolicy 只用口令 (没有第二因素) 的预设: 口令最短 15 (NIST 对单因素口令的要求), 其余同默认。
+// PasswordOnlyPolicy 只用口令 (没有第二因素) 的预设: 口令最短 15 (NIST 对单因素口令的要求), 其余同默认 —— 也就是
+// 用用户名登录、用户名必填: 改成只用邮箱登录时, 除了 Identifiers 还要把 UsernameRequired 关掉, 否则注册照样要用户名。
 func PasswordOnlyPolicy() Policy {
 	p := DefaultPolicy()
 	p.Password.MinLength = 15

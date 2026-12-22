@@ -42,7 +42,7 @@ func EpochThrough(at time.Time) time.Time { return NextSecond(at) }
 const ClockSkewAllowance = 5 * time.Second
 
 // IssuedAt 新 access 令牌的 iat: 现在往前放 ClockSkewAllowance; 读到的纪元更晚时取纪元 (刚吊销过之后签的, 否则当场失效;
-// 纪元最多比现在晚一秒)。epochs 里的零值 = 没有纪元。
+// 纪元通常最多比现在晚一秒, 同一秒里连着吊销过几次的每次再晚一秒)。epochs 里的零值 = 没有纪元。
 func IssuedAt(now time.Time, epochs ...time.Time) time.Time {
 	at := now.Add(-ClockSkewAllowance)
 	for _, e := range epochs {
@@ -108,16 +108,31 @@ func Check(ctx context.Context, store EpochStore, userID string, issuedAt time.T
 	return false, errors.Join(errs...)
 }
 
-// RevokeUser 吊销 userID 在 at 这一秒及之前签发的全部令牌 (纪元推到 at 的下一秒起点)。
-func RevokeUser(ctx context.Context, store EpochStore, userID string, at time.Time) error {
+// RevokeUser 吊销 userID 在 at 这一秒及之前签发的全部令牌, 返回推到的纪元: at 的下一秒起点; 已有的纪元不早于它时再晚一秒。
+// 出错时返回零值 (可能推到了, 也可能没有: 再调一次不碍事)。
+func RevokeUser(ctx context.Context, store EpochStore, userID string, at time.Time) (time.Time, error) {
 	if userID == GlobalKey {
-		return ErrNoUser
+		return time.Time{}, ErrNoUser
 	}
-	return store.AdvanceEpoch(ctx, userID, EpochThrough(at))
+	return advanceThrough(ctx, store, userID, at)
 }
 
-// RevokeEveryone 吊销所有人在 at 这一秒及之前签发的全部令牌 (全站纪元), 返回推到的纪元。
+// RevokeEveryone 吊销所有人在 at 这一秒及之前签发的全部令牌 (全站纪元), 返回推到的纪元 (同 RevokeUser)。
 func RevokeEveryone(ctx context.Context, store EpochStore, at time.Time) (time.Time, error) {
+	return advanceThrough(ctx, store, GlobalKey, at)
+}
+
+// advanceThrough 推进一个纪元。已有的纪元不早于这次要推到的 (同一秒里已经吊销过一次) 时再晚一秒: 上一次之后签出的令牌 iat 定在
+// 已有的纪元上, 推到同一刻它们就幸存了。先读后推不会漏: 调用方先踢会话、再到这里, 签发的一方在建会话之前读纪元 —— 要挡的令牌
+// 是按读之前就有的纪元签的。读不到已有的时照样推到下一秒起点, 再报错。
+func advanceThrough(ctx context.Context, store EpochStore, key string, at time.Time) (time.Time, error) {
 	epoch := EpochThrough(at)
-	return epoch, store.AdvanceEpoch(ctx, GlobalKey, epoch)
+	current, found, loadErr := store.LoadEpoch(ctx, key)
+	if loadErr == nil && found && !current.Before(epoch) {
+		epoch = NextSecond(current)
+	}
+	if err := errors.Join(loadErr, store.AdvanceEpoch(ctx, key, epoch)); err != nil {
+		return time.Time{}, err
+	}
+	return epoch, nil
 }

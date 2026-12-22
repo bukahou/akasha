@@ -172,19 +172,19 @@ func (a *Accounts) comparesPassword(st flow.State) bool {
 	return st.Kind == flow.KindSignIn && a.hasher != nil
 }
 
-// flowPassword 登录的流程走到这一步, 口令还是不是建流程时的那一份: 是 → 返回存着的哈希; 换过了或去掉了 → flow_expired,
+// flowPassword 登录的流程走到这一步, 口令还是不是建流程时的那一份: 是 → 返回存着的记录; 换过了或去掉了 → flow_expired,
 // 流程作废 (调用方不放回句柄); 查不了 → lookup_unavailable。
-func (a *Accounts) flowPassword(ctx context.Context, st flow.State) (string, error) {
+func (a *Accounts) flowPassword(ctx context.Context, st flow.State) (PasswordRecord, error) {
 	if !a.comparesPassword(st) {
-		return "", nil
+		return PasswordRecord{}, nil
 	}
 	return a.samePassword(ctx, st.UserID, st.PasswordMark, staleSignInFlow, newError(CodeFlowExpired, "流程已过期或无效"))
 }
 
 // signInPassword 没有待办、一次就走完的登录, 交出结果之前的同一个比对: 换过了与口令不对同一个回答。
-func (a *Accounts) signInPassword(ctx context.Context, st flow.State) (string, error) {
+func (a *Accounts) signInPassword(ctx context.Context, st flow.State) (PasswordRecord, error) {
 	if !a.comparesPassword(st) {
-		return "", nil
+		return PasswordRecord{}, nil
 	}
 	return a.samePassword(ctx, st.UserID, st.PasswordMark, staleSignIn, newError(CodeInvalidCredentials, "凭据无效"))
 }

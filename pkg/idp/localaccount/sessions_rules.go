@@ -126,7 +126,7 @@ func (a *Accounts) rotateMissed(ctx context.Context, rec SessionRecord, outcome 
 				ev.Detail = "吊销失败: " + err.Error()
 			}
 			if a.cfg.Epochs != nil {
-				if err := session.RevokeUser(ctx, a.cfg.Epochs, string(rec.UserID), a.now()); err != nil {
+				if _, err := session.RevokeUser(ctx, a.cfg.Epochs, string(rec.UserID), a.now()); err != nil {
 					a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: rec.UserID, Detail: err.Error()})
 				}
 			}

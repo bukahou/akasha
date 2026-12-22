@@ -38,6 +38,13 @@ func (i *issuer) issue(_ context.Context, s localaccount.SessionInfo, at time.Ti
 	return "access-" + s.SessionID, at.Add(15 * time.Minute), nil
 }
 
+// count 签过几张。
+func (i *issuer) count() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return len(i.calls)
+}
+
 func (i *issuer) last(t *testing.T) issued {
 	t.Helper()
 	i.mu.Lock()

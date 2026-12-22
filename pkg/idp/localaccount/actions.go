@@ -111,14 +111,14 @@ func (a *Accounts) failIfRejected(ctx context.Context, handle string, st flow.St
 // resolveNewPassword 「必须改口令」: 与改口令同一条后半段 (过策略、写入、吊销全部会话并推进纪元、通知)。
 // 吊销全部: 拿旧口令登进来的其它会话一并踢掉。口令泄露时不靠这项待办 (见 PasswordRecord.MustChange)。
 // 交回和现在相同的口令 → password_rejected (same_as_current): 要改的正是它。stored 是比对时读到的那一份。返回存进去的新哈希。
-func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored, plain string) (string, *PasswordAdvice, error) {
+func (a *Accounts) resolveNewPassword(ctx context.Context, st flow.State, stored PasswordRecord, plain string) (string, *PasswordAdvice, error) {
 	if a.hasher == nil {
 		return "", nil, configErr("没有配置口令 (Passwords)")
 	}
 	if err := a.precheckNewPassword(plain); err != nil { // 先于哈希: 太长的不去核对
 		return "", nil, err
 	}
-	same, err := a.verifyPassword(ctx, st.UserID, stored, plain)
+	same, err := a.verifyPassword(ctx, st.UserID, stored.Hash, plain)
 	if err != nil {
 		return "", nil, err
 	}

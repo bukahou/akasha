@@ -159,6 +159,9 @@ func (o *AdminOperations) Bootstrap(ctx context.Context, req BootstrapAccount) (
 	}
 	// 邮箱由部署者在启动参数里给出 (给自己建号): 记为已验证, 否则只用邮箱登录的应用找不到这个管理员
 	// (没验证过的邮箱不拿来找人), 下次启动也认不出它已经存在
+	// 建号与写口令之间不能停: 启动的 ctx 断在中间 (部署超时、收到停止信号) 会留下一个没有口令、下次启动又算「已存在」的管理员
+	ctx, cancel := settling(ctx)
+	defer cancel()
 	id, err := a.createLocal(ctx, NewLocalUser{Username: username, Email: email, EmailVerified: email != "", Name: req.Name, AppData: req.AppData})
 	if err != nil {
 		return Bootstrapped{}, err
@@ -190,7 +193,7 @@ func (o *AdminOperations) RevokeSessions(ctx context.Context, userID account.Use
 		}
 	}
 	if a.cfg.Epochs != nil {
-		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), a.now()); err != nil {
+		if _, err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), a.now()); err != nil {
 			return n, wrapError(CodeLookupUnavailable, "推进吊销纪元失败", err)
 		}
 	}

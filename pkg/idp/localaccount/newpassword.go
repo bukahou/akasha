@@ -122,10 +122,17 @@ func passwordMark(hash string) string {
 // errPasswordMoved 新口令没有写: 作判断之后, 存着的口令已被别人换了、去掉了 (或已经有了一个)。各条路换成自己对外的错误。
 var errPasswordMoved = errors.New("口令在作判断之后变过, 新口令没有写")
 
-// savePassword 写入新口令 (哈希与修改时刻一起写)。oldHash 是作判断 (核对旧口令、比对码里的指纹) 时读到的那一份, 不要在写之前
-// 另读一次; 存着的已经不是它时不写, 返回 errPasswordMoved。
-func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, oldHash string, rec PasswordRecord) error {
-	written, err := a.cfg.Passwords.SavePassword(ctx, userID, oldHash, rec)
+// savePassword 写入新口令 (哈希与修改时刻一起写)。judged 是作判断 (核对旧口令、比对码里的指纹) 时读到的那一份, 不要在写之前
+// 另读一次; 存着的已经不是它时不写, 返回 errPasswordMoved —— 只有一种例外: 存着的是它就地升级之后的样子 (同一时刻另有一次登录),
+// 口令没有换过, 按升级之后的那一份再写一次。
+func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, judged, rec PasswordRecord) error {
+	written, err := a.cfg.Passwords.SavePassword(ctx, userID, judged.Hash, rec)
+	if err == nil && !written {
+		var current PasswordRecord
+		if current, err = a.cfg.Passwords.LoadPassword(ctx, userID); err == nil && a.upgradedInPlace(judged, current) {
+			written, err = a.cfg.Passwords.SavePassword(ctx, userID, current.Hash, rec)
+		}
+	}
 	switch {
 	case err != nil:
 		return wrapError(CodeLookupUnavailable, "写入口令失败", err)
@@ -133,6 +140,13 @@ func (a *Accounts) savePassword(ctx context.Context, userID account.UserID, oldH
 		return errPasswordMoved
 	}
 	return nil
+}
+
+// upgradedInPlace current 是不是 before 就地升级之后的那一份 (同一个口令, 只换了哈希的算法或参数): before 是登录成功时该升级的,
+// current 已经是现在的参数, 而修改时刻与「必须改口令」都没动 —— 就地升级不碰它们, 换口令一定会改修改时刻。
+func (a *Accounts) upgradedInPlace(before, current PasswordRecord) bool {
+	return a.hasher.Outdated(before.Hash) && passwordhash.Recognized(current.Hash) && !a.hasher.Outdated(current.Hash) &&
+		current.ChangedAt.Equal(before.ChangedAt) && current.MustChange == before.MustChange
 }
 
 // 口令换过之后还拿着之前的凭证来的, 是哪一种 (audit.PasswordStaleCredentialRejected 的 Reason; 两种码用各自的用途)。
@@ -150,17 +164,17 @@ func (a *Accounts) staleCredential(ctx context.Context, userID account.UserID, r
 	return answer
 }
 
-// samePassword 存着的口令还是指纹为 mark 的那一份吗: 是 → 返回存着的哈希; 换过了或去掉了 → 留一个事件, 返回 answer;
+// samePassword 存着的口令还是指纹为 mark 的那一份吗: 是 → 返回存着的记录; 换过了或去掉了 → 留一个事件, 返回 answer;
 // 查不了 → lookup_unavailable。
-func (a *Accounts) samePassword(ctx context.Context, userID account.UserID, mark, reason string, answer *Error) (string, error) {
+func (a *Accounts) samePassword(ctx context.Context, userID account.UserID, mark, reason string, answer *Error) (PasswordRecord, error) {
 	rec, err := a.cfg.Passwords.LoadPassword(ctx, userID)
 	if err != nil {
-		return "", wrapError(CodeLookupUnavailable, "读取口令失败", err)
+		return PasswordRecord{}, wrapError(CodeLookupUnavailable, "读取口令失败", err)
 	}
 	if passwordMark(rec.Hash) != mark {
-		return "", a.staleCredential(ctx, userID, reason, answer)
+		return PasswordRecord{}, a.staleCredential(ctx, userID, reason, answer)
 	}
-	return rec.Hash, nil
+	return rec, nil
 }
 
 // saveFirstPassword 给刚建好的账号写第一个口令。它不该已经有口令 (建号的实现自己写了口令列): 按配置错误报。
@@ -192,7 +206,7 @@ func (a *Accounts) revoker() SessionRevoker {
 	return a.cfg.Revoker
 }
 
-// kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到此刻的下一秒起点。
+// kickSessions 口令变了之后: 吊销会话 (keep 非空时留下这一条) 并把吊销纪元推到此刻的下一秒起点 (同一秒里已经吊销过一次时再晚一秒)。
 // 「此刻」在踢掉会话之后才取: 写口令与踢会话期间, 还没被踢的会话照样签得出令牌, 取早了它们会晚于纪元而幸存。
 // ctx 要是 settling 给的。
 // 失败不回滚口令 (已经改了), 只发事件。返回吊销的条数, 与给留下的会话重签 access 令牌时要用的签发时刻
@@ -212,9 +226,11 @@ func (a *Accounts) kickSessions(ctx context.Context, userID account.UserID, keep
 	}
 	at := a.now()
 	if a.cfg.Epochs != nil {
-		if err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), at); err != nil {
-			a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: userID, Detail: err.Error()})
+		epoch, err := session.RevokeUser(ctx, a.cfg.Epochs, string(userID), at)
+		if err == nil {
+			return revoked, epoch
 		}
+		a.emit(ctx, audit.Event{Kind: audit.SessionRevocationWriteFailed, UserID: userID, Detail: err.Error()})
 	}
 	return revoked, session.ReissueAt(at)
 }

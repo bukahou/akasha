@@ -33,10 +33,14 @@ type Rules struct {
 // (规范化的开销与输入长度成正比, 不先挡就成了放大器)。
 const rawBytesPerChar = 4
 
+// ExceedsRawLimit 口令的字节数超过了不必规范化就知道太长的那条线 (maxLength 是按字符数的上限)。登录时交来的口令也用它挡:
+// 超过的不可能是按同一个上限设下的口令, 而哈希的开销随长度涨。
+func ExceedsRawLimit(plain string, maxLength int) bool { return len(plain) > maxLength*rawBytesPerChar }
+
 // CheckNew 按规则检查一个新口令, 返回全部问题 (没有问题时为空)。identifiers 是这个账号的标识
 // (用户名、邮箱): 口令与其中任何一个相同 (不分大小写), 或与邮箱 @ 之前的部分相同, 即拒绝。
 func CheckNew(plain string, r Rules, identifiers ...string) []Problem {
-	if len(plain) > r.MaxLength*rawBytesPerChar {
+	if ExceedsRawLimit(plain, r.MaxLength) {
 		return []Problem{{Kind: ProblemTooLong, Params: map[string]int{"max": r.MaxLength}}}
 	}
 	norm, err := Normalize(plain)

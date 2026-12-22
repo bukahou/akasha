@@ -2,7 +2,6 @@ package localaccount
 
 import (
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/localaccount/internal/attempts"
@@ -41,8 +40,8 @@ type Accounts struct {
 	policy  Policy
 	now     func() time.Time
 	catalog *messages.Catalog
-	// inflight 在请求之外进行中的投递 (测试等它们做完)
-	inflight sync.WaitGroup
+	// inflight 在请求之外进行中的投递 (WaitDeliveries 等它们做完)
+	inflight inflight
 	// sendSlots 投递的名额 (容量 = Policy.SendConcurrency)
 	sendSlots chan struct{}
 

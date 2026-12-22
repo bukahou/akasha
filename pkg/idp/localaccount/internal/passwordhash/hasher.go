@@ -163,7 +163,7 @@ func (h *Hasher) Verify(ctx context.Context, stored, plain string) (Verdict, err
 		h.padBcrypt(raw)
 		return Verdict{
 			OK:          match,
-			Rehash:      match && (a.params != h.argon || len(a.salt) != saltBytes || len(a.key) != keyBytes),
+			Rehash:      match && !h.isCurrent(a),
 			AboveTarget: a.params.work() > h.argon.work(),
 		}, nil
 	}
@@ -177,6 +177,11 @@ func (h *Hasher) Verify(ctx context.Context, stored, plain string) (Verdict, err
 	h.dummyArgon2(raw)
 	h.padBcrypt(raw)
 	return Verdict{}, nil
+}
+
+// isCurrent 一行 argon2id 就是现在会写出来的那种 (参数、盐与输出的长度)。
+func (h *Hasher) isCurrent(a argon2Hash) bool {
+	return a.params == h.argon && len(a.salt) == saltBytes && len(a.key) == keyBytes
 }
 
 // storedParamsAllowed 存量 argon2id 行的参数在上限之内 (内存与遍数不超过当前的 maxStoredFactor 倍)。
@@ -274,6 +279,14 @@ func (h *Hasher) acquire(ctx context.Context) (func(), error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// Outdated 存的哈希认得出、但不是当前的算法或参数: 凭它登录成功时会就地升级 (Verdict.Rehash)。
+func (h *Hasher) Outdated(stored string) bool {
+	if a, ok := parseArgon2(stored); ok {
+		return !h.isCurrent(a)
+	}
+	return Recognized(stored)
 }
 
 // Recognized stored 是不是一个认得出的口令哈希 (argon2id 或 bcrypt)。空串、占位串、损坏的值都不是:

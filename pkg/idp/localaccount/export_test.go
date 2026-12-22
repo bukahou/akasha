@@ -11,7 +11,7 @@ import (
 // 只给本目录的测试用的出口 (外部测试包 localaccount_test 经它们拿到内部的东西)。
 
 // WaitDeliveries 等请求之外的投递全部做完。
-func WaitDeliveries(a *Accounts) { a.inflight.Wait() }
+func WaitDeliveries(a *Accounts) { _ = a.WaitDeliveries(context.Background()) }
 
 // HashPasswordForTest 用当前参数算一个口令哈希 (库不给「只算哈希」的公开函数)。
 func HashPasswordForTest(ctx context.Context, a *Accounts, plain string) (string, error) {
