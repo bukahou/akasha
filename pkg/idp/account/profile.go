@@ -11,7 +11,7 @@ type Profile struct {
 }
 
 // profileFrom 上游断言 → 写进 users 的资料。建号与之后每次登录用这同一个规则:
-// 资料等于这次上游给的; 上游没给名字时用用户名 (展示名不能是空的), 其余没给的就是空。
+// 资料等于这次上游给的; 上游没给名字时用用户名 (没有用户名的账号, 名字就是空), 其余没给的就是空。
 func profileFrom(id UpstreamIdentity, username string) Profile {
 	name := id.Name
 	if name == "" {

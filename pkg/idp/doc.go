@@ -29,7 +29,7 @@
 //
 // v0.7.0 起 Engine 还有一种装法: 应用把签发编进自己的服务 (SignIn.ResumeURL 非 nil; 端点可以挂在 Config.Mount 下),
 // 用自己的登录状态认人, 经 ContinueAuthorize、ApproveConsent / DenyConsent、AuthorizedApps / RevokeAuthorization
-// 续跑授权; 后来又在它上面加了绑定与上游再认证的往返 (BeginLink、BeginReauth)、解绑与列出 (UnlinkUpstream、
+// 续跑授权; 另有绑定与上游再认证的往返 (BeginLink、BeginReauth)、解绑与列出 (UnlinkUpstream、
 // LinkedUpstreams)、注销 (DeleteAccount / AdminDeleteAccount)。这些入口都已弃用 (标了 Deprecated), 照常能用:
 // 只为 akasha 服务以后的账号功能 (再绑一个上游、自己删账号) 保留, 搬进托管形时一起删掉。新应用不要用它 ——
 // 第三方登录用 sociallogin, 本地注册用 localaccount。

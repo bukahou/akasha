@@ -23,7 +23,7 @@ import (
 // DefaultReauthWindow 绑定、解绑、注销默认要的近期认证: 登录 (或再认证) 到现在不超过 10 分钟。
 //
 // Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
+// 应用里第三方账号的注销用 sociallogin, 默认的「刚登录过」是 sociallogin.DefaultReauthWindow。
 const DefaultReauthWindow = 10 * time.Minute
 
 // 账号这一侧入口的错误 (另见 ErrNotEmbedded、ErrReauthenticate)。
@@ -31,12 +31,12 @@ var (
 	// ErrNotConfigured 这个入口要的配置没给 (错误里写着缺哪一样)
 	//
 	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
+	// 第三方登录入口没开注销时返回的是 sociallogin.ErrNotConfigured。
 	ErrNotConfigured = errors.New("身份内核没有配置这个入口要的东西")
 	// ErrAccountDisabled 账号不存在或现在不能用 (Enabled 为 false)
 	//
 	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	// 应用里第三方账号与本地账号不互通, 不提供绑定: 第三方登录用 pkg/idp/sociallogin, 本地注册用 pkg/idp/localaccount。
+	// 第三方登录入口里停用的账号不返回错误: 它的登录以 banned (federation.ReasonBanned) 交给 Config.Failed。
 	ErrAccountDisabled = errors.New("账号不可用")
 	// ErrUnknownUpstream 没有这个名字的上游
 	ErrUnknownUpstream = federation.ErrUnknownUpstream

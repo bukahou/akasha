@@ -54,7 +54,8 @@ login       登录页、说明页、隐私政策 (纯渲染器)                �
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
 store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op / sqlschema
             (store/sqlstore: database/sql 上的现成实现, SQLite 与 MySQL / TiDB; 不带驱动、不建表)
-sociallogin 第三方登录入口 (应用画按钮; 不签发、不保存登录状态) → account / audit / federation / rp
+sociallogin 第三方登录入口 (应用画按钮; 不签发、不保存登录状态) → account / audit / federation / internal / rp
+internal    后台任务的看守与就绪检查项 (idp 与 sociallogin 共用) → audit / federation
 localaccount 本地注册入口 (只给门面与接口, 不给页面)            → account / audit / i18n / sqlschema
             (localaccount/sqlstore、memstore: 现成的存储; localaccount/redisstore 是单独的 Go 模块)
 ```
