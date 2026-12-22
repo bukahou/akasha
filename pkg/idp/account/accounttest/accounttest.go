@@ -5,7 +5,7 @@
 // 编号原样存取。开注销时存储另实现 account.Eraser, 它的契约是 RunEraser。任何实现都跑同一组断言: 库里跑内存实现, akasha 外壳用它的数据库实现对着
 // 真实数据库跑。
 //
-// 按上游身份找人要逐字节比较 (不分大小写的排序规则会让一个人登进另一个人的账号)。
+// 按上游身份找人要逐字节比较 (不分大小写的排序规则会让一个人登进另一个人的账号); 列放得下到上限的资料 (account.Max*Length)。
 //
 // 用例写入的用户, 用户名与上游编号都以 Env.Tag 开头 (库可能是共用的, 靠它隔离与清理; Env.NoUsernames 的存储没有
 // 用户名, 按上游编号清理); 上游名固定是 Provider。
@@ -15,8 +15,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 )
@@ -201,6 +203,34 @@ func Run(t *testing.T, newEnv NewEnv) {
 		}
 		if got, err := e.Store.GetIdentity(ctx, Provider, base.Subject); err != nil || got == nil || got.UserID != users[won[0]].ID {
 			t.Errorf("上游身份指向 (%+v, %v), 期望赢家 %q", got, err, users[won[0]].ID)
+		}
+	})
+
+	t.Run("资料到长度上限: 存得下, 原样取回", func(t *testing.T) {
+		e := newEnv(t)
+		u, fi := e.newUser("wide")
+		fill := func(prefix, unit string, limit int) string {
+			return prefix + strings.Repeat(unit, limit-utf8.RuneCountInString(prefix))
+		}
+		u.Email = fill(e.Tag+"@example.test.", "a", account.MaxEmailLength)
+		u.Name = fill("", "名", account.MaxNameLength)
+		u.AvatarURL = fill("https://img.example.test/"+e.Tag, "a", account.MaxAvatarURLLength)
+		if !e.NoUsernames {
+			u.Username = fill(u.Username, "a", account.MaxUsernameLength)
+		}
+		fi.Email = u.Email
+		if err := e.Store.CreateUserWithIdentity(ctx, u, fi); err != nil {
+			t.Fatalf("资料到上限的账号建不成 (列不够宽, 见 account.Store): %v", err)
+		}
+		if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got == nil || *got != *u {
+			t.Errorf("取回 (%+v, %v)\n期望 %+v", got, err, *u)
+		}
+		p := account.Profile{Email: "b" + u.Email[1:], Name: fill("", "字", account.MaxNameLength), AvatarURL: u.AvatarURL[:len(u.AvatarURL)-1] + "b"}
+		if err := e.Store.UpdateProfile(ctx, u.ID, p); err != nil {
+			t.Fatalf("改成到上限的资料: %v", err)
+		}
+		if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got == nil || got.Email != p.Email || got.Name != p.Name || got.AvatarURL != p.AvatarURL {
+			t.Errorf("改过之后取回 (%+v, %v), 期望 %+v", got, err, p)
 		}
 	})
 

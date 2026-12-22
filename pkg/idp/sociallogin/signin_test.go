@@ -305,3 +305,22 @@ func (p *recordingPages) ServerError(w http.ResponseWriter, _ *http.Request, _ s
 	p.serverError.Add(1)
 	http.Error(w, "app: server error", http.StatusInternalServerError)
 }
+
+// 别的网站让访客打开的「取消」回调: 没有对应的往返状态, 不算用户取消 (不发 cancelled 的事件)。真的在上游取消的照旧。
+func TestSignIn_没有状态的取消回调不算取消(t *testing.T) {
+	h := newHarness(t)
+	b := conformance.NewBrowser(t, nil)
+	callback := h.base + testMount + "/federation/" + testUpstream + "/callback?error=access_denied"
+	b.Get(t, callback+"&state="+strings.Repeat("0", 64))
+	if got := h.lastFailure(t).Reason; got != federation.ReasonState {
+		t.Errorf("编造的取消回调: %s, 期望 state", got)
+	}
+	state := h.toUpstream(t, b, startPath("/app")).Query().Get("state")
+	b.Get(t, callback+"&state="+state)
+	if f := h.lastFailure(t); f.Reason != federation.ReasonCancelled || f.Next != "/app" {
+		t.Errorf("真的取消: %+v, 期望 cancelled、next = /app", f)
+	}
+	if got, want := h.eventKinds(), []string{"upstream.failed/state", "upstream.failed/cancelled"}; !slices.Equal(got, want) {
+		t.Errorf("事件 %v, 期望 %v", got, want)
+	}
+}
