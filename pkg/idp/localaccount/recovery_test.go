@@ -18,7 +18,7 @@ func TestRecovery_全流程(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	id := h.user("alice", "alice@example.com", strongPassword)
-	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, []byte("s1")); err != nil {
+	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte("s1")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.a.Recovery.Start(ctx, localaccount.RecoveryStart{Address: "alice@example.com"}); err != nil {

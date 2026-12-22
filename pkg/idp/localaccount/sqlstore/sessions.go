@@ -17,6 +17,9 @@ import (
 // ⚠️ SET 里 prev_hash = refresh_hash 必须写在 refresh_hash = ? 之前: MySQL 的单表 UPDATE 从左到右赋值,
 // 后面的表达式看到的是前面已经改过的值 (反过来写, 上一个哈希就成了新哈希, 重放再也认不出来)。
 //
+// 三列哈希: refresh_hash 当前的 (唯一)、prev_hash 上一个、family_hash 家族的 (唯一; 从 gokit 搬过来、还没续过期的会话为
+// NULL, 唯一索引里几个 NULL 互不相撞)。
+//
 // 会话的读与写要走同一个主库: 读走从库时, 刚轮换过的会话在从库上还是旧的, 续期会被判成存储前后不一致而拒绝。
 
 // 设备信息的列宽 (字节); 超长的截掉 (来自客户端, 只给人看)。
@@ -69,13 +72,13 @@ func decodeMethods(s string) []localaccount.MethodKind {
 	return out
 }
 
-func (s *Store) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refreshHash []byte) (localaccount.SessionRecord, error) {
+func (s *Store) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refresh localaccount.RefreshHashes) (localaccount.SessionRecord, error) {
 	rec.ID = newID()
 	rec.Device = localaccount.Device{Description: clip(rec.Device.Description, maxDeviceDescriptionBytes), Source: clip(rec.Device.Source, maxDeviceSourceBytes)}
-	if _, err := s.exec(ctx, `INSERT INTO idp_local_sessions (id, user_id, refresh_hash, prev_hash, created_at, last_active_at, expires_at,
+	if _, err := s.exec(ctx, `INSERT INTO idp_local_sessions (id, user_id, refresh_hash, prev_hash, family_hash, created_at, last_active_at, expires_at,
 		rotated_at, device_description, device_source, methods, assurance_level, authenticated_at, revoked)
-		VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-		rec.ID, string(rec.UserID), refreshHash, unixFloor(rec.CreatedAt), unixFloor(rec.LastActiveAt), unixFloor(rec.ExpiresAt),
+		VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		rec.ID, string(rec.UserID), refresh.Token, nullableHash(refresh.Family), unixFloor(rec.CreatedAt), unixFloor(rec.LastActiveAt), unixFloor(rec.ExpiresAt),
 		nullableUnix(rec.RotatedAt), rec.Device.Description, rec.Device.Source, encodeMethods(rec.Methods), int64(rec.Level),
 		nullableUnix(rec.AuthenticatedAt)); err != nil {
 		return localaccount.SessionRecord{}, wrap("建会话", err)
@@ -99,53 +102,65 @@ func (s *Store) FindSessionByHash(ctx context.Context, hash []byte) (localaccoun
 	return row.record(), true, nil
 }
 
-func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+func (s *Store) RotateSession(ctx context.Context, old, next localaccount.RefreshHashes, newExpiry, at time.Time, device localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
 	var row sessionRow
-	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET prev_hash = refresh_hash, refresh_hash = ?, expires_at = ?,
+	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET prev_hash = refresh_hash, refresh_hash = ?, family_hash = ?, expires_at = ?,
 		last_active_at = ?, rotated_at = ?, device_description = ?, device_source = ?
 		WHERE refresh_hash = ? AND revoked = 0 AND expires_at > ?`,
-		[]any{newHash, unixFloor(newExpiry), unixFloor(at), unixFloor(at), clip(device.Description, maxDeviceDescriptionBytes),
-			clip(device.Source, maxDeviceSourceBytes), oldHash, unixFloor(s.now())},
-		sessionCols, "FROM idp_local_sessions WHERE refresh_hash = ?", []any{newHash}, row.dest()...)
+		[]any{next.Token, nullableHash(next.Family), unixFloor(newExpiry), unixFloor(at), unixFloor(at), clip(device.Description, maxDeviceDescriptionBytes),
+			clip(device.Source, maxDeviceSourceBytes), old.Token, unixFloor(s.now())},
+		sessionCols, "FROM idp_local_sessions WHERE refresh_hash = ?", []any{next.Token}, row.dest()...)
 	if err != nil {
 		return localaccount.SessionRecord{}, localaccount.RotateUnknown, wrap("轮换会话", err)
 	}
 	if wrote {
 		return row.record(), localaccount.RotateRotated, nil
 	}
-	return s.classifyMiss(ctx, oldHash)
+	return s.classifyMiss(ctx, old)
 }
 
-// classifyMiss 轮换没换到时是哪一种: 先看上一个哈希 (命中 = 这个令牌已被换走过又拿来换, 有第二方: 重放),
-// 再看当前哈希 (命中 = 会话已失效: 已登出), 都没有 = 查无来历。
-func (s *Store) classifyMiss(ctx context.Context, oldHash []byte) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
-	var (
-		id, userID string
-		rotated    sql.NullInt64
-	)
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, rotated_at FROM idp_local_sessions WHERE prev_hash = ? LIMIT 1`, oldHash).
-		Scan(&id, &userID, &rotated)
-	switch {
-	case err == nil:
-		return localaccount.SessionRecord{ID: id, UserID: account.UserID(userID), RotatedAt: timeOrZero(rotated)}, localaccount.RotateReplayed, nil
-	case !errors.Is(err, sql.ErrNoRows):
-		return localaccount.SessionRecord{}, localaccount.RotateUnknown, wrap("轮换会话", err)
+// classifyMiss 轮换没换到时是哪一种: 依次按上一个哈希 (刚换掉的那一张)、家族 (更早用过的)、当前哈希找这张令牌属于哪条会话,
+// 都没有 = 查无来历。找到的会话已失效 (吊销、过期) 时一律是「已登出」; 当前哈希对得上却没换到, 只能是已失效。
+func (s *Store) classifyMiss(ctx context.Context, old localaccount.RefreshHashes) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+	for _, by := range []struct {
+		column  string
+		hash    []byte
+		outcome localaccount.RotateOutcome
+	}{
+		{"prev_hash", old.Token, localaccount.RotateJustReplaced},
+		{"family_hash", old.Family, localaccount.RotateReplayed},
+		{"refresh_hash", old.Token, localaccount.RotateRevoked},
+	} {
+		if len(by.hash) == 0 {
+			continue
+		}
+		var (
+			id, userID       string
+			rotated          sql.NullInt64
+			revoked, expires int64
+		)
+		err := s.db.QueryRowContext(ctx, `SELECT id, user_id, rotated_at, revoked, expires_at FROM idp_local_sessions WHERE `+by.column+` = ? LIMIT 1`, by.hash).
+			Scan(&id, &userID, &rotated, &revoked, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return localaccount.SessionRecord{}, localaccount.RotateUnknown, wrap("轮换会话", err)
+		}
+		rec := localaccount.SessionRecord{ID: id, UserID: account.UserID(userID), RotatedAt: timeOrZero(rotated)}
+		if revoked != 0 || expires <= unixFloor(s.now()) {
+			return rec, localaccount.RotateRevoked, nil
+		}
+		return rec, by.outcome, nil
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT id, user_id FROM idp_local_sessions WHERE refresh_hash = ?`, oldHash).Scan(&id, &userID)
-	switch {
-	case err == nil:
-		return localaccount.SessionRecord{ID: id, UserID: account.UserID(userID)}, localaccount.RotateRevoked, nil
-	case errors.Is(err, sql.ErrNoRows):
-		return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
-	}
-	return localaccount.SessionRecord{}, localaccount.RotateUnknown, wrap("轮换会话", err)
+	return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
 }
 
-func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash, newHash []byte, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
+func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next localaccount.RefreshHashes, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
 	var row sessionRow
-	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET refresh_hash = ?, expires_at = ?, last_active_at = ?, rotated_at = ?
+	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET refresh_hash = ?, family_hash = ?, expires_at = ?, last_active_at = ?, rotated_at = ?
 		WHERE id = ? AND prev_hash = ? AND revoked = 0 AND expires_at > ?`,
-		[]any{newHash, unixFloor(newExpiry), unixFloor(at), unixFloor(at), sessionID, prevHash, unixFloor(s.now())},
+		[]any{next.Token, nullableHash(next.Family), unixFloor(newExpiry), unixFloor(at), unixFloor(at), sessionID, prevHash, unixFloor(s.now())},
 		sessionCols, "FROM idp_local_sessions WHERE id = ?", []any{sessionID}, row.dest()...)
 	if err != nil {
 		return localaccount.SessionRecord{}, false, wrap("再发会话", err)
@@ -156,13 +171,13 @@ func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash, 
 	return row.record(), true, nil
 }
 
-func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash, newHash []byte, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
 	var row sessionRow
-	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET prev_hash = refresh_hash, refresh_hash = ?, methods = ?,
+	wrote, err := s.writeThenRead(ctx, `UPDATE idp_local_sessions SET prev_hash = refresh_hash, refresh_hash = ?, family_hash = ?, methods = ?,
 		assurance_level = ?, authenticated_at = ?, last_active_at = ?, rotated_at = ?
 		WHERE user_id = ? AND refresh_hash = ? AND revoked = 0 AND expires_at > ?`,
-		[]any{newHash, encodeMethods(methods), int64(level), unixFloor(at), unixFloor(at), unixFloor(at), string(userID), oldHash, unixFloor(s.now())},
-		sessionCols, "FROM idp_local_sessions WHERE refresh_hash = ?", []any{newHash}, row.dest()...)
+		[]any{next.Token, nullableHash(next.Family), encodeMethods(methods), int64(level), unixFloor(at), unixFloor(at), unixFloor(at), string(userID), oldHash, unixFloor(s.now())},
+		sessionCols, "FROM idp_local_sessions WHERE refresh_hash = ?", []any{next.Token}, row.dest()...)
 	if err != nil {
 		return localaccount.SessionRecord{}, false, wrap("提升会话", err)
 	}

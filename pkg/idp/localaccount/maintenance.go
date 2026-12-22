@@ -14,7 +14,7 @@ import (
 const (
 	// codeRetention 码过期之后
 	codeRetention = 24 * time.Hour
-	// sessionRetention 会话过期之后 (吊销的行留到这时, 期间仍能认出重放)
+	// sessionRetention 会话过期之后 (吊销的行留到这时, 期间拿旧令牌来的仍认得出是谁的)
 	sessionRetention = 7 * 24 * time.Hour
 	// extraRetention 计数与纪元在它们还起作用的最长时间之外再留的
 	extraRetention = 24 * time.Hour

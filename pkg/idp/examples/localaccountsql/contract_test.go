@@ -194,7 +194,7 @@ func TestStorage_存法(t *testing.T) {
 			}
 			desc := strings.Repeat("設", 400) // 1200 字节
 			rec, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: at, LastActiveAt: at, ExpiresAt: at.Add(time.Hour),
-				Device: localaccount.Device{Description: desc}}, make([]byte, 32))
+				Device: localaccount.Device{Description: desc}}, localaccount.RefreshHashes{Token: make([]byte, 32)})
 			if err != nil {
 				t.Fatalf("设备描述超长时建会话失败: %v", err)
 			}

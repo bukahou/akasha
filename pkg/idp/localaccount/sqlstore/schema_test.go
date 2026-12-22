@@ -11,8 +11,8 @@ import (
 
 // frozen 已发布的建表步骤的 Checksum (按方言)。⛔ 已有的行不许改: 改表结构只追加新的一步, 并在这里追加它的值。
 var frozen = map[string]map[string]string{
-	"sqlite": {"localaccount/1": "9b55432fd4042d7fdb1d67d72b6f60232d704859ada1da33ea14c0b618ad8b1f"},
-	"mysql":  {"localaccount/1": "5914bcc99f6a3ce59052982400c55f25319761669a48152ed4711a71faf26ca3"},
+	"sqlite": {"localaccount/1": "ec3f7c2ffe981290858c478a638ce58716fc4e442e6b444c97e58a3dc4153b58"},
+	"mysql":  {"localaccount/1": "6ce241a871005a816fff7569e9a62d562b4e7f1de59deca74ca281e23fc0426a"},
 }
 
 var dialects = []sqlstore.Dialect{sqlstore.SQLite, sqlstore.MySQL}

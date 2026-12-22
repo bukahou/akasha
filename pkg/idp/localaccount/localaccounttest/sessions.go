@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +30,20 @@ func RunSessionStore(t *testing.T, factory func(t *testing.T, clock *Clock) loca
 	run(t, sessionCases(uid), factory)
 }
 
-func refreshHash(s string) []byte { sum := sha256.Sum256([]byte("refresh:" + s)); return sum[:] }
+// refreshHash 用例里一张令牌 (按名字) 的哈希。
+func refreshHash(token string) []byte {
+	sum := sha256.Sum256([]byte("refresh:" + token))
+	return sum[:]
+}
+
+// refreshOf 用例里的一张令牌: 名字写成 "家族/第几张" 的有家族; 没有 "/" 的是 gokit 的旧令牌, 没有家族。
+func refreshOf(token string) localaccount.RefreshHashes {
+	h := localaccount.RefreshHashes{Token: refreshHash(token)}
+	if family, _, ok := strings.Cut(token, "/"); ok {
+		h.Family = refreshHash("family:" + family)
+	}
+	return h
+}
 
 func sessionRec(user account.UserID) localaccount.SessionRecord {
 	return localaccount.SessionRecord{
@@ -42,7 +56,7 @@ func sessionRec(user account.UserID) localaccount.SessionRecord {
 type sessionCase = storeCase[localaccount.SessionStore]
 
 func createSession(ctx context.Context, s localaccount.SessionStore, user account.UserID, tok string) (localaccount.SessionRecord, error) {
-	return s.CreateSession(ctx, sessionRec(user), refreshHash(tok))
+	return s.CreateSession(ctx, sessionRec(user), refreshOf(tok))
 }
 
 func sessionFound(ctx context.Context, s localaccount.SessionStore, tok string) bool {
@@ -103,7 +117,7 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			at, exp := Base.Add(time.Minute), Base.Add(2*time.Hour)
 			dev := localaccount.Device{Description: "new-device", Source: "203.0.113.2"}
-			got, out, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t2"), exp, at, dev)
+			got, out, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t2"), exp, at, dev)
 			if err != nil || out != localaccount.RotateRotated || got.ID != c.ID || got.UserID != u1 {
 				return failf("应 Rotated 并返回这条会话: %+v %v %v", got, out, err)
 			}
@@ -115,17 +129,17 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
-		{"Rotate 用上一个哈希 = 重放, 带出 UserID 与上一次轮换的时刻", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
+		{"Rotate 用上一个哈希 = 刚换掉的那一张, 带出 UserID 与上一次轮换的时刻", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			if _, err := create(ctx, s, u1, "t1"); err != nil {
 				return err
 			}
 			at := Base.Add(time.Minute)
-			if _, _, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t2"), Base.Add(time.Hour), at, localaccount.Device{}); err != nil {
+			if _, _, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t2"), Base.Add(time.Hour), at, localaccount.Device{}); err != nil {
 				return err
 			}
-			got, out, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t3"), Base.Add(time.Hour), at.Add(time.Second), localaccount.Device{})
-			if err != nil || out != localaccount.RotateReplayed {
-				return failf("拿已被换走的令牌再换应为 Replayed, 得到 %v (%v): 分不清重放与已登出, 处置会反过来", out, err)
+			got, out, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t3"), Base.Add(time.Hour), at.Add(time.Second), localaccount.Device{})
+			if err != nil || out != localaccount.RotateJustReplaced {
+				return failf("拿刚被换走的令牌再换应为 JustReplaced, 得到 %v (%v): 分不清重放与已登出, 处置会反过来", out, err)
 			}
 			if got.UserID != u1 || got.ID == "" || !sameSecond(got.RotatedAt, at) {
 				return failf("重放时必须带出归属与上一次轮换的时刻 (空 UserID 等于放弃反击): %+v", got)
@@ -142,14 +156,14 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			if err := s.RevokeSessionByHash(ctx, refreshHash("t1")); err != nil {
 				return err
 			}
-			got, out, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t2"), Base.Add(time.Hour), Base, localaccount.Device{})
+			got, out, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t2"), Base.Add(time.Hour), Base, localaccount.Device{})
 			if err != nil || out != localaccount.RotateRevoked || got.UserID != u1 {
 				return failf("已登出的会话再续期应为 Revoked 并带 UserID, 得到 %+v %v %v (判成重放会把该用户全部会话吊掉)", got, out, err)
 			}
 			return nil
 		}},
 		{"Rotate 未知哈希 = Unknown 且无错", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
-			if _, out, err := s.RotateSession(ctx, refreshHash("ghost"), refreshHash("x"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil || out != localaccount.RotateUnknown {
+			if _, out, err := s.RotateSession(ctx, refreshOf("ghost"), refreshOf("x"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil || out != localaccount.RotateUnknown {
 				return failf("得到 %v %v", out, err)
 			}
 			return nil
@@ -160,7 +174,7 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			wins := make(chan struct{}, 32)
 			if err := parallel(32, func(i int) error {
-				_, out, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("new"+strconv.Itoa(i)), Base.Add(time.Hour), Base, localaccount.Device{})
+				_, out, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("new"+strconv.Itoa(i)), Base.Add(time.Hour), Base, localaccount.Device{})
 				if out == localaccount.RotateRotated {
 					wins <- struct{}{}
 				}
@@ -178,13 +192,13 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			if err != nil {
 				return err
 			}
-			if _, _, err := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil {
+			if _, _, err := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t2"), Base.Add(time.Hour), Base, localaccount.Device{}); err != nil {
 				return err
 			}
-			if _, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("wrong"), refreshHash("t3"), Base.Add(time.Hour), Base); err != nil || ok {
+			if _, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("wrong"), refreshOf("t3"), Base.Add(time.Hour), Base); err != nil || ok {
 				return failf("上一个哈希对不上也再发了 (%v, %v)", ok, err)
 			}
-			got, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshHash("t3"), Base.Add(2*time.Hour), Base.Add(time.Second))
+			got, ok, err := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshOf("t3"), Base.Add(2*time.Hour), Base.Add(time.Second))
 			if err != nil || !ok || got.ID != c.ID {
 				return failf("宽限期的再发应生效: %+v (%v, %v)", got, ok, err)
 			}
@@ -192,13 +206,13 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 				return failf("再发之后当前哈希应换成新的")
 			}
 			// 上一个哈希不动: 宽限期内再来一次仍认得是重放 (由门面按时刻判宽限)
-			if _, out, _ := s.RotateSession(ctx, refreshHash("t1"), refreshHash("t4"), Base.Add(time.Hour), Base, localaccount.Device{}); out != localaccount.RotateReplayed {
+			if _, out, _ := s.RotateSession(ctx, refreshOf("t1"), refreshOf("t4"), Base.Add(time.Hour), Base, localaccount.Device{}); out != localaccount.RotateJustReplaced {
 				return failf("再发之后上一个哈希应仍认得, 得到 %v", out)
 			}
 			if _, err := s.RevokeSession(ctx, u1, c.ID); err != nil {
 				return err
 			}
-			if _, ok, _ := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshHash("t5"), Base.Add(time.Hour), Base); ok {
+			if _, ok, _ := s.ReissueSession(ctx, c.ID, refreshHash("t1"), refreshOf("t5"), Base.Add(time.Hour), Base); ok {
 				return failf("已吊销的会话不能再发")
 			}
 			return nil
@@ -208,11 +222,11 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 				return err
 			}
 			methods := []localaccount.MethodKind{localaccount.MethodPassword, localaccount.MethodEmailCode}
-			if _, ok, err := s.ElevateSession(ctx, other, refreshHash("t1"), refreshHash("t2"), methods, localaccount.AssuranceAAL1, Base); err != nil || ok {
+			if _, ok, err := s.ElevateSession(ctx, other, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, Base); err != nil || ok {
 				return failf("别人的编号提升了我的会话 (%v, %v)", ok, err)
 			}
 			at := Base.Add(5 * time.Minute)
-			got, ok, err := s.ElevateSession(ctx, u1, refreshHash("t1"), refreshHash("t2"), methods, localaccount.AssuranceAAL1, at)
+			got, ok, err := s.ElevateSession(ctx, u1, refreshHash("t1"), refreshOf("t2"), methods, localaccount.AssuranceAAL1, at)
 			if err != nil || !ok || !slices.Equal(got.Methods, methods) || !sameSecond(got.AuthenticatedAt, at) {
 				return failf("提升后的记录不对: %+v (%v, %v)", got, ok, err)
 			}
@@ -279,7 +293,7 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 		{"Purge 删掉过期的, 幂等", func(ctx context.Context, s localaccount.SessionStore, _ *Clock) error {
 			old := sessionRec(u1)
 			old.ExpiresAt = Base.Add(-time.Hour)
-			if _, err := s.CreateSession(ctx, old, refreshHash("old")); err != nil {
+			if _, err := s.CreateSession(ctx, old, refreshOf("old")); err != nil {
 				return err
 			}
 			if _, err := create(ctx, s, u1, "new"); err != nil {
@@ -296,5 +310,5 @@ func sessionCases(uid func(string) account.UserID) []sessionCase {
 			}
 			return nil
 		}},
-	}, sessionLifecycleCases(uid)...)
+	}, slices.Concat(sessionLifecycleCases(uid), sessionFamilyCases(uid))...)
 }

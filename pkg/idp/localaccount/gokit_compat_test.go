@@ -106,7 +106,7 @@ func TestGokitCompat_refresh令牌(t *testing.T) {
 	now := h.clk.now()
 	if _, err := store.CreateSession(context.Background(), localaccount.SessionRecord{UserID: id, CreatedAt: now, LastActiveAt: now,
 		ExpiresAt: now.Add(time.Hour), Methods: []localaccount.MethodKind{localaccount.MethodPassword}, Level: localaccount.AssuranceAAL1,
-		AuthenticatedAt: now}, unhex(t, f.Refresh.SHA256Hex)); err != nil {
+		AuthenticatedAt: now}, localaccount.RefreshHashes{Token: unhex(t, f.Refresh.SHA256Hex)}); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := h.refresh(f.Refresh.Token)

@@ -223,7 +223,7 @@ func TestSessions_满了先挤吊销的(t *testing.T) {
 	s := memstore.NewSessions(memstore.WithMaxEntries(2), memstore.WithClock(clock.Now))
 	create := func(tok string, exp time.Duration) localaccount.SessionRecord {
 		t.Helper()
-		rec, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: base, ExpiresAt: base.Add(exp)}, []byte(tok))
+		rec, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: base, ExpiresAt: base.Add(exp)}, localaccount.RefreshHashes{Token: []byte(tok)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +235,7 @@ func TestSessions_满了先挤吊销的(t *testing.T) {
 		t.Fatal(err)
 	}
 	create("new", 3*time.Hour)
-	if _, out, _ := s.RotateSession(ctx, []byte("revoked"), []byte("x"), base.Add(time.Hour), base, localaccount.Device{}); out != localaccount.RotateUnknown {
+	if _, out, _ := s.RotateSession(ctx, localaccount.RefreshHashes{Token: []byte("revoked")}, localaccount.RefreshHashes{Token: []byte("x")}, base.Add(time.Hour), base, localaccount.Device{}); out != localaccount.RotateUnknown {
 		t.Errorf("吊销的那条应先被挤掉, 轮换得到 %v", out)
 	}
 	if _, ok, _ := s.FindSessionByHash(ctx, []byte("valid")); !ok {

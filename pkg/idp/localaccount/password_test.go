@@ -14,7 +14,7 @@ import (
 
 func (h *harness) session(id account.UserID, refresh string) localaccount.SessionRecord {
 	h.t.Helper()
-	rec, err := h.sessions.CreateSession(context.Background(), localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, []byte(refresh))
+	rec, err := h.sessions.CreateSession(context.Background(), localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte(refresh)})
 	if err != nil {
 		h.t.Fatal(err)
 	}

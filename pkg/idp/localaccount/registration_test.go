@@ -216,7 +216,7 @@ func TestAcceptSetup(t *testing.T) {
 
 	// 发起重置: 旧口令在码用掉之前仍有效, 用掉之后失效, 会话被踢
 	alice := h.user("alice", "alice@example.com", strongPassword)
-	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: alice, ExpiresAt: h.clk.now().Add(time.Hour)}, []byte("s1")); err != nil {
+	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: alice, ExpiresAt: h.clk.now().Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte("s1")}); err != nil {
 		t.Fatal(err)
 	}
 	reset, _ := localaccount.IssueSetupCodeForTest(ctx, h.a, alice)

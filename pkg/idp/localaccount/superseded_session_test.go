@@ -16,8 +16,8 @@ type sessionHooks struct {
 	then, beforeRevoke, afterReissue func()
 }
 
-func (s *sessionHooks) ReissueSession(ctx context.Context, id string, prevHash, newHash []byte, expiresAt, now time.Time) (localaccount.SessionRecord, bool, error) {
-	rec, ok, err := s.SessionStore.ReissueSession(ctx, id, prevHash, newHash, expiresAt, now)
+func (s *sessionHooks) ReissueSession(ctx context.Context, id string, prevHash []byte, next localaccount.RefreshHashes, expiresAt, now time.Time) (localaccount.SessionRecord, bool, error) {
+	rec, ok, err := s.SessionStore.ReissueSession(ctx, id, prevHash, next, expiresAt, now)
 	runOnce(&s.afterReissue)
 	return rec, ok, err
 }
@@ -27,8 +27,8 @@ func (s *sessionHooks) RevokeUserSessions(ctx context.Context, id account.UserID
 	return s.SessionStore.RevokeUserSessions(ctx, id)
 }
 
-func (s *sessionHooks) CreateSession(ctx context.Context, rec localaccount.SessionRecord, hash []byte) (localaccount.SessionRecord, error) {
-	out, err := s.SessionStore.CreateSession(ctx, rec, hash)
+func (s *sessionHooks) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refresh localaccount.RefreshHashes) (localaccount.SessionRecord, error) {
+	out, err := s.SessionStore.CreateSession(ctx, rec, refresh)
 	runOnce(&s.then)
 	return out, err
 }

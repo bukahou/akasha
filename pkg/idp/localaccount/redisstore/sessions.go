@@ -92,10 +92,10 @@ func code(res []any) int64 {
 
 func (s *Store) keepUntil(exp time.Time) int64 { return exp.Add(sessionRetention).Unix() }
 
-func (s *Store) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refreshHash []byte) (localaccount.SessionRecord, error) {
+func (s *Store) CreateSession(ctx context.Context, rec localaccount.SessionRecord, refresh localaccount.RefreshHashes) (localaccount.SessionRecord, error) {
 	rec.ID = newID()
 	now := s.now()
-	err := createSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, rec.ID, string(rec.UserID), hex.EncodeToString(refreshHash),
+	err := createSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, rec.ID, string(rec.UserID), hex.EncodeToString(refresh.Token), hex.EncodeToString(refresh.Family),
 		rec.CreatedAt.Unix(), rec.LastActiveAt.Unix(), rec.ExpiresAt.Unix(), optUnix(rec.RotatedAt), rec.Device.Description, rec.Device.Source,
 		encodeMethods(rec.Methods), int64(rec.Level), optUnix(rec.AuthenticatedAt), s.keepUntil(rec.ExpiresAt), now.Add(-sessionRetention).Unix()).Err()
 	if err != nil {
@@ -145,9 +145,9 @@ func (s *Store) loadValid(ctx context.Context, id, wantHash string) (localaccoun
 	return rec, true, nil
 }
 
-func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
-	res, err := rotateSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, hex.EncodeToString(oldHash), hex.EncodeToString(newHash),
-		newExpiry.Unix(), at.Unix(), device.Description, device.Source, s.now().Unix(), s.keepUntil(newExpiry)).Slice()
+func (s *Store) RotateSession(ctx context.Context, old, next localaccount.RefreshHashes, newExpiry, at time.Time, device localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+	res, err := rotateSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, hex.EncodeToString(old.Token), hex.EncodeToString(old.Family),
+		hex.EncodeToString(next.Token), hex.EncodeToString(next.Family), newExpiry.Unix(), at.Unix(), device.Description, device.Source, s.now().Unix(), s.keepUntil(newExpiry)).Slice()
 	if err != nil {
 		return localaccount.SessionRecord{}, localaccount.RotateUnknown, wrap("轮换会话", err)
 	}
@@ -159,31 +159,38 @@ func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, newE
 		}
 		return rec, localaccount.RotateRotated, nil
 	case 2:
-		id, _ := res[1].(string)
-		user, _ := res[2].(string)
-		ra, _ := res[3].(string)
-		rec := localaccount.SessionRecord{ID: id, UserID: account.UserID(user)}
-		if n, err := strconv.ParseInt(ra, 10, 64); err == nil {
-			rec.RotatedAt = timeOf(n)
-		}
-		return rec, localaccount.RotateReplayed, nil
+		return missedRecord(res), localaccount.RotateJustReplaced, nil
 	case 3:
-		id, _ := res[1].(string)
-		user, _ := res[2].(string)
-		return localaccount.SessionRecord{ID: id, UserID: account.UserID(user)}, localaccount.RotateRevoked, nil
+		return missedRecord(res), localaccount.RotateRevoked, nil
+	case 4:
+		return missedRecord(res), localaccount.RotateReplayed, nil
 	}
 	return localaccount.SessionRecord{}, localaccount.RotateUnknown, nil
 }
 
-func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash, newHash []byte, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
-	res, err := reissueSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, sessionID, hex.EncodeToString(prevHash), hex.EncodeToString(newHash),
-		newExpiry.Unix(), at.Unix(), s.now().Unix(), s.keepUntil(newExpiry)).Slice()
+// missedRecord 没换到时脚本返回的 {结果, 编号, 用户, 轮换时刻 (可能没有)}。
+func missedRecord(res []any) localaccount.SessionRecord {
+	id, _ := res[1].(string)
+	user, _ := res[2].(string)
+	rec := localaccount.SessionRecord{ID: id, UserID: account.UserID(user)}
+	if len(res) > 3 {
+		rotated, _ := res[3].(string)
+		if n, err := strconv.ParseInt(rotated, 10, 64); err == nil {
+			rec.RotatedAt = timeOf(n)
+		}
+	}
+	return rec
+}
+
+func (s *Store) ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next localaccount.RefreshHashes, newExpiry, at time.Time) (localaccount.SessionRecord, bool, error) {
+	res, err := reissueSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, sessionID, hex.EncodeToString(prevHash), hex.EncodeToString(next.Token),
+		hex.EncodeToString(next.Family), newExpiry.Unix(), at.Unix(), s.now().Unix(), s.keepUntil(newExpiry)).Slice()
 	return s.updated(res, err, "再发会话")
 }
 
-func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash, newHash []byte, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
-	res, err := elevateSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, string(userID), hex.EncodeToString(oldHash), hex.EncodeToString(newHash),
-		encodeMethods(methods), int64(level), at.Unix(), s.now().Unix()).Slice()
+func (s *Store) ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next localaccount.RefreshHashes, methods []localaccount.MethodKind, level localaccount.AssuranceLevel, at time.Time) (localaccount.SessionRecord, bool, error) {
+	res, err := elevateSessionScript.Run(ctx, s.c, []string{s.sessionBase()}, string(userID), hex.EncodeToString(oldHash), hex.EncodeToString(next.Token),
+		hex.EncodeToString(next.Family), encodeMethods(methods), int64(level), at.Unix(), s.now().Unix()).Slice()
 	return s.updated(res, err, "提升会话")
 }
 

@@ -140,7 +140,7 @@ type failingRotate struct {
 	fail bool
 }
 
-func (s *failingRotate) RotateSession(ctx context.Context, o, n []byte, e, at time.Time, d localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+func (s *failingRotate) RotateSession(ctx context.Context, o, n localaccount.RefreshHashes, e, at time.Time, d localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
 	if s.fail {
 		return localaccount.SessionRecord{}, localaccount.RotateUnknown, errStoreDown
 	}

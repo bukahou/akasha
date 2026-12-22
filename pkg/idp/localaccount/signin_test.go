@@ -208,7 +208,7 @@ func TestSignIn_必须改口令(t *testing.T) {
 	id := h.user("alice", "alice@example.com", strongPassword)
 	h.dir.setMustChange(id)
 	ctx := context.Background()
-	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, []byte("old-session")); err != nil {
+	if _, err := h.sessions.CreateSession(ctx, localaccount.SessionRecord{UserID: id, ExpiresAt: h.clk.now().Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte("old-session")}); err != nil {
 		t.Fatal(err)
 	}
 	step, err := h.signIn("alice", strongPassword)

@@ -24,7 +24,7 @@ func TestSessions_用户的会话集合去掉已过期的编号(t *testing.T) {
 	now := time.Now()
 	create := func(hash string) string {
 		t.Helper()
-		rec, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: now, LastActiveAt: now, ExpiresAt: now.Add(time.Hour)}, []byte(hash))
+		rec, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: now, LastActiveAt: now, ExpiresAt: now.Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte(hash)})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -153,12 +153,12 @@ func TestFlows_阳性对照(t *testing.T) {
 		func(c *Clock) localaccount.FlowStore { return memstore.NewFlows(memstore.WithClock(c.Now)) })
 }
 
-// replayAsRevoked 把重放报成已登出 (不区分两者)。
+// replayAsRevoked 把刚换掉的那一张报成已登出 (不区分两者)。
 type replayAsRevoked struct{ *memstore.Sessions }
 
-func (r replayAsRevoked) RotateSession(ctx context.Context, o, n []byte, exp, at time.Time, d localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
+func (r replayAsRevoked) RotateSession(ctx context.Context, o, n localaccount.RefreshHashes, exp, at time.Time, d localaccount.Device) (localaccount.SessionRecord, localaccount.RotateOutcome, error) {
 	rec, out, err := r.Sessions.RotateSession(ctx, o, n, exp, at, d)
-	if out == localaccount.RotateReplayed {
+	if out == localaccount.RotateJustReplaced {
 		out = localaccount.RotateRevoked
 	}
 	return rec, out, err
@@ -213,7 +213,7 @@ func TestSessions_阳性对照(t *testing.T) {
 		func(c *Clock) localaccount.SessionStore {
 			return rotateIgnoresExpiry{Sessions: memstore.NewSessions(memstore.WithClock(func() time.Time { return Base })), now: c.Now}
 		}, good)
-	expectRed(t, cases, "Rotate 用上一个哈希 = 重放, 带出 UserID 与上一次轮换的时刻",
+	expectRed(t, cases, "Rotate 用上一个哈希 = 刚换掉的那一张, 带出 UserID 与上一次轮换的时刻",
 		func(c *Clock) localaccount.SessionStore {
 			return replayAsRevoked{memstore.NewSessions(memstore.WithClock(c.Now))}
 		}, good)

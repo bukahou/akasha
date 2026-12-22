@@ -74,6 +74,7 @@ const (
 	reasonReplay          = "replay"
 	reasonExpired         = "expired"
 	reasonInconsistent    = "inconsistent_store"
+	reasonMalformed       = "malformed"
 )
 
 // Start 建一条会话并签第一张 access 令牌。认证结果要够新 (近期认证的窗口内)、账号可用。
@@ -93,11 +94,11 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
 	now := a.now()
-	hash := session.HashRefreshToken(token)
+	hashes := token.Hashes()
 	rec, err := a.cfg.Sessions.CreateSession(ctx, SessionRecord{
 		UserID: user.ID, CreatedAt: now, LastActiveAt: now, RotatedAt: now, ExpiresAt: a.sessionExpiry(now, now), Device: req.Device,
 		Methods: slices.Clone(req.Auth.Methods), Level: req.Auth.Level, AuthenticatedAt: req.Auth.At,
-	}, hash)
+	}, hashes)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "建会话失败", err)
 	}
@@ -106,7 +107,7 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 	}
 	out, err := a.signFirst(ctx, rec, token, now, req.Auth)
 	if err != nil {
-		if rerr := a.cfg.Sessions.RevokeSessionByHash(ctx, hash); rerr != nil {
+		if rerr := a.cfg.Sessions.RevokeSessionByHash(ctx, hashes.Token); rerr != nil {
 			return nil, errors.Join(err, wrapError(CodeLookupUnavailable, "作废签不出令牌的会话失败", rerr))
 		}
 		return nil, err
@@ -120,7 +121,7 @@ func (s *SessionService) Start(ctx context.Context, req SessionStart) (*SessionT
 // 两次推到同一刻, 夹在中间签出的 access 令牌活到它的有效期结束):
 //   - 会话写进去之后才比对: 比对时口令还没换的, 换的一方踢会话时这一条已经在了;
 //   - 纪元在比对之前读: 比对之后才推的纪元读不到, 签发时刻不会被它往后挪 (见 epochPair.issuedAt), 签出的令牌早于它而失效。
-func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh string, now time.Time, auth Authentication) (*SessionTokens, error) {
+func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh session.RefreshToken, now time.Time, auth Authentication) (*SessionTokens, error) {
 	ep := a.loadEpochs(ctx, rec.UserID)
 	if auth.passwordMark != nil {
 		if _, err := a.samePassword(ctx, rec.UserID, *auth.passwordMark, staleSessionStart, newError(CodeInvalidCredentials, "凭据无效")); err != nil {
@@ -132,53 +133,57 @@ func (a *Accounts) signFirst(ctx context.Context, rec SessionRecord, refresh str
 
 // Refresh 续期: 交旧的 refresh, 得到新的一对令牌。
 //
-// 顺序: 按哈希找有效会话 → 没过期 (存储交出了过期的也不认)、账号可用、没超过总时长与闲置上限、不早于「登出所有人」的
-// 时刻 → 签 access → 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 命中上一个哈希 = 重放 (吊销这个用户的全部会话并
-// 推进纪元; 重用宽限期内则按同一会话再发一次); 命中当前哈希但会话已失效 = 已登出 (只拒绝这一次); 查无来历 = 只拒绝;
-// 竟然换到了 = 存储前后不一致 (吊销这一条、拒绝)。
+// 顺序: 令牌的长度与字符集 (不对的不查库) → 按哈希找有效会话 → 没过期 (存储交出了过期的也不认)、账号可用、没超过总时长与闲置上限、不早于「登出所有人」的
+// 时刻 → 签 access → 轮换 (单条原子语句)。找不到时由轮换的结果分辨: 这条会话用过的令牌、会话还有效 = 重放 (吊销这个用户的
+// 全部会话并推进纪元; 刚换掉的那一张在重用宽限期内则按同一会话再发一次); 会话已失效 = 已登出 (只拒绝这一次);
+// 查无来历 = 只拒绝; 竟然换到了 = 存储前后不一致 (吊销这一条、拒绝)。
 // 对外都是 invalid_credentials; 存储故障是 lookup_unavailable, 不当重放。
 //
 // 已知代价: 并发续期输掉的一方, 它已经签出的 access 在有效期内仍然有效 (反过来的顺序代价是 refresh 被白白烧掉)。
 func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*SessionTokens, error) {
 	a := s.a
-	if req.RefreshToken == "" {
+	presented, ok := session.ParseRefreshToken(req.RefreshToken)
+	if !ok {
+		if req.RefreshToken != "" { // 没带令牌 (没登录的人) 不算一次被拒
+			a.emit(ctx, audit.Event{Kind: audit.SessionRefreshRejected, Reason: reasonMalformed})
+		}
 		return nil, newError(CodeInvalidCredentials, "凭据无效")
 	}
-	oldHash := session.HashRefreshToken(req.RefreshToken)
+	old := presented.Hashes()
 	now := a.now()
-	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, oldHash)
+	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, old.Token)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
 	}
-	newToken, err := session.NewRefreshToken()
+	newToken, err := presented.Next()
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
-	newHash := session.HashRefreshToken(newToken)
+	next := newToken.Hashes()
 	if !found {
-		missed, outcome, err := a.cfg.Sessions.RotateSession(ctx, oldHash, newHash, now.Add(a.policy.Sessions.RefreshTTL), now, req.Device)
+		missed, outcome, err := a.cfg.Sessions.RotateSession(ctx, old, next, now.Add(a.policy.Sessions.RefreshTTL), now, req.Device)
 		if err != nil {
 			return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
 		}
 		if outcome == RotateRotated {
-			return nil, a.lateRotate(ctx, missed, newHash)
+			return nil, a.lateRotate(ctx, missed, next.Token)
 		}
-		return a.rotateMissed(ctx, missed, outcome, oldHash, now)
+		return a.rotateMissed(ctx, missed, outcome, presented, now)
 	}
 	ep := a.loadEpochs(ctx, rec.UserID)
-	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
+	if err := a.checkSession(ctx, rec, old.Token, now, ep); err != nil {
 		return nil, err
 	}
 	signed, err := a.signSession(ctx, rec, newToken, now, ep)
 	if err != nil {
 		return nil, err
 	}
-	rotated, outcome, err := a.cfg.Sessions.RotateSession(ctx, oldHash, newHash, a.sessionExpiry(rec.CreatedAt, now), now, req.Device)
+	rotated, outcome, err := a.cfg.Sessions.RotateSession(ctx, old, next, a.sessionExpiry(rec.CreatedAt, now), now, req.Device)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "轮换会话失败", err)
 	}
 	if outcome != RotateRotated {
-		return a.rotateMissed(ctx, rotated, outcome, oldHash, now)
+		return a.rotateMissed(ctx, rotated, outcome, presented, now)
 	}
 	signed.Session = rotated
 	return signed, nil
@@ -188,10 +193,11 @@ func (s *SessionService) Refresh(ctx context.Context, req SessionRefresh) (*Sess
 // 已签出的 access 在有效期内仍然有效。
 func (s *SessionService) End(ctx context.Context, refreshToken string) error {
 	a := s.a
-	if refreshToken == "" {
+	token, ok := session.ParseRefreshToken(refreshToken)
+	if !ok {
 		return nil
 	}
-	hash := session.HashRefreshToken(refreshToken)
+	hash := token.Hashes().Token
 	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, hash)
 	if err != nil {
 		return wrapError(CodeLookupUnavailable, "查会话失败", err)
@@ -256,13 +262,17 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	if err := a.checkProof(req.Auth, "", AssuranceAAL1); err != nil {
 		return nil, err
 	}
-	oldHash := session.HashRefreshToken(req.RefreshToken)
+	presented, ok := session.ParseRefreshToken(req.RefreshToken)
+	if !ok {
+		return nil, newError(CodeInvalidCredentials, "凭据无效")
+	}
+	oldHash := presented.Hashes().Token
 	now := a.now()
 	rec, found, err := a.cfg.Sessions.FindSessionByHash(ctx, oldHash)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "查会话失败", err)
 	}
-	if !found || req.RefreshToken == "" {
+	if !found {
 		return nil, newError(CodeInvalidCredentials, "凭据无效")
 	}
 	if rec.UserID != req.Auth.UserID {
@@ -272,17 +282,17 @@ func (s *SessionService) Elevate(ctx context.Context, req SessionElevate) (*Sess
 	if err := a.checkSession(ctx, rec, oldHash, now, ep); err != nil {
 		return nil, err
 	}
-	newToken, err := session.NewRefreshToken()
+	newToken, err := presented.Next()
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "生成 refresh 令牌失败", err)
 	}
-	next := rec
-	next.Methods, next.Level, next.AuthenticatedAt = slices.Clone(req.Auth.Methods), req.Auth.Level, req.Auth.At
-	signed, err := a.signSession(ctx, next, newToken, now, ep)
+	raised := rec
+	raised.Methods, raised.Level, raised.AuthenticatedAt = slices.Clone(req.Auth.Methods), req.Auth.Level, req.Auth.At
+	signed, err := a.signSession(ctx, raised, newToken, now, ep)
 	if err != nil {
 		return nil, err
 	}
-	elevated, ok, err := a.cfg.Sessions.ElevateSession(ctx, rec.UserID, oldHash, session.HashRefreshToken(newToken), next.Methods, next.Level, next.AuthenticatedAt)
+	elevated, ok, err := a.cfg.Sessions.ElevateSession(ctx, rec.UserID, oldHash, newToken.Hashes(), raised.Methods, raised.Level, raised.AuthenticatedAt)
 	if err != nil {
 		return nil, wrapError(CodeLookupUnavailable, "更新会话失败", err)
 	}

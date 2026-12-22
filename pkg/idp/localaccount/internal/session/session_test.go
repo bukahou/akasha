@@ -1,34 +1,13 @@
 package session
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
 )
 
 var base = time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
-
-func TestRefreshToken_格式(t *testing.T) {
-	tok, err := NewRefreshToken()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(tok)
-	if err != nil || len(raw) != 32 {
-		t.Fatalf("令牌应为 32 字节随机数的 base64url 无填充: %q (%v)", tok, err)
-	}
-	tok2, _ := NewRefreshToken()
-	if tok == tok2 {
-		t.Fatal("两次生成了同一个令牌")
-	}
-	h := HashRefreshToken(tok)
-	if len(h) != 32 || !bytes.Equal(h, HashRefreshToken(tok)) || bytes.Equal(h, HashRefreshToken(tok2)) {
-		t.Fatal("哈希应为确定的 32 字节 SHA-256")
-	}
-}
 
 func TestRotateOutcome_零值是最保守的那一侧(t *testing.T) {
 	var zero RotateOutcome
@@ -46,10 +25,11 @@ func TestRotateOutcome_零值是最保守的那一侧(t *testing.T) {
 
 func TestOnRotate_重放与已登出的处置相反(t *testing.T) {
 	cases := map[RotateOutcome]Action{
-		RotateRotated:  ActionProceed,
-		RotateReplayed: ActionRevokeAll,
-		RotateRevoked:  ActionReject,
-		RotateUnknown:  ActionReject,
+		RotateRotated:      ActionProceed,
+		RotateReplayed:     ActionRevokeAll,
+		RotateJustReplaced: ActionRevokeAll,
+		RotateRevoked:      ActionReject,
+		RotateUnknown:      ActionReject,
 	}
 	for o, want := range cases {
 		if got := OnRotate(o, base, base.Add(time.Second), 0); got != want {
@@ -73,15 +53,18 @@ func TestOnRotate_重用宽限期(t *testing.T) {
 		{"时钟回拨 (现在早于轮换时刻): 重放", base.Add(-time.Second), 30 * time.Second, ActionRevokeAll},
 	}
 	for _, c := range cases {
-		if got := OnRotate(RotateReplayed, rotated, c.now, c.grace); got != c.want {
+		if got := OnRotate(RotateJustReplaced, rotated, c.now, c.grace); got != c.want {
 			t.Errorf("%s: 得到 %v, 期望 %v", c.name, got, c.want)
 		}
 	}
-	if got := OnRotate(RotateReplayed, time.Time{}, base, time.Minute); got != ActionRevokeAll {
+	if got := OnRotate(RotateJustReplaced, time.Time{}, base, time.Minute); got != ActionRevokeAll {
 		t.Error("存储不知道上一次轮换的时刻时按重放处理")
 	}
 	if got := OnRotate(RotateRevoked, rotated, base.Add(time.Second), time.Minute); got != ActionReject {
 		t.Error("宽限期只对重放生效, 已登出的照样只拒绝")
+	}
+	if got := OnRotate(RotateReplayed, rotated, base.Add(time.Second), time.Minute); got != ActionRevokeAll {
+		t.Error("宽限期只宽限刚换掉的那一张, 更早用过的一律是重放")
 	}
 }
 

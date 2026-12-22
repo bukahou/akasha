@@ -111,19 +111,27 @@ type CodeStore interface {
 	PurgeCodes(ctx context.Context, before time.Time) (int64, error)
 }
 
+// RefreshHashes 一张 refresh 令牌交给存储的样子 (都是 SHA-256 的 32 字节原值, 不含明文):
+//   - Token 整张令牌的哈希, 每次续期都换;
+//   - Family 家族密钥的哈希, 一条会话从建立到结束不变。gokit localauth 的旧令牌没有家族, 为空。
+type RefreshHashes = session.RefreshHashes
+
 // RotateOutcome 一次轮换的结果 (「重放」与「已登出」的分水岭)。零值是 RotateUnknown: 实现漏了赋值时,
-// 后果是拒绝这一次, 而不是吊销该用户全部会话。
+// 后果是拒绝这一次, 而不是放行, 也不是吊销该用户全部会话。
 type RotateOutcome = session.RotateOutcome
 
 const (
-	// RotateUnknown 这个哈希查无来历
+	// RotateUnknown 这张令牌查无来历
 	RotateUnknown = session.RotateUnknown
 	// RotateRotated 轮换成功
 	RotateRotated = session.RotateRotated
-	// RotateReplayed 命中上一个哈希 (已被换走过又拿来换); 返回的记录必须带 UserID 与 RotatedAt
+	// RotateReplayed 家族对得上一条有效会话, 却既不是当前的也不是上一个: 更早用过的又拿来换; 返回的记录必须带 UserID
 	RotateReplayed = session.RotateReplayed
-	// RotateRevoked 命中当前哈希但会话已失效 (正常事件, 不是重放); 返回的记录带 UserID
+	// RotateRevoked 会话已失效 (吊销、过期), 不论拿来的是当前的、上一个还是更早的 (正常事件, 不是重放); 返回的记录带 UserID
 	RotateRevoked = session.RotateRevoked
+	// RotateJustReplaced 会话有效, 命中上一个哈希: 刚换掉的那一张; 返回的记录必须带 UserID 与 RotatedAt。门面只对它给
+	// 重用宽限期 (SessionPolicy.RefreshReuseGrace), 其余按重放处置
+	RotateJustReplaced = session.RotateJustReplaced
 )
 
 // Device 设备信息: 给用户在会话列表里认出「这是不是我」。
@@ -155,23 +163,35 @@ type SessionRecord struct {
 // SessionStore 库管的会话 (可选整块; 自己管会话的应用不给)。
 //
 // 轮换与吊销必须是单条原子语句并以受影响行数判定: 「先查再改」会让两个并发的续期各自通过,
-// 一条会话分裂成两条, 重放检测从此失效。表里必须有「上一个哈希」一列, 否则重放无从认出。
+// 一条会话分裂成两条, 重放检测从此失效。表里要有三列哈希: 当前的 (唯一)、上一个 (可空)、家族的 (唯一, 可空) ——
+// 没有家族那一列, 偷到令牌的人自己先续两次, 本人再来就查无来历。
+//
+// 一个用户的会话没有条数上限: 登录一次多一条, 到期或注销才没有。
 type SessionStore interface {
-	// CreateSession 建一条会话, 返回落库后的记录 (带存储生成的 ID)。
-	CreateSession(ctx context.Context, rec SessionRecord, refreshHash []byte) (SessionRecord, error)
-	// FindSessionByHash 按当前哈希查一条有效会话。
+	// CreateSession 建一条会话, 返回落库后的记录 (带存储生成的 ID)。refresh.Family 为空的是从 gokit 搬过来的会话, 照样存
+	// (家族那一列存空, 不与别的空值相撞)。
+	CreateSession(ctx context.Context, rec SessionRecord, refresh RefreshHashes) (SessionRecord, error)
+	// FindSessionByHash 按当前哈希 (RefreshHashes.Token) 查一条有效会话。
 	FindSessionByHash(ctx context.Context, hash []byte) (SessionRecord, bool, error)
-	// RotateSession 用旧哈希换新哈希 (旧的挪进「上一个」), 同时更新过期时刻、最近活动、轮换时刻与设备信息;
-	// 并说明失败时是哪一种 (见 RotateOutcome)。失配时尽力按上一个 / 当前哈希反查出 UserID 填进返回的记录。
-	// 只轮换有效的会话: 已吊销或已过期的 (条件里带 expires_at > 此刻) 是 RotateRevoked —— 漏了过期的条件,
-	// 过期的 refresh 就复活了。ReissueSession、ElevateSession 同样只对有效的会话生效。
-	RotateSession(ctx context.Context, oldHash, newHash []byte, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
-	// ReissueSession 重用宽限期内的再发: 只在这条会话有效、且上一个哈希仍是 prevHash 时, 把当前哈希换成 newHash
-	// (上一个哈希不动, 宽限期内再来一次仍认得)。原子; 条件不满足时 ok 为 false。
-	ReissueSession(ctx context.Context, sessionID string, prevHash, newHash []byte, newExpiry, at time.Time) (SessionRecord, bool, error)
-	// ElevateSession 近期认证之后更新会话带着的认证信息, 同时换新的 refresh (再认证后换新令牌)。
-	// 只在这条会话属于 userID、有效、当前哈希是 oldHash 时生效; 否则 ok 为 false。
-	ElevateSession(ctx context.Context, userID account.UserID, oldHash, newHash []byte, methods []MethodKind, level AssuranceLevel, at time.Time) (SessionRecord, bool, error)
+	// RotateSession 当前哈希是 old.Token 的有效会话: 换成 next.Token (旧的挪进「上一个」), 家族记成 next.Family (门面交来的与
+	// 原来的相同; 旧令牌没有家族的, 从这一次起有), 同时更新过期时刻、最近活动、轮换时刻与设备信息, 返回 RotateRotated。
+	// 只轮换有效的会话 (条件里带没吊销与 expires_at > 此刻): 漏了过期的条件, 过期的 refresh 就复活了。
+	//
+	// 没换到时说明是哪一种 (见 RotateOutcome), 并反查出 UserID 填进返回的记录。先按上一个哈希找、再按家族找、再按当前哈希找
+	// (old.Family 为空时不按家族找):
+	//   - 找到的会话已吊销或已过期 → RotateRevoked, 不论命中的是哪一个哈希;
+	//   - 命中上一个哈希 → RotateJustReplaced (带 RotatedAt);
+	//   - 命中家族 → RotateReplayed;
+	//   - 都没有 → RotateUnknown。
+	RotateSession(ctx context.Context, old, next RefreshHashes, newExpiry, at time.Time, device Device) (SessionRecord, RotateOutcome, error)
+	// ReissueSession 重用宽限期内的再发: 只在这条会话有效、且上一个哈希仍是 prevHash 时, 把当前哈希换成 next.Token、家族记成
+	// next.Family (上一个哈希不动, 宽限期内再来一次仍认得)。被换下来的那个当前哈希不留, 它再来就按家族认成 RotateReplayed。
+	// 原子; 条件不满足时 ok 为 false。
+	ReissueSession(ctx context.Context, sessionID string, prevHash []byte, next RefreshHashes, newExpiry, at time.Time) (SessionRecord, bool, error)
+	// ElevateSession 近期认证之后更新会话带着的认证信息, 同时换新的 refresh (再认证后换新令牌): 与 RotateSession 一样, 旧哈希
+	// 要挪进「上一个」、家族记成 next.Family、更新最近活动与轮换时刻 —— 漏了的话, 提升之前就被偷走的那张旧令牌再来时认不出
+	// 是重放。只在这条会话属于 userID、有效、当前哈希是 oldHash 时生效; 否则 ok 为 false。
+	ElevateSession(ctx context.Context, userID account.UserID, oldHash []byte, next RefreshHashes, methods []MethodKind, level AssuranceLevel, at time.Time) (SessionRecord, bool, error)
 	// RevokeSessionByHash 吊销一条 (登出); 找不到不是错误。
 	RevokeSessionByHash(ctx context.Context, hash []byte) error
 	// RevokeSession 吊销一条: 必须同时匹配 userID, 只按会话编号删是越权 (任何人都能吊销别人的会话)。
@@ -186,7 +206,8 @@ type SessionStore interface {
 	RevokeOtherSessions(ctx context.Context, userID account.UserID, keepSessionID string) (int, error)
 	// ListUserSessions 该用户的有效会话。
 	ListUserSessions(ctx context.Context, userID account.UserID) ([]SessionRecord, error)
-	// PurgeSessions 删掉在 before 之前过期的 (含已吊销的: 吊销的行留到过期, 期间仍能认出重放)。
+	// PurgeSessions 删掉在 before 之前过期的 (含已吊销的: 吊销的行留到过期之后一段时间, 期间拿它的旧令牌来的都认得出是谁的、
+	// 已登出, 不与「查无来历」混在一起)。
 	PurgeSessions(ctx context.Context, before time.Time) (int64, error)
 }
 

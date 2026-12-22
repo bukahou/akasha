@@ -146,7 +146,7 @@ func TestKeys_都带过期(t *testing.T) {
 	if _, err := s.IssueCode(ctx, localaccount.CodeRecord{Purpose: "register", Subject: "a@example.com", ExpiresAt: now.Add(10 * time.Minute)}, make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: now, LastActiveAt: now, ExpiresAt: now.Add(time.Hour)}, []byte("h")); err != nil {
+	if _, err := s.CreateSession(ctx, localaccount.SessionRecord{UserID: "u1", CreatedAt: now, LastActiveAt: now, ExpiresAt: now.Add(time.Hour)}, localaccount.RefreshHashes{Token: []byte("h"), Family: []byte("g")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AdvanceEpoch(ctx, "u1", now); err != nil {

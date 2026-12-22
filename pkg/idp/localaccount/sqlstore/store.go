@@ -143,6 +143,14 @@ func nullableUnix(t time.Time) sql.NullInt64 {
 	return sql.NullInt64{Int64: unixFloor(t), Valid: true}
 }
 
+// nullableHash 没有的哈希存 NULL (空串在唯一索引里会相撞)。
+func nullableHash(h []byte) any {
+	if len(h) == 0 {
+		return nil
+	}
+	return h
+}
+
 func timeOrZero(v sql.NullInt64) time.Time {
 	if !v.Valid {
 		return time.Time{}
