@@ -62,6 +62,9 @@ const mcpResource = "https://app.example.test/mcp"
 // thisSecond 时刻都取整秒: 存储的时间列可能只存到秒。
 func thisSecond() time.Time { return time.Now().Truncate(time.Second) }
 
+// mcpBase 登记的访问令牌的时刻都从它算, 整个进程只取一次: 登记与核对之间跨过一秒, 期望的值也不变。
+var mcpBase = thisSecond()
+
 func (e MCPEnv) hash(name string) string { return op.HashOpaque(e.Tag + "-" + name) }
 
 // mcpGrant 一条链的归属: 用例里要多条互不相干的链作对照。
@@ -79,7 +82,7 @@ func (e MCPEnv) refresh(g mcpGrant, name string) *op.RefreshToken {
 }
 
 func (e MCPEnv) access(name string) *op.AccessToken {
-	return &op.AccessToken{TokenHash: e.hash("access-" + name), Scope: "read", IssuedAt: thisSecond().Add(-time.Minute), ExpiresAt: thisSecond().Add(time.Hour)}
+	return &op.AccessToken{TokenHash: e.hash("access-" + name), Scope: "read", IssuedAt: mcpBase.Add(-time.Minute), ExpiresAt: mcpBase.Add(time.Hour)}
 }
 
 func (e MCPEnv) code(t *testing.T, g mcpGrant, name string) string {
