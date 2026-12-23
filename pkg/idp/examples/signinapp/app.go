@@ -135,7 +135,7 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 		Users: local, Identifiers: local, Creator: local, Eraser: local,
 		Passwords: store, Flows: store, LoginCounters: store, Codes: store,
 		Revoker:  a.sessions,
-		Messages: cfg.Mail,
+		Messages: cfg.Mail, DefaultLocale: "zh-CN",
 		// 找回信里的长链接 (见 handlers_recovery_link.go)
 		RecoveryLink: a.recoveryLinkURL,
 		Policy:       policy,
