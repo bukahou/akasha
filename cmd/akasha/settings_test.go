@@ -19,7 +19,7 @@ func setValidEnv(t *testing.T) {
 	t.Helper()
 	for key, value := range map[string]string{
 		"AKASHA_ISSUER":                 "https://akasha.example.test",
-		"AKASHA_DB_DSN":                 "user:password@tcp(127.0.0.1:3306)/akasha",
+		"AKASHA_DB_DSN":                 "user:password@tcp(127.0.0.1:3306)/akasha?parseTime=True",
 		"AKASHA_CLIENTS_FILE":           "./clients.yaml",
 		"AKASHA_PAIRWISE_SALT":          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"AKASHA_GOOGLE_CLIENT_ID":       "placeholder-client-id",
@@ -47,6 +47,44 @@ func TestLoadSettings_续期重用宽限(t *testing.T) {
 		t.Setenv("AKASHA_REFRESH_REUSE_GRACE", value)
 		if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "REFRESH_REUSE_GRACE") && !strings.Contains(err.Error(), "RefreshReuseGrace") {
 			t.Errorf("%q: %v, 期望拒绝并指出是哪一项", value, err)
+		}
+	}
+}
+
+// TestLoadSettings_时长 写错的时长在这里就拒绝并指出变量名: validate-config 说合法而启动不了, 等于没有自查。
+func TestLoadSettings_时长(t *testing.T) {
+	setValidEnv(t)
+	for _, c := range []struct{ key, value string }{
+		{"AKASHA_ACCESS_TOKEN_TTL", "-1h"}, {"AKASHA_ACCESS_TOKEN_TTL", "48h"}, {"AKASHA_ID_TOKEN_TTL", "0s"}, {"AKASHA_REFRESH_TTL", "-720h"},
+		{"AKASHA_AUTH_CODE_TTL", "60m"}, {"AKASHA_FEDERATION_TTL", "1ms"}, {"AKASHA_FEDERATION_TTL", "-10m"}, {"AKASHA_FEDERATION_TTL", "8760h"},
+	} {
+		t.Run(c.key+"="+c.value, func(t *testing.T) {
+			t.Setenv(c.key, c.value)
+			if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), c.key) {
+				t.Errorf("%v, 期望拒绝并指出变量名", err)
+			}
+		})
+	}
+	for _, value := range []string{"1m", "1h", ""} {
+		t.Setenv("AKASHA_FEDERATION_TTL", value)
+		if _, err := loadSettings(); err != nil {
+			t.Errorf("AKASHA_FEDERATION_TTL=%q: %v", value, err)
+		}
+	}
+}
+
+// TestLoadSettings_连接串 少了 parseTime、解析不了的拒绝并指出变量名; 说明里不带连接串的内容 (里面有口令)。
+func TestLoadSettings_连接串(t *testing.T) {
+	setValidEnv(t)
+	for name, dsn := range map[string]string{
+		"没有 parseTime":  "someone:placeholder-pw@tcp(127.0.0.1:3306)/akasha?charset=utf8mb4&loc=UTC",
+		"parseTime 关着":  "someone:placeholder-pw@tcp(127.0.0.1:3306)/akasha?parseTime=false",
+		"解析不了":          "someone:placeholder-pw@127.0.0.1:3306/akasha?parseTime=True",
+		"漏了斜杠, 没有库名那一段": "someone:placeholder-pw@tcp(127.0.0.1:3306)?parseTime=True",
+	} {
+		t.Setenv("AKASHA_DB_DSN", dsn)
+		if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_DB_DSN") || strings.Contains(err.Error(), "placeholder-pw") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

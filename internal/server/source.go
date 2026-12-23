@@ -36,7 +36,8 @@ var (
 	errProxyHeaderName     = errors.New("可信代理的请求头名不合法")
 	errProxyForwarded      = errors.New("不支持 Forwarded 头 (RFC 7239 的 for= 语法); 请用 X-Forwarded-For 或代理提供的单值头 (如 X-Real-IP)")
 	errProxyNetwork        = errors.New("可信代理网段不合法")
-	errProxyTrustsAll      = errors.New("可信代理网段不能是 /0: 那等于相信任何人写的请求头")
+	errProxyTooWide        = errors.New("可信代理网段太宽 (IPv4 至少 /8, IPv6 至少 /7): 几个就能盖住全部地址, 等于相信任何人写的请求头")
+	errProxyMapped         = errors.New("可信代理网段是 IPv4 的, 就按 IPv4 写 (如 203.0.113.0/24): 写成 ::ffff: 开头的永远对不上")
 )
 
 // NewTrustedProxy 按配置建可信代理; header 与 networks 都为空时返回 nil (来源地址就是
@@ -69,8 +70,11 @@ func NewTrustedProxy(header string, networks []string) (*TrustedProxy, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %q: %v", errProxyNetwork, n, err)
 		}
-		if prefix.Bits() == 0 {
-			return nil, fmt.Errorf("%w: %q", errProxyTrustsAll, n)
+		if prefix.Addr().Is4In6() {
+			return nil, fmt.Errorf("%w: %q", errProxyMapped, n)
+		}
+		if widest := map[bool]int{true: 8, false: 7}[prefix.Addr().Is4()]; prefix.Bits() < widest {
+			return nil, fmt.Errorf("%w: %q", errProxyTooWide, n)
 		}
 		p.networks = append(p.networks, prefix.Masked())
 	}

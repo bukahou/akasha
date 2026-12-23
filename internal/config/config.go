@@ -73,7 +73,7 @@ type Config struct {
 	GoogleClientID     string `env:"AKASHA_GOOGLE_CLIENT_ID,required,notEmpty"`
 	GoogleClientSecret string `env:"AKASHA_GOOGLE_CLIENT_SECRET,required,notEmpty"`
 	// FederationTTL 一次联邦往返的有效期 (含用户在上游输密码/过 MFA 的时间)。
-	// 太短会让慢吞吞的用户白跑一趟, 太长则拉大 CSRF 攻击窗口。
+	// 太短会让慢吞吞的用户白跑一趟, 太长则拉大 CSRF 攻击窗口。取值范围见 minFederationTTL、maxFederationTTL。
 	FederationTTL time.Duration `env:"AKASHA_FEDERATION_TTL" envDefault:"10m"`
 
 	// ※ 联邦状态 cookie 的 Secure 不单独配置, 由 issuer 推出 (见 idp.IssuerIsHTTPS)。
@@ -158,7 +158,7 @@ type Database struct {
 	// 所以开 info 不会把用户输入写进日志。
 	DBLogLevel string `env:"AKASHA_DB_LOG_LEVEL" envDefault:"warn"`
 	// 形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
-	// loc=UTC 而非 Local: 容器内是 UTC, 混用会让日志时间与 DB 时间对不上
+	// loc=UTC 而非 Local: 容器内是 UTC, 混用会让日志时间与 DB 时间对不上。parseTime=True 必须有 (storage.CheckDSN)
 	DBDSN string `env:"AKASHA_DB_DSN,required,notEmpty"`
 }
 
@@ -166,10 +166,17 @@ type Database struct {
 // 才不削弱它。openssl rand -hex 32 产出 64 个字符, 远高于此线。
 const minPairwiseSaltBytes = 32
 
+// 一次联邦往返的有效期最短与最长: 短于一分钟, 在上游输口令的功夫就过期了, 谁都登录不了; 长于一小时多半是单位写错。
+const (
+	minFederationTTL = time.Minute
+	maxFederationTTL = time.Hour
+)
+
 var (
 	errPairwiseSaltTooShort = fmt.Errorf("AKASHA_PAIRWISE_SALT 至少 %d 字节 (生成: openssl rand -hex 32)", minPairwiseSaltBytes)
 	errInvalidIssuer        = errors.New("AKASHA_ISSUER 不合法")
 	errRefreshMaxLifetime   = errors.New("AKASHA_REFRESH_MAX_LIFETIME 必须大于 0")
+	errFederationTTL        = fmt.Errorf("AKASHA_FEDERATION_TTL 要在 %s 到 %s 之间", minFederationTTL, maxFederationTTL)
 	errOperatorName         = errors.New("AKASHA_OPERATOR_NAME 不能只有空白字符, 也不能含控制字符 (不配就整项不写)")
 	errOperatorContactEmail = errors.New("AKASHA_OPERATOR_CONTACT_EMAIL 必须正好是一个邮箱地址, 如 contact@example.com (不带显示名与尖括号)")
 )
@@ -205,6 +212,7 @@ func loadConfigFrom(environ map[string]string) (*Config, error) {
 		validatePairwiseSalt(cfg.PairwiseSalt),
 		validateIssuer(cfg.Issuer),
 		validateRefreshMaxLifetime(cfg.RefreshMaxLifetime),
+		validateFederationTTL(cfg.FederationTTL),
 		validateOperatorName(cfg.OperatorName),
 		validateOperatorContactEmail(cfg.OperatorContactEmail),
 	); err != nil {
@@ -269,6 +277,13 @@ func validateNotBlank(environ map[string]string, spec any) error {
 func validateRefreshMaxLifetime(d time.Duration) error {
 	if d <= 0 {
 		return errRefreshMaxLifetime
+	}
+	return nil
+}
+
+func validateFederationTTL(d time.Duration) error {
+	if d < minFederationTTL || d > maxFederationTTL {
+		return fmt.Errorf("%w, 现在是 %s", errFederationTTL, d)
 	}
 	return nil
 }

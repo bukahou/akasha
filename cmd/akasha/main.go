@@ -321,15 +321,8 @@ func assemble(settings *settings, db *gorm.DB, wire wiring) (*app, error) {
 		MaxSourceKeys:            settings.rateLimits.maxKeys,
 		Resources:                resourceReg,
 		Upstreams:                []federation.OIDCUpstream{google},
-		TTL: op.TTLConfig{
-			IDToken:     cfg.IDTokenTTL,
-			AccessToken: cfg.AccessTokenTTL,
-			Refresh:     cfg.RefreshTTL,
-			AuthCode:    cfg.AuthCodeTTL,
-
-			RefreshMaxLifetime: cfg.RefreshMaxLifetime,
-		},
-		RefreshReuseGrace: cfg.RefreshReuseGrace,
+		TTL:                      tokenTTLs(cfg),
+		RefreshReuseGrace:        cfg.RefreshReuseGrace,
 		// 按 client_id 限流 (核对 secret 之前); 关掉限流时为 nil
 		ClientLimiter: wire.clientLimiter,
 		DefaultLocale: cfg.DefaultLocale,
@@ -475,17 +468,31 @@ type settings struct {
 	clientMetadataPrefixes clientmeta.TrustedPrefixes
 }
 
+// tokenTTLs 各种令牌的时长。取值范围归身份内核判定 (op.TTLConfig.Validate)。
+func tokenTTLs(cfg *config.Config) op.TTLConfig {
+	return op.TTLConfig{
+		IDToken: cfg.IDTokenTTL, AccessToken: cfg.AccessTokenTTL, Refresh: cfg.RefreshTTL,
+		AuthCode: cfg.AuthCodeTTL, RefreshMaxLifetime: cfg.RefreshMaxLifetime,
+	}
+}
+
 // loadSettings 读取并校验启动所需的全部配置, 不连接任何外部依赖。
 //
 // 启动与 validate-config 子命令共用这一个函数, 两边的判据不会分叉。
 // 数据库日志级别的取值归 storage 判定 (它知道 GORM 有哪些级别), 默认页面语言的
-// 取值归 i18n 判定 (它知道支持哪些语言), 公钥集来源的取值归 keys 判定, 限流规则归
+// 取值归 i18n 判定 (它知道支持哪些语言), 公钥集来源的取值归 keys 判定, 令牌的时长归身份内核判定, 限流规则归
 // ratelimit 判定, 可信代理的请求头与网段归 server 判定, 所以在这里与 config 的校验接在
 // 一起, 而不是让 config 另抄一份取值表。
 func loadSettings() (*settings, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return nil, err
+	}
+	if err := storage.CheckDSN(cfg.DBDSN); err != nil {
+		return nil, fmt.Errorf("AKASHA_DB_DSN: %w", err)
+	}
+	if err := tokenTTLs(cfg).Validate(); err != nil {
+		return nil, fmt.Errorf("令牌的时长不对 (AKASHA_ID_TOKEN_TTL、AKASHA_ACCESS_TOKEN_TTL、AKASHA_REFRESH_TTL、AKASHA_AUTH_CODE_TTL、AKASHA_REFRESH_MAX_LIFETIME): %w", err)
 	}
 	level, err := storage.ParseLogLevel(cfg.DBLogLevel)
 	if err != nil {

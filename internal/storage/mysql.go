@@ -76,8 +76,28 @@ const (
 	connMaxIdleTime = 2 * time.Minute
 )
 
+var (
+	errBadDSN      = errors.New("连接串解析不了 (形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC)")
+	errNoParseTime = errors.New("连接串缺 parseTime=True: 没有它读不出时刻, 能启动, 但每一次换令牌都会失败")
+)
+
+// CheckDSN 连接串写得对不对 (不连接)。错误信息里没有连接串的内容: 里面有口令。
+func CheckDSN(dsn string) error {
+	dialector, ok := mysql.Open(dsn).(*mysql.Dialector)
+	if !ok || dialector.DSNConfig == nil {
+		return errBadDSN
+	}
+	if !dialector.DSNConfig.ParseTime {
+		return errNoParseTime
+	}
+	return nil
+}
+
 // OpenMySQL 建立连接池并装上日志桥接。失败即返回 error 让调用方 fail-fast。
 func OpenMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
+	if err := CheckDSN(dsn); err != nil {
+		return nil, err
+	}
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: newGormLogger(logLevel)})
 	if err != nil {
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
