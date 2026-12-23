@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
@@ -73,7 +74,8 @@ func (m *MCPAccess) Disconnect(ctx context.Context, userID account.UserID, progr
 	return m.consents.Revoke(ctx, m.log(), m.events, m.records, userID, programID, m.server.URI)
 }
 
-// DisconnectAll 断开 userID 的全部程序 (同一套表里别的 MCP 地址的也在内)。可以重复调; 返回错误时已断开的不会恢复, 再调一次接着做。
+// DisconnectAll 断开 userID 的全部程序 (同一套表里别的 MCP 地址的也在内)。可以重复调; 返回错误时已断开的不会恢复, 再调一次接着做;
+// 返回 nil 时他名下的令牌一张都不能用了。
 //
 // 用户改口令、找回口令成功之后要调它: 库不知道口令改了。漏了这一步, 借着旧口令连上来的程序赶不走。先退出其他登录, 再调它:
 // 反过来的话, 拿着旧登录的人可以在两步之间再点一次允许。每个程序各有时限, 连着很多个、存储又卡住时加在一起会比较久。
@@ -98,7 +100,11 @@ func (m *MCPAccess) DisconnectAll(ctx context.Context, userID account.UserID) er
 		done[k] = true
 		errs = append(errs, m.consents.Revoke(ctx, m.log(), m.events, m.records, userID, k.program, k.resource))
 	}
-	return errors.Join(errs...)
+	// 最后把他名下的整个作废一次: 上一回断开到最后一步才出错的程序, 允许已经收回、不在上面的名单里, 夹在中间签出的令牌只有这里收得到
+	expiring, stop := detached(ctx)
+	defer stop()
+	_, err = m.records.ExpireUser(expiring, userID, op.EndedAt)
+	return errors.Join(append(errs, err)...)
 }
 
 // EraseUser 注销: 删掉 userID 的全部连接与允许的记录。可以重复调。先停用账号再调: 停用之后程序的调用与续期都会被拒, 不会在

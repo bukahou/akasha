@@ -187,23 +187,30 @@ func (m *MemoryRecords) ExpireRefresh(_ context.Context, tokenHash string, at ti
 	return m.expire(rt, at), nil
 }
 
-// ExpireGrant 对应两条 UPDATE ... SET expires_at = ? (未兑换的授权码与 refresh)。
+// ExpireGrant 见 GrantRecords。
 func (m *MemoryRecords) ExpireGrant(_ context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error) {
+	return m.expireGrants(now, func(user account.UserID, client, res string) bool {
+		return user == userID && client == clientID && res == resource
+	}), nil
+}
+
+// expireGrants which 说的那些授权在 now 过期, 返回 refresh 的条数; 对应两条 UPDATE ... SET expires_at = ? (未兑换的授权码与 refresh)。
+func (m *MemoryRecords) expireGrants(now time.Time, which func(user account.UserID, client, resource string) bool) int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	at := now.Truncate(time.Second)
 	for _, ac := range m.codes {
-		if ac.UserID == userID && ac.ClientID == clientID && ac.Resource == resource && !ac.Consumed && ac.ExpiresAt.After(at) {
+		if which(ac.UserID, ac.ClientID, ac.Resource) && !ac.Consumed && ac.ExpiresAt.After(at) {
 			ac.ExpiresAt = at
 		}
 	}
 	var n int64
 	for _, rt := range m.refreshes {
-		if rt.UserID == userID && rt.ClientID == clientID && rt.Resource == resource {
+		if which(rt.UserID, rt.ClientID, rt.Resource) {
 			n += m.expire(rt, at)
 		}
 	}
-	return n, nil
+	return n
 }
 
 // PurgeExpired 对应三条 DELETE (refresh 按有没有链的起点分两条)。

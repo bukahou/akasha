@@ -169,3 +169,95 @@ func TestDisconnect_最后一步出错(t *testing.T) {
 		t.Errorf("断开之后续期: %d", status)
 	}
 }
+
+// issuingMeanwhile 收回同意的前一刻, 程序借着还有效的同意又换到了一张令牌。
+type issuingMeanwhile struct {
+	store.MCPRecords
+	issue *func()
+}
+
+func (r issuingMeanwhile) RevokeActive(ctx context.Context, u account.UserID, client, resource string, at time.Time) ([]int64, error) {
+	if issue := *r.issue; issue != nil {
+		*r.issue = nil
+		issue()
+	}
+	return r.MCPRecords.RevokeActive(ctx, u, client, resource, at)
+}
+
+// 断开全部的最后一步出错, 而那之前程序又换到了一张令牌: 再调一次时这个程序已经不在还管用的允许里, 也要把那一张收掉才能返回成功。
+func TestDisconnectAll_最后一步出错再来一次(t *testing.T) {
+	ctx := context.Background()
+	calls, issue := 0, func() {}
+	w := newWorld(t, func(c *mcpaccess.Config) {
+		c.Records = issuingMeanwhile{lastStepFails{failingExpireUser{c.Records, &calls}, &calls}, &issue}
+	})
+	w.connect("alice", programURL, webCallback)
+	var late tokenResponse
+	issue = func() {
+		c := w.continueAs(w.parkedHandle(authorizeQuery(programURL, webCallback)), "alice")
+		if c.RedirectURL == "" {
+			t.Fatal("同意还在, 不该再问")
+		}
+		_, late = w.post("/connect/token", codeForm(programURL, webCallback, w.callbackParams(c.RedirectURL, webCallback).Get("code")))
+	}
+	if err := w.m.DisconnectAll(ctx, "alice"); err == nil {
+		t.Fatal("最后一步没做成, 应返回错误")
+	}
+	w.mustCaller(late.AccessToken) // 没断干净的正是这一张
+	if err := w.m.DisconnectAll(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	w.mustReject(late.AccessToken, mcpaccess.ErrInvalidToken, "断开全部返回成功之后")
+	if status, _ := w.refresh(programURL, late.RefreshToken); status != http.StatusBadRequest {
+		t.Errorf("断开全部返回成功之后续期: %d", status)
+	}
+}
+
+// failingExpireUser 同一回里数据库还没恢复: 作废整个用户的那一步也出错 (下一回照常)。
+type failingExpireUser struct {
+	store.MCPRecords
+	calls *int
+}
+
+func (r failingExpireUser) ExpireUser(ctx context.Context, u account.UserID, at time.Time) (int64, error) {
+	if *r.calls == 2 {
+		*r.calls++
+		return 0, errors.New("数据库断了")
+	}
+	return r.MCPRecords.ExpireUser(ctx, u, at)
+}
+
+// canceledAccounts 请求已经取消时查不出账号 (存在数据库里的账号就是这样)。
+type canceledAccounts struct{ mcpaccess.Accounts }
+
+func (a canceledAccounts) AccountUsable(ctx context.Context, id account.UserID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return a.Accounts.AccountUsable(ctx, id)
+}
+
+// 记下允许的同时账号注销, 用户又正好关掉了页面: 照样要把刚记下的收回。
+func TestAllow_同时注销又关掉页面(t *testing.T) {
+	w := newWorld(t)
+	ctx, closePage := context.WithCancel(context.Background())
+	defer closePage()
+	leaving := w.sharing(func(c *mcpaccess.Config) {
+		c.Accounts = canceledAccounts{c.Accounts}
+		c.Records = leavingRecords{c.Records, func() {
+			w.acc.set("alice", false, nil)
+			if err := w.m.EraseUser(ctx, "alice"); err != nil {
+				t.Error(err)
+			}
+			closePage()
+		}}
+	})
+	p := leaving.prompt(authorizeQuery(programURL, webCallback), "alice")
+	if d, err := leaving.m.Allow(ctx, p.Ticket, "alice"); err == nil && leaving.callbackParams(d.RedirectURL, webCallback).Get("code") != "" {
+		t.Errorf("账号没了却签了授权码: %+v", d)
+	}
+	w.acc.set("alice", true, nil) // 同一个编号给了新用户
+	if list, _ := w.m.Connections(context.Background(), "alice"); len(list) != 0 {
+		t.Errorf("新用户名下已经有连接: %+v", list)
+	}
+}

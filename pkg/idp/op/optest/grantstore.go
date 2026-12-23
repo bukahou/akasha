@@ -537,7 +537,7 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		e.MustConsumeRefresh(t, b, "另一张家族标识为空的 refresh")
 	})
 
-	t.Run("pairwise: 登记后可反查, 重复登记不报错, 查不到返回空", func(t *testing.T) {
+	t.Run("pairwise: 登记后可反查, 重复登记不报错且后登记的为准, 查不到返回空", func(t *testing.T) {
 		e := newEnv(t)
 		const sub = "0000000000000000000000000000000000000000000000000000000000000001"
 		for i := range 2 {
@@ -547,6 +547,12 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		}
 		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != e.Users[1] {
 			t.Errorf("反查得到 (%q, %v), 期望 (%q, nil)", got, err, e.Users[1])
+		}
+		if err := e.Store.RecordPairwiseSub(ctx, e.Tag, sub, e.Users[0]); err != nil {
+			t.Fatalf("换了用户再登记失败: %v", err)
+		}
+		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != e.Users[0] {
+			t.Errorf("换了用户再登记之后反查得到 (%q, %v), 期望后登记的 (%q, nil)", got, err, e.Users[0])
 		}
 		if got, err := e.Store.LookupPairwiseSub(ctx, e.Tag, "never-recorded"); err != nil || got != "" {
 			t.Errorf("查不到时得到 (%q, %v), 期望 (\"\", nil)", got, err)

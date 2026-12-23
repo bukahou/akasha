@@ -46,7 +46,7 @@ func (m *MCPAccess) Register(mux *http.ServeMux) {
 }
 
 // RegisterIssuer 挂上签发方的: <Mount>/authorize、<Mount>/token、<Mount>/revoke 与 /.well-known/oauth-authorization-server。
-// 除了授权端点, 其余三处任何网页都可以调 (都不靠 cookie 认证), 应用不用在外面加跨源的响应头。
+// 除了授权端点, 其余三处任何网页都可以调 (都不靠 cookie 认证), 应用不用在外面加跨源的响应头; 要挂在整站的跨站防护外面 (见包说明)。
 func (m *MCPAccess) RegisterIssuer(mux *http.ServeMux) { m.handler.Register(mux) }
 
 // RegisterResourceMetadata 挂上 MCP 地址的说明文件: /.well-known/oauth-protected-resource<MCP 地址的路径> 与根下的那一处。

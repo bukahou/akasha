@@ -26,8 +26,12 @@
 //	go access.Run(ctx)   // 清理过期的记录
 //
 // NewMCPAccess 不访问网络、不读写存储。/.well-known/ 要能路由到应用; 前端与后端分开部署的要单独加一条规则。签发方与 MCP 地址
-// 不在同一个主机名时, 用 RegisterIssuer 与 RegisterResourceMetadata 分开挂。网页里的程序要跨源调这几处与 MCP 地址, 需要的响应头
-// 由库加; 能调 MCP 地址的来源要列在 Server.AllowedOrigins 里。
+// 不在同一个主机名时, 用 RegisterIssuer 与 RegisterResourceMetadata 分开挂。
+//
+// 网页里的程序要跨源调这几处与 MCP 地址: 需要的响应头由库加, 能调 MCP 地址的来源要列在 Server.AllowedOrigins 里。
+// 应用给整个网站包了跨站防护 (http.CrossOriginProtection 一类) 的, 上面挂的这几处与 MCP 地址要放在它【外面】: 它们不靠 cookie, 而它把
+// 别的网站来的 POST 一律拒掉 —— 浏览器先问的那一次 (OPTIONS) 却通过, 看着像令牌不对。应用自己的两个页面与三个表单留在里面。
+// 应用自己在外层回的 (例如限流的 429) 不带跨源的响应头, 网页里的程序读不到是什么原因。
 //
 // # MCP 服务 (应用自己写, 用现成的开发包)
 //

@@ -161,7 +161,9 @@ func (m *MCPAccess) Allow(ctx context.Context, allowTicket string, userID accoun
 // keepOnlyIfUsable 记下允许之后再看一次账号: 上一次核对与记下之间账号可能刚好注销, 那时注销已经删过一遍, 刚记下的这一行没有谁
 // 再来删。编号以后给了别人的话, 程序再来连接就不会问那个人。不能用了就收回它。
 func (m *MCPAccess) keepOnlyIfUsable(ctx context.Context, userID account.UserID, p *consent.Prompt) error {
-	usable, err := m.accounts.AccountUsable(ctx, userID)
+	checking, cancel := detached(ctx) // 用户这时关掉页面, 也要查完
+	defer cancel()
+	usable, err := m.accounts.AccountUsable(checking, userID)
 	if err != nil || usable {
 		return err
 	}
@@ -171,7 +173,8 @@ func (m *MCPAccess) keepOnlyIfUsable(ctx context.Context, userID account.UserID,
 	return errAccountLeft
 }
 
-// Deny 用户点了拒绝: 核对凭证是给 userID 的, 把 access_denied 送回程序。在允许页上停了多久都算数。
+// Deny 用户点了拒绝: 核对凭证是给 userID 的, 把 access_denied 送回程序。在允许页上停过了 5 分钟也算数, 只要整个请求还没过期
+// (Lifetimes.Request)。
 func (m *MCPAccess) Deny(ctx context.Context, allowTicket string, userID account.UserID) (*Decision, error) {
 	_, next, err := m.openTicket(ctx, allowTicket, userID)
 	if err != nil {

@@ -37,6 +37,9 @@ type MCPRecords interface {
 
 	// ClientExpirer 作废一个程序名下的全部 (它的说明文件写的是别的网址时)
 	op.ClientExpirer
+	// ExpireUser 断开这个用户的全部程序时最后调一次: 他名下 (不论哪个程序、哪个 MCP 地址) 还有效的授权码与 refresh 在 now 过期,
+	// 访问令牌一起作废, 在一个事务里; 返回 refresh 的条数。允许的记录不动。
+	ExpireUser(ctx context.Context, userID account.UserID, now time.Time) (int64, error)
 	// EraseUser 注销: 删掉这个用户的全部授权码、refresh、访问令牌与允许的记录 (含已撤销的), 在一个事务里。没有行时返回 nil;
 	// 编号为空时返回错误, 什么都不删。
 	EraseUser(ctx context.Context, userID account.UserID) error

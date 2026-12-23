@@ -164,6 +164,11 @@ func (r *MCPRecords) PurgeExpired(ctx context.Context, before op.PurgeCutoffs) (
 	return r.grants.PurgeExpired(ctx, before)
 }
 
+// ExpireUser 与 ExpireGrant 同一个事务, 只是按用户挑。
+func (r *MCPRecords) ExpireUser(ctx context.Context, userID account.UserID, now time.Time) (int64, error) {
+	return r.expireGrants(ctx, unixFloor(now), "user_id = ?", string(userID))
+}
+
 // EraseUser 授权码、refresh (连同访问令牌) 与允许的记录; 停车的请求还不知道是谁的, 自己会过期。
 func (r *MCPRecords) EraseUser(ctx context.Context, userID account.UserID) error {
 	return r.eraseUser(ctx, userID)

@@ -429,6 +429,52 @@ func runMCPPrograms(t *testing.T, newEnv NewMCPEnv) {
 		}
 	})
 
+	t.Run("ExpireUser: 这个用户名下的全部作废, 不论哪个程序、哪个 MCP 地址; 允许的记录与别人的不动", func(t *testing.T) {
+		e := newEnv(t)
+		if _, err := e.Records.ExpireUser(ctx, e.Users[0], op.EndedAt); err != nil { // 同一个库上别的用例留下的, 不算进下面的条数
+			t.Fatal(err)
+		}
+		grants := []mcpGrant{
+			{user: e.Users[0], client: "-a", resource: mcpResource, family: "a"},
+			{user: e.Users[0], client: "-b", resource: mcpResource + "/other", family: "b"},
+			{user: e.Users[1], client: "-a", resource: mcpResource, family: "c"},
+		}
+		for _, g := range grants {
+			e.connect(t, g, g.family)
+			e.code(t, g, "pending-"+g.family)
+			if err := e.Records.InsertNamed(ctx, &consent.Record{UserID: g.user, ClientID: e.Tag + g.client, Resource: g.resource, CreatedAt: thisSecond()}, "x"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.rotate(t, grants[0], "a", "a2") // 换掉的那一张上的访问令牌也算
+		if n, err := e.Records.ExpireUser(ctx, e.Users[0], op.EndedAt); err != nil || n != 2 {
+			t.Fatalf("返回 %d (%v), 期望 2 张 refresh", n, err)
+		}
+		for _, name := range []string{"a", "a2", "b"} {
+			if e.accessLive(t, name) {
+				t.Errorf("访问令牌 %s 还有效", name)
+			}
+		}
+		if e.refreshLive(t, "a2") || e.refreshLive(t, "b") {
+			t.Error("refresh 还有效")
+		}
+		for name, live := range map[string]bool{"a": false, "b": false, "c": true} {
+			ac, err := e.Records.FindCode(ctx, e.hash("code-pending-"+name))
+			if err != nil || ac == nil || ac.ExpiresAt.After(time.Now()) != live {
+				t.Errorf("授权码 %s: %+v (%v), 期望有效 = %v", name, ac, err, live)
+			}
+		}
+		if !e.accessLive(t, "c") || !e.refreshLive(t, "c") {
+			t.Error("波及了别人")
+		}
+		if recs, err := e.Records.ListActive(ctx, e.Users[0]); err != nil || countTagged(recs, e.Tag) != 2 {
+			t.Errorf("允许的记录剩 %d 条 (%v), 期望 2", countTagged(recs, e.Tag), err)
+		}
+		if n, err := e.Records.ExpireUser(ctx, e.Users[0], op.EndedAt); err != nil || n != 0 {
+			t.Errorf("再来一次: %d (%v), 期望 0", n, err)
+		}
+	})
+
 	t.Run("EraseUser: 这个用户的全清掉, 别人的不动; 可重复; 空编号拒绝", func(t *testing.T) {
 		e := newEnv(t)
 		for i, u := range e.Users[:2] {

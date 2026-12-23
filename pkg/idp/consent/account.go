@@ -247,7 +247,7 @@ func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Obs
 			"resource", resource, "tokens_expired", expired)
 	}
 	if err == nil || len(ids) > 0 {
-		// 同意已经收回、最后一步没做成的也要通知: 再来一次时没有同意可收了, 那一次不会通知
+		// 同意已经收回、最后一步没做成的也要通知: 再来一次时没有同意可收了, 只有又作废了夹在中间签出的 refresh 才会再通知一次
 		audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
 	}
 	return err

@@ -121,7 +121,8 @@ var connectRule = ratelimit.Rule{Rate: 1, Burst: 60}
 
 const maxTrackedSources = 10000
 
-// routes 程序直接调的 (MCP 地址、签发的端点、说明文件) 在外层; 其余是登录那一半的路由, 加上这个包的两个页面。
+// routes 程序直接调的 (MCP 地址、签发的端点、说明文件) 在外层, 不经过登录那一半的跨站防护 (http.CrossOriginProtection): 它们不靠 cookie, 而
+// 那一层会拒掉网页里的程序的 POST。其余是登录那一半的路由, 加上这个包的两个页面。
 func (a *App) routes() (http.Handler, error) {
 	limiter, err := ratelimit.NewMemory(connectRule, maxTrackedSources)
 	if err != nil {

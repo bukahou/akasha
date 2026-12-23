@@ -83,21 +83,12 @@ func (m *MemoryRecords) FindAccessTokenByRefresh(_ context.Context, refreshHash 
 
 // ExpireClient 见 ClientExpirer。
 func (m *MemoryRecords) ExpireClient(_ context.Context, clientID string, now time.Time) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	at := now.Truncate(time.Second)
-	for _, ac := range m.codes {
-		if ac.ClientID == clientID && !ac.Consumed && ac.ExpiresAt.After(at) {
-			ac.ExpiresAt = at
-		}
-	}
-	var n int64
-	for _, rt := range m.refreshes {
-		if rt.ClientID == clientID {
-			n += m.expire(rt, at)
-		}
-	}
-	return n, nil
+	return m.expireGrants(now, func(_ account.UserID, client, _ string) bool { return client == clientID }), nil
+}
+
+// ExpireUser 这个用户名下的全部授权 (不论哪个客户端、哪个资源) 在 now 过期, 登记着的访问令牌一起作废; 返回 refresh 的条数。
+func (m *MemoryRecords) ExpireUser(_ context.Context, userID account.UserID, now time.Time) (int64, error) {
+	return m.expireGrants(now, func(user account.UserID, _, _ string) bool { return user == userID }), nil
 }
 
 // LastIssuedAt 这个用户名下每个客户端最近一次签出 resource 的访问令牌 (兑换或续期) 的时刻; 键是 client_id。

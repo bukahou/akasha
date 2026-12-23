@@ -195,3 +195,17 @@ func TestProtect_压缩与分块的正文(t *testing.T) {
 		t.Errorf("写进去了 %d 条", n)
 	}
 }
+
+// 网页里的程序从别的网站来换令牌: 不能被登录那一半的跨站防护拦下 (拦下的回应没有跨源的头, 网页也读不到为什么)。
+func TestRoutes_网页里的程序换令牌(t *testing.T) {
+	ta := newTestApp(t)
+	r := httptest.NewRequest(http.MethodPost, "/connect/token", strings.NewReader("grant_type=refresh_token&refresh_token=x&client_id=x"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "https://inspector.example.test")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	ta.app.Handler().ServeHTTP(w, r)
+	if w.Code == http.StatusForbidden || w.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(w.Body.String(), "invalid_") {
+		t.Errorf("%d %v %s, 期望令牌端点自己的错误", w.Code, w.Header(), w.Body.String())
+	}
+}
