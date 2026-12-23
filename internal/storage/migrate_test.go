@@ -134,6 +134,17 @@ func TestMigrate_排序规则不区分大小写的空库(t *testing.T) {
 	}
 }
 
+func TestCaseSensitive(t *testing.T) {
+	for collation, want := range map[string]bool{
+		"utf8mb4_bin": true, "utf8mb4_0900_bin": true, "utf8mb4_0900_as_cs": true, "utf8mb4_ja_0900_as_cs_ks": true, "latin1_general_cs": true,
+		"utf8mb4_0900_ai_ci": false, "utf8mb4_general_ci": false, "utf8mb4_cs_0900_ai_ci": false, "utf8mb4_ja_0900_as_cs": true, "": false,
+	} {
+		if got := storage.CaseSensitive(collation); got != want {
+			t.Errorf("%q: %v, 期望 %v", collation, got, want)
+		}
+	}
+}
+
 // TestMigrate_已有表的库只登记基线 引入迁移之前就在用的库: 表都在, 没有版本表。
 // up 对基线只登记版本, 不动已有的表和数据; 之后的迁移照常执行。
 func TestMigrate_已有表的库只登记基线(t *testing.T) {

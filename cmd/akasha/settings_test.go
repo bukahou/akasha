@@ -81,10 +81,16 @@ func TestLoadSettings_连接串(t *testing.T) {
 		"parseTime 关着":  "someone:placeholder-pw@tcp(127.0.0.1:3306)/akasha?parseTime=false",
 		"解析不了":          "someone:placeholder-pw@127.0.0.1:3306/akasha?parseTime=True",
 		"漏了斜杠, 没有库名那一段": "someone:placeholder-pw@tcp(127.0.0.1:3306)?parseTime=True",
+		"写错的参数在后面":      "someone:placeholder-pw@tcp(127.0.0.1:3306)/akasha?parseTime=True&timeout=abc",
+		"写错的参数在前面":      "someone:placeholder-pw@tcp(127.0.0.1:3306)/akasha?loc=Nowhere&parseTime=True",
 	} {
 		t.Setenv("AKASHA_DB_DSN", dsn)
-		if _, err := loadSettings(); err == nil || !strings.Contains(err.Error(), "AKASHA_DB_DSN") || strings.Contains(err.Error(), "placeholder-pw") {
+		_, err := loadSettings()
+		if err == nil || !strings.Contains(err.Error(), "AKASHA_DB_DSN") || strings.Contains(err.Error(), "placeholder-pw") {
 			t.Errorf("%s: %v", name, err)
+		}
+		if strings.HasPrefix(name, "写错的参数") && err != nil && strings.Contains(err.Error(), "缺 parseTime") {
+			t.Errorf("%s: 写了 parseTime, 却说没写: %v", name, err)
 		}
 	}
 }

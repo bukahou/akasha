@@ -11,6 +11,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -77,28 +78,66 @@ const (
 )
 
 var (
-	errBadDSN      = errors.New("连接串解析不了 (形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC)")
+	errBadDSN      = errors.New("连接串解析不了, 或后面的参数有写错的 (形如 user:pass@tcp(host:3306)/akasha?charset=utf8mb4&parseTime=True&loc=UTC)")
 	errNoParseTime = errors.New("连接串缺 parseTime=True: 没有它读不出时刻, 能启动, 但每一次换令牌都会失败")
 )
 
 // CheckDSN 连接串写得对不对 (不连接)。错误信息里没有连接串的内容: 里面有口令。
 func CheckDSN(dsn string) error {
+	_, err := parseDSN(dsn)
+	return err
+}
+
+func parseDSN(dsn string) (*mysql.Dialector, error) {
+	// 先让驱动自己解析一遍 (sql.Open 不连接): GORM 的 mysql.Open 丢掉解析的错误, 交回解析到一半的结果 —— 写错的参数看不出来,
+	// 或者被说成是排在它后面的 parseTime 没写
+	parsed, err := sql.Open(mysql.DefaultDriverName, dsn)
+	if err != nil {
+		return nil, errBadDSN
+	}
+	_ = parsed.Close() // 没有连接过, 没有可关错的
 	dialector, ok := mysql.Open(dsn).(*mysql.Dialector)
 	if !ok || dialector.DSNConfig == nil {
-		return errBadDSN
+		return nil, errBadDSN
 	}
 	if !dialector.DSNConfig.ParseTime {
-		return errNoParseTime
+		return nil, errNoParseTime
 	}
-	return nil
+	return dialector, nil
+}
+
+// serviceReadTimeout 服务等数据库回一句话最多等多久。
+//
+// 别的语句随请求的 ctx 取消, 提交事务 (COMMIT) 不会: database/sql 与驱动在那一步都不看 ctx, 连接卡住 (不断开、也不回话)
+// 时一直等下去, 而每一次写都有这一步。比一个请求的时限与写响应的时限都短 (见 server 包): 卡在提交上的那个请求还来得及回 500。
+// 最慢的单条语句是分批清理里的一批, 远用不到这么久。
+const serviceReadTimeout = 20 * time.Second
+
+// OpenServiceMySQL 同 OpenMySQL, 另加上等数据库回话的时限 (连接串里写了 readTimeout 的照它的)。只给一直开着的服务用:
+// 迁移里建索引一类的语句可以跑很久, 命令行里卡住了人看得见。
+func OpenServiceMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
+	dialector, err := parseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if dialector.DSNConfig.ReadTimeout == 0 {
+		dialector.DSNConfig.ReadTimeout = serviceReadTimeout
+		dialector.DSN = dialector.DSNConfig.FormatDSN()
+	}
+	return openPool(dialector, logLevel)
 }
 
 // OpenMySQL 建立连接池并装上日志桥接。失败即返回 error 让调用方 fail-fast。
 func OpenMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
-	if err := CheckDSN(dsn); err != nil {
+	dialector, err := parseDSN(dsn)
+	if err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: newGormLogger(logLevel)})
+	return openPool(dialector, logLevel)
+}
+
+func openPool(dialector *mysql.Dialector, logLevel LogLevel) (*gorm.DB, error) {
+	db, err := gorm.Open(dialector, &gorm.Config{Logger: newGormLogger(logLevel)})
 	if err != nil {
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
 	}

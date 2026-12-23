@@ -152,10 +152,16 @@ func checkCollation(ctx context.Context, db *gorm.DB) error {
 		Scan(&collation).Error; err != nil {
 		return fmt.Errorf("读取库的排序规则失败: %w", err)
 	}
-	if strings.HasSuffix(collation, "_bin") || strings.HasSuffix(collation, "_cs") {
+	if caseSensitive(collation) {
 		return nil
 	}
 	return fmt.Errorf("%w, 现在是 %s。库还是空的: 执行 ALTER DATABASE 库名 COLLATE utf8mb4_bin 之后再来一次", ErrCollation, collation)
+}
+
+// caseSensitive 按名字判断排序规则区不区分大小写。_cs 不一定在末尾 (utf8mb4_ja_0900_as_cs_ks); 只找 _cs_ 又会认错捷克语的
+// (utf8mb4_cs_0900_ai_ci, 不区分)。
+func caseSensitive(collation string) bool {
+	return strings.HasSuffix(collation, "_bin") || strings.HasSuffix(collation, "_cs") || strings.Contains(collation, "_as_cs_")
 }
 
 // MigrateUp 依次执行全部未执行的迁移, 返回本次执行了哪些。已全部执行时什么都不做。

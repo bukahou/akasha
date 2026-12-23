@@ -36,7 +36,7 @@ const (
 	// janitorInterval 清理间隔。这不是一个需要及时的任务, 一小时一次即可。
 	janitorInterval = time.Hour
 	// purgeTimeout 一轮清理最多做多久。没有它, 数据库连接卡住 (不断开、也不回话) 时清理会一直停在那一条语句上,
-	// 之后的每一轮都不再跑, 也没有日志。没删完的下一轮接着删
+	// 之后的每一轮都不再跑, 也没有日志。没删完的下一轮接着删。提交事务那一步不看 ctx, 要靠驱动的读时限 (见 sqlstore 的包说明)
 	purgeTimeout = 10 * time.Minute
 )
 
