@@ -84,10 +84,8 @@ func TestDisconnectAll(t *testing.T) {
 	w := newWorld(t)
 	a, b := w.connect("alice", programURL, webCallback), w.connect("alice", desktopURL, "http://localhost:1/callback")
 	again, other := w.connect("alice", desktopURL, "http://localhost:2/callback"), w.connect("bob", programURL, webCallback)
-	for range 2 {
-		if err := w.m.DisconnectAll(ctx, "alice"); err != nil {
-			t.Fatal(err)
-		}
+	if err := w.m.DisconnectAll(ctx, "alice"); err != nil {
+		t.Fatal(err)
 	}
 	for i, ts := range []tokenResponse{a, b, again} {
 		w.mustReject(ts.AccessToken, mcpaccess.ErrInvalidToken, fmt.Sprintf("第 %d 个", i))
@@ -102,7 +100,10 @@ func TestDisconnectAll(t *testing.T) {
 	if revoked != 2 {
 		t.Errorf("每个程序一个事件: %d", revoked)
 	}
-	// 断开之后重新连接, 要重新点允许; 最近使用从这一次算起
+	if err := w.m.DisconnectAll(ctx, "alice"); err != nil {
+		t.Errorf("再调一次: %v", err)
+	}
+	// 断开之后重新连接, 要重新点允许
 	if p := w.prompt(authorizeQuery(programURL, webCallback), "alice"); p.Ticket == "" {
 		t.Error("应重新问")
 	}
