@@ -208,6 +208,10 @@ func TestFindByEmail(t *testing.T) {
 	if !slices.Equal(got[0].Providers, []string{"testprovider"}) || got[0].Status != storage.StatusActive {
 		t.Errorf("列出的内容 = %+v", got[0])
 	}
+	// 本人来信写的大小写与上游给的不同, 也要找得到
+	if other, err := storage.NewAccountAdmin(db).FindByEmail(t.Context(), "Shared@Example.TEST"); err != nil || len(other) != 2 {
+		t.Errorf("大小写不同: %+v, %v", other, err)
+	}
 	if none, err := storage.NewAccountAdmin(db).FindByEmail(t.Context(), "nobody@example.test"); err != nil || len(none) != 0 {
 		t.Errorf("没有的邮箱: %+v, %v", none, err)
 	}

@@ -59,10 +59,11 @@ type AccountAdmin struct {
 func NewAccountAdmin(db *gorm.DB) *AccountAdmin { return &AccountAdmin{db: db} }
 
 // FindByEmail 只读: 邮箱等于 email 的账号。邮箱不是身份键 (不同上游的两个账号可以相同),
-// 所以可能有多个, 也可能一个都没有。
+// 所以可能有多个, 也可能一个都没有。不分大小写: 本人来信写的大小写, 常与上游给的不同,
+// 查不到会被当成「没有这个人」。这里只是列出来给人核对, 多列出一个不要紧。
 func (a *AccountAdmin) FindByEmail(ctx context.Context, email string) ([]AccountSummary, error) {
 	var users []userRow
-	if err := a.db.WithContext(ctx).Where("email = ?", email).Order("id").Find(&users).Error; err != nil {
+	if err := a.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", email).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
 	out := make([]AccountSummary, 0, len(users))

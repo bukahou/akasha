@@ -10,6 +10,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
 // GrantStore op.GrantRecords 与 op.PairwiseSubStore 的 GORM 实现: auth_codes / refresh_tokens
@@ -185,7 +186,7 @@ func (r *GrantStore) ExpireClient(ctx context.Context, clientID string, now time
 // 先授权码、后 refresh: 正在兑换的那张授权码上有行锁, 等到它时兑换已经提交, 接着扫 refresh 就看得见它登记的那一张。
 //
 // 过期时刻截到秒: 列只存到秒, 带小数写进去会被进位成下一秒, 那一秒里凭证还算有效。
-// 过期的行照常由 op.Janitor 在保留期后清掉。
+// 过期的行照常由 op.Janitor 清掉: refresh 留到整条链结束; at 是 Unix 0 时的授权码早已过了保留期, 下一轮就删。
 func (r *GrantStore) expireGrants(ctx context.Context, now time.Time, which func(q *gorm.DB) *gorm.DB) (int64, error) {
 	at := now.Truncate(time.Second)
 	var expired int64
@@ -212,9 +213,9 @@ func whereResource(q *gorm.DB, resource string) *gorm.DB {
 	return q.Where("resource = ?", resource)
 }
 
-// RecordPairwiseSub 登记一条 sub → user 映射 (已存在则忽略)。
+// RecordPairwiseSub 登记一条 sub → user 映射 (已有时改成这个用户, 理由见 op.PairwiseSubStore)。
 //
-// 每次签发 token 时调用。用 INSERT IGNORE 而非"先查后插": 同一用户重复登录会
+// 每次签发 token 时调用。用 ON DUPLICATE KEY UPDATE 而非"先查后插": 同一用户重复登录会
 // 反复走到这里, 先查后插在并发下会撞唯一索引; 交给数据库幂等处理最省事。
 // 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不写。
 func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string, user account.UserID) error {
@@ -222,9 +223,11 @@ func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string
 	if !ok {
 		return errInvalidUserID
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
+	return store.RetryOnDeadlock(func() error {
+		return r.db.WithContext(ctx).
+			Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"user_id"})}).
+			Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
+	})
 }
 
 // LookupPairwiseSub 由 (client_id, sub) 反查用户编号; 查不到返回空串。

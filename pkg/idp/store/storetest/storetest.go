@@ -591,7 +591,7 @@ func runGrantExpiry(t *testing.T, newEnv NewEnv) {
 func runPairwise(t *testing.T, newEnv NewEnv) {
 	ctx := context.Background()
 
-	t.Run("pairwise: 登记后可反查; 重复登记不报错且先登记的为准; 按 client 区分; 查不到返回空", func(t *testing.T) {
+	t.Run("pairwise: 登记后可反查; 重复登记不报错且后登记的为准; 按 client 区分; 查不到返回空", func(t *testing.T) {
 		e := newEnv(t)
 		sub := e.hashOf("sub")
 		for i := range 2 {
@@ -602,8 +602,8 @@ func runPairwise(t *testing.T, newEnv NewEnv) {
 		if err := e.Records.RecordPairwiseSub(ctx, e.Tag, sub, e.Users[1]); err != nil {
 			t.Fatalf("同一 (client, sub) 登记另一个用户时报错: %v", err)
 		}
-		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != e.Users[0] {
-			t.Errorf("反查得到 (%v, %v), 期望 (%v, nil) —— 已有的映射不能被覆盖", got, err, e.Users[0])
+		if got, err := e.Records.LookupPairwiseSub(ctx, e.Tag, sub); err != nil || got != e.Users[1] {
+			t.Errorf("反查得到 (%v, %v), 期望 (%v, nil) —— 同一个人重新建过号, 要指向现在的编号", got, err, e.Users[1])
 		}
 		other := e.Tag + "-b"
 		if err := e.Records.RecordPairwiseSub(ctx, other, sub, e.Users[2]); err != nil {

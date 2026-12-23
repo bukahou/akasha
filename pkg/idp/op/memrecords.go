@@ -233,10 +233,7 @@ func (m *MemoryRecords) PurgeExpired(_ context.Context, before PurgeCutoffs) (co
 func (m *MemoryRecords) RecordPairwiseSub(_ context.Context, clientID, sub string, userID account.UserID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := pairwiseKey{clientID, sub}
-	if _, exists := m.subs[key]; !exists { // uk_client_sub + INSERT IGNORE
-		m.subs[key] = userID
-	}
+	m.subs[pairwiseKey{clientID, sub}] = userID
 	return nil
 }
 

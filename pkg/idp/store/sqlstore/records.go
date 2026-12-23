@@ -216,8 +216,8 @@ func (r *grants) PurgeExpired(ctx context.Context, before op.PurgeCutoffs) (code
 
 // ---- pairwise 映射 ----
 
-// RecordPairwiseSub 已有的映射不覆盖、不报错: 交给数据库 (SQLite 的 ON CONFLICT DO NOTHING、MySQL 的空更新;
-// 先查后插在并发下会撞主键)。
+// RecordPairwiseSub 已有的映射改成这个用户, 不报错 (理由见 op.PairwiseSubStore): 交给数据库一条语句做完, 先查后插在并发下
+// 会撞主键。
 func (r *Records) RecordPairwiseSub(ctx context.Context, clientID, sub string, userID account.UserID) error {
 	if _, err := r.exec(ctx, r.d.recordPairwise, clientID, sub, string(userID), unixFloor(time.Now())); err != nil {
 		return fmt.Errorf("sqlstore: 登记 pairwise 映射: %w", err)
