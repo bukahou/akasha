@@ -1,6 +1,8 @@
 package mcpapp_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io"
 	"log/slog"
 	"net/http"
@@ -144,5 +146,52 @@ func TestNoUpstream_只有本地注册(t *testing.T) {
 	app.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/login", nil))
 	if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, "federation") || strings.Contains(body, "第三方") || !strings.Contains(body, "/register") {
 		t.Errorf("登录页: %d %s", w.Code, body)
+	}
+}
+
+// 正文压缩过的看不懂, 拒绝 (不能放过去让下游解开); 分块传来的照常按内容核对。
+func TestProtect_压缩与分块的正文(t *testing.T) {
+	ta := newTestApp(t)
+	b, id := ta.register("alice")
+	token := ta.newProgram(b, webProgram, webCallback).mustConnect(ta).token()
+	const addCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_note","arguments":{"text":"x"}}}`
+	var packed bytes.Buffer
+	zw := gzip.NewWriter(&packed)
+	if _, err := zw.Write([]byte(addCall)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		body     io.Reader
+		encoding string
+		want     int
+	}{
+		"压缩的":    {&packed, "gzip", http.StatusBadRequest},
+		"分块, 要写": {io.MultiReader(strings.NewReader(addCall[:40]), strings.NewReader(addCall[40:])), "", http.StatusForbidden},
+		"分块, 只读": {io.MultiReader(strings.NewReader(listCall[:40]), strings.NewReader(listCall[40:])), "", http.StatusOK},
+	} {
+		r, err := http.NewRequest(http.MethodPost, ta.srv.URL+mcpapp.MCPPath, c.body) // MultiReader 没有长度: 分块传
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		if c.encoding != "" {
+			r.Header.Set("Content-Encoding", c.encoding)
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("%s: %d, 期望 %d", name, res.StatusCode, c.want)
+		}
+	}
+	if n := ta.count(`SELECT COUNT(*) FROM app_notes WHERE user_id = ?`, string(id)); n != 0 {
+		t.Errorf("写进去了 %d 条", n)
 	}
 }

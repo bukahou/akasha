@@ -1,6 +1,7 @@
 package mcpapp_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -304,12 +305,23 @@ type program struct {
 	trips   []seen
 	// authorizations 走了几次授权
 	authorizations int
+	// expiring 换来的访问令牌都说成马上到期: 开发包下一次调用之前就要续期
+	expiring bool
 }
 
 func (p *program) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := http.DefaultTransport.RoundTrip(r)
 	if err != nil {
 		return nil, err
+	}
+	if p.expiring && strings.HasSuffix(r.URL.Path, "/token") && res.StatusCode == http.StatusOK {
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			return nil, err
+		}
+		_ = res.Body.Close()
+		body = bytes.Replace(body, []byte(`"expires_in":3600`), []byte(`"expires_in":1`), 1)
+		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

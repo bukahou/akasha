@@ -178,3 +178,32 @@ func TestPasswordReplaced_没断干净要告诉用户(t *testing.T) {
 	alice.post("/account/password", url.Values{"current": {password}, "new_password": {"another long password 2"}}).
 		want(t, http.StatusInternalServerError, "还有事没做完", "已连接的程序")
 }
+
+// 访问令牌到期之后, 官方开发包的客户端自己续期接着调 (它续期不带 resource), 不用用户再点一次。
+func TestFlow_开发包自己续期(t *testing.T) {
+	ta := newTestApp(t)
+	b, _ := ta.register("alice")
+	p := ta.newProgram(b, webProgram, webCallback)
+	p.expiring = true
+	p.mustConnect(ta)
+	before := p.token()
+	p.take()
+	for range 3 {
+		p.mustCall("list_notes", nil)
+	}
+	renewed := 0
+	for _, s := range p.take() {
+		switch {
+		case s.path == "/connect/token" && s.status == http.StatusOK:
+			renewed++
+		case s.path == "/mcp" && s.status != http.StatusOK:
+			t.Errorf("调用被拒: %+v", s)
+		}
+	}
+	if renewed == 0 || p.token() == before {
+		t.Errorf("续了 %d 次", renewed)
+	}
+	if p.authorizations != 1 || len(b.prompts) != 1 {
+		t.Errorf("授权了 %d 次, 问了用户 %d 次, 期望都是 1", p.authorizations, len(b.prompts))
+	}
+}
