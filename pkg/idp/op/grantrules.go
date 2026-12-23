@@ -23,6 +23,8 @@ type Grants struct {
 	reuse   RefreshReuse
 	logger  *slog.Logger
 	events  audit.Observer
+	// registered 能登记随机串访问令牌的存储 (与 records 是同一个); nil = 访问令牌是 JWT (见 accesstoken.go)
+	registered AccessTokenRecords
 }
 
 // NewGrants opts 有 WithLogger、WithRefreshReuse 与 WithEvents。
@@ -71,7 +73,12 @@ func (g *Grants) CheckCode(ctx context.Context, code string, verify func(*AuthCo
 // 没标上说明核对之后被别的请求抢先消费了 (或恰好过期), 重查一次定性: 抢先的那一次已经连同它的 refresh 一起
 // 写进去了 (一个动作), 所以这时作废整组不会漏掉它。
 func (g *Grants) SettleCode(ctx context.Context, ac *AuthCode, next *RefreshToken) error {
-	won, err := g.records.ExchangeCode(ctx, ac.CodeHash, time.Now(), next)
+	return g.settleCode(ctx, ac, next, nil)
+}
+
+// settleCode 同 SettleCode, 另在同一个动作里登记随机串访问令牌 access (nil = 没有要登记的)。
+func (g *Grants) settleCode(ctx context.Context, ac *AuthCode, next *RefreshToken, access *AccessToken) error {
+	won, err := g.exchangeCode(ctx, ac.CodeHash, time.Now(), next, access)
 	if err != nil {
 		return err
 	}

@@ -95,33 +95,40 @@ func (g *Grants) deriveNext(presented string) string {
 // 没换上说明核对之后被别的请求抢先换掉了 (或恰好过期), 重查一次定性。抢先的那一次作废旧的与登记新的是一个动作,
 // 所以这时作废整组不会漏掉它登记的那一张。在宽限之内的例外: 抢先登记的就是 next 自己, 两边交出去的是同一张。
 func (g *Grants) SettleRefresh(ctx context.Context, rt, next *RefreshToken) error {
+	_, err := g.settleRefresh(ctx, rt, next, nil)
+	return err
+}
+
+// settleRefresh 同 SettleRefresh, 另在同一个动作里登记随机串访问令牌 access (nil = 没有要登记的)。
+// reused 为 true = 在宽限之内, 什么都没登记: 交出去的是之前登记过的那一张 (连同它的访问令牌)。
+func (g *Grants) settleRefresh(ctx context.Context, rt, next *RefreshToken, access *AccessToken) (reused bool, err error) {
 	if !rt.Revoked {
-		won, err := g.records.RotateRefresh(ctx, rt.TokenHash, time.Now(), next)
+		won, err := g.rotateRefresh(ctx, rt.TokenHash, time.Now(), next, access)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if won {
 			rt.Revoked = true
-			return nil
+			return false, nil
 		}
 		if rt, err = g.findRefresh(ctx, rt.TokenHash); err != nil {
-			return err
+			return false, err
 		}
 		if !rt.Revoked {
-			return errRefreshExpired
+			return false, errRefreshExpired
 		}
 	}
 	if next != nil {
 		live, err := g.successorLive(ctx, rt, next.TokenHash)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if live {
 			g.log().InfoContext(ctx, "重用宽限内又来续期, 交回同一张 refresh", "event", eventRefreshReuseGrace, "client_id", rt.ClientID)
-			return nil
+			return true, nil
 		}
 	}
-	return g.refreshReplayed(ctx, rt)
+	return false, g.refreshReplayed(ctx, rt)
 }
 
 // successorLive 已吊销的 rt 还在不在宽限内, 而且取代它的 (哈希是 nextHash) 就是同一组里现在能用的那一张。

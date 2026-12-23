@@ -19,6 +19,7 @@ type MemoryRecords struct {
 	mu        sync.Mutex
 	codes     map[string]*AuthCode     // 键: code_hash
 	refreshes map[string]*RefreshToken // 键: token_hash
+	accesses  map[string]*AccessToken  // 键: 一起签出的那一张 refresh 的 token_hash (见 memaccess.go)
 	subs      map[pairwiseKey]account.UserID
 	nextID    int64
 }
@@ -32,6 +33,7 @@ func NewMemoryRecords() *MemoryRecords {
 	return &MemoryRecords{
 		codes:     map[string]*AuthCode{},
 		refreshes: map[string]*RefreshToken{},
+		accesses:  map[string]*AccessToken{},
 		subs:      map[pairwiseKey]account.UserID{},
 	}
 }
@@ -69,13 +71,18 @@ func (m *MemoryRecords) FindCode(_ context.Context, codeHash string) (*AuthCode,
 // ExchangeCode 对应一个事务: UPDATE ... SET consumed = 1 WHERE code_hash = ? AND consumed = 0 AND expires_at > ?,
 // 命中了再 INSERT next。整个动作在锁里做完, 所以并发时恰好一个得到 true, 别人看不到只做了一半的样子。
 func (m *MemoryRecords) ExchangeCode(_ context.Context, codeHash string, now time.Time, next *RefreshToken) (bool, error) {
+	return m.exchangeCode(codeHash, now, next, nil)
+}
+
+// exchangeCode access 非 nil 时在同一把锁里一起登记。
+func (m *MemoryRecords) exchangeCode(codeHash string, now time.Time, next *RefreshToken, access *AccessToken) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ac, ok := m.codes[codeHash]
 	if !ok || ac.Consumed || !ac.ExpiresAt.After(now) {
 		return false, nil
 	}
-	if err := m.insertRefresh(next); err != nil {
+	if err := m.insertIssued(next, access); err != nil {
 		return false, err
 	}
 	ac.Consumed = true
@@ -112,13 +119,18 @@ func (m *MemoryRecords) FindRefresh(_ context.Context, tokenHash string) (*Refre
 // RotateRefresh 对应一个事务: UPDATE ... SET revoked = 1, replaced_at = ? WHERE token_hash = ? AND revoked = 0
 // AND expires_at > ?, 命中了再 INSERT next。
 func (m *MemoryRecords) RotateRefresh(_ context.Context, oldHash string, now time.Time, next *RefreshToken) (bool, error) {
+	return m.rotateRefresh(oldHash, now, next, nil)
+}
+
+// rotateRefresh access 非 nil 时在同一把锁里一起登记。
+func (m *MemoryRecords) rotateRefresh(oldHash string, now time.Time, next *RefreshToken, access *AccessToken) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rt, ok := m.refreshes[oldHash]
 	if !ok || rt.Revoked || !rt.ExpiresAt.After(now) {
 		return false, nil
 	}
-	if err := m.insertRefresh(next); err != nil {
+	if err := m.insertIssued(next, access); err != nil {
 		return false, err
 	}
 	at := now.Truncate(time.Second)
@@ -135,7 +147,11 @@ func (m *MemoryRecords) RevokeFamily(_ context.Context, familyID string) (int64,
 	defer m.mu.Unlock()
 	var n int64
 	for _, rt := range m.refreshes {
-		if rt.FamilyID == familyID && !rt.Revoked {
+		if rt.FamilyID != familyID {
+			continue
+		}
+		m.endAccessToken(rt)
+		if !rt.Revoked {
 			rt.Revoked = true
 			n++
 		}
@@ -153,9 +169,8 @@ func (m *MemoryRecords) ExpireFamily(_ context.Context, familyID string, at time
 	defer m.mu.Unlock()
 	var n int64
 	for _, rt := range m.refreshes {
-		if rt.FamilyID == familyID && !rt.Revoked && rt.ExpiresAt.After(at) {
-			rt.ExpiresAt = at
-			n++
+		if rt.FamilyID == familyID {
+			n += m.expire(rt, at)
 		}
 	}
 	return n, nil
@@ -166,11 +181,10 @@ func (m *MemoryRecords) ExpireRefresh(_ context.Context, tokenHash string, at ti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rt, ok := m.refreshes[tokenHash]
-	if !ok || rt.Revoked || !rt.ExpiresAt.After(at) {
+	if !ok {
 		return 0, nil
 	}
-	rt.ExpiresAt = at
-	return 1, nil
+	return m.expire(rt, at), nil
 }
 
 // ExpireGrant 对应两条 UPDATE ... SET expires_at = ? (未兑换的授权码与 refresh)。
@@ -185,9 +199,8 @@ func (m *MemoryRecords) ExpireGrant(_ context.Context, userID account.UserID, cl
 	}
 	var n int64
 	for _, rt := range m.refreshes {
-		if rt.UserID == userID && rt.ClientID == clientID && rt.Resource == resource && !rt.Revoked && rt.ExpiresAt.After(at) {
-			rt.ExpiresAt = at
-			n++
+		if rt.UserID == userID && rt.ClientID == clientID && rt.Resource == resource {
+			n += m.expire(rt, at)
 		}
 	}
 	return n, nil
@@ -210,6 +223,7 @@ func (m *MemoryRecords) PurgeExpired(_ context.Context, before PurgeCutoffs) (co
 		}
 		if old {
 			delete(m.refreshes, k)
+			delete(m.accesses, k)
 			refreshes++
 		}
 	}
@@ -244,6 +258,7 @@ func (m *MemoryRecords) DeleteUserRecords(_ context.Context, userID account.User
 	for k, rt := range m.refreshes {
 		if rt.UserID == userID {
 			delete(m.refreshes, k)
+			delete(m.accesses, k)
 		}
 	}
 	for k, u := range m.subs {
