@@ -84,7 +84,7 @@ func TestSignIn_准入不放行什么都不建(t *testing.T) {
 		t.Fatalf("准入不放行: %d, 期望应用的 Failed 写的 403", resp.StatusCode)
 	}
 	f := h.lastFailure(t)
-	if f.Reason != federation.ReasonNotAdmitted || f.Provider != testUpstream || f.Next != "/home" || f.Handle != "" || f.Intent != "" {
+	if f.Reason != federation.ReasonNotAdmitted || f.Provider != testUpstream || f.Next != "/home" {
 		t.Errorf("Failed 收到 %+v", f)
 	}
 	if signIns, _ := h.counts(); signIns != 0 {

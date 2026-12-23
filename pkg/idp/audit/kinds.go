@@ -107,12 +107,6 @@ const (
 	SessionsRevokedEveryone Kind = "sessions.revoked_everyone"
 	// SessionReuseGrace 刚轮换掉的 refresh 在重用宽限期内又来了, 交回了同一张
 	SessionReuseGrace Kind = "session.reuse_grace"
-	// IdentityLinked 绑定了一个上游身份 (Provider)
-	IdentityLinked Kind = "identity.linked"
-	// IdentityUnlinked 解绑了一个上游身份 (Provider)
-	IdentityUnlinked Kind = "identity.unlinked"
-	// IdentityLinkFailed 绑定没成功 (Reason)
-	IdentityLinkFailed Kind = "identity.link_failed"
 	// AccountDeletionStarted 注销开始 (账号已停用)
 	AccountDeletionStarted Kind = "account.deletion_started"
 	// AccountDeleted 注销完成
@@ -152,7 +146,7 @@ const (
 // 而副本一定会漏: 应用用它做穷举测试, 映射里还要留一个默认分支, 两道网各自独立。
 func AllKinds() []Kind {
 	return []Kind{
-		UpstreamSignedIn, UpstreamFailed, ConsentGranted, ConsentDenied, ConsentRevoked, SessionEnded, TokenIssued,
+		UpstreamSignedIn, UpstreamFailed, ConsentGranted, ConsentDenied, ConsentRevoked, TokenIssued,
 		TokenCodeReplayDetected, TokenRefreshReplayDetected,
 		BackgroundTaskPanicked,
 
@@ -169,7 +163,6 @@ func AllKinds() []Kind {
 		AccountCreatedByAdmin, AccountBootstrapped, AccountUnlocked, PasswordRemoved, PasswordRehashed, PasswordRehashFailed, PasswordHashBusy,
 		PasswordLegacyCostAboveTarget, PasswordStoredParamsRejected, PasswordStaleCredentialRejected,
 		UsernameChanged, ProfileUpdated, SessionRevoked, SessionsRevokedEveryone, SessionReuseGrace,
-		IdentityLinked, IdentityUnlinked, IdentityLinkFailed,
 		AccountDeletionStarted, AccountDeleted, AccountDeletionFailed,
 		StoreEvicted, ChallengeFailed, ChallengeUnavailable,
 		SignInActionRequired, StepUpCompleted, FlowExhausted, SetupCodeIssued, SetupCodeAccepted, NotifySkipped,

@@ -28,7 +28,6 @@ func TestRecordsContract_Memory(t *testing.T) {
 	}
 	storetest.Run(t, newEnv)
 	storetest.RunUserGrantEraser(t, newEnv)
-	storetest.RunTombstones(t, newEnv)
 }
 
 func TestMCPRecordsContract_Memory(t *testing.T) {

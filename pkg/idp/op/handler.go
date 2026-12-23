@@ -49,10 +49,8 @@ type HandlerDeps struct {
 	Logger *slog.Logger
 	// Events 签发令牌的事件通知; nil = 不通知
 	Events audit.Observer
-	// EndSession 内置形: 登出请求合规时让应用结束自己的登录会话 (见 EndSessionHook); nil = 不调
-	EndSession EndSessionHook
 	// OnlyResource 只给这一个资源签访问令牌, 不给别的应用登录 (见 resourceonly.go); 它也要在 Resources 里。
-	// 这时 JWKS、Verifier、EndSession、UILocales 不用。nil = 完整的一套端点
+	// 这时 JWKS、Verifier、UILocales 不用。nil = 完整的一套端点
 	OnlyResource *resource.Resource
 	// Realm 401 的 WWW-Authenticate 里的 realm: 给人看的名字, 只用可打印的 ASCII, 不含 " 与 \; 空串 = defaultRealm
 	Realm string
@@ -93,8 +91,6 @@ type Handler struct {
 	login         LoginLinks
 	logger        *slog.Logger
 	events        audit.Observer
-	// endSessionHook 内置形的应用登出钩子; nil = 没有
-	endSessionHook EndSessionHook
 
 	realm        string
 	onlyResource *resource.Resource
@@ -136,7 +132,6 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 		metadataLog:             ratelimit.NewLogGate(),
 		logger:                  d.Logger,
 		events:                  d.Events,
-		endSessionHook:          d.EndSession,
 		realm:                   realm,
 		onlyResource:            d.OnlyResource,
 		authMethods:             authMethodsOf(d.OnlyResource, d.ListedClients),

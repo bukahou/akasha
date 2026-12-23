@@ -74,7 +74,6 @@ func TestContracts(t *testing.T) {
 				}
 				storetest.Run(t, newEnv)
 				storetest.RunUserGrantEraser(t, newEnv)
-				storetest.RunTombstones(t, newEnv)
 			})
 			t.Run("grants", func(t *testing.T) {
 				newEnv := func(*testing.T) optest.Env {

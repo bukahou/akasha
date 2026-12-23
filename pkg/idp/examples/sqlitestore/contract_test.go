@@ -88,7 +88,6 @@ func TestRecordsContract_SQLite(t *testing.T) {
 	}
 	storetest.Run(t, newEnv)
 	storetest.RunUserGrantEraser(t, newEnv)
-	storetest.RunTombstones(t, newEnv)
 }
 
 // consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。

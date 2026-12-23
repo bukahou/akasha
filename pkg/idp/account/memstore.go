@@ -1,17 +1,15 @@
 package account
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 )
 
 // MemoryStore Store 的内存实现: 进程内、不持久化, 重启即丢。给测试与示例用。
 // 用户编号形如 "mem-user-1" (故意不是整数: 库把编号当不透明的字符串)。
-// 另实现 IdentityLinker (绑定、解绑、列出) 与 Eraser (注销时停用、删除)。
+// 另实现 Eraser (注销时停用、删除)。
 type MemoryStore struct {
 	mu         sync.Mutex
 	users      map[UserID]*User
@@ -22,9 +20,8 @@ type MemoryStore struct {
 }
 
 var (
-	_ Store          = (*MemoryStore)(nil)
-	_ IdentityLinker = (*MemoryStore)(nil)
-	_ Eraser         = (*MemoryStore)(nil)
+	_ Store  = (*MemoryStore)(nil)
+	_ Eraser = (*MemoryStore)(nil)
 )
 
 // 内存实现的错误 (与数据库实现撞唯一约束、找不到行相当)。
@@ -123,48 +120,6 @@ func (m *MemoryStore) SetEnabled(id UserID, enabled bool) error {
 		return errMemNoSuchUser
 	}
 	u.Enabled = enabled
-	return nil
-}
-
-// ListIdentities 按建立的先后。
-func (m *MemoryStore) ListIdentities(_ context.Context, userID UserID) ([]FederatedIdentity, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []FederatedIdentity
-	for _, fi := range m.identities {
-		if fi.UserID == userID {
-			out = append(out, *fi)
-		}
-	}
-	slices.SortFunc(out, func(a, b FederatedIdentity) int { return cmp.Compare(a.ID, b.ID) })
-	return out, nil
-}
-
-// AddIdentity 已属于别的账号 (或这个账号) 时返回 ErrIdentityTaken (与数据库的唯一约束相当)。
-func (m *MemoryStore) AddIdentity(_ context.Context, userID UserID, fi FederatedIdentity) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := [2]string{fi.Provider, fi.Subject}
-	if _, ok := m.identities[key]; ok {
-		return ErrIdentityTaken
-	}
-	if _, ok := m.users[userID]; !ok {
-		return errMemNoSuchUser
-	}
-	m.nextID++
-	fi.ID, fi.UserID = m.nextID, userID
-	m.identities[key] = &fi
-	return nil
-}
-
-// RemoveIdentity 本来就没有时返回 nil。
-func (m *MemoryStore) RemoveIdentity(_ context.Context, userID UserID, provider, subject string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := [2]string{provider, subject}
-	if fi, ok := m.identities[key]; ok && fi.UserID == userID {
-		delete(m.identities, key)
-	}
 	return nil
 }
 

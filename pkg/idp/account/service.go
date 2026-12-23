@@ -38,10 +38,9 @@ type UpstreamIdentity struct {
 
 // Service 身份权威门面。
 type Service struct {
-	repo       Store
-	policy     Policy
-	tombstones StableKeyTombstones
-	logger     *slog.Logger
+	repo   Store
+	policy Policy
+	logger *slog.Logger
 }
 
 // Policy 应用的账号策略: 每一项为 nil 时用默认做法。
@@ -145,12 +144,8 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	given := cleanUpstreamProfile(id)
 	s.logUnusable(ctx, given, id.Provider)
 	profile := newProfile(given, username)
-	internalID, random, err := s.stableKeyFor(ctx, id)
-	if err != nil {
-		return nil, false, err
-	}
 	user := &User{
-		InternalID:    internalID,
+		InternalID:    DeriveInternalID(id.Provider, id.Subject),
 		Username:      username,
 		Email:         profile.Email,
 		EmailVerified: profile.EmailVerified,
@@ -165,9 +160,9 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 		Email:    profile.Email,
 	}
 	err = s.repo.CreateUserWithIdentity(ctx, user, fi)
-	if errors.Is(err, ErrInternalIDTaken) && !random {
+	if errors.Is(err, ErrInternalIDTaken) {
 		// 派生的稳定键已属于别的用户: 并发首登 (同一个身份, 先来者已经建好) 先按下面的重查认出来;
-		// 不是的话, 是这个身份从原账号解绑之后又来登录 —— 改用随机值再建一次 (见 stablekey.go)
+		// 不是的话, 改用随机值再建一次 (见 stablekey.go)
 		if existing, qerr := FindIdentity(ctx, s.repo, id.Provider, id.Subject); qerr == nil && existing == nil {
 			s.log().InfoContext(ctx, "派生的稳定键已被占用, 改用随机值建号", "event", eventStableKeyRandomized,
 				"provider", id.Provider, "reason", "taken")

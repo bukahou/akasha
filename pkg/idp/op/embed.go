@@ -11,7 +11,7 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/consent"
 )
 
-// # 内置形: 应用确认身份之后续跑停车的授权请求
+// # 应用确认身份之后续跑停车的授权请求 (MCP 入口 mcpaccess 用)
 //
 // 与 CompleteAuthorize / ApproveAuthorize / DenyAuthorize 同一套判据 (重新校验客户端、回调地址、
 // 资源; 用户不可用即回投 access_denied; 该问同意就问), 区别只在两处:

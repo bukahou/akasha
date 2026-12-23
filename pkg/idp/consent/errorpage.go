@@ -23,29 +23,9 @@ type NoticePages struct {
 }
 
 // noticeKeys 提示页用到的全部文案键。键是代码给的, 模板解析时核对不到, 所以构造时逐个核对。
-var noticeKeys = append([]string{
+var noticeKeys = []string{
 	keyServerError, keyClientUnavailable, keyAuthorizeInvalid, keyLoggedOut, keyUnknownProvider,
 	"consent.expired", "consent.invalid", "apps.expired",
-}, signInFailedKeys()...)
-
-// signInFailedStatus 内置时上游登录没成功的提示页: 原因码 → 状态码。文案与登录页的提示相同
-// (键 login.error.<原因码>)。
-var signInFailedStatus = map[string]int{
-	"cancelled":    http.StatusBadRequest,
-	"state":        http.StatusBadRequest,
-	"upstream":     http.StatusBadGateway,
-	"unavailable":  http.StatusServiceUnavailable,
-	"banned":       http.StatusForbidden,
-	"not_admitted": http.StatusForbidden,
-	"internal":     http.StatusInternalServerError,
-}
-
-func signInFailedKeys() []string {
-	keys := make([]string, 0, len(signInFailedStatus))
-	for reason := range signInFailedStatus {
-		keys = append(keys, "login.error."+reason)
-	}
-	return keys
 }
 
 const (
@@ -104,17 +84,6 @@ func (p *NoticePages) ServerError(w http.ResponseWriter, r *http.Request, uiLoca
 // UnknownProvider 联邦端点里不认识的上游名, 404。
 func (p *NoticePages) UnknownProvider(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, http.StatusNotFound, "", keyUnknownProvider, "")
-}
-
-// SignInFailed 内置时上游登录没成功、应用又没有接手时的提示页。reason 是联邦流程的原因码;
-// 认不得的按服务器出错处理。
-func (p *NoticePages) SignInFailed(w http.ResponseWriter, r *http.Request, reason string) {
-	status, ok := signInFailedStatus[reason]
-	if !ok {
-		p.ServerError(w, r, "")
-		return
-	}
-	p.render(w, r, status, "", "login.error."+reason, "")
 }
 
 // messagePageData 提示页的模板数据。

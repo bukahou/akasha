@@ -14,7 +14,6 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/login"
 	"github.com/bukahou/akasha/pkg/idp/op"
-	"github.com/bukahou/akasha/pkg/idp/rp"
 )
 
 // Engine 装配好的身份内核: 协议端点、同意页、登录页、上游往返, 以及它们的后台任务与就绪检查。
@@ -26,28 +25,17 @@ type Engine struct {
 	keySet   *keys.ActiveKeySet
 	janitor  *op.Janitor
 	upstream []federation.Provider
-	mount    string
 
 	// 各 feature 自己注册自己的端点
 	handlers []interface{ Register(mux *http.ServeMux) }
-	// safeNext 装配出的回跳目标判据 (测试核对托管形的它与 SafeNext 相同)
+	// safeNext 装配出的回跳目标判据 (测试核对它与 SafeNext 相同)
 	safeNext func(next string) bool
 
-	// 内置形的入口要用的 (见 embed.go)
-	embedded bool
-	handles  *handleSealer
-	// parked 内置形的上游往返: next 里的句柄另放 cookie (见 parkedcookie.go)
-	parked  *parkedCookies
-	op      *op.Handler
-	consent *consent.Gate
-	lookup  consent.Lookup
-	grants  consent.GrantRevoker
-	logger  *slog.Logger
-	events  audit.Observer
+	op     *op.Handler
+	logger *slog.Logger
+	events audit.Observer
 	// taskRestart 后台任务 panic 之后的重启退避 (零值 = 默认; 测试里改小)
 	taskRestart background.Backoff
-	// acct 内置形里与账号有关的入口 (绑定、解绑、注销; 见 accountside.go); 托管形为 nil
-	acct *accountSide
 }
 
 // signingKey 当前签名私钥: 签令牌, 并报出它的 kid (就绪检查核对它在公布的公钥集里)。
@@ -101,11 +89,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 	}
 
 	// account: 身份权威。存储给 op 直连 (签 token 时取用户 claims), Service 给 federation (上游身份裁决 + 建号)
-	accountOpts := []account.ServiceOption{account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy)}
-	if cfg.Tombstones != nil {
-		accountOpts = append(accountOpts, account.WithTombstones(cfg.Tombstones))
-	}
-	accountSvc := account.NewService(cfg.Accounts, accountOpts...)
+	accountSvc := account.NewService(cfg.Accounts, account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy))
 
 	// op: 协议核心。Records 同时充当授权记录与 pairwise 映射两种存储
 	reuse, err := op.NewRefreshReuse(cfg.RefreshReuseGrace, deriveKey(cfg.Secret, refreshReuseInfo))
@@ -135,32 +119,13 @@ func NewEngine(cfg Config) (*Engine, error) {
 	}
 
 	e := &Engine{
-		signer:   signer,
-		keySet:   keySet,
-		janitor:  op.NewJanitor(cfg.Records, cfg.TTL.RefreshMaxLifetime, op.WithLogger(logger)),
-		mount:    cfg.Mount,
-		consent:  consentGate,
-		logger:   logger,
-		events:   cfg.Events,
-		embedded: cfg.SignIn.embedded(),
-	}
-	// 停车之后把人送去哪: 托管形是库的登录页; 内置形是应用的页面, 带着签过名的请求句柄
-	loginLinks := op.LoginLinks{Resume: resumeAtLogin, InternalError: login.PageURL("", login.ReasonInternal)}
-	if e.embedded {
-		e.handles = newHandleSealer(cfg.Secret, cfg.SignIn.RequestTTL)
-		resume := func(next string) string { return cfg.SignIn.ResumeURL(e.handles.sealParked(next)) }
-		// 内置形里协议核心不经 HTTP 续跑 (不调 CompleteAuthorize), 出了内部错误的去处只是占位
-		loginLinks = op.LoginLinks{Resume: resume, InternalError: resume("")}
-	}
-
-	var endSession op.EndSessionHook
-	if hook := cfg.SignIn.EndSession; hook != nil && e.embedded {
-		endSession = func(w http.ResponseWriter, r *http.Request, userID account.UserID, clientID string) error {
-			return hook(w, r, EndSessionRequest{UserID: userID, ClientID: clientID})
-		}
+		signer:  signer,
+		keySet:  keySet,
+		janitor: op.NewJanitor(cfg.Records, cfg.TTL.RefreshMaxLifetime, op.WithLogger(logger)),
+		logger:  logger,
+		events:  cfg.Events,
 	}
 	opHandler, err := op.NewHandler(op.HandlerDeps{
-		EndSession:              endSession,
 		Service:                 opSvc,
 		Clients:                 frontClients,
 		BackChannelClients:      backClients,
@@ -171,33 +136,25 @@ func NewEngine(cfg Config) (*Engine, error) {
 		Verifier:                verifier,
 		Consent:                 consentGate,
 		Issuer:                  cfg.Issuer,
-		Mount:                   cfg.Mount,
 		UILocales:               bundle.Supported(),
 		ClientLimiter:           cfg.ClientLimiter,
-		Login:                   loginLinks,
-		Logger:                  logger,
-		Events:                  cfg.Events,
+		// 停车之后把人送去库的登录页
+		Login:  op.LoginLinks{Resume: resumeAtLogin, InternalError: login.PageURL("", login.ReasonInternal)},
+		Logger: logger,
+		Events: cfg.Events,
 	})
 	if err != nil {
 		return nil, setupFailed("初始化协议端点失败", err)
 	}
 	e.op = opHandler
-	e.lookup = opHandler
-	e.grants = cfg.Records
-
-	if e.embedded {
-		err = e.assembleEmbedded(cfg, accountSvc, noticePages)
-	} else {
-		err = e.assembleHosted(cfg, bundle, accountSvc, consentGate, noticePages, cookieSecure)
-	}
-	if err != nil {
+	if err := e.assemblePages(cfg, bundle, accountSvc, consentGate, noticePages, cookieSecure); err != nil {
 		return nil, err
 	}
 	return e, nil
 }
 
-// assembleHosted 托管形: 库的同意页、「已授权的应用」页、登录页与说明页, 上游往返回来后库自己续跑。
-func (e *Engine) assembleHosted(cfg Config, bundle *i18n.Bundle, accountSvc *account.Service, consentGate *consent.Gate,
+// assemblePages 同意页、「已授权的应用」页、登录页与说明页, 以及上游往返 (回来后库自己续跑授权请求)。
+func (e *Engine) assemblePages(cfg Config, bundle *i18n.Bundle, accountSvc *account.Service, consentGate *consent.Gate,
 	noticePages *consent.NoticePages, cookieSecure bool) error {
 	logger := cfg.Logger
 	// 同意页与「已授权的应用」页: op 的能力经 bridge 注入 (consent 不依赖 op);
@@ -273,51 +230,6 @@ func (e *Engine) assembleHosted(cfg Config, bundle *i18n.Bundle, accountSvc *acc
 	return nil
 }
 
-// assembleEmbedded 内置形: 只有协议端点与上游往返; 确认身份、问同意、登录状态都归应用。
-func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, noticePages *consent.NoticePages) error {
-	safeNext := cfg.SignIn.SafeNext
-	if safeNext == nil {
-		safeNext = rp.DefaultSafeNext
-	}
-	// 上游往返的状态里: 带意图的往返 (BeginLink、BeginReauth) 的 next 带标记, 其余部分照应用的判据; 登录入口不放行带标记的
-	providerRegistry, err := e.buildUpstreams(cfg, func(next string) bool {
-		if _, rest, marked := cutIntentNext(next); marked {
-			return rest == "" || safeNext(rest)
-		}
-		return safeNext(next)
-	})
-	if err != nil {
-		return err
-	}
-	e.parked = newParkedCookies(e.handles, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer))
-	e.acct = newAccountSide(cfg, e.upstream, noticePages.SignInFailed)
-	fedHandler, err := federation.NewHandler(federation.Deps{
-		Registry: providerRegistry, Accounts: accountSvc,
-		OP: federation.OPBridge{SafeNext: func(next string) bool {
-			_, _, marked := cutIntentNext(next)
-			return !marked && safeNext(next)
-		}},
-		Pages: noticePages,
-		Host: &federation.HostHooks{
-			AfterUpstream:  cfg.SignIn.AfterUpstream,
-			UpstreamFailed: e.withParkedHandle(cfg.SignIn.UpstreamFailed),
-			FailedPage:     noticePages.SignInFailed,
-			PackNext:       e.parked.pack,
-			UnpackNext:     e.parked.unpack,
-			Intent:         e.acct.handleIntent,
-		},
-		Logger: cfg.Logger,
-		Mount:  cfg.Mount,
-		Events: cfg.Events,
-	})
-	if err != nil {
-		return setupFailed("初始化联邦端点失败", err)
-	}
-	e.handlers = []interface{ Register(mux *http.ServeMux) }{e.op, fedHandler}
-	e.safeNext = safeNext
-	return nil
-}
-
 // Register 把全部端点挂到 mux 上 (协议端点、同意页与「已授权的应用」页、登录页、说明页与隐私页、上游往返)。
 func (e *Engine) Register(mux *http.ServeMux) {
 	for _, h := range e.handlers {
@@ -325,9 +237,9 @@ func (e *Engine) Register(mux *http.ServeMux) {
 	}
 }
 
-// Endpoints 协议端点的路径 (带上 Mount) 与种类。宿主据此给全局中间件配限流类别与跨源放行; 没列的路径
+// Endpoints 协议端点的路径与种类。宿主据此给全局中间件配限流类别与跨源放行; 没列的路径
 // (登录页、同意页、上游往返) 都是浏览器顶级导航。
-func (e *Engine) Endpoints() []Endpoint { return op.EndpointsAt(e.mount) }
+func (e *Engine) Endpoints() []Endpoint { return op.Endpoints() }
 
 // Run 后台任务, 阻塞到 ctx 取消且全部任务退出: 定期删除过期的一次性凭证; 定期刷新在用公钥集;
 // 各上游取发现文档 (取到之前有退避地重试, 之后定期重取)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (background.Supervisor):
@@ -349,11 +261,3 @@ func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 // 对外是不是 https)。判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求永远是
 // 明文 HTTP (r.TLS 恒为 nil)。
 func IssuerIsHTTPS(issuer string) bool { return federation.OriginIsHTTPS(issuer) }
-
-// log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
-func (e *Engine) log() *slog.Logger {
-	if e.logger == nil {
-		return slog.Default()
-	}
-	return e.logger
-}

@@ -14,7 +14,7 @@ import (
 
 // Records store.Records 的 database/sql 实现: 授权码、refresh、pairwise 映射、同意记录。
 // 表由 Dialect.Migrations(ComponentRecords) 的各步建出。每个方法一条语句, 或 (兑换、续期、撤销、按用户清除) 一个事务 (tx.go)。
-// 另实现 store.UserGrantEraser 与 account.StableKeyTombstones (erasure.go)。
+// 另实现 store.UserGrantEraser (erasure.go)。
 type Records struct{ grants }
 
 var _ store.Records = (*Records)(nil)

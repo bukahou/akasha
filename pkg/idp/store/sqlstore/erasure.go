@@ -11,13 +11,13 @@ import (
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
-// 注销用的三样: 停用与删用户 (account.Eraser, 在 Accounts 上); 按用户清协议状态 (store.UserGrantEraser)、稳定键的墓碑
-// (account.StableKeyTombstones), 在 Records 上, 表与索引在 Records 的第 2 步。
+// 删账号用的两样: 停用与删用户 (account.Eraser, 在 Accounts 上); 按用户清协议状态 (store.UserGrantEraser, 在 Records 上,
+// 它要的索引在 Records 的第 2 步)。第 2 步还建了一张 idp_stable_key_tombstones: 现在没有代码读写它,
+// 建表步骤已发布、不能改, 所以表留着。
 
 var (
-	_ account.Eraser              = (*Accounts)(nil)
-	_ store.UserGrantEraser       = (*Records)(nil)
-	_ account.StableKeyTombstones = (*Records)(nil)
+	_ account.Eraser        = (*Accounts)(nil)
+	_ store.UserGrantEraser = (*Records)(nil)
 )
 
 // MarkDeleting 注销的第一步: 停用这个账号 (之后 GetUserByID 给出的 Enabled 为 false)。账号不存在时返回 nil (注销重跑会走到这里)。
@@ -76,33 +76,3 @@ func (r *grants) eraseUser(ctx context.Context, userID account.UserID, more ...s
 
 // errEmptyUserID 用户编号为空: 不能变成「删掉所有编号为空的行」。
 var errEmptyUserID = errors.New("sqlstore: 用户编号为空")
-
-// errBadDigest 墓碑的键不是 StableKeyDigest 的形状 (64 个十六进制字符)。
-var errBadDigest = errors.New("sqlstore: 墓碑的键不是 64 个字符的摘要")
-
-// BuryStableKey 已有时什么都不做 (SQLite 的 ON CONFLICT DO NOTHING、MySQL 的空更新; 不先查后插)。
-func (r *Records) BuryStableKey(ctx context.Context, digest string, at time.Time) error {
-	if len(digest) != stableKeyDigestLen {
-		return errBadDigest
-	}
-	if _, err := r.exec(ctx, r.d.buryStableKey, digest, unixFloor(at)); err != nil {
-		return fmt.Errorf("sqlstore: 记下注销的稳定键: %w", err)
-	}
-	return nil
-}
-
-// StableKeyBuried 按主键查。
-func (r *Records) StableKeyBuried(ctx context.Context, digest string) (bool, error) {
-	var one int
-	err := r.db.QueryRowContext(ctx, r.d.bind(`SELECT 1 FROM idp_stable_key_tombstones WHERE key_digest = ?`), digest).Scan(&one)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("sqlstore: 查注销的稳定键: %w", err)
-	}
-	return true, nil
-}
-
-// stableKeyDigestLen account.StableKeyDigest 的长度。
-const stableKeyDigestLen = 64

@@ -55,7 +55,7 @@ var (
 	}}
 )
 
-// recordsStep2Name Records 第 2 步: 稳定键的墓碑 (注销用), 以及第 1 步发布之后才要的列与索引。
+// recordsStep2Name Records 第 2 步: 稳定键的墓碑 (现在没有代码读写它), 以及第 1 步发布之后才要的列与索引。
 const recordsStep2Name = "稳定键的墓碑; 续期换掉的时刻; 清理与按用户清除用的索引"
 
 // sqliteRecordsStep2 SQLite 的第 1 步早已发布, 后来要的列与索引只能在这里补。先建表、后动已有的表。

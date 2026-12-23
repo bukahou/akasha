@@ -43,18 +43,10 @@ func RunEraser(t *testing.T, newEnv func(t *testing.T) Env) {
 		e.wantUsable(ctx, t, other)
 	})
 
-	t.Run("删用户: 用户与它的全部上游身份都没了; 可以重跑; 只动这一个账号", func(t *testing.T) {
+	t.Run("删用户: 用户与它的上游身份都没了; 可以重跑; 只动这一个账号", func(t *testing.T) {
 		e, eraser := open(t)
 		u, fi := e.mustCreate(ctx, t, "a")
 		other, otherIdentity := e.mustCreate(ctx, t, "b")
-		identities := []account.FederatedIdentity{*fi}
-		if links, ok := e.Store.(account.IdentityLinker); ok { // 一个账号能有几个上游身份的存储: 全部都要删
-			second := account.FederatedIdentity{Provider: Provider, Subject: e.Tag + "-a-second"}
-			if err := links.AddIdentity(ctx, u.ID, second); err != nil {
-				t.Fatalf("加第二个上游身份: %v", err)
-			}
-			identities = append(identities, second)
-		}
 		if err := eraser.MarkDeleting(ctx, u.ID); err != nil {
 			t.Fatalf("停用: %v", err)
 		}
@@ -65,10 +57,8 @@ func RunEraser(t *testing.T, newEnv func(t *testing.T) Env) {
 			if got, err := e.Store.GetUserByID(ctx, u.ID); err != nil || got != nil {
 				t.Fatalf("删掉之后按编号取回 (%+v, %v), 期望 (nil, nil)", got, err)
 			}
-			for _, x := range identities {
-				if got, err := e.Store.GetIdentity(ctx, x.Provider, x.Subject); err != nil || got != nil {
-					t.Fatalf("删掉之后按上游身份 %q 取回 (%+v, %v), 期望 (nil, nil) —— 留下的关联指向不存在的用户, 这个人再也登录不了", x.Subject, got, err)
-				}
+			if got, err := e.Store.GetIdentity(ctx, fi.Provider, fi.Subject); err != nil || got != nil {
+				t.Fatalf("删掉之后按上游身份取回 (%+v, %v), 期望 (nil, nil) —— 留下的关联指向不存在的用户, 这个人再也登录不了", got, err)
 			}
 		}
 		e.wantUsable(ctx, t, other)

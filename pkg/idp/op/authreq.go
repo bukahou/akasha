@@ -235,12 +235,6 @@ func UILocalesFromNext(next string) string {
 // 浏览器不会把片段发给服务端, 所以合法的断点都满足这几条。
 func SafeLocalNext(next string) bool { return safeParkedNext(next, "") }
 
-// SafeLocalNextAt 同 SafeLocalNext, 端点挂在路径前缀 mount 下时 (见 HandlerDeps.Mount): 断点的路径是
-// mount + /authorize。
-func SafeLocalNextAt(mount string) func(next string) bool {
-	return func(next string) bool { return safeParkedNext(next, mount) }
-}
-
 func safeParkedNext(next, mount string) bool {
 	if !rp.DefaultSafeNext(next) || strings.Contains(next, "#") {
 		return false

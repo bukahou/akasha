@@ -32,9 +32,6 @@ const (
 	ConsentDenied Kind = "consent.denied"
 	// ConsentRevoked 用户收回了对一个 (客户端, 资源) 的授权 (UserID、ClientID、Resource)
 	ConsentRevoked Kind = "consent.revoked"
-	// SessionEnded 内置形: RP 发起的登出合规, 库调了应用的登出钩子 (UserID 经 id_token_hint 认出, 可空;
-	// ClientID)。Reason 空 = 应用处理成功; ReasonHookFailed = 应用的处理出错或 panic (登出流程照常完成)
-	SessionEnded Kind = "session.ended"
 	// TokenIssued 签出了令牌 (UserID、ClientID、Resource、Scope; Grant = authorization_code 或 refresh_token)
 	TokenIssued Kind = "token.issued"
 	// TokenCodeReplayDetected 用过的授权码又被拿来兑换: 由它签出的 refresh 已整组作废 (ClientID = 它签给的那个客户端、
@@ -59,7 +56,7 @@ type Event struct {
 	// Provider 上游名 (上游登录的事件)
 	Provider string
 	// Reason 原因码。UpstreamFailed: cancelled、state、upstream、unavailable、banned、not_admitted、internal;
-	// ConsentDenied: 空或 ReasonAccountDisabled; SessionEnded: 空或 ReasonHookFailed
+	// ConsentDenied: 空或 ReasonAccountDisabled
 	Reason string
 	// Created 这次登录新建了账号 (UpstreamSignedIn)
 	Created bool
@@ -90,9 +87,6 @@ type Event struct {
 	// Detail 给人看的补充说明 (存储错误的原文等)。不参与任何程序判断; 不含口令、码、令牌、密钥
 	Detail string
 }
-
-// ReasonHookFailed SessionEnded 的原因: 应用的登出钩子出错或 panic。
-const ReasonHookFailed = "hook_failed"
 
 // ReasonAccountDisabled ConsentDenied 的原因: 账号已不可用 (停用或已不存在)。
 const ReasonAccountDisabled = "account_disabled"

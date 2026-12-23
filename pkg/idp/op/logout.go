@@ -2,12 +2,8 @@ package op
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
-
-	"github.com/bukahou/akasha/pkg/idp/account"
-	"github.com/bukahou/akasha/pkg/idp/audit"
 )
 
 // # RP 发起的登出 (OIDC RP-Initiated Logout 1.0)
@@ -39,14 +35,8 @@ var endSessionParams = []string{"post_logout_redirect_uri", "client_id", "id_tok
 //
 // 任何一步不确定 (参数重复、表单读不出来、client 认不出、地址不在白名单) 都只在本站显示
 // 已登出页, 不回跳: 登出本身没有状态可清, 不跳最多是用户没回到下游的落地页。
-//
-// 内置形另有应用的登出钩子 (HandlerDeps.EndSession): 只在请求合规时调 (见 endSessionCheck.valid),
-// 在库写响应之前; 它只能加 Set-Cookie, 改不了回跳的判断与响应。
 func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 	res := h.checkEndSession(r)
-	if res.valid && h.endSessionHook != nil {
-		h.runEndSessionHook(w, r, res)
-	}
 	if res.dest == "" {
 		h.showLoggedOut(w, r, res.uiLocales)
 		return
@@ -60,13 +50,8 @@ type endSessionCheck struct {
 	uiLocales string
 	// dest 回跳的地址; 空 = 只在本站显示已登出页
 	dest string
-	// valid 请求合规: 表单读得出、参数不重复、给了 id_token_hint 就是本服务签的 id_token、它与 client_id 一致;
-	// 带了回跳地址时 client 认得出、地址在它的白名单里。不合规时照旧显示已登出页, 但不调应用的登出钩子
-	valid bool
 	// clientID 发起登出的客户端 (client_id 参数, 或 hint 的 aud); 认不出为空
 	clientID string
-	// hintClient / hintSub 认得出的 id_token_hint 的 aud 与 sub
-	hintClient, hintSub string
 }
 
 // checkEndSession 核对登出请求, 决定回不回跳 (日志与改动前逐字相同: 每种不回跳的情形各一条)。
@@ -95,15 +80,13 @@ func (h *Handler) checkEndSession(r *http.Request) endSessionCheck {
 
 	// client_id 参数优先; 缺失时从 id_token_hint 的 aud 推断 (规范允许两者其一)。
 	// 两者都给了就必须一致 (RP-Initiated Logout §2): hint 认不出时不拿它比对, 只看 client_id。
-	// hint 只在要回跳、或有应用的登出钩子时才验 (没有回跳目标的托管形不必验它)
-	hintOK := true
+	// hint 只在要回跳时才验
 	res.clientID = q.Get("client_id")
-	if hint := q.Get("id_token_hint"); hint != "" && (postLogoutURI != "" || h.endSessionHook != nil) {
-		res.hintClient, res.hintSub = h.idTokenHint(r.Context(), hint)
-		hintOK = res.hintClient != ""
+	if hint := q.Get("id_token_hint"); hint != "" && postLogoutURI != "" {
+		hintClient := h.idTokenHint(r.Context(), hint)
 		if res.clientID == "" {
-			res.clientID = res.hintClient
-		} else if res.hintClient != "" && res.hintClient != res.clientID {
+			res.clientID = hintClient
+		} else if hintClient != "" && hintClient != res.clientID {
 			h.log().WarnContext(r.Context(), "登出请求的 client_id 与 id_token_hint 不一致, 不执行回跳", "client_id", res.clientID)
 			return res
 		}
@@ -111,7 +94,6 @@ func (h *Handler) checkEndSession(r *http.Request) endSessionCheck {
 
 	// 无回跳目标: 纯粹告知"已登出"即可
 	if postLogoutURI == "" {
-		res.valid = hintOK
 		return res
 	}
 
@@ -146,64 +128,17 @@ func (h *Handler) checkEndSession(r *http.Request) endSessionCheck {
 		}
 		res.dest = dest
 	}
-	res.valid = hintOK
 	return res
 }
 
-// idTokenHint 登出请求的 id_token_hint 是签给哪个客户端的 (aud)、是谁 (pairwise sub, 给应用的登出钩子反查用户)。
+// idTokenHint 登出请求的 id_token_hint 是签给哪个客户端的 (aud)。
 //
 // 任何失败都返回空串: hint 是可选的辅助信息, 坏了就当没提供, 不该让登出失败。
-func (h *Handler) idTokenHint(ctx context.Context, hint string) (aud, sub string) {
-	aud, sub, err := h.verifyIDTokenHint(ctx, hint)
+func (h *Handler) idTokenHint(ctx context.Context, hint string) string {
+	aud, _, err := h.verifyIDTokenHint(ctx, hint)
 	if err != nil {
 		h.log().InfoContext(ctx, "id_token_hint 认不出, 忽略", "err", err)
-		return "", ""
+		return ""
 	}
-	return aud, sub
+	return aud
 }
-
-// EndSessionHook 内置形: 应用结束自己的登录会话 (登出请求合规之后、库写响应之前调)。
-//
-// w 只收 Set-Cookie (例如清掉应用的会话 cookie); 别的响应头、状态码与正文都被丢掉 —— 响应 (回跳或
-// 已登出页) 由库写, 钩子改不了。userID 是经 id_token_hint 认出的用户 (hint 的 sub 按它的 aud 反查
-// pairwise 映射); 没给 hint、映射里没有时为空。clientID 是发起登出的客户端, 认不出为空。
-// 返回错误或 panic 时登出流程照常完成, 库记日志与事件 (session.ended, Reason hook_failed)。
-type EndSessionHook func(w http.ResponseWriter, r *http.Request, userID account.UserID, clientID string) error
-
-// runEndSessionHook 调应用的登出钩子: 只把它加的 Set-Cookie 带进响应; 出错、panic 都不打断登出。
-func (h *Handler) runEndSessionHook(w http.ResponseWriter, r *http.Request, res endSessionCheck) {
-	ctx := r.Context()
-	var userID account.UserID
-	if res.hintSub != "" {
-		id, err := h.svc.LookupUserBySub(ctx, res.hintClient, res.hintSub)
-		if err != nil {
-			h.log().ErrorContext(ctx, "登出时反查 id_token_hint 的用户失败, 按认不出处理", "err", err, "client_id", res.hintClient)
-		}
-		userID = id
-	}
-	cookies := &cookieOnlyWriter{header: http.Header{}}
-	err := func() (err error) {
-		defer func() {
-			if p := recover(); p != nil {
-				err = fmt.Errorf("应用的登出处理 panic: %v", p)
-			}
-		}()
-		return h.endSessionHook(cookies, r, userID, res.clientID)
-	}()
-	for _, c := range cookies.header.Values("Set-Cookie") {
-		w.Header().Add("Set-Cookie", c)
-	}
-	event := audit.Event{Kind: audit.SessionEnded, UserID: userID, ClientID: res.clientID}
-	if err != nil {
-		h.log().ErrorContext(ctx, "应用的登出处理失败, 登出流程照常完成", "err", err, "client_id", res.clientID)
-		event.Reason = audit.ReasonHookFailed
-	}
-	audit.Notify(ctx, h.logger, h.events, event)
-}
-
-// cookieOnlyWriter 交给登出钩子的 ResponseWriter: 只记下头 (调用方只取 Set-Cookie), 写正文与状态码都不生效。
-type cookieOnlyWriter struct{ header http.Header }
-
-func (c *cookieOnlyWriter) Header() http.Header         { return c.header }
-func (c *cookieOnlyWriter) Write(b []byte) (int, error) { return len(b), nil }
-func (c *cookieOnlyWriter) WriteHeader(int)             {}
