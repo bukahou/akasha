@@ -146,7 +146,7 @@ func createDatabase(ctx context.Context, dsn string) (admin, name, scratch strin
 		return "", "", "", err
 	}
 	err = withConnection(admin, func(db *gorm.DB) error {
-		return db.WithContext(ctx).Exec("CREATE DATABASE `" + name + "`").Error
+		return db.WithContext(ctx).Exec("CREATE DATABASE `" + name + "` COLLATE utf8mb4_bin").Error
 	})
 	if err != nil {
 		return "", "", "", err

@@ -111,6 +111,29 @@ func TestMigrate_空库从零建到最新(t *testing.T) {
 	}
 }
 
+// TestMigrate_排序规则不区分大小写的空库 拒绝建表, 说明里写着怎么改; 照着改完就能建。
+func TestMigrate_排序规则不区分大小写的空库(t *testing.T) {
+	db := storagetest.OpenScratchDatabase(t)
+	ctx := t.Context()
+	var name string
+	if err := db.Raw("SELECT DATABASE()").Scan(&name).Error; err != nil {
+		t.Fatal(err)
+	}
+	collate := func(collation string) {
+		if err := db.Exec("ALTER DATABASE `" + name + "` COLLATE " + collation).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	collate("utf8mb4_general_ci")
+	if applied, err := storage.MigrateUp(ctx, db); !errors.Is(err, storage.ErrCollation) || len(applied) != 0 || tableExists(t, db, "users") {
+		t.Fatalf("执行了 %d 个 (%v), 期望 ErrCollation 且一张表都没建", len(applied), err)
+	}
+	collate("utf8mb4_bin")
+	if applied, err := storage.MigrateUp(ctx, db); err != nil || len(applied) == 0 {
+		t.Errorf("改对之后: 执行了 %d 个 (%v)", len(applied), err)
+	}
+}
+
 // TestMigrate_已有表的库只登记基线 引入迁移之前就在用的库: 表都在, 没有版本表。
 // up 对基线只登记版本, 不动已有的表和数据; 之后的迁移照常执行。
 func TestMigrate_已有表的库只登记基线(t *testing.T) {

@@ -164,7 +164,7 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 `go run ./cmd/mcpapp` 在本机跑起来，可以拿真的程序连一次）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
-akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
+它已并入 `pkg/idp/rp`（akasha 自己用的就是那一份），新接入的应用直接用 `pkg/idp/rp`。
 
 ### 一次登录的流程
 
@@ -185,7 +185,8 @@ akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
 
 ```bash
 # 1. 建库并执行表结构迁移 (账号要有建表、改表权限)
-mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4"
+#    COLLATE 不能省: 上游的用户编号与 client_id 区分大小写, 而 MySQL 8 默认的排序规则不区分
+mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 AKASHA_DB_DSN="..." go run ./cmd/akasha migrate up    # 查看状态: migrate status
 
 # 2. 生成签名密钥
@@ -301,7 +302,7 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 - `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQL 驱动只在它的依赖里。
   它的带库测试与 Redis 的测试同一个规矩：没配连接就失败，只有 `-short` 才跳过；MySQL / TiDB 上每次测试另建
   `akasha_scratch_` 开头的临时库，结束时删掉。
-- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB）。连接串里的那个库不读也不写：测试都在自己新建的、
+- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB，`internal/storage` 另在 MySQL 8 上跑一遍）。连接串里的那个库不读也不写：测试都在自己新建的、
   名字以 `akasha_scratch_` 开头的临时库里跑（表结构由程序里的迁移建出），结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
