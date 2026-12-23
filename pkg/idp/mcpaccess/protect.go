@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bukahou/akasha/pkg/idp/internal/crossorigin"
 )
 
 // # 一次调用怎么核对 (Protect)
@@ -40,6 +42,8 @@ const defaultMaxBodyBytes = 4 << 20
 
 // Protect 保护应用的 MCP 地址: 每次调用先核对令牌与权限, 通过了才交给 next, 是谁在 ctx 里 (CallerFrom)。
 //
+// 网页里的程序也由它放行: 来源在允许之列的, 浏览器先问的那一次 (OPTIONS) 与跨源的响应头都由它答复, 所以挂的时候不要只挂 POST。
+//
 // 令牌只认 Authorization 头, 不认查询串与表单 (会留在日志里); 交给 next 的请求里不再带那个头 —— 令牌是给这个应用的,
 // 不能转手给别的服务。
 //
@@ -50,10 +54,18 @@ func (m *MCPAccess) Protect(next http.Handler, opts ProtectOptions) http.Handler
 		opts.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !m.originAllowed(r) {
+		origin, allowed := m.originOfCaller(r)
+		if !allowed {
 			m.log().InfoContext(r.Context(), "拒绝了别的网页来源的调用", "event", eventCallRefused, "reason", "origin", "origin", r.Header.Get("Origin"))
 			refuse(w, http.StatusForbidden, "this origin is not allowed")
 			return
+		}
+		if origin != "" {
+			if crossorigin.IsPreflight(r) { // 浏览器先问的那一次不带令牌
+				crossorigin.ServePreflight(w, origin, http.MethodPost, http.MethodGet, http.MethodDelete)
+				return
+			}
+			crossorigin.Allow(w.Header(), origin)
 		}
 		caller, ok := m.authenticateRequest(w, r)
 		if !ok {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/bukahou/akasha/pkg/idp/internal/crossorigin"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
@@ -16,6 +17,7 @@ import (
 //   - 停车的请求交给 HandlerDeps.Park (存到服务端, 换来一个地址)
 //   - 公开客户端带了任何客户端认证 (Basic、client_secret、client_assertion) 一律拒绝
 //     (draft-ietf-oauth-client-id-metadata-document §5)
+//   - 说明、令牌、撤销三处自己对网页放行跨源 (见 openToWebPages); 完整的一套由装配处的全局中间件按端点的种类放行
 
 var resourceOnlyRoutes = []route{
 	{Endpoint{asMetadataPath, KindPublic}, methodGet, (*Handler).resourceOnlyMetadata},
@@ -30,6 +32,18 @@ func (h *Handler) routes() []route {
 		return resourceOnlyRoutes
 	}
 	return routes
+}
+
+// openToWebPages 让网页里的客户端调得到这个端点, 并挂上浏览器先问的那一次 (OPTIONS)。这几处都不靠 cookie 认证:
+// 说明是公开的, 令牌与撤销靠请求里的授权码、令牌与 PKCE。授权端点是浏览器整页跳转, 不需要, 也不放行。
+func (h *Handler) openToWebPages(mux *http.ServeMux, path string, methods []string, serve http.HandlerFunc) http.HandlerFunc {
+	mux.HandleFunc(http.MethodOptions+" "+path, func(w http.ResponseWriter, _ *http.Request) {
+		crossorigin.ServePreflight(w, crossorigin.AnyOrigin, methods...)
+	})
+	return func(w http.ResponseWriter, r *http.Request) {
+		crossorigin.Allow(w.Header(), crossorigin.AnyOrigin)
+		serve(w, r)
+	}
 }
 
 // checkOnlyResource 授权请求要的是不是那一个资源。只在 OnlyResource 时有要求。

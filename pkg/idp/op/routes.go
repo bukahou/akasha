@@ -98,10 +98,13 @@ const wellKnownPrefix = "/.well-known/"
 // Register 挂载协议端点 (见 routes; 只给一个资源签时见 resourceOnlyRoutes)。
 func (h *Handler) Register(mux *http.ServeMux) {
 	for _, rt := range h.routes() {
-		serve := rt.serve
+		serve := func(w http.ResponseWriter, r *http.Request) { rt.serve(h, w, r) }
 		path := mountedPath(h.mount, rt.Path)
+		if h.onlyResource != nil && rt.Kind != KindBrowser {
+			serve = h.openToWebPages(mux, path, rt.methods, serve)
+		}
 		for _, method := range rt.methods {
-			mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) { serve(h, w, r) })
+			mux.HandleFunc(method+" "+path, serve)
 		}
 	}
 }

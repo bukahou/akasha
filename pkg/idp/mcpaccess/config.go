@@ -78,8 +78,8 @@ type Server struct {
 	// 有 Scopes 时必填; 想一次问全就都列上
 	InitialScopes []string
 	// AllowedOrigins 另外允许哪些网页来源直接调它 (请求头 Origin 的值, 逐字, 如 "https://inspector.example.com")。它自己的来源
-	// 不用列; 不在里面的一律 403, 不管令牌对不对。不是网页的程序不带这个头, 不受影响。允许了别的来源, 跨源要的那几个响应头 (CORS)
-	// 由应用在外面加
+	// 不用列; 不在里面的一律 403, 不管令牌对不对。不是网页的程序不带这个头, 不受影响。列上就行: 跨源要的响应头 (CORS) 由 Protect
+	// 加, 应用不用在外面再加
 	AllowedOrigins []string
 }
 

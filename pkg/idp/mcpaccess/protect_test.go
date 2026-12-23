@@ -321,7 +321,7 @@ func TestResourceMetadata(t *testing.T) {
 	preflight.Header.Set("Origin", "https://inspector.example.test")
 	preflight.Header.Set("Access-Control-Request-Method", "GET")
 	preflight.Header.Set("Access-Control-Request-Headers", "mcp-protocol-version")
-	if res := w.do(preflight); res.StatusCode != http.StatusNoContent || res.Header.Get("Access-Control-Allow-Origin") != "*" || res.Header.Get("Access-Control-Allow-Headers") != "*" {
+	if res := w.do(preflight); res.StatusCode != http.StatusNoContent || res.Header.Get("Access-Control-Allow-Origin") != "*" || res.Header.Get("Access-Control-Allow-Headers") != "Authorization, *" {
 		t.Errorf("预检: %d %v", res.StatusCode, res.Header)
 	}
 }

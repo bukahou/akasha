@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/internal/crossorigin"
 )
 
 // # MCP 地址的说明文件 (RFC 9728)
@@ -45,6 +46,7 @@ func (m *MCPAccess) Register(mux *http.ServeMux) {
 }
 
 // RegisterIssuer 挂上签发方的: <Mount>/authorize、<Mount>/token、<Mount>/revoke 与 /.well-known/oauth-authorization-server。
+// 除了授权端点, 其余三处任何网页都可以调 (都不靠 cookie 认证), 应用不用在外面加跨源的响应头。
 func (m *MCPAccess) RegisterIssuer(mux *http.ServeMux) { m.handler.Register(mux) }
 
 // RegisterResourceMetadata 挂上 MCP 地址的说明文件: /.well-known/oauth-protected-resource<MCP 地址的路径> 与根下的那一处。
@@ -61,7 +63,7 @@ func (m *MCPAccess) RegisterResourceMetadata(mux *http.ServeMux) {
 }
 
 func (m *MCPAccess) serveResourceMetadata(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	crossorigin.Allow(w.Header(), crossorigin.AnyOrigin)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resourceMetadata{
 		Resource: m.server.URI, Name: m.server.Name, AuthorizationServers: []string{m.issuer}, BearerMethods: []string{"header"}, Scopes: m.server.DefaultScopes,
@@ -70,22 +72,19 @@ func (m *MCPAccess) serveResourceMetadata(w http.ResponseWriter, _ *http.Request
 
 // serveMetadataPreflight 网页里的程序会带自定义的头 (MCP-Protocol-Version) 来取, 浏览器先问一次。
 func serveMetadataPreflight(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET")
-	w.Header().Set("Access-Control-Allow-Headers", "*")
-	w.WriteHeader(http.StatusNoContent)
+	crossorigin.ServePreflight(w, crossorigin.AnyOrigin, http.MethodGet)
 }
 
 // ---- 网页来源 ----
 
-// originAllowed 带了 Origin 的 (网页里发出的) 只认 MCP 地址自己的来源与 AllowedOrigins 里的; 没带的照常。
-func (m *MCPAccess) originAllowed(r *http.Request) bool {
-	for _, origin := range r.Header.Values("Origin") {
+// originOfCaller 带了 Origin 的 (网页里发出的) 只认 MCP 地址自己的来源与 AllowedOrigins 里的, origin 是那一个; 没带的照常, origin 为空。
+func (m *MCPAccess) originOfCaller(r *http.Request) (origin string, allowed bool) {
+	for _, origin = range r.Header.Values("Origin") {
 		if !slices.Contains(m.origins, origin) {
-			return false
+			return "", false
 		}
 	}
-	return true
+	return origin, true
 }
 
 // originOf 一个地址的来源, 写成浏览器会发来的样子: 小写, 默认端口不写。
