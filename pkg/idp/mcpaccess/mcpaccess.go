@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -28,7 +28,12 @@ const (
 
 // MCPAccess 装配好的 MCP 入口。由 NewMCPAccess 一次装配; 之后只读, 可并发使用。
 type MCPAccess struct {
-	server      *resource.Resource
+	issuer string
+	server *resource.Resource
+	// metadataPath、metadataURL MCP 地址的说明文件在哪 (见 resourcemetadata.go); origins 允许的网页来源
+	metadataPath, metadataURL string
+	origins                   []string
+
 	life        Lifetimes
 	ticketKey   []byte
 	accounts    Accounts
@@ -65,11 +70,17 @@ func NewMCPAccess(cfg Config) (*MCPAccess, error) {
 	if err != nil {
 		return nil, fmt.Errorf("MCP 入口的配置不完整: %w", err)
 	}
+	serverURL, err := url.Parse(server.URI)
+	if err != nil {
+		return nil, fmt.Errorf("MCP 入口的配置不完整: Server: %w", err)
+	}
 	m := &MCPAccess{
+		issuer: cfg.Issuer, metadataPath: metadataPathOf(serverURL), origins: append([]string{originOf(serverURL)}, cfg.Server.AllowedOrigins...),
 		server: server, life: life, ticketKey: sealed.DeriveKey(cfg.Secret, ticketKeyInfo),
 		accounts: cfg.Accounts, records: cfg.Records, requestPage: cfg.RequestPage, logger: cfg.Logger, events: cfg.Events,
 		janitor: op.NewJanitor(cfg.Records, life.Connection, op.WithLogger(cfg.Logger)),
 	}
+	m.metadataURL = serverURL.Scheme + "://" + serverURL.Host + m.metadataPath
 	m.consents = consent.NewRecordGate(cfg.Records, m.allowedNow)
 	front, back, err := programDirectories(cfg)
 	if err != nil {
@@ -88,9 +99,6 @@ func NewMCPAccess(cfg Config) (*MCPAccess, error) {
 	}
 	return m, nil
 }
-
-// Register 挂上 <Mount>/authorize、<Mount>/token、<Mount>/revoke 与 /.well-known/oauth-authorization-server。
-func (m *MCPAccess) Register(mux *http.ServeMux) { m.handler.Register(mux) }
 
 // Run 清理过期的记录, 阻塞到 ctx 取消。任务 panic 时拦下、记日志与事件 (engine.task_panicked)、退避之后重启。
 func (m *MCPAccess) Run(ctx context.Context) {

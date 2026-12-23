@@ -22,8 +22,8 @@ type Caller struct {
 	Scopes []string
 }
 
-// HasScope 有没有这一种权限。
-func (c *Caller) HasScope(scope string) bool { return slices.Contains(c.Scopes, scope) }
+// HasScope 有没有这一种权限。c 为 nil (请求没有经过 Protect) 时没有。
+func (c *Caller) HasScope(scope string) bool { return c != nil && slices.Contains(c.Scopes, scope) }
 
 var (
 	// ErrInvalidToken 令牌无效: 不是这里签的、过期、已断开, 或程序已不在信任之列。程序应当续期或重新连接

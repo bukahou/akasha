@@ -21,10 +21,33 @@
 //		Records:         records,  // sqlstore.NewMCPRecords(db, 方言); 建表步骤是 sqlstore.ComponentMCPAccess
 //		RequestPage:     func(handle string) string { return "/connect/confirm?request=" + url.QueryEscape(handle) },
 //	})
-//	access.Register(mux) // <Mount>/authorize、/token、/revoke 与 /.well-known/oauth-authorization-server
+//	access.Register(mux) // <Mount>/authorize、/token、/revoke 与两份说明文件 (/.well-known/ 下)
+//	mux.Handle("/mcp", access.Protect(mcpHandler, mcpaccess.ProtectOptions{ScopesFor: scopesFor}))
 //	go access.Run(ctx)   // 清理过期的记录
 //
-// NewMCPAccess 不访问网络、不读写存储。签发方的 /.well-known/ 要能路由到应用; 前端与后端分开部署的要单独加一条规则。
+// NewMCPAccess 不访问网络、不读写存储。/.well-known/ 要能路由到应用; 前端与后端分开部署的要单独加一条规则。签发方与 MCP 地址
+// 不在同一个主机名时, 用 RegisterIssuer 与 RegisterResourceMetadata 分开挂。
+//
+// # MCP 服务 (应用自己写, 用现成的开发包)
+//
+// Protect 包在 MCP 服务外面: 每次调用先核对令牌、账号与权限, 通过了才交进去。这次调用要什么权限由应用给的 ScopesFor 说:
+//
+//	func scopesFor(call mcpaccess.Call) []string {
+//		if call.Method == "tools/call" && call.Name == "add_note" {
+//			return []string{"read", "write"}
+//		}
+//		return []string{"read"} // 其余的方法, 包括连接时的那几个
+//	}
+//
+// 权限不够时程序会收到一份「该来补要哪几种」, 带着用户再点一次允许。工具动手之前还要自己再查一次:
+//
+//	caller := mcpaccess.CallerFrom(ctx) // 哪个账号 (UserID)、哪个程序、有哪几种权限
+//	if !caller.HasScope("write") { return 没有权限 }
+//
+// ⚠️ MCP 服务要用【无会话】的方式 (官方 Go 开发包: StreamableHTTPOptions.Stateless)。有会话时, 工具拿到的 ctx 是建会话的
+// 那一次请求的: CallerFrom 得到的是当时的权限, 换了人拿着会话编号来, 也会被当成原来那个人。
+//
+// 核对只在请求进来的时候做: 已经开着的长连接 (订阅一类的), 断开与停用管不到它, 要由应用限定最长开多久。
 //
 // # 两个页面 (应用自己画)
 //
@@ -49,13 +72,13 @@
 //     提交之后跳去程序的回调地址, 会被它拦下
 //   - 用户改口令、找回口令成功之后调 DisconnectAll。借着旧口令连上来的程序, 光改口令赶不走; 库查不出应用漏没漏这一步
 //   - 注销时先停用账号, 再调 EraseUser; 停用账号不用另外通知, 每次核对都会问 Accounts
-//   - 按来源限流: 授权端点每次写一行库, 令牌端点每次查库。每个来源每分钟几十次够用
+//   - 按来源限流: 授权端点每次写一行库, 令牌端点与 MCP 地址每次查库。前两个每个来源每分钟几十次够用
 //   - 账号编号不能重复: 两种账号分开放两张表的, 先变成不重复的编号 (见 Accounts)
 //
 // # 令牌
 //
-// 访问令牌是一串随机数, 库里只存它的哈希, 每次调用都查库 (Authenticate)。所以断开、停用、撤销下一次调用就生效。核对要放在
-// 连得到这个库的进程里。续期默认有 10 秒的重用宽限 (Lifetimes.RefreshReuse); 宽限之外, 用过的那一张又出现就整组作废。
+// 访问令牌是一串随机数, 库里只存它的哈希, 每次调用都查库 (Protect; 不走 HTTP 中间件的用 Authenticate)。所以断开、停用、撤销
+// 下一次调用就生效。核对要放在连得到这个库的进程里。续期默认有 10 秒的重用宽限 (Lifetimes.RefreshReuse); 宽限之外, 用过的那一张又出现就整组作废。
 //
 // 点一次允许默认最长管 90 天, 30 天没用就失效 (Lifetimes); 失效之后程序再来连接, 用户要重新点允许。
 //
