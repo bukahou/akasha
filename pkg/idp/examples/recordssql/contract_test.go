@@ -77,9 +77,11 @@ func TestContracts(t *testing.T) {
 				storetest.RunTombstones(t, newEnv)
 			})
 			t.Run("grants", func(t *testing.T) {
-				optest.Run(t, func(*testing.T) optest.Env {
+				newEnv := func(*testing.T) optest.Env {
 					return optest.Env{Store: optest.NewStore(records), Tag: optest.UniqueTag("sql"), Users: [2]account.UserID{users[0], users[2]}}
-				})
+				}
+				optest.Run(t, newEnv)
+				optest.RunClientExpirer(t, newEnv)
 			})
 			t.Run("mcp", func(t *testing.T) {
 				mcp, err := sqlstore.NewMCPRecords(db, b.d)

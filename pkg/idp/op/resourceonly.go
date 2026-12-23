@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
@@ -87,15 +86,6 @@ func (h *Handler) parkedLocation(ctx context.Context, next string) (string, erro
 		return h.login.Resume(next), nil
 	}
 	return h.park(ctx, next)
-}
-
-// unexpectedClientAuth 公开客户端带了客户端认证: 它没有凭证可带, 带了就是没按说明来 (只在 OnlyResource 时这样严)。
-func (h *Handler) unexpectedClientAuth(r *http.Request, c *client.Client) bool {
-	if h.onlyResource == nil || !c.IsPublic() {
-		return false
-	}
-	_, _, basic := r.BasicAuth()
-	return basic || r.PostForm.Get("client_assertion") != "" || r.PostForm.Get("client_assertion_type") != ""
 }
 
 // authMethodsOf 说明里写哪几种客户端认证方式: 没有固定名单时只有公开客户端。

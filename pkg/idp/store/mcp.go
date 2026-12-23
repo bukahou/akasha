@@ -35,9 +35,8 @@ type MCPRecords interface {
 	// LastIssuedAt 每个程序最近一次替这个用户签出访问令牌 (连接或续期) 的时刻, 不论那一张还有没有效; 键是 client_id。
 	LastIssuedAt(ctx context.Context, userID account.UserID) (map[string]time.Time, error)
 
-	// ExpireClient 这个程序名下 (不论哪个用户) 还有效的授权码与 refresh 在 now 过期, 访问令牌一起作废, 在一个事务里;
-	// 返回 refresh 的条数。
-	ExpireClient(ctx context.Context, clientID string, now time.Time) (int64, error)
+	// ClientExpirer 作废一个程序名下的全部 (它的说明文件写的是别的网址时)
+	op.ClientExpirer
 	// EraseUser 注销: 删掉这个用户的全部授权码、refresh、访问令牌与允许的记录 (含已撤销的), 在一个事务里。没有行时返回 nil;
 	// 编号为空时返回错误, 什么都不删。
 	EraseUser(ctx context.Context, userID account.UserID) error

@@ -74,11 +74,6 @@ func (r *MCPRecords) accessToken(ctx context.Context, where, hash string) (*op.I
 	return &op.IssuedAccessToken{AccessToken: a, Refresh: *rt}, nil
 }
 
-// ExpireClient 与 ExpireGrant 同一个事务, 只是按 client_id 挑。
-func (r *MCPRecords) ExpireClient(ctx context.Context, clientID string, now time.Time) (int64, error) {
-	return r.expireGrants(ctx, unixFloor(now), "client_id = ?", clientID)
-}
-
 // LastIssuedAt 只读索引 (user_id, client_id, access_issued_at)。
 func (r *MCPRecords) LastIssuedAt(ctx context.Context, userID account.UserID) (map[string]time.Time, error) {
 	out := map[string]time.Time{}

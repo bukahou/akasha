@@ -54,6 +54,8 @@ type HandlerDeps struct {
 	// OnlyResource 只给这一个资源签访问令牌, 不给别的应用登录 (见 resourceonly.go); 它也要在 Resources 里。
 	// 这时 JWKS、Verifier、EndSession、UILocales 不用。nil = 完整的一套端点
 	OnlyResource *resource.Resource
+	// Realm 401 的 WWW-Authenticate 里的 realm: 给人看的名字, 只用可打印的 ASCII, 不含 " 与 \; 空串 = defaultRealm
+	Realm string
 	// ListedClients 只在 OnlyResource 时有意义: 另有固定的客户端名单 (可以有带密钥的), 说明里据此写认证方式
 	ListedClients bool
 	// Park 停车的请求存到服务端, 返回把浏览器送去的地址; nil = Login.Resume (请求整个放在地址里)
@@ -94,6 +96,7 @@ type Handler struct {
 	// endSessionHook 内置形的应用登出钩子; nil = 没有
 	endSessionHook EndSessionHook
 
+	realm        string
 	onlyResource *resource.Resource
 	authMethods  []string
 	park         func(ctx context.Context, next string) (location string, err error)
@@ -101,6 +104,9 @@ type Handler struct {
 
 // errMissingLoginLinks 没给登录页地址: 要把人送去登录页时 (每一次授权都要) 才会发现, 所以在构造时就拒绝。
 var errMissingLoginLinks = errors.New("协议端点缺少登录页地址 (HandlerDeps.Login 的 Resume 与 InternalError 都必填)")
+
+// defaultRealm HandlerDeps.Realm 没给时用的。已经接入的客户端见到的就是它, 不改。
+const defaultRealm = "akasha"
 
 func NewHandler(d HandlerDeps) (*Handler, error) {
 	if d.Park == nil && (d.Login.Resume == nil || d.Login.InternalError == "") {
@@ -112,6 +118,10 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 	resources := d.Resources
 	if resources == nil {
 		resources = resource.NewEmptyRegistry()
+	}
+	realm := d.Realm
+	if realm == "" {
+		realm = defaultRealm
 	}
 	backChannel := d.BackChannelClients
 	if backChannel == nil {
@@ -127,6 +137,7 @@ func NewHandler(d HandlerDeps) (*Handler, error) {
 		logger:                  d.Logger,
 		events:                  d.Events,
 		endSessionHook:          d.EndSession,
+		realm:                   realm,
 		onlyResource:            d.OnlyResource,
 		authMethods:             authMethodsOf(d.OnlyResource, d.ListedClients),
 		park:                    d.Park,

@@ -81,7 +81,7 @@ func (m *MemoryRecords) FindAccessTokenByRefresh(_ context.Context, refreshHash 
 	return &out, nil
 }
 
-// ExpireClient 这个客户端名下 (不论哪个用户) 还有效的授权码与 refresh 立即过期, 访问令牌一起作废; 返回 refresh 的条数。
+// ExpireClient 见 ClientExpirer。
 func (m *MemoryRecords) ExpireClient(_ context.Context, clientID string, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

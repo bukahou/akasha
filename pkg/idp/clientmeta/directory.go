@@ -41,6 +41,13 @@ type Options struct {
 	// SourceFetchRule、GlobalFetchRule 取文档次数的上限; 零值 = 默认值
 	SourceFetchRule, GlobalFetchRule ratelimit.Rule
 
+	// Reserved 哪些网址不能当 client_id (签发方与资源的地址: 「谁签的」「给谁用的」「谁在用」会分不清,
+	// draft-ietf-oauth-client-id-metadata-document §10.1); 当成不存在, 也不去取。nil = 没有
+	Reserved func(clientID string) bool
+	// OnMismatch 取到的说明文件写的是别的网址: 这个网址上现在放的是别人的文件, 之前签给它的应当作废 (同上 §6.1)。
+	// 每次真的取到才调一次, 同步, 要自己限时。nil = 不管
+	OnMismatch func(ctx context.Context, clientID string)
+
 	// Dial 建立连接; nil = publicOnlyDial (每次连接检查对端是公网地址)。只有测试注入别的
 	Dial DialFunc
 	// RootCAs 验证对方 TLS 证书用的根证书; nil = 系统的
@@ -59,7 +66,9 @@ type Options struct {
 // 所以功能关着 (没有前缀) 时, 一切与只有固定名单时相同。取不到文档或文档不合格时返回
 // *client.MetadataError。
 type Directory struct {
-	prefixes  TrustedPrefixes
+	accepted
+	onMismatch func(ctx context.Context, clientID string)
+
 	fetcher   *fetcher
 	now       func() time.Time
 	sourceKey func(ctx context.Context) string
@@ -134,16 +143,17 @@ func NewDirectory(o Options) (*Directory, error) {
 		return nil, err
 	}
 	d := &Directory{
-		inflight:  make(map[string]*documentFetch),
-		prefixes:  o.Prefixes,
-		fetcher:   newFetcher(dial, o.RootCAs, o.FetchTimeout),
-		now:       now,
-		sourceKey: o.SourceKey,
-		perSource: ratelimit.WithRejectionLog(perSource, "client-metadata-source", o.Logger),
-		global:    ratelimit.WithRejectionLog(global, "client-metadata-global", o.Logger),
-		logger:    o.Logger,
-		docs:      newLRU[cachedDocument](maxCachedDocuments),
-		failures:  newLRU[*client.MetadataError](maxCachedFailures),
+		inflight:   make(map[string]*documentFetch),
+		accepted:   accepted{prefixes: o.Prefixes, reserved: o.Reserved},
+		onMismatch: o.OnMismatch,
+		fetcher:    newFetcher(dial, o.RootCAs, o.FetchTimeout),
+		now:        now,
+		sourceKey:  o.SourceKey,
+		perSource:  ratelimit.WithRejectionLog(perSource, "client-metadata-source", o.Logger),
+		global:     ratelimit.WithRejectionLog(global, "client-metadata-global", o.Logger),
+		logger:     o.Logger,
+		docs:       newLRU[cachedDocument](maxCachedDocuments),
+		failures:   newLRU[*client.MetadataError](maxCachedFailures),
 	}
 	d.fetchDocument = d.fetchClient
 	return d, nil
@@ -160,7 +170,7 @@ func (d *Directory) log() *slog.Logger {
 // FindByClientID 认出 client_id 网址对应的客户端: 先看缓存, 没有 (或过期) 才去取文档。同一个客户端正有人在取时,
 // 等那一次的结果。
 func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*client.Client, error) {
-	if !d.prefixes.Covers(clientID) {
+	if !d.accepts(clientID) {
 		return nil, client.ErrClientNotFound
 	}
 	now := d.now()
@@ -211,6 +221,9 @@ func (d *Directory) FindByClientID(ctx context.Context, clientID string) (*clien
 func (d *Directory) refetch(ctx context.Context, clientID string, stale *client.Client) (*client.Client, error) {
 	// 取文档不随请求一起取消: 用户关掉页面时取到一半的结果照样记下, 不把「被取消」当成对方的失败
 	c, cacheFor, ferr := d.fetchDocument(context.WithoutCancel(ctx), clientID)
+	if ferr != nil && ferr.reason == ReasonClientIDMismatch && d.onMismatch != nil {
+		d.onMismatch(ctx, clientID)
+	}
 	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -272,15 +285,23 @@ func (d *Directory) fetchClient(ctx context.Context, clientID string) (*client.C
 // 即 invalid_client。认出来的客户端没有回调地址与登出回跳地址 (前信道的事不能用它做),
 // 名字是 client_id 网址的主机。
 func (d *Directory) Offline() client.Directory {
-	return offlineDirectory{prefixes: d.prefixes}
+	return offlineDirectory{d.accepted}
 }
 
-type offlineDirectory struct {
+type offlineDirectory struct{ accepted }
+
+// accepted 哪些网址可以当 client_id, 两种视图共用。
+type accepted struct {
 	prefixes TrustedPrefixes
+	reserved func(clientID string) bool
+}
+
+func (a accepted) accepts(clientID string) bool {
+	return a.prefixes.Covers(clientID) && (a.reserved == nil || !a.reserved(clientID))
 }
 
 func (o offlineDirectory) FindByClientID(_ context.Context, clientID string) (*client.Client, error) {
-	if !o.prefixes.Covers(clientID) {
+	if !o.accepts(clientID) {
 		return nil, client.ErrClientNotFound
 	}
 	return &client.Client{

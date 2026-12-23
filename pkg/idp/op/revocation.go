@@ -65,7 +65,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 			writeTokenError(w, http.StatusBadRequest, "invalid_request", re.Desc)
 			return
 		}
-		writeInvalidClient(w)
+		h.writeInvalidClient(w)
 		return
 	}
 	c, _, ok := h.authenticateClient(w, r, clientID, clientSecret)

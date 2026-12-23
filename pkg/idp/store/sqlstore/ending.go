@@ -62,6 +62,11 @@ func (r *grants) ExpireGrant(ctx context.Context, userID account.UserID, clientI
 	return r.expireGrants(ctx, unixFloor(now), "user_id = ? AND client_id = ? AND resource = ?", string(userID), clientID, resource)
 }
 
+// ExpireClient 见 op.ClientExpirer: 与 ExpireGrant 同一个事务, 只是按 client_id 挑。
+func (r *grants) ExpireClient(ctx context.Context, clientID string, now time.Time) (int64, error) {
+	return r.expireGrants(ctx, unixFloor(now), "client_id = ?", clientID)
+}
+
 // expireGrants which 说的那些授权: 没兑换的授权码与还有效的 refresh 在 sec 过期, 返回 refresh 的条数。
 //
 // 在一个事务里: 撤销同意时授权码与 refresh 一起作废, 不会只作废一半。先授权码、后 refresh: 正在兑换的那张授权码上有行锁,

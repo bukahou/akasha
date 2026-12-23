@@ -5,6 +5,8 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/client"
 	"github.com/bukahou/akasha/pkg/idp/clientmeta"
+	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
 // newClientDirectories 客户端登记的两种视图: 前信道 (授权请求) 与后信道 (换令牌、撤销等)。
@@ -22,10 +24,21 @@ func newClientDirectories(cfg Config, logger *slog.Logger) (front, back client.D
 		MaxSourceKeys: cfg.MaxSourceKeys,
 		Dial:          cfg.ClientMetadataTransport.Dial,
 		RootCAs:       cfg.ClientMetadataTransport.RootCAs,
+		Reserved:      func(clientID string) bool { return clientID == cfg.Issuer || isResource(cfg.Resources, clientID) },
+		OnMismatch:    op.MismatchedClientExpirer(cfg.Records, logger),
 		Logger:        logger,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return client.Chain{cfg.Clients, byURL}, client.Chain{cfg.Clients, byURL.Offline()}, nil
+}
+
+// isResource 这个网址是不是登记着的资源地址。
+func isResource(resources *resource.Registry, uri string) bool {
+	if resources == nil {
+		return false
+	}
+	_, err := resources.FindResource(uri)
+	return err == nil
 }

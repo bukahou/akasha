@@ -168,6 +168,10 @@ func TestToken_公开程序带了客户端认证要拒绝(t *testing.T) {
 			}
 		}
 	}
+	r := httptest.NewRequest(http.MethodPost, issuer+"/connect/token", nil)
+	if got := w.do(r).Header.Get("WWW-Authenticate"); got != `Basic realm="`+issuer+`"` {
+		t.Errorf("WWW-Authenticate = %q, realm 应是应用自己的签发方", got)
+	}
 	// 阳性对照: 不带的照常, 前面那些也没烧掉它
 	if status, _ := w.refresh(programURL, ts.RefreshToken); status != http.StatusOK {
 		t.Errorf("不带认证: %d", status)

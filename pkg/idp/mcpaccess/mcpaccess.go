@@ -71,7 +71,7 @@ func NewMCPAccess(cfg Config) (*MCPAccess, error) {
 		janitor: op.NewJanitor(cfg.Records, life.Connection, op.WithLogger(cfg.Logger)),
 	}
 	m.consents = consent.NewRecordGate(cfg.Records, m.allowedNow)
-	front, back, err := m.programDirectories(cfg)
+	front, back, err := programDirectories(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("装配按网址认程序失败: %w", err)
 	}
@@ -82,7 +82,7 @@ func NewMCPAccess(cfg Config) (*MCPAccess, error) {
 	if m.handler, err = op.NewHandler(op.HandlerDeps{
 		Service: svc, Clients: front, BackChannelClients: back, ClientMetadataDocuments: cfg.TrustedPrograms.Enabled(),
 		ListedClients: cfg.Programs != nil, OnlyResource: server, Resources: resources, Consent: m.consents, Park: m.park,
-		Pages: noticePagesOf(cfg.RequestFailed), Issuer: cfg.Issuer, Mount: cfg.Mount, Logger: cfg.Logger, Events: cfg.Events,
+		Pages: noticePagesOf(cfg.RequestFailed), Issuer: cfg.Issuer, Realm: cfg.Issuer, Mount: cfg.Mount, Logger: cfg.Logger, Events: cfg.Events,
 	}); err != nil {
 		return nil, fmt.Errorf("装配端点失败: %w", err)
 	}

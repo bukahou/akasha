@@ -16,7 +16,9 @@ import (
 // (见 storagetest.OpenCountingMatchedRows) —— 连接参数不同, 结果必须相同。
 
 func TestGrantStoreContract_Database(t *testing.T) {
-	optest.Run(t, grantStoreEnv(storagetest.Open(t)))
+	db := storagetest.Open(t)
+	optest.Run(t, grantStoreEnv(db))
+	optest.RunClientExpirer(t, grantStoreEnv(db))
 }
 
 func TestGrantStoreContract_DatabaseCountingMatchedRows(t *testing.T) {
@@ -31,11 +33,11 @@ func grantStoreEnv(db *gorm.DB) optest.NewEnv {
 	}
 }
 
-// deleteTaggedGrantRows 删掉一个用例写入的全部行 (三张表都以 client_id 打标记)。
+// deleteTaggedGrantRows 删掉一个用例写入的全部行 (三张表都以 client_id 打标记; 标记之后还可以带后缀)。
 func deleteTaggedGrantRows(t *testing.T, db *gorm.DB, tag string) {
 	t.Helper()
 	for _, model := range []any{&storage.AuthCodeRow{}, &storage.RefreshTokenRow{}, &storage.PairwiseSubRow{}} {
-		if err := db.Where("client_id = ?", tag).Delete(model).Error; err != nil {
+		if err := db.Where("client_id LIKE ?", tag+"%").Delete(model).Error; err != nil {
 			t.Errorf("清理测试数据失败 (%T): %v", model, err)
 		}
 	}
