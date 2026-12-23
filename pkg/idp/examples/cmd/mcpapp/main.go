@@ -83,14 +83,6 @@ func run(logger *slog.Logger) error {
 	background, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go app.Run(background)
-	go func() {
-		<-ctx.Done()
-		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		if err := server.Shutdown(shutdown); err != nil {
-			logger.Warn("关闭服务没有在时限内完成", "err", err)
-		}
-	}()
 
 	fmt.Printf(`
 示例应用跑起来了 (按 Ctrl+C 停)
@@ -113,8 +105,27 @@ func run(logger *slog.Logger) error {
 	}
 	fmt.Println()
 
-	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	return serveUntilDone(ctx, server, listener, logger)
+}
+
+// drainTimeout 停的时候最多等正在处理的请求多久: 比「断开」「断开全部」自己的 10 秒时限长一点。
+const drainTimeout = 15 * time.Second
+
+// serveUntilDone 接请求, 直到 ctx 取消; 正在处理的 (例如用户刚点的「断开」) 做完才返回, 之后主函数才能关库。
+//
+// Shutdown 一开始, Serve 就立刻返回了: 等的是 Shutdown, 不是 Serve。
+func serveUntilDone(ctx context.Context, server *http.Server, listener net.Listener, logger *slog.Logger) error {
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	select {
+	case err := <-served:
+		return err // 没人叫停, 自己停了
+	case <-ctx.Done():
+	}
+	draining, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+	defer cancel()
+	if err := server.Shutdown(draining); err != nil {
+		logger.Warn("有请求没在时限内做完", "err", err)
 	}
 	return nil
 }
