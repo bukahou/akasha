@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -84,7 +83,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
-	rt, expired, err := h.svc.grants.RevokeRefreshFamily(r.Context(), token, owned, time.Now())
+	rt, expired, err := h.svc.grants.RevokeRefreshFamily(r.Context(), token, owned)
 	if errors.Is(err, ErrRefreshInvalid) {
 		// 不是 refresh: 随机串的访问令牌登记着, 真的能撤销
 		rt, expired, err = h.svc.revokeByAccessToken(r.Context(), token, owned)

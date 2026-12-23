@@ -157,6 +157,7 @@ func TestAuthorize_不支持与写错的参数(t *testing.T) {
 	for name, set := range map[string]func(url.Values){
 		"response_mode=query": func(q url.Values) { q.Set("response_mode", "query") },
 		"max_age=0":           func(q url.Values) { q.Set("max_age", "0") },
+		"max_age 大得放不下":       func(q url.Values) { q.Set("max_age", "99999999999999999999999999") },
 		"空值等于没给": func(q url.Values) {
 			q.Set("max_age", "")
 			q.Set("response_mode", "")
@@ -257,15 +258,5 @@ func TestRedirectURL_回调自带的查询串原样保留(t *testing.T) {
 	}
 	if got, _ := CodeRedirectURL("https://app.example.test/cb", "c1", "s1", testIssuer); got != "https://app.example.test/cb?code=c1&iss="+url.QueryEscape(testIssuer)+"&state=s1" {
 		t.Errorf("没有自带查询串的变了: %s", got)
-	}
-}
-
-func TestParseMaxAge(t *testing.T) {
-	for v, want := range map[string]time.Duration{
-		"0": 0, "3600": time.Hour, "99999999999": maxMaxAge, "99999999999999999999999999": maxMaxAge,
-	} {
-		if got, err := parseMaxAge(v); err != nil || got == nil || *got != want {
-			t.Errorf("max_age=%s → %v %v, 期望 %v", v, got, err, want)
-		}
 	}
 }

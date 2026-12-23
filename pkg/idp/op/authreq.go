@@ -3,7 +3,6 @@ package op
 import (
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/rp"
 )
@@ -31,11 +30,8 @@ type AuthorizeRequest struct {
 	// (见 Handler.validateAuthorizeRequest)。
 	Resource string
 	// IDTokenHint 应用说「要这个人」(OIDC Core §3.1.2.1): 以前签给这个客户端的 id_token。登录回来的不是同一个人就不签
-	// (见 Handler.isHintedUser)。验签在 validateAuthorizeRequest
+	// (见 Handler.checkHintedUser)。验签在 validateAuthorizeRequest
 	IDTokenHint string
-	// MaxAge 登录时刻最多可以有多早 (OIDC Core §3.1.2.1); nil = 没有要求。库自己的登录页每次都重过一遍上游, 总是满足它,
-	// 但上游可能沿用自己的会话, 不一定让用户重新输入凭据; 应用自己认人的形态见 parkedForUser
-	MaxAge *time.Duration
 }
 
 // AuthorizeError 可回投给 RP 的 authorize 错误 (RFC 6749 §4.1.2.1)。
@@ -158,11 +154,9 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		Resource:      q.Get("resource"),
 		IDTokenHint:   q.Get("id_token_hint"),
 	}
-	maxAge, err := parseMaxAge(q.Get("max_age"))
-	if err != nil {
+	if err := checkMaxAge(q.Get("max_age")); err != nil {
 		return nil, err
 	}
-	req.MaxAge = maxAge
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
 	}

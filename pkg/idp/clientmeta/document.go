@@ -136,6 +136,7 @@ func clientFromDocument(docURL string, body []byte) (*client.Client, *fetchError
 	if raw, ok := fields["response_types"]; ok && !decodeStrings(raw, &responseTypes) {
 		return nil, invalid("response_types 不是字符串数组")
 	}
+	// 没写 refresh_token 的照样给续期令牌: 不认得它的客户端会忽略, 而漏写了的不必每小时重新连接一次
 	if !slices.Contains(grantTypes, "authorization_code") {
 		return nil, unsupported("grant_types 里没有 authorization_code")
 	}

@@ -76,7 +76,7 @@ func TestAuthorize_resource必须带且逐字相同(t *testing.T) {
 	}
 	// 换令牌时带了别的, 不消费授权码; 没带就是这一个
 	p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
-	target, _ := w.m.Allow(context.Background(), p.Ticket, "alice")
+	target, _ := redirectOf(w.m.Allow(context.Background(), p.Ticket, "alice"))
 	form := codeForm(programURL, webCallback, w.callbackParams(target, webCallback).Get("code"))
 	form.Set("resource", serverURL+"/")
 	if status, ts := w.post("/connect/token", form); status != http.StatusBadRequest || ts.Error != "invalid_target" {
@@ -230,7 +230,7 @@ func TestFlow_固定名单里的程序也要问(t *testing.T) {
 	if p.Program != (mcpaccess.Program{ID: "partner", Name: "合作方"}) {
 		t.Errorf("%+v", p.Program)
 	}
-	target, err := w.m.Allow(context.Background(), p.Ticket, "alice")
+	target, err := redirectOf(w.m.Allow(context.Background(), p.Ticket, "alice"))
 	if err != nil {
 		t.Fatal(err)
 	}

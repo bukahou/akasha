@@ -37,9 +37,10 @@ type Continuation struct {
 
 // Prompt 要给用户看的内容 (应用自己画)。页面另要写明【现在用的是哪个账号】: 库不知道它的名字。
 type Prompt struct {
-	// Ticket 允许凭证: 用户决定后原样交回 Allow / Deny (放在表单的隐藏字段里)。只对这个账号、这一次请求有效, 5 分钟后过期
+	// Ticket 允许凭证: 用户决定后原样交回 Allow / Deny (放在表单的隐藏字段里)。只对这个账号、这一次请求有效; 5 分钟之后点的允许
+	// 不算数, 要重新问 (ErrPromptChanged)
 	Ticket string
-	// Handle 这次请求的句柄: Allow 返回 ErrPromptChanged 时, 用它再调一次 ContinueRequest 重新问
+	// Handle 这次请求的句柄 (也放进表单): Allow 返回 ErrPromptChanged 时, 用它再调一次 ContinueRequest 重新问
 	Handle string
 	// Program 是哪个程序
 	Program Program
@@ -83,10 +84,14 @@ func (f *RequestFailure) Error() string {
 }
 
 var (
-	// ErrInvalidHandle 句柄或允许凭证不对: 不是这里发的、过期了, 或允许凭证不是给这个账号的。告诉用户回到程序里重新连接
+	// ErrInvalidHandle 句柄或允许凭证不对: 不是这里发的、请求过期了 (Lifetimes.Request), 或允许凭证不是给这个账号的。
+	// 告诉用户回到程序里重新连接
 	ErrInvalidHandle = errors.New("连接请求的句柄无效或已过期")
-	// ErrPromptChanged 用户看过之后内容变了 (权限的登记改了): 再调一次 ContinueRequest 重新问
+	// ErrPromptChanged 用户看到的已经不作数: 内容变了 (权限的登记改了), 或在允许页上停了超过 5 分钟。拿 Prompt.Handle 再调一次
+	// ContinueRequest 重新问
 	ErrPromptChanged = op.ErrPromptChanged
+	// errAccountLeft 允许刚记下, 账号却已经不能用了
+	errAccountLeft = errors.New("账号在记下允许的同时停用或注销了")
 	// errUnsafeRedirect 要交给应用的跳转地址不是 http(s) 的绝对地址
 	errUnsafeRedirect = errors.New("跳转地址不是 http 或 https 的绝对地址, 不交给应用 (检查固定名单里的回调地址)")
 )
@@ -103,8 +108,7 @@ func (m *MCPAccess) ContinueRequest(ctx context.Context, handle string, userID a
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	res, err := m.handler.ResumeParked(ctx, next, userID, now, now)
+	res, err := m.handler.ResumeParked(ctx, next, userID)
 	if err != nil {
 		return nil, requestFailureOf(err)
 	}
@@ -117,7 +121,7 @@ func (m *MCPAccess) ContinueRequest(ctx context.Context, handle string, userID a
 	}
 	p := res.Consent
 	prompt := &Prompt{
-		Ticket: sealed.Seal(m.ticketKey, string(userID), ticket{Handle: handle, Scope: p.Scope, At: now.Unix()}), Handle: handle,
+		Ticket: sealed.Seal(m.ticketKey, string(userID), ticket{Handle: handle, Scope: p.Scope, At: time.Now().Unix()}), Handle: handle,
 		Program: Program{ID: p.ClientID, Name: p.ClientName, ClaimedName: p.ClaimedName}, ServerName: p.ResourceName,
 		RedirectURI: p.RedirectURI, LocalRedirect: p.LocalRedirect, UILocales: p.UILocales,
 	}
@@ -127,40 +131,77 @@ func (m *MCPAccess) ContinueRequest(ctx context.Context, handle string, userID a
 	return &Continuation{Prompt: prompt}, nil
 }
 
-// Allow 用户点了允许: 核对凭证是给 userID 的、内容没变, 记下允许, 签授权码, 返回跳转地址。
-func (m *MCPAccess) Allow(ctx context.Context, allowTicket string, userID account.UserID) (string, error) {
-	t, next, err := m.openTicket(ctx, allowTicket, userID)
-	if err != nil {
-		return "", err
-	}
-	now := time.Now()
-	target, err := m.handler.ApproveParked(ctx, next, userID, now, now, t.Scope, func(p *consent.Prompt) error {
-		_, err := m.consents.Grant(ctx, m.log(), m.events, userID, p)
-		return err
-	})
-	return httpTarget(target, requestFailureOf(err))
+// Decision Allow 与 Deny 的结果。
+type Decision struct {
+	// RedirectURL 把浏览器送到这里 (程序的回调地址, 带授权码或错误)
+	RedirectURL string
 }
 
-// Deny 用户点了拒绝: 核对凭证是给 userID 的, 把 access_denied 送回程序, 返回跳转地址。
-func (m *MCPAccess) Deny(ctx context.Context, allowTicket string, userID account.UserID) (string, error) {
+// Allow 用户点了允许: 核对凭证是给 userID 的、没过期、内容没变, 记下允许, 签授权码。
+func (m *MCPAccess) Allow(ctx context.Context, allowTicket string, userID account.UserID) (*Decision, error) {
+	t, next, err := m.openTicket(ctx, allowTicket, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !t.fresh() {
+		return nil, ErrPromptChanged
+	}
+	target, err := m.handler.ApproveParked(ctx, next, userID, t.Scope, func(p *consent.Prompt) error {
+		if _, err := m.consents.Grant(ctx, m.log(), m.events, userID, p); err != nil {
+			return err
+		}
+		return m.keepOnlyIfUsable(ctx, userID, p)
+	})
+	if errors.Is(err, errAccountLeft) {
+		return m.deny(ctx, next, userID)
+	}
+	return decisionOf(target, err)
+}
+
+// keepOnlyIfUsable 记下允许之后再看一次账号: 上一次核对与记下之间账号可能刚好注销, 那时注销已经删过一遍, 刚记下的这一行没有谁
+// 再来删。编号以后给了别人的话, 程序再来连接就不会问那个人。不能用了就收回它。
+func (m *MCPAccess) keepOnlyIfUsable(ctx context.Context, userID account.UserID, p *consent.Prompt) error {
+	usable, err := m.accounts.AccountUsable(ctx, userID)
+	if err != nil || usable {
+		return err
+	}
+	if err := m.Disconnect(ctx, userID, p.ClientID); err != nil {
+		return err
+	}
+	return errAccountLeft
+}
+
+// Deny 用户点了拒绝: 核对凭证是给 userID 的, 把 access_denied 送回程序。在允许页上停了多久都算数。
+func (m *MCPAccess) Deny(ctx context.Context, allowTicket string, userID account.UserID) (*Decision, error) {
 	_, next, err := m.openTicket(ctx, allowTicket, userID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	return m.deny(ctx, next, userID)
+}
+
+func (m *MCPAccess) deny(ctx context.Context, next string, userID account.UserID) (*Decision, error) {
 	view, err := m.handler.DescribeParked(ctx, next, userID)
 	if err != nil {
-		return "", requestFailureOf(err)
+		return decisionOf("", err)
 	}
 	switch {
 	case view.UserUnavailable:
 		consent.LogDeniedUserUnavailable(ctx, m.log(), m.events, userID, view.Prompt)
-		return httpTarget(view.RedirectURL, nil)
+		return decisionOf(view.RedirectURL, nil)
 	case view.RedirectURL != "":
-		return httpTarget(view.RedirectURL, nil)
+		return decisionOf(view.RedirectURL, nil)
 	}
 	consent.LogDenied(ctx, m.log(), m.events, userID, view.Prompt)
-	target, err := m.handler.DenyParked(ctx, next, op.ErrCodeAccessDenied, "the user denied the request")
-	return httpTarget(target, requestFailureOf(err))
+	return decisionOf(m.handler.DenyParked(ctx, next))
+}
+
+func decisionOf(target string, err error) (*Decision, error) {
+	target, err = httpTarget(target, requestFailureOf(err))
+	if err != nil {
+		return nil, err
+	}
+	return &Decision{RedirectURL: target}, nil
 }
 
 // ticket 允许凭证的内容; 给哪个账号的算在签名里, 不写进来。
@@ -170,7 +211,10 @@ type ticket struct {
 	At     int64  `json:"t"`
 }
 
-// openTicket 核对允许凭证是给 userID 的、没过期, 返回它与停车的请求。
+// fresh 用户看到之后还没过太久。
+func (t ticket) fresh() bool { return time.Now().Before(time.Unix(t.At, 0).Add(ticketTTL)) }
+
+// openTicket 核对允许凭证是给 userID 的, 返回它与停车的请求; 过没过期由 fresh 说。
 func (m *MCPAccess) openTicket(ctx context.Context, allowTicket string, userID account.UserID) (ticket, string, error) {
 	var t ticket
 	if userID == "" {
@@ -179,8 +223,7 @@ func (m *MCPAccess) openTicket(ctx context.Context, allowTicket string, userID a
 	if !sealed.Open(m.ticketKey, string(userID), allowTicket, &t) {
 		return t, "", ErrInvalidHandle
 	}
-	issued := time.Unix(t.At, 0)
-	if now := time.Now(); now.Before(issued.Add(-time.Minute)) || !now.Before(issued.Add(ticketTTL)) {
+	if time.Now().Before(time.Unix(t.At, 0).Add(-time.Minute)) { // 签发时刻在将来
 		return t, "", ErrInvalidHandle
 	}
 	next, err := m.parked(ctx, t.Handle)

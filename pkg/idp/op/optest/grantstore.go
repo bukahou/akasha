@@ -648,13 +648,13 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		current := e.InsertRefresh(t, "cur", "fam", later())
 		other := e.InsertRefresh(t, "other", "fam-other", later())
 
-		if _, _, err := e.Store.RevokeRefreshFamily(ctx, old, func(*op.RefreshToken) error { return errVerifyRejected }, time.Now()); !errors.Is(err, errVerifyRejected) {
+		if _, _, err := e.Store.RevokeRefreshFamily(ctx, old, func(*op.RefreshToken) error { return errVerifyRejected }); !errors.Is(err, errVerifyRejected) {
 			t.Fatalf("核对不通过: %v", err)
 		}
 		e.MustConsumeRefresh(t, current, "核对不通过时同家族的 refresh")
 		next := e.InsertRefresh(t, "next", "fam", later())
 
-		rt, n, err := e.Store.RevokeRefreshFamily(ctx, old, AcceptRefresh, time.Now())
+		rt, n, err := e.Store.RevokeRefreshFamily(ctx, old, AcceptRefresh)
 		if err != nil || n != 1 || rt == nil || rt.FamilyID != "fam" {
 			t.Fatalf("撤销: %+v, %d 条 (%v), 期望作废家族里仍有效的 1 条", rt, n, err)
 		}
@@ -662,7 +662,7 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 			t.Errorf("作废后再用: %v, 期望 op.ErrRefreshInvalid (不是重放)", err)
 		}
 		e.MustConsumeRefresh(t, other, "别的家族")
-		if _, _, err := e.Store.RevokeRefreshFamily(ctx, e.Tag+"-never", AcceptRefresh, time.Now()); !errors.Is(err, op.ErrRefreshInvalid) {
+		if _, _, err := e.Store.RevokeRefreshFamily(ctx, e.Tag+"-never", AcceptRefresh); !errors.Is(err, op.ErrRefreshInvalid) {
 			t.Errorf("查不到: %v", err)
 		}
 	})
@@ -673,7 +673,7 @@ func Run(t *testing.T, newEnvOf NewEnv) {
 		a := e.InsertRefresh(t, "a", "", later())
 		b := e.InsertRefresh(t, "b", "", later())
 
-		rt, n, err := e.Store.RevokeRefreshFamily(ctx, a, AcceptRefresh, time.Now())
+		rt, n, err := e.Store.RevokeRefreshFamily(ctx, a, AcceptRefresh)
 		if err != nil || n != 1 || rt == nil || rt.TokenHash != op.HashOpaque(a) {
 			t.Fatalf("撤销: %+v, %d 条 (%v), 期望只作废交来的这 1 条", rt, n, err)
 		}

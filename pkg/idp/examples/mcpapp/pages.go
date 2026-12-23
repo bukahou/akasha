@@ -93,14 +93,14 @@ func (a *App) allowSubmit(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("decision") == "allow" {
 		decide = a.access.Allow
 	}
-	target, err := decide(r.Context(), r.PostFormValue("ticket"), visitor.UserID)
+	decision, err := decide(r.Context(), r.PostFormValue("ticket"), visitor.UserID)
 	switch {
-	case errors.Is(err, mcpaccess.ErrPromptChanged): // 用户看过之后内容变了: 重新问
+	case errors.Is(err, mcpaccess.ErrPromptChanged): // 用户看过之后内容变了, 或停得太久: 重新问
 		http.Redirect(w, r, back, http.StatusSeeOther)
 	case err != nil:
 		a.connectFailed(w, r, err)
 	default:
-		http.Redirect(w, r, target, http.StatusSeeOther)
+		http.Redirect(w, r, decision.RedirectURL, http.StatusSeeOther)
 	}
 }
 
@@ -155,7 +155,9 @@ func (a *App) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.access.Disconnect(r.Context(), visitor.UserID, r.PostFormValue("program")); err != nil {
-		a.signIn.ServerError(w, r, "断开程序 (可能没有断干净, 请再点一次)", err)
+		// 可能没有断干净, 而它可能已经不在列表里了: 让用户再提交一次同一张表单, 不要叫他回列表里去点
+		a.logger.ErrorContext(r.Context(), "断开程序失败", "err", err)
+		a.signIn.RenderMessage(w, r, http.StatusInternalServerError, "可能没有断干净", "请刷新这一页, 再断开一次。", signinapp.Link{})
 		return
 	}
 	http.Redirect(w, r, programsPath, http.StatusSeeOther)

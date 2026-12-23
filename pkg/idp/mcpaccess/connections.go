@@ -59,8 +59,13 @@ func (m *MCPAccess) Connections(ctx context.Context, userID account.UserID) ([]C
 	return out, nil
 }
 
-// Disconnect 断开一个程序 (programID 是 Program.ID): 允许收回, 它手里的令牌立即失效, 下一次调用就被拒。没有这个连接时返回 nil。
-// 返回错误 = 可能没断干净, 要让用户再点一次。这个方法与下面两个都不随 ctx 取消 (用户点完就关掉页面, 也要做完), 各有时限。
+// Disconnect 断开一个程序: 允许收回, 它手里的令牌立即失效, 下一次调用就被拒。这个方法与下面两个都不随 ctx 取消 (用户点完就关掉
+// 页面, 也要做完), 各有时限。
+//
+// programID 是 Program.ID, 不是 Program.Name。没有这个连接时返回 nil, 什么都不做, 也不发事件 —— 编号传错了, 看起来和断开成功一样。
+//
+// 返回错误 = 可能没断干净, 要对同一个编号再调一次。这时它可能已经不在 Connections 里: 重试的按钮放在出错的那一页上, 不要指望用户回到
+// 列表里再点。
 func (m *MCPAccess) Disconnect(ctx context.Context, userID account.UserID, programID string) error {
 	if userID == "" {
 		return errNoUserID
@@ -70,7 +75,8 @@ func (m *MCPAccess) Disconnect(ctx context.Context, userID account.UserID, progr
 
 // DisconnectAll 断开 userID 的全部程序 (同一套表里别的 MCP 地址的也在内)。可以重复调; 返回错误时已断开的不会恢复, 再调一次接着做。
 //
-// 用户改口令、找回口令成功之后要调它 (在退出其他登录之后): 库不知道口令改了。漏了这一步, 借着旧口令连上来的程序赶不走。
+// 用户改口令、找回口令成功之后要调它: 库不知道口令改了。漏了这一步, 借着旧口令连上来的程序赶不走。先退出其他登录, 再调它:
+// 反过来的话, 拿着旧登录的人可以在两步之间再点一次允许。每个程序各有时限, 连着很多个、存储又卡住时加在一起会比较久。
 func (m *MCPAccess) DisconnectAll(ctx context.Context, userID account.UserID) error {
 	if userID == "" {
 		return errNoUserID
@@ -96,7 +102,7 @@ func (m *MCPAccess) DisconnectAll(ctx context.Context, userID account.UserID) er
 }
 
 // EraseUser 注销: 删掉 userID 的全部连接与允许的记录。可以重复调。先停用账号再调: 停用之后程序的调用与续期都会被拒, 不会在
-// 删的同时又连上来。
+// 删的同时又连上来 (正好同时点的允许会被收回, 可能留下一行已收回的记录)。
 func (m *MCPAccess) EraseUser(ctx context.Context, userID account.UserID) error {
 	if userID == "" {
 		return errNoUserID

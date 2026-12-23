@@ -166,9 +166,9 @@ func (g *Grants) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
 }
 
 // RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
-// 核对归属, 通过后让它所在家族里仍有效的 refresh 立即过期, 返回这张的记录与过期条数。
-// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。最后一个参数 (现在几点) 不再用到, 留着只为不改签名。
-func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, _ time.Time) (*RefreshToken, int64, error) {
+// 核对归属, 通过后让它所在家族里没被换掉的 refresh 立即过期, 返回这张的记录与改动的条数 (含早已自然过期的)。
+// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。
+func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, int64, error) {
 	rt, err := g.findRefresh(ctx, HashOpaque(token))
 	if err != nil {
 		return nil, 0, err

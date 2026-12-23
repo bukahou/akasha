@@ -42,7 +42,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID a
 	return s.IssueCodeAt(ctx, req, userID, time.Now())
 }
 
-// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 中间可能隔着同意页, 续跑时由应用给 (见 ResumeParked)。
+// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 中间可能隔着同意页。
 func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID account.UserID, authenticatedAt time.Time) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {

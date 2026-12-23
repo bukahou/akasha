@@ -144,7 +144,7 @@ func runSettle(t *testing.T, newEnv NewEnv) {
 			return ignore(err, op.ErrRefreshReplayed)
 		}},
 		"续期撞上客户端撤销": {false, func(e Env, token string) error {
-			_, _, err := e.Store.RevokeRefreshFamily(ctx, token, AcceptRefresh, time.Now())
+			_, _, err := e.Store.RevokeRefreshFamily(ctx, token, AcceptRefresh)
 			return err
 		}},
 		"续期撞上用户撤销同意": {false, func(e Env, _ string) error {

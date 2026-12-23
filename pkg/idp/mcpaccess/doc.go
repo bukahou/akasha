@@ -26,7 +26,8 @@
 //	go access.Run(ctx)   // 清理过期的记录
 //
 // NewMCPAccess 不访问网络、不读写存储。/.well-known/ 要能路由到应用; 前端与后端分开部署的要单独加一条规则。签发方与 MCP 地址
-// 不在同一个主机名时, 用 RegisterIssuer 与 RegisterResourceMetadata 分开挂。
+// 不在同一个主机名时, 用 RegisterIssuer 与 RegisterResourceMetadata 分开挂。网页里的程序要跨源调这几处与 MCP 地址, 需要的响应头
+// 由库加; 能调 MCP 地址的来源要列在 Server.AllowedOrigins 里。
 //
 // # MCP 服务 (应用自己写, 用现成的开发包)
 //
@@ -59,22 +60,28 @@
 //   - 要哪几种权限: Scopes 与说明
 //   - LocalRedirect 为 true 时多一句提醒: 只有刚刚是自己在电脑上发起的才点允许
 //
-// 用户点了之后, 表单把 Ticket 原样交回, 后端调 Allow 或 Deny, 再把浏览器送去返回的地址。句柄或凭证过期 (ErrInvalidHandle)
-// 时请用户回到程序里重新连接; ErrPromptChanged 时用 Handle 再调一次 ContinueRequest。
+// 用户点了之后, 表单把 Ticket 与 Handle 原样交回, 后端调 Allow 或 Deny, 再把浏览器送去 Decision.RedirectURL。句柄过期
+// (ErrInvalidHandle) 时请用户回到程序里重新连接; ErrPromptChanged (内容变了, 或停了超过 5 分钟) 时用 Handle 再调一次
+// ContinueRequest 重新问。
 //
-// 「已连接的程序」页: Connections 列出、Disconnect 断开。LastUsedAt 精确到访问令牌的时长 (默认 1 小时) 左右。
+// 「已连接的程序」页: Connections 列出、Disconnect 断开。列的是用户允许过、还管用的, 不等于程序现在连着: 程序自己断开 (调了撤销
+// 端点) 之后令牌全部失效, 但用户给过的允许还在, 它还列着, 再来连接时不再问 (回调到本机的除外)。LastUsedAt 精确到访问令牌的
+// 时长 (默认 1 小时) 左右。
 //
 // # 应用自己要做好的
 //
-//   - 认出当前账号: ContinueRequest、Allow、Deny、Connections、Disconnect 相信交来的用户编号就是现在登录的那个人
+//   - 认出当前账号: ContinueRequest、Allow、Deny、Connections、Disconnect 相信交来的用户编号就是现在登录的那个人。先把表单
+//     读完, 再认人: 反过来的话, 正文传得很慢的一次提交可以在用户改完口令、退出其他登录之后才点下允许
 //   - 挡住跨站请求 (允许、拒绝、断开三个表单都要防), 三个都只收 POST
 //   - 允许页不许被嵌进别的网站 (Content-Security-Policy: frame-ancestors 'none')。这一页的 CSP 不要带 form-action:
 //     提交之后跳去程序的回调地址, 会被它拦下
-//   - 用户改口令、找回口令成功之后调 DisconnectAll。借着旧口令连上来的程序, 光改口令赶不走; 库查不出应用漏没漏这一步
+//   - 用户改口令、找回口令成功之后, 先退出其他登录, 再调 DisconnectAll。借着旧口令连上来的程序, 光改口令赶不走; 库查不出应用
+//     漏没漏这一步
 //   - 注销时先停用账号, 再调 EraseUser; 停用账号不用另外通知, 每次核对都会问 Accounts
 //   - 按来源限流: 授权端点每次写一行库 (用户的浏览器来的, 每个来源每分钟几十次够用); 令牌端点与 MCP 地址每次查库,
 //     网页版的程序从它们自己的服务器来, 很多用户共用几个地址, 这两处的限额要放宽
 //   - 账号编号不能重复: 两种账号分开放两张表的, 先变成不重复的编号 (见 Accounts)
+//   - 停下来时等正在处理的请求做完 (http.Server.Shutdown 返回之后才关库、退出): 用户刚点的断开, 库会做完, 但进程先没了就做不完
 //
 // # 令牌
 //

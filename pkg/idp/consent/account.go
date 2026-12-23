@@ -213,7 +213,7 @@ const revokeTimeout = 10 * time.Second
 
 // Revoke userID 收回对 (clientID, resource) 的授权: 同意记录写撤销时刻, 这个授权签出的 refresh 与
 // 未兑换的授权码立即过期; 留痕、发事件。已签出的访问令牌收不回 (应用离线验签), 到期后失效。
-// 失败时留痕后返回错误。
+// 失败时留痕后返回错误。本来就没有这个授权时什么都不做, 返回 nil, 不发事件。
 //
 // 不随请求取消, 最多做 revokeTimeout: 用户点完就关掉页面, 也要断干净。
 func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Observer, grants GrantRevoker,
@@ -235,12 +235,20 @@ func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Obs
 		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, EndedAt)
 		expired += more
 	}
+	if len(ids) == 0 && expired == 0 && err == nil {
+		// 本来就没有这个授权 (重复点了一次, 或交来的编号不对): clientID 可能是随便填的一串, 不写进日志与事件
+		logger.InfoContext(ctx, "没有要撤销的授权")
+		return nil
+	}
 	if err != nil {
 		logger.ErrorContext(ctx, "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
-		return err
+	} else {
+		logger.InfoContext(ctx, "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
+			"resource", resource, "tokens_expired", expired)
 	}
-	logger.InfoContext(ctx, "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
-		"resource", resource, "tokens_expired", expired)
-	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
-	return nil
+	if err == nil || len(ids) > 0 {
+		// 同意已经收回、最后一步没做成的也要通知: 再来一次时没有同意可收了, 那一次不会通知
+		audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
+	}
+	return err
 }

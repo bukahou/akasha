@@ -136,7 +136,7 @@ func TestResourceService_重放与撤销连访问令牌一起作废(t *testing.T
 			return nil
 		},
 		"撤销接口收到 refresh": func(s *Service, _, second *TokenSet) error {
-			_, _, err := s.grants.RevokeRefreshFamily(ctx, second.RefreshToken, mine, time.Now())
+			_, _, err := s.grants.RevokeRefreshFamily(ctx, second.RefreshToken, mine)
 			return err
 		},
 		"撤销接口收到访问令牌": func(s *Service, first, _ *TokenSet) error {

@@ -222,6 +222,14 @@ func (w *world) prompt(q url.Values, user account.UserID) *mcpaccess.Prompt {
 	return c.Prompt
 }
 
+// redirectOf 只看浏览器该去哪里。
+func redirectOf(d *mcpaccess.Decision, err error) (string, error) {
+	if d == nil {
+		return "", err
+	}
+	return d.RedirectURL, err
+}
+
 // callbackParams 跳转地址是回调地址, 返回带的参数。
 func (w *world) callbackParams(target, callback string) url.Values {
 	w.t.Helper()
@@ -273,7 +281,7 @@ func refreshForm(program, refresh string) url.Values {
 func (w *world) connect(user account.UserID, program, callback string, edits ...string) tokenResponse {
 	w.t.Helper()
 	p := w.prompt(authorizeQuery(program, callback, edits...), user)
-	target, err := w.m.Allow(context.Background(), p.Ticket, user)
+	target, err := redirectOf(w.m.Allow(context.Background(), p.Ticket, user))
 	if err != nil {
 		w.t.Fatalf("Allow: %v", err)
 	}

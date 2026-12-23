@@ -67,7 +67,7 @@ func TestDisconnect_夹在钟慢的实例换令牌中间(t *testing.T) {
 				return // 它撤销的是已经兑换过的那一组
 			}
 			p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
-			target, err := w.m.Allow(ctx, p.Ticket, "alice")
+			target, err := redirectOf(w.m.Allow(ctx, p.Ticket, "alice"))
 			if err != nil {
 				t.Fatal(err)
 			}

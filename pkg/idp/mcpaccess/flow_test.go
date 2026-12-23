@@ -27,7 +27,7 @@ func TestFlow_连接续期断开停用注销(t *testing.T) {
 		p.LocalRedirect || len(p.Scopes) != 1 || p.Scopes[0].Name != "read" || p.Scopes[0].Description["zh-CN"] != "读取" {
 		t.Fatalf("给用户看的内容不对: %+v", p)
 	}
-	target, err := w.m.Allow(ctx, p.Ticket, "alice")
+	target, err := redirectOf(w.m.Allow(ctx, p.Ticket, "alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,16 +213,16 @@ func TestFlow_允许凭证只对那个账号那一次有效(t *testing.T) {
 	w := newWorld(t)
 	p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
 	for name, call := range map[string]func() (string, error){
-		"换个账号点允许": func() (string, error) { return w.m.Allow(ctx, p.Ticket, "bob") },
-		"换个账号点拒绝": func() (string, error) { return w.m.Deny(ctx, p.Ticket, "bob") },
-		"改过的凭证":   func() (string, error) { return w.m.Allow(ctx, "x"+p.Ticket, "alice") },
-		"拿句柄当凭证":  func() (string, error) { return w.m.Allow(ctx, p.Handle, "alice") },
+		"换个账号点允许": func() (string, error) { return redirectOf(w.m.Allow(ctx, p.Ticket, "bob")) },
+		"换个账号点拒绝": func() (string, error) { return redirectOf(w.m.Deny(ctx, p.Ticket, "bob")) },
+		"改过的凭证":   func() (string, error) { return redirectOf(w.m.Allow(ctx, "x"+p.Ticket, "alice")) },
+		"拿句柄当凭证":  func() (string, error) { return redirectOf(w.m.Allow(ctx, p.Handle, "alice")) },
 		"编出来的句柄": func() (string, error) {
 			_, err := w.m.ContinueRequest(ctx, strings.Repeat("a", 64), "alice")
 			return "", err
 		},
 		"换个密钥签的凭证": func() (string, error) {
-			return w.sharing(func(c *mcpaccess.Config) { c.Secret = strings.Repeat("o", 32) }).m.Allow(ctx, p.Ticket, "alice")
+			return redirectOf(w.sharing(func(c *mcpaccess.Config) { c.Secret = strings.Repeat("o", 32) }).m.Allow(ctx, p.Ticket, "alice"))
 		},
 	} {
 		if target, err := call(); !errors.Is(err, mcpaccess.ErrInvalidHandle) || target != "" {
@@ -233,7 +233,7 @@ func TestFlow_允许凭证只对那个账号那一次有效(t *testing.T) {
 		t.Errorf("bob 名下多了连接: %+v", list)
 	}
 	// 拒绝: 回程序, 什么都没记下
-	target, err := w.m.Deny(ctx, p.Ticket, "alice")
+	target, err := redirectOf(w.m.Deny(ctx, p.Ticket, "alice"))
 	if err != nil || w.callbackParams(target, webCallback).Get("error") != "access_denied" {
 		t.Fatalf("拒绝: %q (%v)", target, err)
 	}
@@ -245,7 +245,7 @@ func TestFlow_允许凭证只对那个账号那一次有效(t *testing.T) {
 	if c := w.continueAs(p.Handle, "alice"); w.callbackParams(c.RedirectURL, webCallback).Get("error") != "access_denied" {
 		t.Errorf("停用的账号: %+v", c)
 	}
-	if target, err := w.m.Allow(ctx, p.Ticket, "alice"); err != nil || w.callbackParams(target, webCallback).Get("error") != "access_denied" {
+	if target, err := redirectOf(w.m.Allow(ctx, p.Ticket, "alice")); err != nil || w.callbackParams(target, webCallback).Get("error") != "access_denied" {
 		t.Errorf("停用的账号点允许: %q (%v)", target, err)
 	}
 	if _, err := w.m.ContinueRequest(ctx, p.Handle, ""); err == nil {
@@ -289,7 +289,7 @@ func TestFlow_重放整组作废_宽限内交回同一组(t *testing.T) {
 func TestFlow_授权码重放作废访问令牌(t *testing.T) {
 	w := newWorld(t)
 	p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
-	target, _ := w.m.Allow(context.Background(), p.Ticket, "alice")
+	target, _ := redirectOf(w.m.Allow(context.Background(), p.Ticket, "alice"))
 	form := codeForm(programURL, webCallback, w.callbackParams(target, webCallback).Get("code"))
 	_, ts := w.post("/connect/token", form)
 	w.mustCaller(ts.AccessToken)

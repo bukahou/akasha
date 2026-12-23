@@ -66,15 +66,7 @@ func (h *Handler) hintedSubject(ctx context.Context, req *AuthorizeRequest) (str
 // hintedOtherUserDesc 登录回来的不是 id_token_hint 说的那个人时回投的说明 (OIDC Core §3.1.2.2)。
 const hintedOtherUserDesc = "the signed-in user is not the one identified by id_token_hint"
 
-// isHintedUser 登录回来的 u 是不是 id_token_hint 说的那个人; 没带 hint 时总是。
-func (h *Handler) isHintedUser(a *authorization, u *account.User) bool {
-	if a.hintSub == "" {
-		return true
-	}
-	return u != nil && u.InternalID != "" && PairwiseSub(a.req.ClientID, u.InternalID, h.svc.pairwiseSalt) == a.hintSub
-}
-
-// checkHintedUser 同 isHintedUser, 按编号读用户; 不是同一个人时返回要回投的 login_required。
+// checkHintedUser 登录回来的是不是 id_token_hint 说的那个人 (没带 hint 时总是); 不是时返回要回投的 login_required。
 func (h *Handler) checkHintedUser(ctx context.Context, a *authorization, userID account.UserID) error {
 	if a.hintSub == "" {
 		return nil
@@ -83,7 +75,7 @@ func (h *Handler) checkHintedUser(ctx context.Context, a *authorization, userID 
 	if err != nil {
 		return fmt.Errorf("核对 id_token_hint 时读用户失败: %w", err)
 	}
-	if !h.isHintedUser(a, u) {
+	if u == nil || u.InternalID == "" || PairwiseSub(a.req.ClientID, u.InternalID, h.svc.pairwiseSalt) != a.hintSub {
 		return authErr(ErrCodeLoginRequired, hintedOtherUserDesc)
 	}
 	return nil

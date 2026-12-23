@@ -123,7 +123,7 @@ func TestDisconnect_还没换令牌(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
-	target, err := w.m.Allow(ctx, p.Ticket, "alice")
+	target, err := redirectOf(w.m.Allow(ctx, p.Ticket, "alice"))
 	if err != nil {
 		t.Fatal(err)
 	}

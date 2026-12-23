@@ -220,10 +220,11 @@ func TestLongestRequest_绕第三方登录一圈还接得上(t *testing.T) {
 			if err != nil || c.Prompt == nil {
 				t.Fatalf("接着走: %+v (%v)", c, err)
 			}
-			target, err := a.access.Allow(ctx, c.Prompt.Ticket, a.user)
+			decision, err := a.access.Allow(ctx, c.Prompt.Ticket, a.user)
 			if err != nil {
 				t.Fatal(err)
 			}
+			target := decision.RedirectURL
 			back, err := url.Parse(target)
 			if err != nil || !strings.HasPrefix(target, callback+"?") || back.Query().Get("state") != state {
 				t.Fatalf("state 应原样回到程序 (%v)", err)

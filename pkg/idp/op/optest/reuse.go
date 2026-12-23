@@ -181,7 +181,7 @@ func runReuse(t *testing.T, newEnv NewEnv) {
 	t.Run("宽限: 整组被作废之后不再交回; 核对不通过的照旧是重放", func(t *testing.T) {
 		for name, end := range map[string]func(e Env, r1, r2 string) error{
 			"客户端撤销": func(e Env, r1, _ string) error {
-				_, _, err := e.Store.RevokeRefreshFamily(ctx, r1, AcceptRefresh, time.Now())
+				_, _, err := e.Store.RevokeRefreshFamily(ctx, r1, AcceptRefresh)
 				return err
 			},
 			"整组吊销": func(e Env, _, _ string) error { _, err := e.Store.RevokeFamily(ctx, "family-"+e.Tag); return err },
