@@ -70,7 +70,7 @@ func (a *App) recoveryComplete(w http.ResponseWriter, r *http.Request) {
 		a.localFailed(w, r, "找回没有成功", err)
 		return
 	}
-	a.finishLocalStep(w, r, step, "")
+	a.finishRecovery(w, r, step)
 }
 
 // finishLocalStep 流程走完 → 存下设备凭据、建会话、记登录、回到 next。会话由应用自己管, 所以拿到结果先建会话, 中间不隔别的步骤:

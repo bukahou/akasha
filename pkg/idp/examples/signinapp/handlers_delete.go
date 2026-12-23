@@ -36,9 +36,12 @@ func (a *App) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hooks := a.deleteHooks()
-	if s.session.Kind == KindLocal {
+	switch {
+	case s.session.Kind == KindLocal:
 		_, err = a.accounts.Deletion.Delete(r.Context(), s.session.Proof, hooks)
-	} else {
+	case a.social == nil:
+		err = errNoSocialLogin
+	default:
 		_, err = a.social.DeleteAccount(r.Context(), sociallogin.SignedIn{UserID: s.session.UserID, At: s.session.At}, hooks)
 	}
 	switch {

@@ -11,7 +11,11 @@ import (
 // 与 X-Frame-Options DENY; 表单只提交到本站 (CSP form-action 'self')。
 
 func (a *App) render(w http.ResponseWriter, r *http.Request, status int, page *template.Template, data any) {
-	w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy())
+	a.renderWith(w, r, status, page, data, securityheaders.ContentSecurityPolicy())
+}
+
+func (a *App) renderWith(w http.ResponseWriter, r *http.Request, status int, page *template.Template, data any, csp string) {
+	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -49,12 +53,14 @@ var loginPage = page("login", `<h1>登录</h1>
 <p><label>口令 <input name="password" type="password" autocomplete="current-password" required></label></p>
 <p><button>用口令登录</button></p></form>
 {{if .CanRegister}}<p><a href="/register">注册</a> · <a href="/recovery">忘记口令</a></p>{{end}}
-<p>用第三方登录的账号与用口令登录的账号是两个不同的账号, 即使邮箱相同。</p>`)
+{{if .Buttons}}<p>用第三方登录的账号与用口令登录的账号是两个不同的账号, 即使邮箱相同。</p>{{end}}`)
 
 // homePage 登录了显示是哪个账号、哪一种; 没登录显示登录的入口。
 var homePage = page("home", `{{if .User}}<h1>你好, {{.Display}}</h1>
 <p>{{.KindLabel}}{{if .User.Email}} · {{.User.Email}}{{end}}</p>
 <form method="post" action="/signout"><button>登出</button></form>
+{{range .Links}}<p><a href="{{.URL}}">{{.Text}}</a></p>{{end}}
+{{if .Local}}<p><a href="/account/password">改口令</a></p>{{end}}
 <p><a href="/account/delete">删除这个账号</a></p>
 {{else}}<h1>示例应用</h1><p><a href="/login">登录</a></p>{{end}}`)
 
@@ -64,6 +70,14 @@ var deletePage = page("delete", `<h1>删除账号</h1>
 <p>要删除的是: {{.Display}} ({{.KindLabel}}{{if .User.Email}}, {{.User.Email}}{{end}})。删了就找不回来。</p>
 <form method="post" action="/account/delete"><button>确认删除</button></form>
 <p><a href="/">不删了</a></p>`)
+
+// passwordPage 改口令 (只有本地账号)。
+var passwordPage = page("password", `<h1>改口令</h1>
+<form method="post" action="/account/password">
+<p><label>现在的口令 <input name="current" type="password" autocomplete="current-password" required></label></p>
+<p><label>新口令 <input name="new_password" type="password" autocomplete="new-password" required></label></p>
+<p><button>改口令</button></p></form>
+<p>改完之后, 别的设备上的登录会退出, 要重新登录。</p>`)
 
 var registerPage = page("register", `<h1>注册</h1>
 <form method="post" action="/register/start">
