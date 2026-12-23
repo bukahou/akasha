@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   auth_time      DATETIME     NULL     COMMENT '用户完成认证的时刻 (auth_time)',
   -- 允许为空: 普通登录没有资源; 加列之前签发的没有这个值 (迁移 00005)
   resource       VARCHAR(512) NULL     COMMENT '给哪个资源的授权 (RFC 8707); 空 = 普通登录',
-  UNIQUE KEY uk_code_hash (code_hash)
+  UNIQUE KEY uk_code_hash (code_hash),
+  KEY idx_expires (expires_at)
 ) COMMENT '事务①的断点快照 (停车场)';
 
 -- refresh token (不透明随机串, 表里存 SHA-256)
@@ -96,9 +97,12 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   family_started_at DATETIME NULL COMMENT '令牌链第一次签发的时刻, 总寿命从它算起',
   -- 允许为空: 普通登录没有资源; 加列之前签发的没有这个值 (迁移 00006)
   resource   VARCHAR(512) NULL COMMENT '这条链给哪个资源 (RFC 8707); 空 = 普通登录',
+  -- 允许为空: 还在用的、被整组吊销的没有这个值 (迁移 00013)
+  replaced_at DATETIME   NULL COMMENT '续期把它换掉的时刻; NULL = 不是续期换掉的',
   UNIQUE KEY uk_token_hash (token_hash),
   KEY idx_family (family_id),
-  KEY idx_user_client (user_id, client_id)
+  KEY idx_user_client (user_id, client_id),
+  KEY idx_family_started (family_started_at, expires_at)
 ) COMMENT '30d 滚动刷新; 按 family 连坐撤销';
 
 -- pairwise sub → 用户 的反查映射

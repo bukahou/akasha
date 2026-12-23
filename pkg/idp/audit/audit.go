@@ -37,6 +37,16 @@ const (
 	SessionEnded Kind = "session.ended"
 	// TokenIssued 签出了令牌 (UserID、ClientID、Resource、Scope; Grant = authorization_code 或 refresh_token)
 	TokenIssued Kind = "token.issued"
+	// TokenCodeReplayDetected 用过的授权码又被拿来兑换: 由它签出的 refresh 已整组作废 (ClientID = 它签给的那个客户端、
+	// Resource、Count = 作废条数)。不带 UserID。偶尔一条多半是客户端重试, 成批出现就是授权码泄漏了
+	TokenCodeReplayDetected Kind = "token.code_replay_detected"
+	// TokenRefreshReplayDetected 用过的 refresh 又被拿来续期, 整组已作废; 字段同 TokenCodeReplayDetected。
+	// 同一张同时续两次、没收到响应就重试也会触发 (没开重用宽限时)
+	TokenRefreshReplayDetected Kind = "token.refresh_replay_detected"
+	// BackgroundTaskPanicked Engine.Run 的一个后台任务 panic 了, 已拦下、退避之后重启 (Reason = 任务: janitor、
+	// public_keys、upstream_discovery; 上游发现的任务带 Provider)。多半是宿主给的实现 (Records 等) 里的缺陷。
+	// 算降级 (Degraded); 调用栈只在日志里
+	BackgroundTaskPanicked Kind = "engine.task_panicked"
 )
 
 // Event 一个事件。没用到的字段是零值。
@@ -61,6 +71,24 @@ type Event struct {
 	Scope string
 	// Grant 签令牌用的授权方式 (TokenIssued): authorization_code 或 refresh_token
 	Grant string
+
+	// 以下是本地账号模块 (localaccount) 的事件用到的字段。
+
+	// Method 用的哪种认证方式: password、upstream、email_code (第二阶段加 totp、recovery_code、passkey)
+	Method string
+	// Actor 管理面的操作者 (应用自己的用户编号, 经 WithActor 放进 ctx); 空 = 不是管理面的操作或不知道是谁
+	Actor account.UserID
+	// Attempted 提交上来的登录名: 不可信输入, 截到 64 个字符, 只在登录失败与被限的事件里有
+	// (登录名不存在时没有用户编号, 运维要靠它看出在试哪个名字)
+	Attempted string
+	// Source 请求来源 (应用的 SourceKey 给出的, 通常是解析过的可信地址); 空 = 认不出
+	Source string
+	// Dimension 被限或计数存储出错的是哪一维: account、source、address、global
+	Dimension string
+	// Count 附带的数量: 吊销的会话数、口令在泄露库里出现的次数、淘汰的条目数……
+	Count int
+	// Detail 给人看的补充说明 (存储错误的原文等)。不参与任何程序判断; 不含口令、码、令牌、密钥
+	Detail string
 }
 
 // ReasonHookFailed SessionEnded 的原因: 应用的登出钩子出错或 panic。

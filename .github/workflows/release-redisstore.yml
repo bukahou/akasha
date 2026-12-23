@@ -1,0 +1,153 @@
+name: release-redisstore
+
+# pkg/idp/localaccount/redisstore 是独立发布的嵌套模块 (只有它带 go-redis), tag 形如
+# pkg/idp/localaccount/redisstore/v0.1.0, 与库的 tag (pkg/idp/vX.Y.Z) 打在同一个提交上。
+# ⚠️ release.yml 的 'v*' 与 release-idp.yml 的 'pkg/idp/v*' 都匹配不到它。
+on:
+  push:
+    tags: ['pkg/idp/localaccount/redisstore/v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要验证的已发布版本 (如 v0.1.0)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 与 release-idp.yml 同一个理由: 从仓库之外、以已发布的版本号、走公共 proxy 拉一次。
+  # 本模块特有的坑: go.mod 里 require 的库版本在仓里平时是占位版本 (靠 replace 指向同一个仓里的库; replace
+  # 对引用本模块的应用不生效), 发布的那个提交忘了改成真实的库版本, 消费者就拉不下来; 写成了别的 (旧的) 版本,
+  # 消费者拿到的是没测过的组合 —— 平时的测试都经 replace 对着仓里最新的库跑。所以这里核对 require 的库版本就是
+  # 本 tag 所在提交上的库 tag, 并以消费者的版本组合 (发布的本模块 + 它 require 的库) 跑一遍本模块的测试。
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7.4.2
+        ports:
+          - 6379:6379
+        # 就绪检查在容器里跑 (运行环境没有 redis-cli); 服务就绪之前作业的步骤不开始
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - name: 解析版本号
+        id: ver
+        # 输入经环境变量交给 shell, 不直接拼进脚本; 版本号只认 vX.Y.Z (可带预发布后缀) 的形状
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            v="$INPUT_VERSION"
+          else
+            v="${GITHUB_REF#refs/tags/pkg/idp/localaccount/redisstore/}"
+          fi
+          if ! printf '%s' "$v" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "版本号的形状不对: $v"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/pkg/idp/localaccount/redisstore/${{ steps.ver.outputs.version }}
+          path: released
+          sparse-checkout: pkg/idp/localaccount/redisstore/go.mod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: released/pkg/idp/localaccount/redisstore/go.mod
+          cache: false
+
+      - name: require 的库版本是真实的版本
+        run: |
+          if grep -qE 'github.com/bukahou/akasha/pkg/idp v0\.0\.0-00010101000000-000000000000' released/pkg/idp/localaccount/redisstore/go.mod; then
+            echo "✗ 发布的 go.mod 里 require 的库还是占位版本: 发布前要改成与本 tag 同一个提交上的 pkg/idp 版本"; exit 1
+          fi
+
+      - name: require 的库版本是本 tag 所在提交上的库 tag
+        id: lib
+        run: |
+          set -euo pipefail
+          req="$(sed -nE 's#^[[:space:]]*(require[[:space:]]+)?github.com/bukahou/akasha/pkg/idp (v[^[:space:]]+).*#\2#p' released/pkg/idp/localaccount/redisstore/go.mod | head -n 1)"
+          if ! printf '%s' "$req" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "✗ 读不出 require 的库版本 (得到 '$req')"; exit 1
+          fi
+          tag="pkg/idp/$req"
+          git -C released fetch --no-tags --depth=1 origin "refs/tags/${tag}:refs/tags/${tag}" \
+            || { echo "✗ 仓里没有库的 tag $tag"; exit 1; }
+          want="$(git -C released rev-parse HEAD)"
+          got="$(git -C released rev-parse "refs/tags/${tag}^{commit}")"
+          if [ "$want" != "$got" ]; then
+            echo "✗ require 的库版本 $req 的 tag 在 $got, 本模块的 tag 在 $want: 两个 tag 要打在同一个提交上"; exit 1
+          fi
+          echo "✓ require 的库版本 $req 与本模块的 tag 在同一个提交上"
+          echo "version=$req" >> "$GITHUB_OUTPUT"
+
+      - name: 以外部消费者身份拉取并编译
+        env:
+          GOPRIVATE: ''
+          GONOSUMDB: ''
+          GONOSUMCHECK: ''
+          GOFLAGS: ''
+          GOPROXY: 'https://proxy.golang.org,direct'
+          GOSUMDB: 'sum.golang.org'
+          VERSION: ${{ steps.ver.outputs.version }}
+          LIB_VERSION: ${{ steps.lib.outputs.version }}
+        run: |
+          set -euo pipefail
+          v="$VERSION"
+          work="$(mktemp -d)"
+          cd "$work"
+          go mod init consumercheck
+          cat > main.go <<'MAIN'
+          package main
+
+          import (
+          	"fmt"
+
+          	"github.com/redis/go-redis/v9"
+
+          	"github.com/bukahou/akasha/pkg/idp/localaccount"
+          	"github.com/bukahou/akasha/pkg/idp/localaccount/redisstore"
+          )
+
+          // 构造不做 I/O: 不需要真的 Redis。交给门面的类型要满足各个存储接口。
+          func main() {
+          	st, err := redisstore.NewStore(redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}))
+          	if err != nil {
+          		panic(err)
+          	}
+          	var _ localaccount.EpochStore = st
+          	var _ localaccount.SessionStore = st
+          	fmt.Println("消费者视角验证通过")
+          }
+          MAIN
+
+          for i in 1 2 3 4 5; do
+            # -t: 连同本模块的测试要的依赖一起拉 (下面在消费者的版本组合上跑它的测试)
+            if go get -t "github.com/bukahou/akasha/pkg/idp/localaccount/redisstore@$v"; then
+              break
+            fi
+            echo "第 $i 次拉取失败 (proxy 可能尚未收录), 20 秒后重试"
+            sleep 20
+          done
+
+          got="$(go list -m -f '{{.Version}}' github.com/bukahou/akasha/pkg/idp)"
+          [ "$got" = "$LIB_VERSION" ] || { echo "✗ 消费者拿到的库版本是 $got, 期望 require 里的 $LIB_VERSION"; exit 1; }
+
+          # 发布的本模块 + 它 require 的库, 跑本模块自己的测试 (契约测试要真的 Redis; 不带 -short, 连不上就失败)
+          IDP_TEST_REDIS_ADDR=127.0.0.1:6379 go test -race -count=1 github.com/bukahou/akasha/pkg/idp/localaccount/redisstore
+
+          go mod tidy
+          go run .
+
+          grep -q "github.com/bukahou/akasha/pkg/idp/localaccount/redisstore $v" go.sum \
+            || { echo "✗ go.sum 中没有 $v 的条目"; exit 1; }
+          echo "✓ 已发布模块可被外部消费者拉取、编译、运行, 在发布的版本组合上测试通过, 且校验和已验证"

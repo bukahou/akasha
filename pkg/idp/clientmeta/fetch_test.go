@@ -149,13 +149,11 @@ func TestFetch_防护(t *testing.T) {
 // TestFetch_整体时限 对方迟迟不回: 到时限就失败 (暂时性), 不一直等。
 func TestFetch_整体时限(t *testing.T) {
 	srv := clientmetatest.NewServer(t)
+	// 只在测试结束时放行。不能在对方断开 (r.Context()) 时就返回: 那等于把响应正常收尾, 机器忙的时候, 收尾会赶在 f 认出超时之前到
 	release := make(chan struct{})
 	defer close(release)
-	srv.Handle(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
+	srv.Handle(func(http.ResponseWriter, *http.Request) {
+		<-release
 	})
 	f := newTestFetcher(srv, 200*time.Millisecond)
 	start := time.Now()
@@ -172,10 +170,7 @@ func TestFetch_整体时限(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{"))
 		w.(http.Flusher).Flush()
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
+		<-release
 	})
 	start = time.Now()
 	if _, ferr := f.fetch(context.Background(), testDocURL); ferr == nil || !ferr.transient {

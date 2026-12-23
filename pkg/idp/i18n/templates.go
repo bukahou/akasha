@@ -76,6 +76,11 @@ func (b *Bundle) funcsFor(l *Language) template.FuncMap {
 		"thf":                  l.HTMLf,
 		"operatorName":         func() string { return op.Name },
 		"operatorContactEmail": func() string { return op.ContactEmail },
+		// Cloudflare 的「邮箱混淆」会把页面里的邮箱换成占位文字, 再靠它插进来的脚本换回来 —— 那段脚本被页面的 CSP 挡住,
+		// 访客看不到地址。它认这一对注释, 夹在中间的不改。模板里直接写的注释会被 html/template 去掉, 所以经函数原样输出;
+		// 夹在中间的邮箱照旧转义
+		"emailOff": func() template.HTML { return "<!--email_off-->" },
+		"emailOn":  func() template.HTML { return "<!--/email_off-->" },
 	}
 }
 

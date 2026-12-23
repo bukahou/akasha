@@ -21,12 +21,6 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, homePage, map[string]any{"SignedIn": a.sessions.current(r) != nil})
 }
 
-// login 应用的登录页: 这个应用只有「用上游登录」一种方式, 直接送去身份内核的上游登录入口。
-// return 是登录之后回到哪里 (只认本站路径, 由身份内核核对)。
-func (a *App) login(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, a.engine.UpstreamStartURL(a.upstream, r.URL.Query().Get("return")), http.StatusFound)
-}
-
 // afterUpstream 上游登录成功: 建应用自己的会话, 回到 next。
 func (a *App) afterUpstream(w http.ResponseWriter, r *http.Request, user *account.User, next string) {
 	a.sessions.start(w, user.ID, a.secure)
@@ -58,7 +52,20 @@ func (a *App) upstreamFailed(w http.ResponseWriter, r *http.Request, f federatio
 	case federation.ReasonInternal:
 		status = http.StatusInternalServerError
 	}
-	render(w, status, messagePage, map[string]string{"Title": "登录没有成功", "Detail": "原因: " + f.Reason})
+	title := "登录没有成功"
+	switch f.Intent {
+	case federation.IntentLink:
+		title = "绑定没有成功"
+	case federation.IntentReauth:
+		title = "确认身份没有成功"
+	}
+	if f.Reason == federation.ReasonIdentityTaken || f.Reason == federation.ReasonWrongIdentity {
+		status = http.StatusConflict
+	}
+	if f.Reason == federation.ReasonSessionMismatch {
+		status = http.StatusForbidden
+	}
+	render(w, status, messagePage, map[string]string{"Title": title, "Detail": "原因: " + f.Reason})
 }
 
 // denialFor 上游登录失败的原因 → 回投给客户端的说明 (只有这两种回投; 别的原因重试可能就好, 留在应用里)。
@@ -75,7 +82,7 @@ func (a *App) continueAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	handle := r.URL.Query().Get("next")
-	res, err := a.engine.ContinueAuthorize(r.Context(), handle, idp.Authenticated{UserID: sess.member, At: sess.signedInAt})
+	res, err := a.engine.ContinueAuthorize(r.Context(), handle, sess.who())
 	var parked *idp.ParkedError
 	switch {
 	case errors.Is(err, idp.ErrReauthenticate):
@@ -90,8 +97,8 @@ func (a *App) continueAuthorize(w http.ResponseWriter, r *http.Request) {
 	case res.RedirectURL != "":
 		http.Redirect(w, r, res.RedirectURL, http.StatusFound)
 	default:
-		// 允许之后本站会 302 去客户端的回调地址: CSP 的 form-action 要放行那个来源, 否则浏览器拦下这一跳
-		w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(res.Consent.RedirectURI)))
+		// 允许之后本站会 302 去客户端的回调地址, 那里可能再跳去别处: CSP 不带 form-action, 否则浏览器会拦下其中一跳
+		w.Header().Set("Content-Security-Policy", securityheaders.ConsentContentSecurityPolicy())
 		render(w, http.StatusOK, consentPage, map[string]any{"P": res.Consent, "CSRF": sess.csrf, "Action": pathConsent})
 	}
 }
@@ -103,7 +110,7 @@ func (a *App) decideConsent(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusForbidden, messagePage, map[string]string{"Title": "请求被拒绝", "Detail": "会话已失效, 请重新开始。"})
 		return
 	}
-	who := idp.Authenticated{UserID: sess.member, At: sess.signedInAt}
+	who := sess.who()
 	var (
 		target string
 		err    error
@@ -185,7 +192,7 @@ func render(w http.ResponseWriter, status int, page *template.Template, data any
 }
 
 var homePage = template.Must(template.New("home").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>示例应用</title>
-{{if .SignedIn}}<p>已登录。<a href="/account/apps">已授权的应用</a></p>{{else}}<p><a href="/login?return=/">登录</a></p>{{end}}</html>`))
+{{if .SignedIn}}<p>已登录。<a href="/account/apps">已授权的应用</a> <a href="/account/methods">登录方式</a></p>{{else}}<p><a href="/login?return=/">登录</a></p>{{end}}</html>`))
 
 var messagePage = template.Must(template.New("message").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>{{.Title}}</title>
 <h1>{{.Title}}</h1><p>{{.Detail}}</p></html>`))
@@ -213,15 +220,6 @@ var identityScopeText = map[string]string{
 	"email":          "你的邮箱地址",
 	"profile":        "你的名字与头像",
 	"offline_access": "在你不在线时继续访问",
-}
-
-// originOf 地址的来源 (scheme://host[:port]); 解析不了返回空串 (CSP 不放行任何额外来源)。
-func originOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 // endSession RP 发起的登出 (库的 /end_session 合规时调): id_token_hint 认出的就是当前会话的成员时结束会话。

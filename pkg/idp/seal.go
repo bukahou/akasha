@@ -30,12 +30,17 @@ import (
 // 句柄的错误: 应用据此告诉用户「这个授权链接失效了, 请回到应用重新发起」。
 var (
 	// ErrInvalidHandle 请求句柄或同意凭证不是本服务签的、被改过、已过期, 或同意凭证不是给这个用户的
+	//
+	// Deprecated: 内置签发形不再提供 (给别的应用当登录服务只在 akasha 服务)。应用给外部程序 (MCP 客户端) 签令牌的入口以后另给。
+	// 应用的登录改用 pkg/idp/sociallogin (第三方登录) 与 pkg/idp/localaccount (本地注册)。
 	ErrInvalidHandle = errors.New("授权请求的句柄无效或已过期")
 )
 
 const (
 	parkedHandleInfo  = "idp-parked-request-v1"
 	consentTicketInfo = "idp-consent-ticket-v1"
+	// refreshReuseInfo 续期重用宽限: 由交来的 refresh 算下一张的密钥 (不是句柄, 与上面两种一样由 Secret 派生)
+	refreshReuseInfo = "idp-refresh-reuse-v1"
 	// consentTicketTTL 同意凭证从交给应用到用户决定的时限 (与库的同意页相同)
 	consentTicketTTL = 5 * time.Minute
 )

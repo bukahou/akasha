@@ -85,6 +85,16 @@ type embeddedHost struct {
 	endSessionMode string
 	// internal 登录过的账号的内部稳定键 (事件里绝不能出现)
 	internal []string
+	// links / reauths 应用收到的绑定、上游再认证结果; signIns 上游登录成功的次数 (绑定往返不该调到它)
+	links   []idp.LinkResult
+	reauths []idp.ReauthResult
+	signIns int
+	// records 协议状态 (也是墓碑); failStep 注销时让这一步失败 (account.DeletionStep 的值; 空 = 不出错);
+	// revoked 上游撤销收到的身份
+	records  *store.Memory
+	failStep string
+	revoked  [][]account.FederatedIdentity
+	onRevoke func()
 }
 
 // appSession 应用自己的登录状态。
@@ -94,7 +104,8 @@ type appSession struct {
 	csrf   string
 }
 
-func startEmbeddedHost(t *testing.T) *embeddedHost {
+// configure 可选: 装配之前改配置 (换掉宿主的某个钩子之类)。
+func startEmbeddedHost(t *testing.T, configure ...func(h *embeddedHost, c *idp.Config)) *embeddedHost {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	issuer := "http://" + srv.Listener.Addr().String()
@@ -138,8 +149,9 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	h := &embeddedHost{
 		target: target, upstream: upstream, accounts: account.NewMemoryStore(), issuer: issuer,
 		identityKey: upstream.URL, sessions: map[string]*appSession{},
+		records: store.NewMemory(),
 	}
-	engine, err := idp.NewEngine(idp.Config{
+	cfg := idp.Config{
 		Issuer:     issuer,
 		Mount:      embedMount,
 		SigningKey: key,
@@ -149,7 +161,7 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 		AccountPolicy: account.Policy{Username: account.NoUsername, Admit: func(_ context.Context, id account.UpstreamIdentity) bool {
 			return !strings.HasPrefix(id.Subject, notAdmittedPrefix)
 		}},
-		Records:                  store.NewMemory(),
+		Records:                  h.records,
 		Clients:                  clients,
 		TrustedClientURLPrefixes: prefixes,
 		ClientMetadataTransport:  idp.ClientMetadataTransport{Dial: docs.Dial, RootCAs: docs.RootCAs()},
@@ -158,18 +170,28 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 			Name: embedUpstream, IdentityKey: upstream.URL, IssuerURL: upstream.URL,
 			ClientID: upstream.ClientID, ClientSecret: upstream.ClientSecret, CookiePrefix: embedCookiePrefix,
 		}},
+		Identities: h.accounts,
+		Tombstones: h.records,
+		Deletion:   idp.DeletionConfig{Eraser: faultyEraser{h}, Grants: faultyGrants{h}, RevokeUpstream: h.revokeUpstream},
 		SignIn: idp.SignIn{
 			ResumeURL:      func(next string) string { return "/app/continue?next=" + url.QueryEscape(next) },
 			AfterUpstream:  h.afterUpstream,
 			UpstreamFailed: h.upstreamFailed,
 			EndSession:     h.endSession,
+			SessionUser:    h.sessionUser,
+			AfterLink:      h.afterLink,
+			AfterReauth:    h.afterReauth,
 		},
 		TTL: op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 24 * time.Hour,
 			AuthCode: time.Minute, RefreshMaxLifetime: 48 * time.Hour},
 		DefaultLocale: "en",
 		Events:        h.recordEvent,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	for _, f := range configure {
+		f(h, &cfg)
+	}
+	engine, err := idp.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("装配失败: %v", err)
 	}
@@ -185,6 +207,8 @@ func startEmbeddedHost(t *testing.T) *embeddedHost {
 	mux.HandleFunc("POST /app/consent", h.decideConsent)
 	mux.HandleFunc("GET /app/apps", h.showApps)
 	mux.HandleFunc("POST /app/apps/revoke", h.revokeApp)
+	mux.HandleFunc("POST /app/link", h.beginIntent)
+	mux.HandleFunc("POST /app/reauth", h.beginIntent)
 	srv.Config.Handler = mux
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -268,6 +292,7 @@ func (h *embeddedHost) afterUpstream(w http.ResponseWriter, r *http.Request, use
 	h.mu.Lock()
 	h.sessions[id] = &appSession{userID: user.ID, at: time.Now(), csrf: rand.Text()}
 	h.internal = append(h.internal, user.InternalID)
+	h.signIns++
 	h.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	if next == "" {

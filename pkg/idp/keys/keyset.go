@@ -64,8 +64,17 @@ type PublicKey struct {
 	pem string
 }
 
+// errNoPublicKey / errNoPrivateKey 调用方没给密钥。
+var (
+	errNoPublicKey  = errors.New("公钥为空")
+	errNoPrivateKey = errors.New("私钥为空")
+)
+
 // NewPublicKey 算出公钥的 kid。
 func NewPublicKey(pub *rsa.PublicKey) (PublicKey, error) {
+	if pub == nil || pub.N == nil {
+		return PublicKey{}, errNoPublicKey
+	}
 	kid, publicPEM, err := fingerprint(pub)
 	if err != nil {
 		return PublicKey{}, err
@@ -84,8 +93,15 @@ type PublicKeySource interface {
 	LoadActivePublicKeys(ctx context.Context) ([]PublicKey, error)
 }
 
-// ErrUnknownKid 令牌头部的 kid 不在在用公钥集里。
+// ErrUnknownKid 令牌头部的 kid 不在在用公钥集里: 令牌不对。
 var ErrUnknownKid = errors.New("未知的 kid")
+
+// ErrVerificationUnavailable 这会儿验不了, 不是令牌不对: 遇到没见过的 kid, 而在用公钥集取不到最新的一份
+// (数据库故障、超时等)。调用方回「稍后再试」(5xx), 不回「令牌无效」。
+var ErrVerificationUnavailable = errors.New("暂时无法验签")
+
+// ErrSigningKeyNotPublished 当前签名私钥的公钥不在公布的公钥集里: 签出的每一张令牌下游都验不过。
+var ErrSigningKeyNotPublished = errors.New("当前签名私钥的公钥不在公布的公钥集里, 签出的令牌下游都验不过")
 
 // 留痕日志的事件名 (固定, 便于检索)。字段里只有 kid, 没有公钥内容。
 const (
@@ -99,6 +115,8 @@ const (
 	eventKeySetRefreshFailed = "keyset.refresh_failed"
 	// eventKeySetRegisterFailed 只认挂载的公钥集时, 当前公钥登记进数据库失败 (不影响签发与验签)
 	eventKeySetRegisterFailed = "keyset.register_failed"
+	// eventKeySetRejected 刷新得到的公钥集里没有当前签名用的那一把 (或一把都没有): 没换上, 继续用上一份
+	eventKeySetRejected = "keyset.rejected"
 )
 
 // 在用公钥集缓存的几个时长。
@@ -119,7 +137,8 @@ const (
 // ActiveKeySet 进程内的在用公钥集: /jwks 与验签都从这里取, 请求路径上不查库。
 //
 // 载入第一份 (OpenActiveKeySet) 失败就不启动; 之后由 RunRefresh 定期刷新, 验签遇到
-// 没见过的 kid 时也可能有节制地刷新一次。刷新失败时继续用上一份并留痕, /jwks 不会因此失败。
+// 没见过的 kid 时也可能有节制地刷新一次。刷新失败、或得到的一份里没有当前签名用的那一把 (见 RequirePublished)
+// 时继续用上一份并留痕, /jwks 不会因此失败, 也不会少掉正在用来签名的那把。
 type ActiveKeySet struct {
 	source PublicKeySource
 	logger *slog.Logger
@@ -134,10 +153,20 @@ type ActiveKeySet struct {
 	// reload 同一时间只有一次载入 (后台刷新与按 kid 刷新共用)
 	reload sync.Mutex
 
-	mu       sync.RWMutex
-	snapshot keySnapshot
-	loadedAt time.Time // 最近一次【成功】载入的时刻
-	failedAt time.Time // 最近一次载入失败的时刻
+	mu          sync.RWMutex
+	snapshot    keySnapshot
+	loadedAt    time.Time // 最近一次【成功】载入的时刻
+	failedAt    time.Time // 最近一次载入失败的时刻
+	stale       bool      // 最近一次载入失败了 (之后还没成功过): 没见过的 kid 说不清是不对还是没跟上
+	requiredKid string    // 必须在集合里的那一把 (RequirePublished); 空 = 没有要求
+	pending     *pendingLoad
+	rejected    repeatGate // 「没换上」的告警去重
+}
+
+// pendingLoad 因没见过的 kid 触发、还没做完的那一次载入: 期间来的请求等同一次, 不各开一次。
+type pendingLoad struct {
+	done chan struct{} // 做完时关闭
+	err  error         // done 关闭之后才能读
 }
 
 // keySnapshot 一次载入的结果, 载入后不再修改 (换的是整份)。
@@ -221,44 +250,93 @@ func (s *ActiveKeySet) RunRefresh(ctx context.Context) {
 	}
 }
 
+// RequirePublished 要求 kid (当前签名私钥的公钥) 一直在集合里: 现在不在就返回 ErrSigningKeyNotPublished;
+// 之后刷新得到的一份里没有它时不换上, 继续用上一份并告警, 等来源恢复。OpenPublicKeys 与 idp.NewEngine 都会调它。
+func (s *ActiveKeySet) RequirePublished(kid string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.snapshot.byKid[kid] == nil {
+		return fmt.Errorf("%w (kid %s; 在用的有 %d 把: %s)", ErrSigningKeyNotPublished, kid, len(s.snapshot.kids), strings.Join(s.snapshot.kids, ", "))
+	}
+	s.requiredKid = kid
+	return nil
+}
+
 // publicKeyByKid 按 kid 取公钥。没见过的 kid 可能是别的实例刚登记的新公钥 (数据库为准时),
 // 这时有节制地重新载入一次再查: 公钥集够旧 (unknownKidMinAge) 且最近没失败过
-// (reloadFailureBackoff) 才去。载入受 ctx 与 loadTimeout 约束。
+// (reloadFailureBackoff) 才去。
+//
+// 载入用自己的时限 (loadTimeout), 不跟着 ctx 走: 请求方断开时载入照样做完, 不算失败 —— 否则谁都能靠
+// 「发一个陌生的 kid 就断开」让新公钥一直认不出来。ctx 只管这个请求等多久。
+//
+// 认不出时分两种: 公钥集是新的 → ErrUnknownKid (令牌不对); 没取到最新的一份 → ErrVerificationUnavailable。
 func (s *ActiveKeySet) publicKeyByKid(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	if pub := s.lookup(kid); pub != nil {
-		return pub, nil
+	load, err := s.loadForUnknownKid(ctx, kid)
+	if err != nil {
+		return nil, err
 	}
-	s.reload.Lock()
-	defer s.reload.Unlock()
-	// 排队期间别人可能刚载入过
-	if pub := s.lookup(kid); pub != nil {
-		return pub, nil
-	}
-	if !s.reloadDue() {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
-	}
-	if err := s.loadLocked(ctx); err != nil {
-		s.logRefreshFailure(ctx, "unknown_kid", err)
-		return nil, fmt.Errorf("刷新在用公钥集失败: %w", err)
+	if load != nil {
+		select {
+		case <-load.done:
+			err = load.err
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 	}
 	if pub := s.lookup(kid); pub != nil {
 		return pub, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: 刷新在用公钥集失败: %w", ErrVerificationUnavailable, err)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
+}
+
+// loadForUnknownKid 要不要为没见过的 kid 去载入一次: 已经认得返回 nil 与 nil; 正有一次在做就等那一次; 不该去的返回错误。
+func (s *ActiveKeySet) loadForUnknownKid(ctx context.Context, kid string) (*pendingLoad, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.snapshot.byKid[kid] != nil {
+		return nil, nil
+	}
+	if s.pending != nil {
+		return s.pending, nil
+	}
+	now := s.now()
+	if now.Sub(s.loadedAt) < s.unknownKidMinAge || now.Sub(s.failedAt) < s.failureBackoff {
+		if s.stale {
+			return nil, fmt.Errorf("%w: 上一次刷新在用公钥集失败, 还没到重试的时候", ErrVerificationUnavailable)
+		}
+		return nil, fmt.Errorf("%w: %s", ErrUnknownKid, kid)
+	}
+	load := &pendingLoad{done: make(chan struct{})}
+	s.pending = load
+	go s.runPending(context.WithoutCancel(ctx), load)
+	return load, nil
+}
+
+func (s *ActiveKeySet) runPending(ctx context.Context, load *pendingLoad) {
+	defer func() {
+		// 来源可能是宿主写的 (KeyRegistry): 它 panic 不能带走整个进程
+		if p := recover(); p != nil {
+			load.err = fmt.Errorf("载入在用公钥集时 panic: %v", p)
+			s.markFailed()
+		}
+		if load.err != nil {
+			s.logRefreshFailure(ctx, "unknown_kid", load.err)
+		}
+		s.mu.Lock()
+		s.pending = nil
+		s.mu.Unlock()
+		close(load.done)
+	}()
+	load.err = s.reloadNow(ctx)
 }
 
 func (s *ActiveKeySet) lookup(kid string) *rsa.PublicKey {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.snapshot.byKid[kid]
-}
-
-// reloadDue 因没见过的 kid 去重新载入是否合适。
-func (s *ActiveKeySet) reloadDue() bool {
-	now := s.now()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return now.Sub(s.loadedAt) >= s.unknownKidMinAge && now.Sub(s.failedAt) >= s.failureBackoff
 }
 
 func (s *ActiveKeySet) reloadNow(ctx context.Context) error {
@@ -268,7 +346,7 @@ func (s *ActiveKeySet) reloadNow(ctx context.Context) error {
 }
 
 // loadLocked 载入一次 (调用方持有 reload)。成功才换快照、记成功时刻; 失败只记失败时刻,
-// 快照不动。
+// 快照不动。得到的一份缺了必须在的那一把 (见 checkAdoptable) 也算失败。
 func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, s.loadTimeout)
 	defer cancel()
@@ -281,19 +359,66 @@ func (s *ActiveKeySet) loadLocked(ctx context.Context) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err == nil {
+		err = s.checkAdoptable(snap)
+	}
 	if err != nil {
-		s.failedAt = at
+		s.failedAt, s.stale = at, true
 		return err
 	}
 	s.snapshot = snap
-	s.loadedAt = at
+	s.loadedAt, s.stale = at, false
+	s.rejected = repeatGate{}
 	return nil
 }
 
+// checkAdoptable 新载入的一份能不能换上 (调用方持有 mu): 不能少了当前签名用的那一把; 原来有公钥时, 也不能一把都没有。
+// 换上的话, /jwks 里就没有正在签名的那把, 新签的令牌下游立刻全都验不过; 而上一份仍然是对的。
+func (s *ActiveKeySet) checkAdoptable(snap keySnapshot) error {
+	if s.requiredKid != "" && snap.byKid[s.requiredKid] == nil {
+		return &rejectedKeySetError{missingKid: s.requiredKid, kids: snap.kids}
+	}
+	if len(snap.kids) == 0 && len(s.snapshot.kids) > 0 {
+		return &rejectedKeySetError{}
+	}
+	return nil
+}
+
+// rejectedKeySetError 载入成功, 但得到的一份不能换上。
+type rejectedKeySetError struct {
+	missingKid string // 缺了哪一把; 空 = 一把都没有
+	kids       []string
+}
+
+func (e *rejectedKeySetError) Error() string {
+	if e.missingKid == "" {
+		return "来源里一把在用的公钥都没有"
+	}
+	return "来源里在用的公钥没有当前签名用的那一把 (kid " + e.missingKid + ")"
+}
+
+func (s *ActiveKeySet) markFailed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedAt, s.stale = s.now(), true
+}
+
 func (s *ActiveKeySet) logRefreshFailure(ctx context.Context, trigger string, err error) {
-	s.mu.RLock()
+	s.mu.Lock()
 	loadedAt := s.loadedAt
-	s.mu.RUnlock()
+	var rejected *rejectedKeySetError
+	isRejected := errors.As(err, &rejected)
+	due := !isRejected || s.rejected.due(rejected.Error(), s.now())
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	at := loadedAt.UTC().Format(time.RFC3339)
+	if isRejected {
+		s.logger.ErrorContext(ctx, "刷新得到的公钥集不能用, 没有换上, 继续用上一份; 检查登记簿里当前这把是不是被停用了 (重启会起不来)",
+			"event", eventKeySetRejected, "trigger", trigger, "reason", rejected.Error(), "kids", rejected.kids, "loaded_at", at)
+		return
+	}
 	s.logger.WarnContext(ctx, "刷新在用公钥集失败, 继续用上一份", "event", eventKeySetRefreshFailed,
-		"trigger", trigger, "err", err, "loaded_at", loadedAt.UTC().Format(time.RFC3339))
+		"trigger", trigger, "err", err, "loaded_at", at)
 }

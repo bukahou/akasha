@@ -24,9 +24,18 @@ type fakeIssuer struct {
 	srv *httptest.Server
 	key *rsa.PrivateKey
 
-	mu    sync.Mutex
-	nonce string // 由测试从 Start 的跳转地址里取出, token 端点签进 id_token
+	mu        sync.Mutex
+	nonce     string // 由测试从 Start 的跳转地址里取出, token 端点签进 id_token
+	tokenHits int    // token 端点被调了几次
+
+	// 以下在发起登录之前设好; nil = 不改
+	discovery func(doc map[string]any)    // 改发现文档
+	claims    func(claims map[string]any) // 改 id_token 的内容
+	userinfo  http.HandlerFunc            // /userinfo 的行为 (发现文档里要另加这个端点)
 }
+
+// fakeAccessToken token 端点签出的 access token。
+const fakeAccessToken = "opaque-access-token"
 
 const (
 	fakeClientID = "rp-test"
@@ -42,7 +51,7 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	fi := &fakeIssuer{key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(t, w, map[string]any{
+		doc := map[string]any{
 			"issuer":                                fi.srv.URL,
 			"authorization_endpoint":                fi.srv.URL + "/auth",
 			"token_endpoint":                        fi.srv.URL + "/token",
@@ -50,8 +59,13 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"pairwise"},
 			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
+		}
+		if fi.discovery != nil {
+			fi.discovery(doc)
+		}
+		writeTestJSON(t, w, doc)
 	})
+	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) { fi.userinfo(w, r) })
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		writeTestJSON(t, w, map[string]any{"keys": []map[string]string{{
 			"kty": "RSA", "alg": "RS256", "use": "sig", "kid": fakeKid,
@@ -62,9 +76,10 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
 		fi.mu.Lock()
 		nonce := fi.nonce
+		fi.tokenHits++
 		fi.mu.Unlock()
 		writeTestJSON(t, w, map[string]any{
-			"access_token": "opaque-access-token",
+			"access_token": fakeAccessToken,
 			"token_type":   "Bearer",
 			"expires_in":   60,
 			"id_token":     fi.signIDToken(t, nonce),
@@ -78,10 +93,14 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 func (fi *fakeIssuer) signIDToken(t *testing.T, nonce string) string {
 	header, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": fakeKid, "typ": "JWT"})
 	now := time.Now()
-	claims, _ := json.Marshal(map[string]any{
+	content := map[string]any{
 		"iss": fi.srv.URL, "aud": fakeClientID, "sub": "subject-1",
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "nonce": nonce,
-	})
+	}
+	if fi.claims != nil {
+		fi.claims(content)
+	}
+	claims, _ := json.Marshal(content)
 	input := b64(header) + "." + b64(claims)
 	digest := sha256.Sum256([]byte(input))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, fi.key, crypto.SHA256, digest[:])

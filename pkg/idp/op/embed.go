@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
@@ -148,8 +147,8 @@ func (h *Handler) DenyParked(ctx context.Context, next, errCode, desc string) (s
 // accountDisabledDesc 账号不可用时回投的说明 (与上游登录回来发现账号被封禁时相同)。
 const accountDisabledDesc = "the account is disabled"
 
-// parkedForUser 续跑前的共同核对: 解析并重新校验停车的请求; 登录时刻合法且满足 max_age; 用户存在且可用。
-// 请求已失效但能回投, 或用户不可用 (回投 access_denied) 时 target 非空。
+// parkedForUser 续跑前的共同核对: 解析并重新校验停车的请求; 登录时刻合法且满足 max_age; 用户存在且可用, 是
+// id_token_hint 说的那个人。请求已失效但能回投, 用户不可用 (回投 access_denied) 或不是那个人 (login_required) 时 target 非空。
 //
 // max_age (OIDC Core §3.1.2.1) 的判据: 这次请求停车之后才登录的 (登录时刻不早于停车时刻) 就算满足 ——
 // 用户正是为这次请求登录的; 否则登录到现在不能超过 max_age。只按「到现在多久」判时, max_age=0 永远
@@ -166,7 +165,7 @@ func (h *Handler) parkedForUser(ctx context.Context, next string, userID account
 		return nil, nil, target, err
 	}
 	signedInForThis := !parkedAt.IsZero() && !authTime.Before(parkedAt)
-	if maxAge, ok := maxAgeOf(q); ok && !signedInForThis && time.Since(authTime) > maxAge {
+	if maxAge := a.req.MaxAge; maxAge != nil && !signedInForThis && time.Since(authTime) > *maxAge {
 		return nil, nil, "", ErrReauthenticate
 	}
 	u, err = h.svc.users.GetUserByID(ctx, userID)
@@ -177,24 +176,12 @@ func (h *Handler) parkedForUser(ctx context.Context, next string, userID account
 		target, err = h.denyURL(ctx, a, ErrCodeAccessDenied, accountDisabledDesc)
 		return nil, nil, target, err
 	}
+	if !h.isHintedUser(a, u) {
+		target, err = h.denyURL(ctx, a, ErrCodeLoginRequired, hintedOtherUserDesc)
+		return nil, nil, target, err
+	}
 	return a, u, "", nil
 }
-
-// maxAgeOf 授权请求的 max_age (OIDC Core §3.1.2.1): 只出现一次、是非负整数 (秒) 时才算数。
-// 不合规的值不拒绝请求 —— 与挂在上游的形态一致 (那里每次都重新认证, 不看它)。
-func maxAgeOf(q url.Values) (time.Duration, bool) {
-	if len(q["max_age"]) != 1 {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(q.Get("max_age"), 10, 64)
-	if err != nil || n < 0 || n > int64(maxMaxAge/time.Second) {
-		return 0, false
-	}
-	return time.Duration(n) * time.Second, true
-}
-
-// maxMaxAge max_age 认的上限 (再大就等于不限)。
-const maxMaxAge = 10 * 365 * 24 * time.Hour
 
 // parkedFailure 停车的请求已失效: 能回投就返回回投的地址, 不能就返回 *ParkedError。连解析都失败的
 // (q 为 nil) 是内部错误。

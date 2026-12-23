@@ -3,15 +3,17 @@ package storage_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/bukahou/akasha/internal/storage"
 	"github.com/bukahou/akasha/internal/storage/storagetest"
 	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/op/optest"
 )
 
-// PurgeExpired 是本仓唯一的 DELETE。WHERE 写错不会报错, 只会把还在用的
+// PurgeExpired 是登录路径之外自己跑的 DELETE。WHERE 写错不会报错, 只会把还在用的
 // refresh token 删掉 —— 所有用户在下次刷新时被静默登出, 且无从追溯。
 // 这类语句必须对着【真实数据库】验, SQL 方言与时间比较都不能靠推理。
 // 开库规则见 storagetest 包 (没配库就失败, -short 才跳过)。
@@ -41,17 +43,25 @@ func TestPurgeExpired(t *testing.T) {
 		{"code-within-retention", now.Add(-op.AuthCodeRetention / 2), false}, // 保留期内
 		{"code-past-retention", now.Add(-op.AuthCodeRetention - time.Minute), true},
 	}
+	const chainLifetime = 90 * 24 * time.Hour
+	chainEnded := now.Add(-chainLifetime - op.RefreshRetention - time.Hour) // 这条链的寿命与保留期都结束了
 	refreshes := []struct {
 		name    string
 		expires time.Time
+		started time.Time // 零 = 没有起点的旧行
 		revoked bool
 		purged  bool
 	}{
-		{"refresh-live", now.Add(24 * time.Hour), false, false},                       // 在用
-		{"refresh-revoked-live", now.Add(24 * time.Hour), true, false},                // 已撤销但没过期: 仍须挡重放
-		{"refresh-within-retention", now.Add(-op.RefreshRetention / 2), false, false}, // 过期但在保留期内
-		{"refresh-past-retention", now.Add(-op.RefreshRetention - time.Hour), false, true},
-		{"refresh-revoked-past", now.Add(-op.RefreshRetention - time.Hour), true, true}, // 撤销记录也有保留期
+		{"refresh-live", now.Add(24 * time.Hour), time.Time{}, false, false},                       // 在用
+		{"refresh-revoked-live", now.Add(24 * time.Hour), time.Time{}, true, false},                // 已撤销但没过期: 仍须挡重放
+		{"refresh-within-retention", now.Add(-op.RefreshRetention / 2), time.Time{}, false, false}, // 过期但在保留期内
+		{"refresh-past-retention", now.Add(-op.RefreshRetention - time.Hour), time.Time{}, false, true},
+		{"refresh-revoked-past", now.Add(-op.RefreshRetention - time.Hour), time.Time{}, true, true}, // 撤销记录也有保留期
+		// 有起点的看这条链: 用过的那一张早已过期, 链还没结束就要留着 —— 它再来, 才认得出重放
+		{"chain-live-used", now.Add(-30 * 24 * time.Hour), now.Add(-60 * 24 * time.Hour), true, false},
+		{"chain-within-retention", now.Add(-op.RefreshRetention / 2), now.Add(-chainLifetime - op.RefreshRetention/2), true, false},
+		{"chain-ended", chainEnded.Add(chainLifetime), chainEnded, false, true},
+		{"chain-ended-used", chainEnded.Add(30 * 24 * time.Hour), chainEnded, true, true},
 	}
 
 	for i, c := range codes {
@@ -63,10 +73,14 @@ func TestPurgeExpired(t *testing.T) {
 		}
 	}
 	for i, rt := range refreshes {
-		if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
+		row := &op.RefreshToken{
 			TokenHash: fmt.Sprintf("%s-r%d", tag, i), FamilyID: tag, UserID: "1",
 			ClientID: tag, Scope: "openid", ExpiresAt: rt.expires, Revoked: rt.revoked,
-		}); err != nil {
+		}
+		if !rt.started.IsZero() {
+			row.FamilyStartedAt = &rt.started
+		}
+		if err := optest.SeedRefresh(context.Background(), repo, row); err != nil {
 			t.Fatalf("插入 %s 失败: %v", rt.name, err)
 		}
 	}
@@ -75,7 +89,7 @@ func TestPurgeExpired(t *testing.T) {
 		db.Where("client_id = ?", tag).Delete(&storage.RefreshTokenRow{})
 	})
 
-	if _, _, err := repo.PurgeExpired(context.Background(), now.Add(-op.AuthCodeRetention), now.Add(-op.RefreshRetention)); err != nil {
+	if _, _, err := repo.PurgeExpired(context.Background(), cutoffsAt(t, now, chainLifetime)); err != nil {
 		t.Fatalf("清理失败: %v", err)
 	}
 
@@ -124,7 +138,7 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.InsertRefresh(ctx, &op.RefreshToken{
+	if err := optest.SeedRefresh(ctx, repo, &op.RefreshToken{
 		TokenHash: tag + "-refresh", FamilyID: tag, UserID: "1", ClientID: tag,
 		Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 	}); err != nil {
@@ -134,17 +148,62 @@ func TestPurgeExpired_LeavesPairwiseSubsAlone(t *testing.T) {
 	// 用一个远在未来的 now, 让保留期判据对任何行都成立 —— 最激进的清理
 	// (临时库里只有本测试的行, 拨快的时钟删不到别人的数据)
 	future := time.Now().Add(10 * 365 * 24 * time.Hour)
-	codes, refreshes, err := repo.PurgeExpired(ctx, future.Add(-op.AuthCodeRetention), future.Add(-op.RefreshRetention))
+	codes, refreshes, err := repo.PurgeExpired(ctx, cutoffsAt(t, future, time.Hour))
 	if err != nil {
 		t.Fatalf("清理失败: %v", err)
 	}
-	if codes != 1 || refreshes != 1 {
-		t.Fatalf("对照: 清理删了 %d 条授权码、%d 条 refresh, 期望各 1 条", codes, refreshes)
+	// 授权码 2 条: 上面登记的, 与换出 refresh 用的那一张 (见 optest.SeedRefresh)
+	if codes != 2 || refreshes != 1 {
+		t.Fatalf("对照: 清理删了 %d 条授权码、%d 条 refresh, 期望 2 与 1 条", codes, refreshes)
 	}
 
 	var n int64
 	db.Model(&storage.PairwiseSubRow{}).Where("client_id = ?", tag).Count(&n)
 	if n != 1 {
 		t.Error("pairwise_subs 的行被清理了 —— 老用户的 /userinfo 将永久失效")
+	}
+}
+
+// cutoffsAt 清理任务在 now 这一刻、链的总寿命是 lifetime 时交给存储的截止时刻。
+func cutoffsAt(t *testing.T, now time.Time, lifetime time.Duration) op.PurgeCutoffs {
+	t.Helper()
+	return op.PurgeCutoffs{
+		CodesExpired:            now.Add(-op.AuthCodeRetention),
+		RefreshFamiliesStarted:  now.Add(-lifetime - op.RefreshRetention),
+		UndatedRefreshesExpired: now.Add(-op.RefreshRetention),
+	}
+}
+
+// TestPurgeExpired_分批 行多于一批时照样删完, 该留的一行不少。
+func TestPurgeExpired_分批(t *testing.T) {
+	db := storagetest.OpenMigratedScratchDatabase(t)
+	repo := storage.NewGrantStore(db)
+	base := time.Now().Add(-365 * 24 * time.Hour).Truncate(time.Second)
+	const old = 2300 // 两批多一点
+	var codes []storage.AuthCodeRow
+	var refreshes []storage.RefreshTokenRow
+	for i := range old + 2 {
+		at := base.Add(time.Duration(i) * time.Second)
+		codes = append(codes, storage.AuthCodeRow{CodeHash: fmt.Sprint("c", i), ClientID: "c", UserID: 1, ExpiresAt: at})
+		refreshes = append(refreshes, storage.RefreshTokenRow{TokenHash: fmt.Sprint("dated", i), ClientID: "c", UserID: 1, ExpiresAt: at, FamilyStartedAt: &at},
+			storage.RefreshTokenRow{TokenHash: fmt.Sprint("undated", i), ClientID: "c", UserID: 1, ExpiresAt: at})
+	}
+	if err := db.CreateInBatches(&codes, 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateInBatches(&refreshes, 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	cutoff := base.Add(old * time.Second)
+	nc, nr, err := repo.PurgeExpired(t.Context(), op.PurgeCutoffs{CodesExpired: cutoff, RefreshFamiliesStarted: cutoff, UndatedRefreshesExpired: cutoff})
+	if err != nil || nc != old || nr != 2*old {
+		t.Fatalf("删了 %d 与 %d 行 (%v), 期望 %d 与 %d", nc, nr, err, old, 2*old)
+	}
+	var left []string
+	if err := db.Model(&storage.RefreshTokenRow{}).Order("token_hash").Pluck("token_hash", &left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dated2300", "dated2301", "undated2300", "undated2301"}; !slices.Equal(left, want) {
+		t.Errorf("留下的 refresh: %v, 期望 %v", left, want)
 	}
 }

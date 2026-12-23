@@ -58,7 +58,8 @@ type OPBridge struct {
 	// Describe 整理停车的请求; 请求已失效 (客户端、资源被删等) 时返回错误
 	Describe func(ctx context.Context, next string, userID account.UserID) (*Prompt, error)
 	// Approve 用户点了允许: 签授权码并回跳 (不再问)
-	Approve func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID)
+	// (signedInAt 是用户登录完成的时刻, 零值 = 不知道)
+	Approve func(w http.ResponseWriter, r *http.Request, next string, userID account.UserID, signedInAt time.Time)
 	// Deny 用户点了拒绝: 按规范回投错误
 	Deny func(w http.ResponseWriter, r *http.Request, next, errCode, desc string)
 }
@@ -124,6 +125,8 @@ const (
 	eventRejected = "consent.rejected" // 凭证缺失、过期、被改动, 或防跨站令牌不对
 	eventFailed   = "consent.failed"   // 停车的请求已失效, 或服务端出错
 	eventRevoked  = "consent.revoked"
+	// eventReprompted 页面打开之后要的范围变了, 重新显示
+	eventReprompted = "consent.reprompted"
 )
 
 // consentTicket 同意页的凭证 (加密 cookie 的内容)。
@@ -132,6 +135,18 @@ type consentTicket struct {
 	Next   string       `json:"n"`
 	CSRF   string       `json:"c"`
 	Exp    int64        `json:"e"`
+	// ScopeChanged 用户点过允许, 而要的范围在那之前变了: 页面重新显示, 上面写明原因
+	ScopeChanged bool `json:"s,omitempty"`
+	// SignedInAt 用户登录完成的时刻 (Unix 秒): 签出的令牌里 auth_time 是它, 不是点「允许」的时刻。0 = 没有记 (加上这一项之前发的)
+	SignedInAt int64 `json:"a,omitempty"`
+}
+
+// signedInAt 没有记时是零值。
+func (t *consentTicket) signedInAt() time.Time {
+	if t.SignedInAt == 0 {
+		return time.Time{}
+	}
+	return time.Unix(t.SignedInAt, 0)
 }
 
 // Handler 同意页与「已授权的应用」页。
@@ -219,12 +234,12 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 	h.log().InfoContext(r.Context(), "显示同意页", "event", eventPrompted, "client_id", p.ClientID, "resource", p.Resource,
 		"scope", p.Scope, "local_redirect", p.LocalRedirect, "subject", p.Subject)
 
-	// 表单提交后本站会 302 去回调地址: 放行那个来源 (见 securityheaders.ContentSecurityPolicy)
-	w.Header().Set("Content-Security-Policy", securityheaders.ContentSecurityPolicy(originOf(p.RedirectURI)))
+	// 覆盖全局中间件发的那一份 (原因见 ConsentContentSecurityPolicy)
+	w.Header().Set("Content-Security-Policy", securityheaders.ConsentContentSecurityPolicy())
 	noStore(w)
 	h.pages.Render(w, http.StatusOK, lang, "consent.html", consentPageData{
 		Ticket:        id,
-		CSRF:          t.CSRF,
+		CSRF:          formToken(t.CSRF, p.Scope),
 		AccountLabel:  p.AccountLabel,
 		ClientName:    p.ClientName,
 		ClientByURL:   p.ClientByURL,
@@ -234,6 +249,7 @@ func (h *Handler) showConsent(w http.ResponseWriter, r *http.Request) {
 		RedirectHost:  hostOf(p.RedirectURI),
 		LocalRedirect: p.LocalRedirect,
 		Scopes:        scopeLines(lang, p.Scopes),
+		ScopeChanged:  t.ScopeChanged,
 	})
 }
 
@@ -254,7 +270,8 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
-	if !sameToken(r.PostForm.Get("csrf"), t.CSRF) {
+	csrf, shown, ok := splitFormToken(r.PostForm.Get("csrf"), len(t.CSRF))
+	if !ok || !sameToken(csrf, t.CSRF) {
 		h.log().WarnContext(r.Context(), "同意页提交的防跨站令牌不对", "event", eventRejected, "reason", "csrf")
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
@@ -264,17 +281,31 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		h.renderMessage(w, r, http.StatusBadRequest, "consent.expired")
 		return
 	}
+	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
+	if err != nil {
+		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
+		h.consents.clear(w, consentCookiePrefix+id)
+		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
+		return
+	}
+	// 页面打开之后登记变了 (要的范围不全在页面上): 不记下没显示过的, 按新的重新显示一次。凭证留着 (时限不变), 里面记下
+	// 这是重新显示的 —— 记在凭证里而不是网址里: 直接打开同一个地址的不会看到这句说明
+	if decision == "allow" && shown != nil && !covers(*shown, p.Scope) {
+		h.log().InfoContext(r.Context(), "页面打开之后要的范围变了, 重新显示同意页", "event", eventReprompted, "client_id", p.ClientID,
+			"resource", p.Resource, "shown", *shown, "scope", p.Scope)
+		t.ScopeChanged = true
+		if err := h.consents.set(w, consentCookiePrefix+id, t); err != nil {
+			h.log().ErrorContext(r.Context(), "重写同意页凭证失败", "event", eventFailed, "err", err)
+			h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
+			return
+		}
+		http.Redirect(w, r, consentPath+"?ticket="+id, http.StatusSeeOther)
+		return
+	}
 	// 让浏览器删掉这张凭证: 正常的重复提交 (双击、后退再交) 带不上它。服务端不记用过的编号,
 	// 有效期 (consentTTL) 内原样重放同一张 cookie 仍会被接受 —— 只有 cookie 的持有者自己做得到,
 	// 结果是多记一行同意、多签一张授权码
 	h.consents.clear(w, consentCookiePrefix+id)
-
-	p, err := h.deps.OP.Describe(r.Context(), t.Next, account.UserID(t.UserID))
-	if err != nil {
-		h.log().WarnContext(r.Context(), "停车的授权请求已失效", "event", eventFailed, "err", err)
-		h.renderMessage(w, r, http.StatusBadRequest, "consent.invalid")
-		return
-	}
 	if decision == "deny" {
 		LogDenied(r.Context(), h.log(), h.deps.Events, account.UserID(t.UserID), p)
 		// RFC 6749 §4.1.2.1: 资源所有者拒绝 → access_denied
@@ -282,10 +313,11 @@ func (h *Handler) decideConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.deps.Gate.Grant(r.Context(), h.log(), h.deps.Events, account.UserID(t.UserID), p); err != nil {
-		h.renderMessage(w, r, http.StatusInternalServerError, "common.server_error")
+		// 记不下来就不签; 客户端与回调刚核对过, 照 RFC 6749 §4.1.2.1 告诉应用, 不把人留在这里
+		h.deps.OP.Deny(w, r, t.Next, "server_error", "internal server error")
 		return
 	}
-	h.deps.OP.Approve(w, r, t.Next, account.UserID(t.UserID))
+	h.deps.OP.Approve(w, r, t.Next, account.UserID(t.UserID), t.signedInAt())
 }
 
 // consentPageData 同意页模板数据。
@@ -300,6 +332,7 @@ type consentPageData struct {
 	RedirectHost  string
 	LocalRedirect bool
 	Scopes        []scopeLine
+	ScopeChanged  bool // 重新显示的: 写明要的范围变了
 }
 
 // scopeLine 页面上的一条范围: 说明 + 名字。
@@ -344,15 +377,6 @@ func validTicketID(id string) bool {
 		}
 	}
 	return true
-}
-
-// originOf 回调地址的来源 scheme://host[:port]; 解析失败返回空串。
-func originOf(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 // hostOf 回调地址的主机名 (含端口), 页面上告诉用户结果会送去哪。

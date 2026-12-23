@@ -23,8 +23,10 @@ var (
 	errMissingSecretHash = errors.New("confidential 客户端必须配置 secret_hash")
 	errSecretHashFormat  = errors.New("secret_hash 不是认得的哈希 (bcrypt, 或 sha256: 加 64 位小写十六进制) —— 最常见的原因是把明文 secret 粘了进来; 明文须放各应用的 K8s Secret, 这里只放哈希")
 	errNoRedirectURIs    = errors.New("redirect_uris 至少要有一条")
-	errURINotAbsolute    = errors.New("必须是绝对 URL (含 scheme)")
-	errURIHasFragment    = errors.New("不得携带 fragment (RFC 6749 §3.1.2)")
+	// errRedirectURITooLong 放行的话, 用户登录完、签授权码时才写不进库
+	errRedirectURITooLong = fmt.Errorf("redirect_uris 里的地址不得超过 %d 字节 (库里的列宽)", MaxRedirectURILength)
+	errURINotAbsolute     = errors.New("必须是绝对 URL (含 scheme)")
+	errURIHasFragment     = errors.New("不得携带 fragment (RFC 6749 §3.1.2)")
 	// errInsecureURIScheme 回调或登出地址的协议不可接受。
 	errInsecureURIScheme = errors.New("非本机地址必须是 https (本机地址 localhost / 127.0.0.1 / [::1] 可用 http)")
 	// errURIMissingHost 回调或登出地址没有主机。
@@ -99,6 +101,9 @@ func validateClient(c *Client) error {
 		return errNoRedirectURIs
 	}
 	for _, u := range c.RedirectURIs {
+		if len(u) > MaxRedirectURILength {
+			return errRedirectURITooLong
+		}
 		if err := validateURI(u); err != nil {
 			return fmt.Errorf("redirect_uris %q: %w", u, err)
 		}

@@ -26,8 +26,11 @@ func TestParseAuthorizeRequest_Scope正好放得下(t *testing.T) {
 	scope := "openid " + strings.Repeat("x", resource.MaxScopeLength-len("openid "))
 	q.Set("scope", scope)
 	req, err := ParseAuthorizeRequest(q)
-	if err != nil || req.Scope != scope {
+	if err != nil {
 		t.Fatalf("%d 字节的 scope 被拒绝: %v", len(scope), err)
+	}
+	if req.Scope != "openid" {
+		t.Errorf("认不得的范围没有忽略: %q", req.Scope)
 	}
 	// 带资源的请求: scope 由资源登记换算, 原始参数的长度不在这里管
 	q.Set("scope", strings.Repeat("y ", resource.MaxScopeLength))

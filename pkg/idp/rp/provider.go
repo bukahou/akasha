@@ -2,9 +2,12 @@ package rp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -21,10 +24,40 @@ const upstreamTimeout = 10 * time.Second
 //
 // 它是本包唯一跟外部网络说话的地方 —— 其余部分都是本地计算。
 type provider struct {
+	metadata providerMetadata
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
+	log      *slog.Logger
+
+	userinfoClient  *http.Client
+	userinfoTimeout time.Duration
 }
+
+// providerMetadata 发现文档里用到的内容 (别的内容变了不影响登录)。
+type providerMetadata struct {
+	Issuer                string   `json:"issuer"`
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	JWKSURI               string   `json:"jwks_uri"`
+	UserinfoEndpoint      string   `json:"userinfo_endpoint"` // 可以没有
+	SigningAlgs           []string `json:"id_token_signing_alg_values_supported"`
+	IssInResponse         bool     `json:"authorization_response_iss_parameter_supported"` // 授权响应会带 iss (RFC 9207)
+}
+
+// check 走完一次登录少不了的端点都在。
+func (m providerMetadata) check() error {
+	for _, e := range []struct{ name, value string }{
+		{"authorization_endpoint", m.AuthorizationEndpoint}, {"token_endpoint", m.TokenEndpoint}, {"jwks_uri", m.JWKSURI},
+	} {
+		if e.value == "" {
+			return fmt.Errorf("发现文档里没有 %s", e.name)
+		}
+	}
+	return nil
+}
+
+func (m providerMetadata) equal(other providerMetadata) bool { return reflect.DeepEqual(m, other) }
 
 // newProvider 拉取 discovery 文档并组装。
 //
@@ -34,13 +67,23 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 	client := &http.Client{Timeout: upstreamTimeout}
 	ctx = oidc.ClientContext(ctx, client)
 
+	// 文档里的 issuer 与 cfg.IssuerURL 不逐字节相同时, 这里就失败
 	oidcProvider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("拉取 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
 	}
+	var metadata providerMetadata
+	if err := oidcProvider.Claims(&metadata); err != nil {
+		return nil, fmt.Errorf("解析 %s 的 discovery 文档失败: %w", cfg.IssuerURL, err)
+	}
+	if err := metadata.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", cfg.IssuerURL, err)
+	}
 
 	return &provider{
-		client: client,
+		metadata: metadata,
+		client:   client,
+		log:      cfg.Logger,
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
 			ClientSecret: cfg.ClientSecret,
@@ -48,8 +91,10 @@ func newProvider(ctx context.Context, cfg Config) (*provider, error) {
 			Endpoint:     oidcProvider.Endpoint(),
 			Scopes:       cfg.Scopes,
 		},
-		// verifier 校验签名 / iss / aud / exp; nonce 需要在 exchange 里另行比对
-		verifier: oidcProvider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		// verifier 校验签名 / iss / aud / exp; nonce、azp、at_hash 需要在 exchange 里另行比对
+		verifier:        oidcProvider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		userinfoClient:  newUserinfoClient(),
+		userinfoTimeout: userinfoTimeout,
 	}, nil
 }
 
@@ -98,28 +143,43 @@ func (p *provider) exchange(ctx context.Context, code string, fs *flowState) (Id
 		return zero, errors.New("id_token 的 nonce 与本次流程不匹配")
 	}
 
-	var claims struct {
-		Subject           string `json:"sub"`
-		Email             string `json:"email"`
-		EmailVerified     bool   `json:"email_verified"`
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		Picture           string `json:"picture"`
+	// at_hash 有就核对 (OIDC Core §3.1.3.8): access token 要是同一次签出来的那张 —— 下面拿它去取 /userinfo
+	if idToken.AccessTokenHash != "" {
+		if err := idToken.VerifyAccessToken(token.AccessToken); err != nil {
+			return zero, fmt.Errorf("access token 与 id_token 对不上: %w", err)
+		}
 	}
-	if err := idToken.Claims(&claims); err != nil {
+	var raw map[string]json.RawMessage
+	if err := idToken.Claims(&raw); err != nil {
 		return zero, fmt.Errorf("解析 id_token claims 失败: %w", err)
 	}
+	// azp 有就必须是自己 (OIDC Core §3.1.3.7 第 5 步): 受众里有我, 但令牌是签给别的客户端的, 不认
+	if azp, ok := raw["azp"]; ok && stringClaim(azp) != p.oauth.ClientID {
+		return zero, errors.New("id_token 的 azp 不是本应用")
+	}
 	// sub 是唯一的身份键, 缺了它这次登录没有意义
-	if claims.Subject == "" {
+	if idToken.Subject == "" {
 		return zero, errors.New("id_token 缺少 sub")
 	}
 
+	profile := profileClaimsOf(raw)
+	incomplete := false
+	if profile.missing() && p.metadata.UserinfoEndpoint != "" {
+		more, err := p.fetchUserinfo(ctx, token, idToken.Subject)
+		if err != nil {
+			// 资料只用来展示: 取不到时登录照常, 只标明没取全 (调用方不拿空值覆盖以前存下的)
+			p.log.WarnContext(ctx, "取上游的 userinfo 失败, 这次的资料不全", "err", err)
+			incomplete = true
+		}
+		profile = profile.filledFrom(more)
+	}
 	return Identity{
-		Subject:           claims.Subject,
-		Email:             claims.Email,
-		EmailVerified:     claims.EmailVerified,
-		Name:              claims.Name,
-		PreferredUsername: claims.PreferredUsername,
-		Picture:           claims.Picture,
+		Subject:           idToken.Subject,
+		Email:             profile.email,
+		EmailVerified:     profile.emailVerified,
+		Name:              profile.name,
+		PreferredUsername: profile.preferredUsername,
+		Picture:           profile.picture,
+		ProfileIncomplete: incomplete,
 	}, nil
 }

@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 )
@@ -73,7 +71,12 @@ type endSessionCheck struct {
 
 // checkEndSession 核对登出请求, 决定回不回跳 (日志与改动前逐字相同: 每种不回跳的情形各一条)。
 func (h *Handler) checkEndSession(r *http.Request) endSessionCheck {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// 解不开的键值对不悄悄丢掉再继续: 丢掉的可能正是 state 或 client_id
+		h.log().InfoContext(r.Context(), "登出请求的查询串解不开, 不执行回跳", "err", err)
+		return endSessionCheck{uiLocales: uiLocalesOf(q)}
+	}
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
 			h.log().InfoContext(r.Context(), "登出请求的表单读不出来, 不执行回跳", "err", err)
@@ -135,54 +138,27 @@ func (h *Handler) checkEndSession(r *http.Request) endSessionCheck {
 	if state != "" {
 		// state 原样回传, RP 靠它把这次登出与自己发起的请求对上; 带不上就不跳
 		// (白名单里的地址加载时已校验过是绝对地址, 这里解析失败只会是意外)
-		u, perr := url.Parse(postLogoutURI)
+		dest, perr := appendQuery(postLogoutURI, url.Values{"state": {state}})
 		if perr != nil {
 			h.log().ErrorContext(r.Context(), "登出回跳地址解析失败, 不执行回跳", "err", perr, "client_id", res.clientID)
 			res.dest = ""
 			return res
 		}
-		qq := u.Query()
-		qq.Set("state", state)
-		u.RawQuery = qq.Encode()
-		res.dest = u.String()
+		res.dest = dest
 	}
 	res.valid = hintOK
 	return res
 }
 
-// idTokenHint 从 id_token_hint 中取出 client_id (aud)。
-//
-// 必须验签: 否则任何人都能伪造一个 hint 来指定登出目标, 绕过"这个 client 是谁"
-// 的判断。但【不检查过期】—— 用户登出时手上那张 id_token 通常已经过期,
-// 它在这里只用于识别身份来源, 不承担任何授权作用。
-// 签名之外还要是本服务签的 id_token: iss 是自己, 头部 typ 是 id_token 的
-// (access_token 的 aud 是 issuer 或资源地址, 不是 client)。
+// idTokenHint 登出请求的 id_token_hint 是签给哪个客户端的 (aud)、是谁 (pairwise sub, 给应用的登出钩子反查用户)。
 //
 // 任何失败都返回空串: hint 是可选的辅助信息, 坏了就当没提供, 不该让登出失败。
-// 另返回它的 sub (pairwise), 给应用的登出钩子反查用户。
 func (h *Handler) idTokenHint(ctx context.Context, hint string) (aud, sub string) {
-	if hint == "" {
-		return "", ""
-	}
-	tok, err := h.verifier.VerifyTokenIgnoringExpiry(ctx, hint)
+	aud, sub, err := h.verifyIDTokenHint(ctx, hint)
 	if err != nil {
-		h.log().InfoContext(ctx, "id_token_hint 验签失败, 忽略", "err", err)
+		h.log().InfoContext(ctx, "id_token_hint 认不出, 忽略", "err", err)
 		return "", ""
 	}
-	if typ, _ := tok.Header["typ"].(string); typ != typIDToken {
-		h.log().InfoContext(ctx, "id_token_hint 不是 id_token, 忽略", "typ", typ)
-		return "", ""
-	}
-	claims, _ := tok.Claims.(jwt.MapClaims)
-	if iss, _ := claims["iss"].(string); iss != h.issuer {
-		h.log().InfoContext(ctx, "id_token_hint 的 iss 不是本服务, 忽略")
-		return "", ""
-	}
-	aud, _ = claims["aud"].(string)
-	if aud == "" {
-		return "", ""
-	}
-	sub, _ = claims["sub"].(string)
 	return aud, sub
 }
 

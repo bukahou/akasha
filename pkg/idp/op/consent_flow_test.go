@@ -34,7 +34,7 @@ func (g *fakeGate) Granted(context.Context, account.UserID, string, string, stri
 	return g.granted, g.err
 }
 
-func (g *fakeGate) Ask(w http.ResponseWriter, r *http.Request, next string, _ account.UserID) error {
+func (g *fakeGate) Ask(w http.ResponseWriter, r *http.Request, next string, _ account.UserID, _ time.Time) error {
 	g.mu.Lock()
 	g.asked = append(g.asked, next)
 	g.mu.Unlock()
@@ -45,7 +45,8 @@ func (g *fakeGate) Ask(w http.ResponseWriter, r *http.Request, next string, _ ac
 // thirdParty 没标 skip_consent 的客户端: 一个 https 回调, 一个本机回调。
 var thirdParty = flowClient{
 	id: "third-party", secret: "third-party-secret",
-	redirects: []string{"https://tp.example.test/cb", "http://127.0.0.1:0/cb"},
+	redirects: []string{"https://tp.example.test/cb", "http://127.0.0.1:0/cb",
+		"http://127.0.0.1/" + strings.Repeat("c", client.MaxRedirectURILength-len("http://127.0.0.1/"))}, // 正好到上限
 }
 
 type consentFixture struct {
@@ -83,6 +84,11 @@ func newConsentFixture(t *testing.T, gate ConsentGate) *consentFixture {
 	rf.handler.Register(rf.mux)
 	fg, _ := gate.(*fakeGate)
 	return &consentFixture{resourceFixture: rf, gate: fg}
+}
+
+// approve 用户在同意页点了允许之后, 同意页调的那一步。
+func (f *flowFixture) approve(w http.ResponseWriter, next string, userID account.UserID) {
+	f.handler.ApproveAuthorize(w, httptest.NewRequest(http.MethodPost, "/consent", nil), next, userID, time.Now())
 }
 
 // complete 走到上游认证完成, 返回 CompleteAuthorize 的响应。
@@ -159,9 +165,7 @@ func TestConsent_谁要问(t *testing.T) {
 	t.Run("查同意记录出错: 不签码", func(t *testing.T) {
 		f := newConsentFixture(t, &fakeGate{err: context.DeadlineExceeded})
 		w := f.complete(t, authorizeQuery(thirdParty, thirdParty.redirect(), verifierA))
-		if gotCode(t, w) || !strings.HasPrefix(w.Header().Get("Location"), "/login?error=internal") {
-			t.Errorf("查同意记录出错时: %d %s", w.Code, w.Header().Get("Location"))
-		}
+		mustRedirectError(t, w, "/cb", ErrCodeServerError, "state-123")
 	})
 	t.Run("没装配同意页: 没标 skip_consent 的客户端授权失败, 不跳过同意", func(t *testing.T) {
 		f := newConsentFixture(t, nil)
@@ -245,7 +249,7 @@ func TestConsent_允许之后签码(t *testing.T) {
 	next := "/authorize?" + q.Encode()
 
 	w := httptest.NewRecorder()
-	f.handler.ApproveAuthorize(w, httptest.NewRequest(http.MethodPost, "/consent", nil), next, f.user.ID)
+	f.approve(w, next, f.user.ID)
 	if !gotCode(t, w) {
 		t.Fatalf("允许之后没拿到授权码: %d %s", w.Code, w.Header().Get("Location"))
 	}
@@ -258,7 +262,7 @@ func TestConsent_允许之后签码(t *testing.T) {
 	// 期间资源被删: 不签, 按规范回投 invalid_target
 	f.resources.reg = loadTestResources(t, "resources:\n  - resource: "+resBare+"\n    name: B\n    sector: other-app\n", flowClientRegistry(t))
 	w = httptest.NewRecorder()
-	f.handler.ApproveAuthorize(w, httptest.NewRequest(http.MethodPost, "/consent", nil), next, f.user.ID)
+	f.approve(w, next, f.user.ID)
 	if gotCode(t, w) || locationOf(t, w).Query().Get("error") != ErrCodeInvalidTarget {
 		t.Errorf("资源删掉后允许: %d %s", w.Code, w.Header().Get("Location"))
 	}

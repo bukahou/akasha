@@ -16,3 +16,19 @@ func TestAccountStoreContract_Memory(t *testing.T) {
 		return accounttest.Env{Store: account.NewMemoryStore(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano())}
 	})
 }
+
+func TestEraserContract_Memory(t *testing.T) {
+	accounttest.RunEraser(t, func(*testing.T) accounttest.Env {
+		return accounttest.Env{Store: account.NewMemoryStore(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano())}
+	})
+}
+
+// 应用不给账号起用户名时 (Policy.Username = account.NoUsername) 的同一组断言。
+func TestAccountStoreContract_Memory_没有用户名(t *testing.T) {
+	accounttest.Run(t, func(*testing.T) accounttest.Env {
+		return accounttest.Env{
+			Store: account.NewMemoryStore(), Tag: fmt.Sprintf("mem-%d", time.Now().UnixNano()),
+			NoUsernames: true,
+		}
+	})
+}

@@ -1,7 +1,6 @@
 package federation
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,6 +21,9 @@ import (
 // 有节制地重试) 去取; 取到之前这个上游不可用: Begin 返回 ErrUpstreamUnavailable,
 // Ready 报未就绪。本服务其余端点 (/token、/jwks、/userinfo、刷新) 不依赖上游,
 // 照常工作 —— 上游或出站网络抖动时, 重启中的实例不会因此起不来。
+//
+// 取到之后 MaintainDiscovery 接着定期重取: 上游换了端点, 不用重启就跟得上。重取失败 (包括文档里的 issuer
+// 对不上、缺端点) 时留着旧的。
 type OIDCProvider struct {
 	name string
 	// identityKey 交给账号存储的上游身份键 (UpstreamIdentity.Provider)
@@ -30,28 +32,11 @@ type OIDCProvider struct {
 	// prompt 发给这个上游授权页的 prompt (空 = 不带)
 	prompt string
 
-	client atomic.Pointer[rp.Client]
-	retry  retryPolicy
-	log    *slog.Logger
+	client  atomic.Pointer[rp.Client]
+	retry   retryPolicy
+	refresh refreshPolicy
+	log     *slog.Logger
 }
-
-// retryPolicy 取发现文档失败后的重试间隔: 从 initial 起每次翻倍, 不超过 max。
-type retryPolicy struct {
-	initial time.Duration
-	max     time.Duration
-}
-
-// discoveryRetry 默认的重试间隔。上游恢复后最多再等 max 才重新可用;
-// 失败期间每个实例的出站请求不多于每分钟一次。
-var discoveryRetry = retryPolicy{initial: time.Second, max: time.Minute}
-
-// 留痕日志的事件名 (固定, 便于检索)。
-const (
-	// eventUpstreamDiscoveryFailed 取上游的发现文档失败, 稍后重试
-	eventUpstreamDiscoveryFailed = "federation.discovery_failed"
-	// eventUpstreamReady 取到了上游的发现文档, 这个上游可以用了
-	eventUpstreamReady = "federation.upstream_ready"
-)
 
 // oidcSettings 一个 OIDC 上游的构造参数。
 type oidcSettings struct {
@@ -162,6 +147,12 @@ func redirectURLOf(s OIDCSettings) (string, error) {
 // newOIDCProvider 校验配置并构造; 不访问网络。配置错误 (凭证、cookie 密钥为空) 在这里
 // 就返回 —— 那种错误重试多少次也不会好, 应当让启动失败。
 func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
+	if err := checkUpstreamIssuer(s.issuerURL); err != nil {
+		return nil, fmt.Errorf("上游 %s: %w", s.name, err)
+	}
+	if err := checkUpstreamScopes(s.scopes); err != nil {
+		return nil, fmt.Errorf("上游 %s: %w", s.name, err)
+	}
 	if s.clientID == "" || s.clientSecret == "" {
 		return nil, fmt.Errorf("%s client 凭证为空", s.name)
 	}
@@ -191,6 +182,7 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 		identityKey: s.identityKey,
 		cfg: rp.Config{
 			IssuerURL:    s.issuerURL,
+			Upstream:     s.name,
 			ClientID:     s.clientID,
 			ClientSecret: s.clientSecret,
 			RedirectURL:  s.redirectURL,
@@ -205,9 +197,10 @@ func newOIDCProvider(s oidcSettings) (*OIDCProvider, error) {
 			SafeNext: s.safeNext,
 			Logger:   log,
 		},
-		prompt: s.prompt,
-		retry:  discoveryRetry,
-		log:    log,
+		prompt:  s.prompt,
+		retry:   discoveryRetry,
+		refresh: discoveryRefresh,
+		log:     log,
 	}, nil
 }
 
@@ -219,43 +212,6 @@ func (p *OIDCProvider) Ready() error {
 		return ErrUpstreamUnavailable
 	}
 	return nil
-}
-
-// Discover 取一次上游的发现文档; 已经取到过就什么都不做。ctx 约束这一次请求。
-func (p *OIDCProvider) Discover(ctx context.Context) error {
-	if p.client.Load() != nil {
-		return nil
-	}
-	c, err := rp.NewClient(ctx, p.cfg)
-	if err != nil {
-		return err
-	}
-	if p.client.CompareAndSwap(nil, c) {
-		p.log.InfoContext(ctx, "上游就绪", "event", eventUpstreamReady)
-	}
-	return nil
-}
-
-// RunDiscovery 取发现文档直到成功, 或 ctx 取消。失败后按 retry 退避再试, 每次失败留痕。
-// 已经取到过就立即返回。
-func (p *OIDCProvider) RunDiscovery(ctx context.Context) {
-	delay := p.retry.initial
-	for attempt := 1; ; attempt++ {
-		err := p.Discover(ctx)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		p.log.WarnContext(ctx, "取上游的发现文档失败, 稍后重试; 在此之前用这个上游登录不可用",
-			"event", eventUpstreamDiscoveryFailed, "attempt", attempt, "retry_in", delay.String(), "err", err)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		delay = min(delay*2, p.retry.max)
-	}
 }
 
 // Begin 见 Provider。
@@ -298,11 +254,12 @@ func (p *OIDCProvider) Complete(w http.ResponseWriter, r *http.Request) (account
 		Provider: p.identityKey,
 		// 上游若是 public subject type (Google 是): 同一账号对任何 client 都是这个值, 且永不重分配。
 		// akasha 的 internal_id 由它派生, 因此删库重建后仍能算出同一个身份。
-		Subject:       res.Identity.Subject,
-		Email:         res.Identity.Email,
-		EmailVerified: res.Identity.EmailVerified,
-		Name:          res.Identity.Name,
-		AvatarURL:     res.Identity.Picture,
+		Subject:           res.Identity.Subject,
+		Email:             res.Identity.Email,
+		EmailVerified:     res.Identity.EmailVerified,
+		Name:              res.Identity.Name,
+		AvatarURL:         res.Identity.Picture,
+		ProfileIncomplete: res.Identity.ProfileIncomplete,
 	}, res.Next, nil
 }
 

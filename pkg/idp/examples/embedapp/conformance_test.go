@@ -44,6 +44,7 @@ func TestConformance_示例内置应用(t *testing.T) {
 	t.Run("内置_停用的成员续跑回投access_denied", h.checkSuspendedContinue)
 	t.Run("内置_max_age", h.checkMaxAge)
 	t.Run("内置_签名私钥重启后读回同一把", h.checkKeyPersisted)
+	t.Run("内置_绑定解绑注销", h.checkLinkUnlinkDelete)
 }
 
 const (
@@ -218,7 +219,15 @@ func (h *host) signIn(t *testing.T, b *conformance.Browser, login *http.Response
 // signInVia 从应用的登录页 (loginURI 带 return) 经上游登录; 返回上游回调之后的响应 (回到 return)。
 func (h *host) signInVia(t *testing.T, b *conformance.Browser, loginURI string, user conformance.TestUser) *http.Response {
 	t.Helper()
-	start := conformance.MustLocation(t, b.Get(t, h.issuer+loginURI))
+	page := conformance.Body(t, b.Get(t, h.issuer+loginURI))
+	m := upstreamLink.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("应用的登录页上没有「用上游登录」: %s", page)
+	}
+	start, err := url.Parse(htmlUnescape(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if start.Path != embedapp.Mount+"/federation/"+upstreamName+"/start" {
 		t.Fatalf("应用的登录页跳到了 %s, 期望身份内核的上游登录入口 (在 %s 下)", start, embedapp.Mount)
 	}
@@ -230,6 +239,9 @@ func (h *host) signInVia(t *testing.T, b *conformance.Browser, loginURI string, 
 	back := conformance.MustLocation(t, b.Get(t, toUpstream.String()))
 	return b.Get(t, back.String())
 }
+
+// upstreamLink 登录页上「用上游登录」的链接。
+var upstreamLink = regexp.MustCompile(`<a href="([^"]+)">用上游登录</a>`)
 
 var hiddenInput = regexp.MustCompile(`<input type="hidden" name="([a-z_]+)" value="([^"]*)">`)
 

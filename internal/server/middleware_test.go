@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,6 +166,15 @@ func TestCORS_PreflightShortCircuits(t *testing.T) {
 	}
 	if w.Code != http.StatusNoContent {
 		t.Errorf("预检返回 %d, 期望 204", w.Code)
+	}
+	for _, name := range []string{"Content-Type", "Authorization", "MCP-Protocol-Version"} {
+		if got := w.Header().Get("Access-Control-Allow-Headers"); !slices.Contains(strings.Split(got, ", "), name) {
+			t.Errorf("预检不放行请求头 %s: %q", name, got)
+		}
+	}
+	// 实际的响应: 脚本读得到为什么被拒、多久之后再来
+	if got := serve(h, http.MethodPost, "/token").Header().Get("Access-Control-Expose-Headers"); got != "WWW-Authenticate, Retry-After" {
+		t.Errorf("Access-Control-Expose-Headers = %q", got)
 	}
 
 	// 非白名单路径的 OPTIONS 不该被截胡, 要照常往下走 (交给 mux 判 405)

@@ -2,6 +2,7 @@ package consent
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -82,4 +83,13 @@ func (m *MemoryStore) RevokeActive(_ context.Context, userID account.UserID, cli
 		}
 	}
 	return ids, nil
+}
+
+// DeleteUserConsents 删掉这个用户的全部同意记录 (含已撤销的; 注销时, 见 store.UserGrantEraser)。
+// 同意记录平时不删行, 只有注销例外。
+func (m *MemoryStore) DeleteUserConsents(_ context.Context, userID account.UserID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recs = slices.DeleteFunc(m.recs, func(r Record) bool { return r.UserID == userID })
+	return nil
 }

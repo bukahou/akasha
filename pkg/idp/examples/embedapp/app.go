@@ -1,14 +1,20 @@
-// Package embedapp 示例内置应用: 一个把身份内核 (pkg/idp) 嵌进自己服务的应用。
+// Package embedapp 内置签发形 (已弃用) 的测试宿主, 不是给应用照抄的示例。新应用用第三方登录入口 (pkg/idp/sociallogin)
+// 与本地注册入口 (pkg/idp/localaccount), 两者并排的样子见 signinapp; 给别的应用签令牌只在 akasha 服务 (托管形)。
 //
-// 它演示嵌入方要做的全部事情:
+// 它把 idp.Engine 的内置签发形嵌进一个服务, 让这些入口在删掉之前一直有端到端的覆盖: 黑盒套件 (conformance) 对它跑一遍,
+// 另有两个上游身份之间的绑定与解绑、Engine.DeleteAccount (SQLite 的 sqlstore 上的稳定键墓碑与按用户清协议状态)。
+//
+// 它用到的东西:
 //   - 存储: 协议状态用 sqlstore (SQLite), 账号用应用自己的成员表 (Members, 实现 account.Store);
-//     建表语句放进应用自己的迁移 (Migrations), 库不建表
+//     库给的编号建表步骤放进应用自己的迁移 (Migrations), 库不建表; 启动时核对版本, 不够就拒绝启动
 //   - 签名私钥: 第一次启动时生成并存进库, 之后读回 (schema.go; 生产要加密后再存)
 //   - 用户模型故意与 akasha 不同: UUID 编号、没有用户名、三种状态 (members.go)
 //   - 端点挂在 /oauth 下 (Config.Mount); 两份发现文档仍在根的 /.well-known/
 //   - 应用自己的登录会话 (sessions.go)、「继续授权」页、自己画的同意界面、「已授权的应用」页 (pages.go);
 //     认人与挡跨站是应用的事, 库信任应用交来的身份
 //   - 上游登录由库构造与处理; 成功后交给应用建会话 (AfterUpstream), 失败交给应用 (UpstreamFailed)
+//   - 「登录方式」页: 列出、再绑一个上游身份 (BeginLink, 由带 CSRF 令牌的 POST 发起)、解绑; 注销 (DeleteAccount 跑完整的
+//     编排; 成员表实现上游身份关联、停用与删除, members_links.go) (account_pages.go)
 //   - 事件通知写进应用的日志
 //
 // 黑盒套件 (conformance) 对它跑一遍 (conformance_test.go)。
@@ -71,7 +77,7 @@ type Config struct {
 var DefaultTTL = op.TTLConfig{IDToken: 10 * time.Minute, AccessToken: time.Hour, Refresh: 30 * 24 * time.Hour,
 	AuthCode: time.Minute, RefreshMaxLifetime: 90 * 24 * time.Hour}
 
-// App 示例应用。
+// App 内置签发形的测试宿主。
 type App struct {
 	engine   *idp.Engine
 	members  *Members
@@ -82,13 +88,16 @@ type App struct {
 	mux      *http.ServeMux
 }
 
-// New 读回 (或第一次生成) 签名私钥, 装配身份内核与应用的页面。不访问上游 (上游的发现文档在 Run 里取)。
+// New 核对表结构版本, 读回 (或第一次生成) 签名私钥, 装配身份内核与应用的页面。不访问上游 (上游的发现文档在 Run 里取)。
 func New(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
 	if cfg.TTL == (op.TTLConfig{}) {
 		cfg.TTL = DefaultTTL
+	}
+	if err := checkSchema(ctx, cfg.DB); err != nil {
+		return nil, err
 	}
 	key, err := loadOrCreateSigningKey(ctx, cfg.DB)
 	if err != nil {
@@ -115,8 +124,12 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		Secret:     cfg.Secret,
 		Accounts:   a.members,
 		// 没有用户名
-		AccountPolicy:            account.Policy{Username: account.NoUsername},
-		Records:                  records,
+		AccountPolicy: account.Policy{Username: account.NoUsername},
+		Records:       records,
+		// 绑定、解绑与注销: 成员表管上游身份关联与停用 / 删除; 协议状态表管按用户清理与稳定键的墓碑
+		Identities:               a.members,
+		Tombstones:               records,
+		Deletion:                 idp.DeletionConfig{Eraser: a.members, Grants: records},
 		Clients:                  cfg.Clients,
 		TrustedClientURLPrefixes: cfg.TrustedClientURLPrefixes,
 		ClientMetadataTransport:  cfg.ClientMetadataTransport,
@@ -127,6 +140,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			AfterUpstream:  a.afterUpstream,
 			UpstreamFailed: a.upstreamFailed,
 			EndSession:     a.endSession,
+			SessionUser:    a.sessionUser,
+			AfterLink:      a.afterLink,
 		},
 		Events:        a.logEvent,
 		TTL:           cfg.TTL,
@@ -143,6 +158,10 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	a.mux.HandleFunc("POST "+pathConsent, a.decideConsent)
 	a.mux.HandleFunc("GET "+pathApps, a.showApps)
 	a.mux.HandleFunc("POST "+pathRevoke, a.revokeApp)
+	a.mux.HandleFunc("GET "+pathMethods, a.showMethods)
+	a.mux.HandleFunc("POST "+pathLink, a.beginLink)
+	a.mux.HandleFunc("POST "+pathUnlink, a.unlink)
+	a.mux.HandleFunc("POST "+pathDelete, a.deleteAccount)
 	a.mux.HandleFunc("GET /readyz", a.ready)
 	return a, nil
 }

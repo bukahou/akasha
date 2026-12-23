@@ -72,6 +72,21 @@ const (
 	ReasonNotAdmitted = "not_admitted"
 	// ReasonInternal 本服务内部错误
 	ReasonInternal = "internal"
+
+	// 以下只出现在带意图的往返 (UpstreamFailure.Intent 非空; 托管形没有)。
+
+	// ReasonIdentityTaken 绑定: 这个上游身份已属于另一个账号 (不合并)
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	ReasonIdentityTaken = "identity_taken"
+	// ReasonSessionMismatch 回来时浏览器没有应用的会话, 或登录的不是发起时的那个用户, 或往返的意图核对不上
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	ReasonSessionMismatch = "session_mismatch"
+	// ReasonWrongIdentity 上游再认证: 回来的上游身份不属于这个账号
+	//
+	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
+	ReasonWrongIdentity = "wrong_identity"
 )
 
 // CallbackFailure 回调没换到身份。

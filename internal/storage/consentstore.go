@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
@@ -69,25 +70,26 @@ func consentRecords(rows []consentRow) []consent.Record {
 	return recs
 }
 
-// RevokeActive 先查出要撤销的行, 再按编号写 revoked_at (留痕日志要记下是哪几行)。
-// 两步之间被别人撤销掉的行, 第二步的条件 (revoked_at IS NULL) 会跳过它。
+// RevokeActive 一个事务: 先锁住还有效的那几行 (SELECT … FOR UPDATE), 再按编号写撤销时刻, 交回的就是这一次撤掉的
+// (留痕日志要记下是哪几行)。同时撤销两次时, 后到的那一次等到前一次提交, 锁到的是空的, 不会把同样的行再报一遍。
 // 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不动。
-func (r *ConsentStore) RevokeActive(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
-	if _, ok := rowUserID(userID); !ok {
+func (r *ConsentStore) RevokeActive(ctx context.Context, user account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
+	userID, ok := rowUserID(user)
+	if !ok {
 		return nil, errInvalidUserID
 	}
-	recs, err := r.ActiveFor(ctx, userID, clientID, resource)
-	if err != nil || len(recs) == 0 {
-		return nil, err
-	}
-	ids := make([]int64, len(recs))
-	for i, rec := range recs {
-		ids[i] = rec.ID
-	}
-	err = r.db.WithContext(ctx).Model(&consentRow{}).
-		Where("id IN ? AND revoked_at IS NULL", ids).
-		Update("revoked_at", at).Error
-	if err != nil {
+	var ids []int64
+	err := inTx(ctx, r.db, func(tx *gorm.DB) error {
+		ids = nil
+		err := tx.Model(&consentRow{}).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("user_id = ? AND client_id = ? AND resource = ? AND revoked_at IS NULL", userID, clientID, resource).
+			Order("id").Pluck("id", &ids).Error
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		return tx.Model(&consentRow{}).Where("id IN ?", ids).Update("revoked_at", at).Error
+	})
+	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
 	return ids, nil

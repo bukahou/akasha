@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bukahou/akasha/pkg/idp"
 	"github.com/bukahou/akasha/pkg/idp/account"
 )
 
@@ -20,7 +21,7 @@ const (
 
 type session struct {
 	member account.UserID
-	// signedInAt 经上游登录的时刻: 交给身份内核当 auth_time, 也用来判断 max_age
+	// signedInAt 经上游登录的时刻: 交给身份内核当 auth_time, 也用来判断 max_age 与近期认证
 	signedInAt time.Time
 	// csrf 这个会话的表单都带它; 提交时比对 (cookie 是 SameSite=Lax, 再加一道)
 	csrf string
@@ -73,6 +74,22 @@ func (s *sessions) endFor(w http.ResponseWriter, r *http.Request, member account
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
 			HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 	}
+}
+
+// endAll 结束这个成员的全部会话 (注销之后)。
+func (s *sessions) endAll(member account.UserID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, sess := range s.byID {
+		if sess.member == member {
+			delete(s.byID, id)
+		}
+	}
+}
+
+// who 交给身份内核的身份 (是谁、什么时候登录的)。
+func (sess *session) who() idp.Authenticated {
+	return idp.Authenticated{UserID: sess.member, At: sess.signedInAt}
 }
 
 // checkCSRF 表单里的令牌与会话的相同。

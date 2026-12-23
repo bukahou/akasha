@@ -33,6 +33,10 @@ type Identity struct {
 
 	// Picture 头像 URL (scope=profile)。
 	Picture string
+
+	// ProfileIncomplete 资料没取全: id_token 里没有邮箱或名字, 去取 /userinfo 却没取到 (网络、超时、回了错误, 或编号对不上)。
+	// 这时空着的字段是「这次不知道」, 不是「上游没有」: 不要拿空值覆盖以前存下的。取到了、上游就是没给的, 为 false。
+	ProfileIncomplete bool
 }
 
 // Result 交给 OnAuthenticated 的完整上下文。

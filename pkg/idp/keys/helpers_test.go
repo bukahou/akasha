@@ -16,7 +16,8 @@ import (
 )
 
 // scriptedSource 测试用的公钥集来源: 第 n 次载入返回 results[n] (用完后一直返回最后一个;
-// 没有 results 时返回空集), 并记下载入次数。block 非 nil 时每次载入都等它关闭或 ctx 结束。
+// 没有 results 时返回空集), 并记下载入次数。block 非 nil 时每次载入都等它关闭或 ctx 结束。ctx 已经结束的载入一律失败
+// (真的来源也是), 不管 block 关没关: 两件事同时发生时 select 挑哪个是随机的。
 type scriptedSource struct {
 	mu      sync.Mutex
 	results []scriptedLoad
@@ -43,8 +44,10 @@ func (s *scriptedSource) LoadActivePublicKeys(ctx context.Context) ([]PublicKey,
 		select {
 		case <-block:
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return slices.Clone(r.keys), r.err
 }

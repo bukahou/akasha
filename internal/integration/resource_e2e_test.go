@@ -248,8 +248,8 @@ func (e *e2eEnv) authorizeWithConsent(t *testing.T, verifier string) string {
 	if page.StatusCode != http.StatusOK {
 		t.Fatalf("同意页返回 %d", page.StatusCode)
 	}
-	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' http://127.0.0.1:53682;") {
-		t.Errorf("同意页的 CSP 没放行回调来源: %s", csp)
+	if csp := page.Header.Get("Content-Security-Policy"); strings.Contains(csp, "form-action") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("同意页的 CSP 限制了表单的去处 (回调的跳转会被浏览器拦下), 或丢了别的限制: %s", csp)
 	}
 	html := bodyOf(t, page)
 	for _, want := range []string{"E2E MCP Client", "E2E API", "e2e.read", "127.0.0.1:53682"} {

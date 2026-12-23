@@ -10,7 +10,7 @@ import (
 
 func newTestKeeper(t *testing.T, ttl time.Duration) *stateKeeper {
 	t.Helper()
-	k, err := newStateKeeper("test-secret-not-a-real-key", ttl, "test_", "/cb/", false)
+	k, err := newStateKeeper("test-secret-not-a-real-key", ttl, "test_", "/cb/", false, "")
 	if err != nil {
 		t.Fatalf("构造失败: %v", err)
 	}
@@ -75,7 +75,8 @@ func TestStateKeeper_TamperedPayload(t *testing.T) {
 
 	// 把 next 改成钓鱼站, 签名照抄
 	payload, sig, _ := strings.Cut(orig.Value, ".")
-	tampered := payload[:len(payload)-4] + "AAAA" + "." + sig
+	// 改内容的第一个字符 (每一位都是数据; 改末尾几个字符可能只动了多余的位, 或恰好与原来相同)
+	tampered := map[bool]string{true: "B", false: "A"}[payload[0] == 'A'] + payload[1:] + "." + sig
 
 	r := httptest.NewRequest(http.MethodGet, "/cb/callback", nil)
 	r.AddCookie(&http.Cookie{Name: orig.Name, Value: tampered})
@@ -87,7 +88,7 @@ func TestStateKeeper_TamperedPayload(t *testing.T) {
 // TestStateKeeper_ForeignKey 别的密钥签的 cookie 必须拒。
 func TestStateKeeper_ForeignKey(t *testing.T) {
 	mine := newTestKeeper(t, 10*time.Minute)
-	other, _ := newStateKeeper("a-completely-different-secret", 10*time.Minute, "test_", "/cb/", false)
+	other, _ := newStateKeeper("a-completely-different-secret", 10*time.Minute, "test_", "/cb/", false, "")
 
 	fs, r := roundTrip(t, other, "/x")
 	if _, err := mine.finish(httptest.NewRecorder(), r, fs.State); err == nil {
@@ -137,7 +138,7 @@ func TestStateKeeper_MultiTab(t *testing.T) {
 
 // TestStateKeeper_CookieAttributes cookie 属性直接决定几条防线成不成立。
 func TestStateKeeper_CookieAttributes(t *testing.T) {
-	k, _ := newStateKeeper("s", time.Minute, "test_", "/cb/", true)
+	k, _ := newStateKeeper("s", time.Minute, "test_", "/cb/", true, "")
 	w := httptest.NewRecorder()
 	if _, err := k.begin(w, "/x"); err != nil {
 		t.Fatal(err)
@@ -182,7 +183,7 @@ func TestStateKeeper_StateMismatch(t *testing.T) {
 // 两处必须一致: 属性不同浏览器会当成两个 cookie, 清除就删不掉写入的那个。
 func TestStateKeeper_CookieSecureFollowsFlag(t *testing.T) {
 	for _, secure := range []bool{true, false} {
-		k, err := newStateKeeper("test-secret-not-a-real-key", 10*time.Minute, "test_", "/cb/", secure)
+		k, err := newStateKeeper("test-secret-not-a-real-key", 10*time.Minute, "test_", "/cb/", secure, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +216,7 @@ func TestStateKeeper_CookieSecureFollowsFlag(t *testing.T) {
 // 同一个 secret 派生出同一把 (否则重启后进行中的登录全部失效)。
 func TestNewStateKeeper_DerivesKey(t *testing.T) {
 	const secret = "test-secret-not-a-real-key"
-	k, err := newStateKeeper(secret, time.Minute, "p_", "/", false)
+	k, err := newStateKeeper(secret, time.Minute, "p_", "/", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestNewStateKeeper_DerivesKey(t *testing.T) {
 	if len(k.key) != 32 {
 		t.Errorf("派生密钥长度 = %d, 期望 32", len(k.key))
 	}
-	k2, _ := newStateKeeper(secret, time.Minute, "p_", "/", false)
+	k2, _ := newStateKeeper(secret, time.Minute, "p_", "/", false, "")
 	if string(k.key) != string(k2.key) {
 		t.Error("同一 secret 派生出不同密钥 —— 派生不是确定性的")
 	}
@@ -234,11 +235,11 @@ func TestNewStateKeeper_DerivesKey(t *testing.T) {
 // TestNewStateKeeper_RejectsEmptySecret 空 secret 派生出的密钥是任何人都能算出的固定值,
 // 签名等于没签。
 func TestNewStateKeeper_RejectsEmptySecret(t *testing.T) {
-	if _, err := newStateKeeper("", time.Minute, "p_", "/", false); err == nil {
+	if _, err := newStateKeeper("", time.Minute, "p_", "/", false, ""); err == nil {
 		t.Fatal("空 secret 应被拒")
 	}
 	// 阳性对照: 非空照常构造
-	if _, err := newStateKeeper("s", time.Minute, "p_", "/", false); err != nil {
+	if _, err := newStateKeeper("s", time.Minute, "p_", "/", false, ""); err != nil {
 		t.Fatalf("非空 secret 被拒: %v", err)
 	}
 }

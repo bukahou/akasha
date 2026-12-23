@@ -50,6 +50,7 @@ func TestParseTrustedPrefixes(t *testing.T) {
 		"https://client.example.test/o auth/":       errBadPathChar,
 		"https://client.example.test/../oauth/":     errDotSegment,
 		"https://client.example.test/oauth/./":      errDotSegment,
+		"https://client.example.test/oauth;v=1/":    errBadPathChar,
 		"https://client.example.test//oauth/":       errEmptySegment,
 		"https://client.example.test/" + longPath(): errTooLong,
 	}

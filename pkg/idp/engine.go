@@ -4,14 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
-	"sync"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/audit"
 	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/federation"
 	"github.com/bukahou/akasha/pkg/idp/i18n"
+	"github.com/bukahou/akasha/pkg/idp/internal/background"
 	"github.com/bukahou/akasha/pkg/idp/keys"
 	"github.com/bukahou/akasha/pkg/idp/login"
 	"github.com/bukahou/akasha/pkg/idp/op"
@@ -45,6 +44,10 @@ type Engine struct {
 	grants  consent.GrantRevoker
 	logger  *slog.Logger
 	events  audit.Observer
+	// taskRestart 后台任务 panic 之后的重启退避 (零值 = 默认; 测试里改小)
+	taskRestart background.Backoff
+	// acct 内置形里与账号有关的入口 (绑定、解绑、注销; 见 accountside.go); 托管形为 nil
+	acct *accountSide
 }
 
 // signingKey 当前签名私钥: 签令牌, 并报出它的 kid (就绪检查核对它在公布的公钥集里)。
@@ -88,16 +91,29 @@ func NewEngine(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, setupFailed("初始化签名密钥失败", err)
 	}
+	// 签名用的这把不在公布的里面, 签出的令牌下游都验不过: 不启动; 之后的刷新也不许把它刷没
+	if err := keySet.RequirePublished(signer.Kid()); err != nil {
+		return nil, setupFailed("初始化签名密钥失败", err)
+	}
 	verifier, err := keys.NewVerifier(&cfg.SigningKey.PublicKey, keySet)
 	if err != nil {
 		return nil, setupFailed("初始化签名密钥失败", err)
 	}
 
 	// account: 身份权威。存储给 op 直连 (签 token 时取用户 claims), Service 给 federation (上游身份裁决 + 建号)
-	accountSvc := account.NewService(cfg.Accounts, account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy))
+	accountOpts := []account.ServiceOption{account.WithLogger(logger), account.WithPolicy(cfg.AccountPolicy)}
+	if cfg.Tombstones != nil {
+		accountOpts = append(accountOpts, account.WithTombstones(cfg.Tombstones))
+	}
+	accountSvc := account.NewService(cfg.Accounts, accountOpts...)
 
 	// op: 协议核心。Records 同时充当授权记录与 pairwise 映射两种存储
-	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL, op.WithLogger(logger))
+	reuse, err := op.NewRefreshReuse(cfg.RefreshReuseGrace, deriveKey(cfg.Secret, refreshReuseInfo))
+	if err != nil {
+		return nil, setupFailed(stepConfig, err)
+	}
+	opSvc := op.NewService(cfg.Records, cfg.Records, signer, cfg.Accounts, cfg.Issuer, cfg.Secret, cfg.TTL,
+		op.WithLogger(logger), op.WithRefreshReuse(reuse), op.WithEvents(cfg.Events))
 
 	// consent: 同意记录与同意页的凭证 (Gate) 先建, 协议核心与同意页都要用它;
 	// 凭证 cookie 的密钥由 Secret 派生, Secure 跟着 issuer 走
@@ -121,7 +137,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 	e := &Engine{
 		signer:   signer,
 		keySet:   keySet,
-		janitor:  op.NewJanitor(cfg.Records, op.WithLogger(logger)),
+		janitor:  op.NewJanitor(cfg.Records, cfg.TTL.RefreshMaxLifetime, op.WithLogger(logger)),
 		mount:    cfg.Mount,
 		consent:  consentGate,
 		logger:   logger,
@@ -263,14 +279,24 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 	if safeNext == nil {
 		safeNext = rp.DefaultSafeNext
 	}
-	providerRegistry, err := e.buildUpstreams(cfg, safeNext)
+	// 上游往返的状态里: 带意图的往返 (BeginLink、BeginReauth) 的 next 带标记, 其余部分照应用的判据; 登录入口不放行带标记的
+	providerRegistry, err := e.buildUpstreams(cfg, func(next string) bool {
+		if _, rest, marked := cutIntentNext(next); marked {
+			return rest == "" || safeNext(rest)
+		}
+		return safeNext(next)
+	})
 	if err != nil {
 		return err
 	}
 	e.parked = newParkedCookies(e.handles, cfg.Upstreams, cfg.Mount, IssuerIsHTTPS(cfg.Issuer))
+	e.acct = newAccountSide(cfg, e.upstream, noticePages.SignInFailed)
 	fedHandler, err := federation.NewHandler(federation.Deps{
 		Registry: providerRegistry, Accounts: accountSvc,
-		OP:    federation.OPBridge{SafeNext: safeNext},
+		OP: federation.OPBridge{SafeNext: func(next string) bool {
+			_, _, marked := cutIntentNext(next)
+			return !marked && safeNext(next)
+		}},
 		Pages: noticePages,
 		Host: &federation.HostHooks{
 			AfterUpstream:  cfg.SignIn.AfterUpstream,
@@ -278,6 +304,7 @@ func (e *Engine) assembleEmbedded(cfg Config, accountSvc *account.Service, notic
 			FailedPage:     noticePages.SignInFailed,
 			PackNext:       e.parked.pack,
 			UnpackNext:     e.parked.unpack,
+			Intent:         e.acct.handleIntent,
 		},
 		Logger: cfg.Logger,
 		Mount:  cfg.Mount,
@@ -302,37 +329,26 @@ func (e *Engine) Register(mux *http.ServeMux) {
 // (登录页、同意页、上游往返) 都是浏览器顶级导航。
 func (e *Engine) Endpoints() []Endpoint { return op.EndpointsAt(e.mount) }
 
-// discoverer 后台取发现文档的上游 (federation.OIDCProvider)。
-type discoverer interface {
-	RunDiscovery(ctx context.Context)
-}
-
 // Run 后台任务, 阻塞到 ctx 取消且全部任务退出: 定期删除过期的一次性凭证; 定期刷新在用公钥集;
-// 还没取到发现文档的上游接着取 (有退避, 取到即停)。
+// 各上游取发现文档 (取到之前有退避地重试, 之后定期重取)。每个任务 panic 时拦下、记日志与事件、退避之后重启 (background.Supervisor):
+// 任务会调宿主给的实现 (Records 等), 那里的 panic 不能带倒宿主进程。重启不设次数上限; 事件 engine.task_panicked
+// 算降级 (日志里带调用栈), 宿主要对它告警: 拦下之后宿主实现里的状态 (没释放的锁等) 不可知。
 func (e *Engine) Run(ctx context.Context) {
-	tasks := []func(context.Context){e.janitor.Run, e.keySet.RunRefresh}
-	for _, p := range e.upstream {
-		if d, ok := p.(discoverer); ok {
-			tasks = append(tasks, d.RunDiscovery)
-		}
-	}
-	var wg sync.WaitGroup
-	for _, run := range tasks {
-		wg.Go(func() { run(ctx) })
-	}
-	wg.Wait()
+	tasks := []background.Task{{Name: taskJanitor, Run: e.janitor.Run}, {Name: taskPublicKeys, Run: e.keySet.RunRefresh}}
+	tasks = append(tasks, background.UpstreamDiscoveryTasks(e.upstream)...)
+	background.Supervisor{Logger: e.logger, Events: e.events, Backoff: e.taskRestart}.RunAll(ctx, tasks)
 }
 
 // resumeAtLogin 带着停车的请求 (或要回到的页面) 去登录页。登录页的地址只由 login 生成,
 // op、consent、federation 都经注入拿到它 (它们不依赖 login)。
 func resumeAtLogin(next string) string { return login.PageURL(next, "") }
 
-// IssuerIsHTTPS issuer 是否 https —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的 Secure 由它决定,
-// 只认小写的 https:// (NewEngine 拒绝别的写法, 所以两者一致),
+// IssuerIsHTTPS issuer 是否 https (同 federation.OriginIsHTTPS) —— 判断「是否走 https」的唯一出处: 库里各个 cookie 的
+// Secure 由它决定, 只认小写的 https:// (NewEngine 拒绝别的写法, 所以两者一致),
 // 宿主的 HSTS 等也该用它, 而不是各自另配一个开关 (两个开关就可能一个开一个关, 而 issuer 本身已经说明了
 // 对外是不是 https)。判断看 issuer 而非请求本身: 在终止 TLS 的反向代理后面, 到达进程的请求永远是
 // 明文 HTTP (r.TLS 恒为 nil)。
-func IssuerIsHTTPS(issuer string) bool { return strings.HasPrefix(issuer, "https://") }
+func IssuerIsHTTPS(issuer string) bool { return federation.OriginIsHTTPS(issuer) }
 
 // log nil 时取写日志那一刻的 slog.Default() (进程换了默认 logger 也跟得上)。
 func (e *Engine) log() *slog.Logger {

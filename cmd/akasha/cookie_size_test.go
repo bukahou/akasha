@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/consent"
@@ -43,7 +44,7 @@ func TestParkedRequestFitsInCookies(t *testing.T) {
 	w := httptest.NewRecorder()
 	// 最长的用户编号: 表内主键 (BIGINT) 的最大值的十进制写法
 	longest := account.UserID(strconv.FormatInt(math.MaxInt64, 10))
-	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, longest); err != nil {
+	if err := gate.Ask(w, httptest.NewRequest(http.MethodGet, "/", nil), next, longest, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	checkCookies(t, "同意页", w)

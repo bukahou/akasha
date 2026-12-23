@@ -34,7 +34,7 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 // newClient 用已补过默认值的 cfg 构造。先建状态保管 (空密钥在这里就失败, 不必先访问网络)。
 func newClient(ctx context.Context, cfg Config) (*Client, error) {
 	keeper, err := newStateKeeper(cfg.CookieSecret, cfg.FlowTTL,
-		cfg.CookiePrefix, cfg.CookiePath, cfg.CookieSecure)
+		cfg.CookiePrefix, cfg.CookiePath, cfg.CookieSecure, cfg.Upstream)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +53,8 @@ type AuthOptions struct {
 
 // Begin 发起一次登录: 生成状态、写入状态 cookie, 返回 provider 授权页的地址。
 //
-// 调用方负责把浏览器送去这个地址。next 不合 SafeNext 时按空处理 (与 Start 相同),
-// 回调时原样交回。
+// 调用方负责把浏览器送去这个地址。next 不合 SafeNext, 或长到往返 cookie 放不进浏览器的上限时按空处理,
+// 别的回调时原样交回。
 func (c *Client) Begin(w http.ResponseWriter, next string, opts AuthOptions) (string, error) {
 	if !c.safeNext(next) {
 		next = ""
@@ -62,6 +62,9 @@ func (c *Client) Begin(w http.ResponseWriter, next string, opts AuthOptions) (st
 	fs, err := c.keeper.begin(w, next)
 	if err != nil {
 		return "", err
+	}
+	if fs.Next != next {
+		c.log.Info("回跳目标太长, 往返 cookie 放不下, 登录之后回默认页", "next_bytes", len(next))
 	}
 	return c.provider.authCodeURL(fs, opts), nil
 }
@@ -82,40 +85,26 @@ func (e *CallbackError) Error() string {
 
 func (e *CallbackError) Unwrap() error { return e.Err }
 
-// Complete 处理 provider 的回调: 校验 state → 换票 → 验 id_token, 返回已验签的身份
+// SameDiscovery 两个 Client 取到的发现文档里, 登录用得到的内容是否相同 (端点、公钥地址、签名算法、回调带不带 iss)。
+// 定期重取发现文档的调用方据此决定要不要换: 没变就留着旧的, 它已经缓存了验签的公钥。
+func (c *Client) SameDiscovery(other *Client) bool {
+	return other != nil && c.provider.metadata.equal(other.provider.metadata)
+}
+
+// Complete 处理 provider 的回调: 校验 state → 核对 iss → 换票 → 验 id_token, 返回已验签的身份
 // 与发起时的回跳目标。
 //
 // 不写响应体, 只可能写清除状态 cookie 的响应头; 成功与失败之后怎么回应由调用方决定。
 // 失败一律返回 *CallbackError。
 //
-// 回调带 error 参数时 (用户取消, 或 provider 报错) 不消费状态: cookie 留着自然过期,
-// 用户在 provider 那边退回去换个账号再继续, 回来时状态还在。
+// 不管结果如何, 状态都只用这一次 (cookie 清掉): 回调带 error 参数时 (用户取消, 或 provider 报错) 也一样,
+// 再试要重新发起。
 func (c *Client) Complete(w http.ResponseWriter, r *http.Request) (Result, error) {
 	q := r.URL.Query()
 
-	// provider 在回调里报告了错误: 用户取消, 或对方出了问题
-	if e := q.Get("error"); e != "" {
-		// 只有 access_denied 是"用户取消"; 其余 (server_error 等) 是上游失败。
-		// 混为一谈的话, 调用方会对一次上游故障显示"你取消了登录"。
-		reason := ReasonUpstream
-		if e == errorAccessDenied {
-			reason = ReasonCancelled
-			c.log.Info("用户在上游取消或被拒绝", "error", e)
-		} else {
-			c.log.Warn("上游在回调中报告错误", "error", e)
-		}
-		// 仍要把回跳目标读出来 (peek 只验签不清除): 失败也是一种结局,
-		// 得把用户送回他来的地方 —— 原生客户端尤其如此, 送错地方就等于
-		// 让 App 的登录会话悬在那儿。读不出来就退化成空串。
-		var next string
-		if fs, err := c.keeper.peek(r, q.Get("state")); err == nil {
-			next = fs.Next
-		}
-		return Result{}, &CallbackError{Reason: reason, Next: next, Err: fmt.Errorf("provider 在回调中报告 error=%q", e)}
-	}
-
-	// ⭐ 先验 state 再碰 code: state 校验是 CSRF 防线, 必须发生在任何
-	// 有副作用的操作之前 (否则攻击者的 code 会先被拿去跟 provider 兑换)
+	// ⭐ 先验 state 再看别的: 它证明这个回调是这个浏览器发起的那一次, 必须发生在任何
+	// 有副作用的操作之前 (否则攻击者的 code 会先被拿去跟 provider 兑换)。报告错误的回调
+	// (error=…) 同样先验: 否则任何网站都能让访客看到"你取消了登录"
 	fs, err := c.keeper.finish(w, r, q.Get("state"))
 	if err != nil {
 		c.log.Warn("登录状态校验失败", "err", err)
@@ -124,10 +113,39 @@ func (c *Client) Complete(w http.ResponseWriter, r *http.Request) (Result, error
 		return Result{}, &CallbackError{Reason: ReasonState, Err: err}
 	}
 
+	// RFC 9207 §2.4: 回调带了 iss 就必须逐字节等于这个 provider 的 issuer (发现文档里的那个),
+	// 否则它是别的授权服务器发来的 (混淆攻击), 里面的 code 不能交给这个 provider
+	for _, iss := range q["iss"] {
+		if iss != c.provider.metadata.Issuer {
+			c.log.Warn("回调里的 iss 不是这个 provider", "iss", iss)
+			return Result{}, &CallbackError{Reason: ReasonState, Next: fs.Next, Err: errors.New("回调里的 iss 不是这个 provider")}
+		}
+	}
+
+	// provider 在回调里报告了错误: 用户取消, 或对方出了问题。
+	// 只有 access_denied 是"用户取消"; 其余 (server_error 等) 是上游失败。
+	// 混为一谈的话, 调用方会对一次上游故障显示"你取消了登录"。
+	if e := q.Get("error"); e != "" {
+		reason := ReasonUpstream
+		if e == errorAccessDenied {
+			reason = ReasonCancelled
+			c.log.Info("用户在上游取消或被拒绝", "error", e)
+		} else {
+			c.log.Warn("上游在回调中报告错误", "error", e)
+		}
+		return Result{}, &CallbackError{Reason: reason, Next: fs.Next, Err: fmt.Errorf("provider 在回调中报告 error=%q", e)}
+	}
+
 	code := q.Get("code")
 	if code == "" {
 		c.log.Warn("provider 未返回授权码")
 		return Result{}, &CallbackError{Reason: ReasonUpstream, Next: fs.Next, Err: errors.New("provider 未返回授权码")}
+	}
+	// RFC 9207 §2.4: 发现文档声明了授权响应会带 iss, 却没带: 分不清 code 是不是这个 provider 发的, 不拿去兑换。
+	// 只管带 code 的回调: 有的 provider 声明了, 报错时却不带 (用户取消也是报错); 那里没有 code 可以错交
+	if len(q["iss"]) == 0 && c.provider.metadata.IssInResponse {
+		c.log.Warn("provider 声明了回调会带 iss, 这次没带")
+		return Result{}, &CallbackError{Reason: ReasonState, Next: fs.Next, Err: errors.New("provider 声明了回调会带 iss, 这次没带")}
 	}
 
 	identity, err := c.provider.exchange(r.Context(), code, fs)

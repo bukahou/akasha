@@ -13,7 +13,7 @@ import (
 
 // 成员: 这个应用自己的用户模型, 故意与 akasha 不同 —— 编号是 UUID 字符串、没有用户名、
 // 状态是三种 (active / suspended / invited)。库只看 account.User 这个最小视图, 由 Members 映射过去:
-// 只有 active 的成员 Enabled (invited 还没完成加入, suspended 被管理员停用, 都不能经身份内核登录与授权)。
+// 只有 active 且不在注销中的成员 Enabled (invited 还没完成加入, suspended 被管理员停用, 都不能经身份内核登录与授权)。
 
 // 成员的状态。
 const (
@@ -56,26 +56,45 @@ func (m *Members) GetUserByID(ctx context.Context, id account.UserID) (*account.
 		memberID      string
 		emailVerified int64
 		state         string
+		deleting      int64
 	)
-	err := m.db.QueryRowContext(ctx, `SELECT id, stable_key, display_name, COALESCE(email, ''), email_verified, avatar_url, state
+	err := m.db.QueryRowContext(ctx, `SELECT id, stable_key, display_name, COALESCE(email, ''), email_verified, avatar_url, state, deleting
 		FROM members WHERE id = ?`, string(id)).
-		Scan(&memberID, &u.InternalID, &u.Name, &u.Email, &emailVerified, &u.AvatarURL, &state)
+		Scan(&memberID, &u.InternalID, &u.Name, &u.Email, &emailVerified, &u.AvatarURL, &state, &deleting)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("embedapp: 取成员: %w", err)
 	}
-	u.ID, u.EmailVerified, u.Enabled = account.UserID(memberID), emailVerified != 0, state == StateActive
+	// 正在注销的成员不能再用 (注销编排的第一步之后)
+	u.ID, u.EmailVerified, u.Enabled = account.UserID(memberID), emailVerified != 0, state == StateActive && deleting == 0
 	return &u, nil
 }
 
 // ExistsUsername 这个应用没有用户名 (账号策略的 Username 返回空串), 永远没被占用。
 func (m *Members) ExistsUsername(context.Context, string) (bool, error) { return false, nil }
 
-// CreateUserWithIdentity 新成员与它的登录方式在一个事务里建; 同一个上游身份已关联时两行都不留。
-// u.Username 不存 (没有这一列)。
+// CreateUserWithIdentity 新成员与它的登录方式在一个事务里建; 同一个上游身份已关联、或稳定键已属于别的成员时两行都不留。
+// 稳定键已被占用时返回的错误包着 account.ErrInternalIDTaken (身份内核据此改用随机值再建)。u.Username 不存 (没有这一列)。
 func (m *Members) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
+	err := m.createInTx(ctx, u, fi)
+	if err == nil {
+		return nil
+	}
+	// 撞了哪个约束不按驱动的错误码猜: 事务结束之后重查稳定键
+	var one int
+	switch qerr := m.db.QueryRowContext(ctx, `SELECT 1 FROM members WHERE stable_key = ?`, u.InternalID).Scan(&one); {
+	case qerr == nil:
+		return fmt.Errorf("%w: %w", account.ErrInternalIDTaken, err)
+	case errors.Is(qerr, sql.ErrNoRows):
+		return err
+	default:
+		return fmt.Errorf("%w (重查稳定键也失败了: %w)", err, qerr)
+	}
+}
+
+func (m *Members) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := newMemberID()
 	now := time.Now().Unix()
 	state := StateActive

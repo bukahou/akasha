@@ -14,23 +14,18 @@ import (
 // Accounts account.Store 的 database/sql 实现: 用户与上游身份关联 (表见 Dialect.AccountsSchema)。
 //
 // 给没有自己用户表的应用。用户编号是随机 UUID (v4) 的字符串; 没有用户名的账号 (账号策略的 Username
-// 返回空串) 存 NULL。已有用户表的应用自己实现 account.Store, 不用它。
-type Accounts struct {
-	db *sql.DB
-	d  Dialect
-}
+// 返回空串) 存 NULL。注销用的 account.Eraser 也在它上面 (见 erasure.go)。已有用户表的应用自己实现 account.Store, 不用它。
+type Accounts struct{ conn }
 
 var _ account.Store = (*Accounts)(nil)
 
 // NewAccounts db 是应用打开的连接 (表已由应用的迁移建好)。
 func NewAccounts(db *sql.DB, d Dialect) (*Accounts, error) {
-	if db == nil {
-		return nil, errNoDB
-	}
-	if err := d.check(); err != nil {
+	c, err := newConn(db, d)
+	if err != nil {
 		return nil, err
 	}
-	return &Accounts{db: db, d: d}, nil
+	return &Accounts{c}, nil
 }
 
 func (a *Accounts) GetIdentity(ctx context.Context, provider, subject string) (*account.FederatedIdentity, error) {
@@ -87,31 +82,38 @@ func (a *Accounts) ExistsUsername(ctx context.Context, username string) (bool, e
 	return true, nil
 }
 
-// CreateUserWithIdentity 用户与关联在一个事务里建; 撞唯一约束 (同一上游身份、同一用户名) 时两行都不留。
-// 编号在提交之后才写回 u 与 fi。
+// CreateUserWithIdentity 用户与关联在一个事务里建; 撞唯一约束 (同一上游身份、同一用户名、同一稳定键) 时两行都不留。
+// 稳定键已属于别的用户时返回的错误包着 account.ErrInternalIDTaken。编号在提交之后才写回 u 与 fi。
 func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
+	if err := a.createInTx(ctx, u, fi); err != nil {
+		// 事务已经结束 (SQLite 的写锁已放掉), 重查在事务之外
+		return a.classifyCreateError(ctx, u.InternalID, err)
+	}
+	return nil
+}
+
+// createInTx CreateUserWithIdentity 的事务本身。
+func (a *Accounts) createInTx(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
 	id := newUUID()
-	now := time.Now()
-	sec := unixFloor(now)
-	tx, err := a.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("sqlstore: 建号: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // 提交之后再回滚是空操作
-	// 第一条就是写: SQLite 在事务开头拿写锁时会按 busy_timeout 排队 (先读后写的事务拿不到这个保证)
-	if _, err := tx.ExecContext(ctx, a.d.bind(`INSERT INTO idp_users
-		(id, internal_id, username, email, email_verified, name, avatar_url, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		id, u.InternalID, nullableString(u.Username), nullableString(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL,
-		boolInt(u.Enabled), sec, sec); err != nil {
-		return fmt.Errorf("sqlstore: 建用户: %w", err)
-	}
+	sec := unixFloor(time.Now())
 	var identityID int64
-	if err := tx.QueryRowContext(ctx, a.d.bind(`INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
-		VALUES (?, ?, ?, ?, ?) RETURNING id`), id, fi.Provider, fi.Subject, nullableString(fi.Email), sec).Scan(&identityID); err != nil {
-		return fmt.Errorf("sqlstore: 建上游身份关联: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
+	err := a.inTx(ctx, func(tx *sql.Tx) error {
+		// 第一条就是写: SQLite 在事务开头拿写锁时会按 busy_timeout 排队 (先读后写的事务拿不到这个保证)
+		if _, err := a.execIn(ctx, tx, `INSERT INTO idp_users
+			(id, internal_id, username, email, email_verified, name, avatar_url, enabled, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, u.InternalID, nullableString(u.Username), nullableString(u.Email), boolInt(u.EmailVerified), u.Name, u.AvatarURL,
+			boolInt(u.Enabled), sec, sec); err != nil {
+			return fmt.Errorf("建用户: %w", err)
+		}
+		var err error
+		if identityID, err = a.d.insertID(ctx, tx, `INSERT INTO idp_identities (user_id, provider, subject, email, created_at)
+			VALUES (?, ?, ?, ?, ?)`, id, fi.Provider, fi.Subject, nullableString(fi.Email), sec); err != nil {
+			return fmt.Errorf("建上游身份关联: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("sqlstore: 建号: %w", err)
 	}
 	u.ID = account.UserID(id)
@@ -119,10 +121,24 @@ func (a *Accounts) CreateUserWithIdentity(ctx context.Context, u *account.User, 
 	return nil
 }
 
+// classifyCreateError 建用户失败之后重查一次稳定键 (不按驱动的错误码猜撞了哪个约束): 已属于别的用户 →
+// 包上 account.ErrInternalIDTaken (Service 据此改用随机值再建); 否则原样。
+func (a *Accounts) classifyCreateError(ctx context.Context, internalID string, err error) error {
+	var one int
+	switch qerr := a.db.QueryRowContext(ctx, a.d.bind(`SELECT 1 FROM idp_users WHERE internal_id = ?`), internalID).Scan(&one); {
+	case qerr == nil:
+		return fmt.Errorf("%w: %w", account.ErrInternalIDTaken, err)
+	case errors.Is(qerr, sql.ErrNoRows):
+		return err
+	default:
+		return fmt.Errorf("%w (重查稳定键也失败了: %w)", err, qerr)
+	}
+}
+
 // UpdateProfile 用户名与能否使用不动。
 func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p account.Profile) error {
-	if _, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET email = ?, email_verified = ?, name = ?, avatar_url = ?,
-		updated_at = ? WHERE id = ?`),
+	if _, err := a.exec(ctx, `UPDATE idp_users SET email = ?, email_verified = ?, name = ?, avatar_url = ?,
+		updated_at = ? WHERE id = ?`,
 		nullableString(p.Email), boolInt(p.EmailVerified), p.Name, p.AvatarURL, unixFloor(time.Now()), string(userID)); err != nil {
 		return fmt.Errorf("sqlstore: 改资料: %w", err)
 	}
@@ -130,19 +146,27 @@ func (a *Accounts) UpdateProfile(ctx context.Context, userID account.UserID, p a
 }
 
 // SetEnabled 启用或停用一个账号 (应用的管理功能用; 不在 account.Store 里)。账号不存在时返回 ErrNoSuchUser。
+// 注销没做完的账号也是停用状态, 不要用它重新启用 (见 MarkDeleting)。
 // 停用之后, 库下一次读这个账号 (登录、续跑、换令牌、/userinfo) 就拒绝它。
+//
+// 受影响 0 行不等于没有这个账号: MySQL / TiDB 默认按「实际改变的行数」回报, 账号本来就是这个状态、更新时刻又落在
+// 同一秒时一列都没变。0 行时再查一次这个编号在不在。
 func (a *Accounts) SetEnabled(ctx context.Context, userID account.UserID, enabled bool) error {
-	res, err := a.db.ExecContext(ctx, a.d.bind(`UPDATE idp_users SET enabled = ?, updated_at = ? WHERE id = ?`),
+	n, err := a.exec(ctx, `UPDATE idp_users SET enabled = ?, updated_at = ? WHERE id = ?`,
 		boolInt(enabled), unixFloor(time.Now()), string(userID))
 	if err != nil {
 		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
+	if n > 0 {
+		return nil
 	}
-	if n == 0 {
+	var one int
+	err = a.db.QueryRowContext(ctx, a.d.bind(`SELECT 1 FROM idp_users WHERE id = ?`), string(userID)).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoSuchUser
+	case err != nil:
+		return fmt.Errorf("sqlstore: 改账号状态: %w", err)
 	}
 	return nil
 }

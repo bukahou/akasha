@@ -1,4 +1,4 @@
-// Command embedapp 把示例内置应用 (embedapp) 跑起来。
+// Command embedapp 把内置签发形 (已弃用) 的测试宿主 embedapp 跑起来。不是给应用照抄的示例: 新应用见 signinapp。
 //
 // 配置全部来自环境变量 (示例不引入配置库):
 //

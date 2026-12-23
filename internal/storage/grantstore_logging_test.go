@@ -19,7 +19,7 @@ import (
 )
 
 // TestReplay_安全事件带请求上下文 重放这类安全事件 (记在存储层) 用的是请求的 ctx:
-// 经全局中间件后带上这次请求的编号与来源地址。用真实的 GrantStore (dev 库, 行带测试标记)。
+// 经全局中间件后带上这次请求的编号与来源地址。用真实的 GrantStore (本包共用的临时库, 行带测试标记)。
 func TestReplay_安全事件带请求上下文(t *testing.T) {
 	e := grantStoreEnv(storagetest.Open(t))(t)
 	token := e.InsertRefresh(t, "replay-ctx", "family-replay-ctx", time.Now().Add(time.Hour))

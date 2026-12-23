@@ -336,3 +336,24 @@ func TestIsBcryptHash(t *testing.T) {
 		}
 	}
 }
+
+// 回调地址超过库里的列宽: 加载时就拒绝, 不等用户登录完、签授权码时才写不进库。
+func TestNewRegistryFromFile_回调太长(t *testing.T) {
+	load := func(length int) error {
+		uri := "https://app.example.test/"
+		uri += strings.Repeat("c", length-len(uri))
+		path := filepath.Join(t.TempDir(), "clients.yaml")
+		body := "clients:\n  - client_id: a\n    client_type: public\n    name: A\n    redirect_uris: [\"" + uri + "\"]\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewRegistryFromFile(path)
+		return err
+	}
+	if err := load(MaxRedirectURILength); err != nil {
+		t.Errorf("正好到上限: %v", err)
+	}
+	if err := load(MaxRedirectURILength + 1); !errors.Is(err, errRedirectURITooLong) {
+		t.Errorf("超过一个字节: %v", err)
+	}
+}

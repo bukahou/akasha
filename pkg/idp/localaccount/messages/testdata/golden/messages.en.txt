@@ -1,0 +1,249 @@
+===== code.register =====
+Subject: [Example] Your sign-up code
+
+You are signing up for an account with this email address. Your code is:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, you can ignore this email.
+
+— Example
+
+===== code.recover_password =====
+Subject: [Example] Your password reset code
+
+Someone asked to reset the password of the account that uses this email address. Your code is:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If you didn't ask for this, you can ignore this email; your password won't change.
+
+— Example
+
+===== code.change_email =====
+Subject: [Example] Confirm your email address
+
+Use the code below to confirm that this email address belongs to you:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, you can ignore this email.
+
+— Example
+
+===== code.setup_password =====
+Subject: [Example] Set your password
+
+Use the setup code below to set the password of your account:
+
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+It is valid for 24 hours and can be used only once.
+
+When asked for your sign-in name, enter: sample-user
+
+If you weren't expecting this email, contact the administrator of this service.
+
+— Example
+
+===== code.confirm_identity =====
+Subject: [Example] Confirm it's you
+
+You are doing something that requires confirming your identity. Your code is:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== code.confirm_email_change =====
+Subject: [Example] Confirm your email change
+
+The email address of your account is about to be changed to a different one. The code to confirm the change is:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== code.sign_in =====
+Subject: [Example] Your sign-in code
+
+Use the code below to sign in:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== code.recover_password (link) =====
+Subject: [Example] Your password reset code
+
+Someone asked to reset the password of the account that uses this email address. Use either of the following.
+
+Open this link to set a new password:
+
+    https://app.example.com/recover?token=sample-token
+
+The link is valid for 24 hours and can be used only once. It stops working once the password is changed.
+
+Or enter this code on the page where you asked for the reset:
+
+    123456
+
+It is valid for 10 minutes and can be used only once.
+
+If you didn't ask for this, you can ignore this email; your password won't change.
+
+— Example
+
+===== notice.existing_account =====
+Subject: [Example] Someone tried to sign up with your email
+
+Someone tried to sign up for a new account with this email address. The address already belongs to an account, so no new account was created.
+
+If it was you, just sign in; if you forgot your password, use "Forgot password". If it wasn't you, you can ignore this email.
+
+— Example
+
+===== notice.email_changed =====
+Subject: [Example] Your email address was changed
+
+The email address of your account was changed to new@example.com. Future notices will go to the new address.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.password_changed =====
+Subject: [Example] Your password was changed
+
+The password of your account was just changed.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.password_set =====
+Subject: [Example] A password was set for your account
+
+A password was just set for your account. You can now also sign in with it.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.recovery_completed =====
+Subject: [Example] Your password was reset
+
+The password of your account was just reset with "Forgot password".
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.setup_issued =====
+Subject: [Example] An administrator started a password reset
+
+An administrator started a password reset for your account. You will receive a setup code separately (or the administrator will hand it to you); use it to set a new password.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.account_deleted =====
+Subject: [Example] Your account was deleted
+
+Your account has been deleted.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.second_factor_enabled =====
+Subject: [Example] Two-step verification was turned on
+
+Two-step verification was just turned on for your account.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.second_factor_disabled =====
+Subject: [Example] Two-step verification was turned off
+
+Two-step verification was just turned off for your account.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.second_factor_reset =====
+Subject: [Example] An administrator reset your two-step verification
+
+An administrator reset the two-step verification of your account.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.recovery_codes_regenerated =====
+Subject: [Example] New recovery codes were generated
+
+New recovery codes were just generated for your account. All of your old recovery codes no longer work.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.passkey_added =====
+Subject: [Example] A new passkey was added
+
+A new passkey was just added to your account. You can now also sign in with it.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.passkey_removed =====
+Subject: [Example] A passkey was removed
+
+A passkey was just removed from your account.
+
+If this wasn't you, contact help@example.com right away.
+
+— Example
+
+===== notice.password_changed (support) =====
+Subject: [Example] Your password was changed
+
+The password of your account was just changed.
+
+If this wasn't you, get help at https://example.com/help right away.
+
+— Example
+
+===== notice.password_changed (unnamed) =====
+Subject: Your password was changed
+
+The password of your account was just changed.
+
+If this wasn't you, contact the administrator of this service right away.
+
+— Account service
+

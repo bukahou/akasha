@@ -10,7 +10,8 @@
   <div class="card">
     <div class="brand"><h1>AKASHA</h1></div>
     <h2>{{t "consent.heading"}}</h2>
-    {{if .AccountLabel}}<p class="muted">{{thf "common.account_html" .AccountLabel}}</p>{{end}}
+    {{if .AccountLabel}}<p class="muted">{{thf "common.account_html" .AccountLabel}}</p>{{end}}{{if .ScopeChanged}}
+    <div class="warn">{{t "consent.scope_changed"}}</div>{{end}}
 
     {{if .ClientByURL}}
     <p class="ask">{{thf "consent.request_resource_from_host_html" .ClientName .ResourceName}}</p>

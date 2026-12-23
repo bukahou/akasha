@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/akasha/internal/storage/storagetest"
+	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
 
@@ -33,5 +34,21 @@ func TestScopeColumns_与长度上限一致(t *testing.T) {
 	}
 	for table := range want {
 		t.Errorf("%s 没有 scope 列", table)
+	}
+}
+
+// TestAuthCodeColumns_放得下入口放行的参数 授权码表里存请求原样参数的列, 宽度与入口的上限相同。
+func TestAuthCodeColumns_放得下入口放行的参数(t *testing.T) {
+	db := storagetest.OpenMigratedScratchDatabase(t)
+	want := map[string]int{"nonce": op.MaxNonceLength, "redirect_uri": op.MaxRedirectURILength, "resource": op.MaxResourceLength}
+	for name, limit := range want {
+		var width int
+		if err := db.Raw(`SELECT character_maximum_length FROM information_schema.columns
+			WHERE table_schema = DATABASE() AND table_name = 'auth_codes' AND column_name = ?`, name).Scan(&width).Error; err != nil {
+			t.Fatal(err)
+		}
+		if width != limit {
+			t.Errorf("auth_codes.%s 宽 %d, 入口放行到 %d", name, width, limit)
+		}
 	}
 }

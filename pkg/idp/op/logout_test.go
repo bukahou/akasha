@@ -165,3 +165,25 @@ func TestEndSession_已登出页的语言(t *testing.T) {
 		}
 	}
 }
+
+// 查询串或表单里有解不开的键值对: 只显示已登出页, 不丢掉它们再照样回跳。
+func TestEndSession_解不开的键值对(t *testing.T) {
+	mux := newLogoutMux(t)
+	good := url.Values{"client_id": {logoutClient}, "post_logout_redirect_uri": {logoutTarget}}.Encode()
+	send := func(method, rawQuery, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/end_session", strings.NewReader(body))
+		r.URL.RawQuery = rawQuery
+		if method == http.MethodPost {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	assertLogout(t, send(http.MethodGet, good, ""), true) // 对照
+	for _, bad := range []string{"&state=a;b", "&state=100%"} {
+		assertLogout(t, send(http.MethodGet, good+bad, ""), false)
+		assertLogout(t, send(http.MethodPost, "", good+bad), false)
+		assertLogout(t, send(http.MethodPost, bad[1:], good), false)
+	}
+}

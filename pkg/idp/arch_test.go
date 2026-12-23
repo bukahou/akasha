@@ -31,7 +31,14 @@ import (
 var declaredDeps = map[string][]string{
 	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
 	// 内置形的句柄与 rp 的默认回跳判据 (只认本站路径) 也在这里
-	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+	// 后台任务的看守与就绪检查项的类型在 internal (与第三方登录入口共用)
+	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "internal", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+
+	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
+	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造。
+	// 另有两个只用标准库的: database/sql 实现共用的死锁重试 (internal/deadlock)、签发与本地账号共用的续期重用宽限
+	// (internal/refreshreuse)
+	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
 	"audit": {"account"},
@@ -56,8 +63,8 @@ var declaredDeps = map[string][]string{
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
 	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	// 签发令牌的事件经 audit 通知
-	"op": {"account", "audit", "client", "consent", "keys", "ratelimit", "resource", "rp"},
+	// 签发令牌的事件经 audit 通知; 续期重用宽限的规则在 internal/refreshreuse (与本地账号共用)
+	"op": {"account", "audit", "client", "consent", "internal", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
 	// 同意、拒绝、撤销的事件经 audit 通知
@@ -74,10 +81,25 @@ var declaredDeps = map[string][]string{
 
 	// 协议状态的存储合在一起 (Records)、内存实现与契约测试 (storetest); 各接口定义在 op、consent。
 	// 现成的 database/sql 实现 (sqlstore) 也在这里: 同样只依赖这几个包, 不引入任何 SQL 驱动 (见 forbiddenModules)
-	"store": {"account", "consent", "op"},
+	// 编号的建表步骤与版本核对用 sqlschema; 死锁的重试用 internal/deadlock, 并经 store.RetryOnDeadlock 给自己写存储的应用
+	"store": {"account", "consent", "internal", "op", "sqlschema"},
 
 	// HTTP 黑盒测试: 只通过 HTTP 观察被测服务, 不依赖库里任何别的包 (任何宿主都能跑它)
 	"conformance": {},
+
+	// 编号的建表步骤与版本表: 两个 database/sql 实现 (store/sqlstore、localaccount/sqlstore) 共用, 只用 database/sql
+	"sqlschema": {},
+
+	// 本地账号模块 (不嵌 Engine, 不认识上游身份): 门面与公开类型在包本身, 规则层在 internal/ 下 (都是叶子);
+	// 用户编号是 account.UserID, 注销的编排在 account, 事件经 audit 通知 (引用闭包另见 entries_arch_test.go);
+	// 信件模板的语言表、语言协商与部署者信息来自 i18n (与页面同一份)
+	// 现成的 database/sql 实现 (localaccount/sqlstore) 的建表步骤与版本核对用 sqlschema, 死锁的重试用 internal/deadlock,
+	// 续期的重用宽限用 internal/refreshreuse (internal 里只引用这两个: 引用闭包里有 federation 时 entries_arch_test.go 会红)
+	"localaccount": {"account", "audit", "i18n", "internal", "sqlschema"},
+
+	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,
+	// 后台任务的看守与就绪检查项的类型在 internal (与 Engine 共用), 注销的事件经 audit 通知 (引用闭包另见 entries_arch_test.go)
+	"sociallogin": {"account", "audit", "federation", "internal", "rp"},
 }
 
 // modulePath 本模块的路径。
@@ -110,6 +132,9 @@ var forbiddenModules = []string{
 	"github.com/caarlos0/env",
 	"go.opentelemetry.io/otel/sdk",
 	"go.opentelemetry.io/otel/exporters",
+	// 本地账号模块的 Redis 实现与 WebAuthn 是独立模块: 不用它们的应用不该带上它们的依赖
+	"github.com/redis/",
+	"github.com/go-webauthn/",
 }
 
 func TestDependencyDirection(t *testing.T) {

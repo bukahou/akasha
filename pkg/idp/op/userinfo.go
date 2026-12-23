@@ -1,6 +1,7 @@
 package op
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -38,6 +39,13 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	// aud 是本服务, 说明这张票是签给 /userinfo 用的, 而不是签给某个 client 的 id_token
 	// 或签给别的资源服务器的票。
 	tok, err := h.verifier.VerifyToken(r.Context(), token, jwt.WithIssuer(h.issuer), jwt.WithAudience(h.issuer))
+	if errors.Is(err, ErrVerificationUnavailable) {
+		// 说不清这张令牌对不对: 回「令牌无效」会让客户端把好好的令牌扔掉
+		h.log().ErrorContext(r.Context(), "userinfo 暂时验不了 access_token", "err", err)
+		setNoStore(w)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrCodeTemporarilyUnavailable})
+		return
+	}
 	if err != nil {
 		h.log().InfoContext(r.Context(), "userinfo 的 access_token 验证失败", "err", err)
 		writeInvalidToken(w)

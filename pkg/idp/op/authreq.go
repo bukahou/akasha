@@ -1,12 +1,10 @@
 package op
 
 import (
-	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
-	"github.com/bukahou/akasha/pkg/idp/resource"
 	"github.com/bukahou/akasha/pkg/idp/rp"
 )
 
@@ -32,6 +30,12 @@ type AuthorizeRequest struct {
 	// 访问令牌的 aud 是这个资源。Scope 经资源登记换算成实际授予的范围
 	// (见 Handler.validateAuthorizeRequest)。
 	Resource string
+	// IDTokenHint 应用说「要这个人」(OIDC Core §3.1.2.1): 以前签给这个客户端的 id_token。登录回来的不是同一个人就不签
+	// (见 Handler.isHintedUser)。验签在 validateAuthorizeRequest
+	IDTokenHint string
+	// MaxAge 登录时刻最多可以有多早 (OIDC Core §3.1.2.1); nil = 没有要求。库自己的登录页每次都重过一遍上游, 总是满足它,
+	// 但上游可能沿用自己的会话, 不一定让用户重新输入凭据; 应用自己认人的形态见 parkedForUser
+	MaxAge *time.Duration
 }
 
 // AuthorizeError 可回投给 RP 的 authorize 错误 (RFC 6749 §4.1.2.1)。
@@ -73,7 +77,7 @@ func authErr(code, desc string) error { return &AuthorizeError{Code: code, Desc:
 var authorizeParams = []string{
 	"response_type", "client_id", "redirect_uri", "scope", "state", "nonce",
 	"code_challenge", "code_challenge_method", "prompt", "login_hint", "request", "request_uri",
-	"ui_locales",
+	"ui_locales", "id_token_hint", "response_mode", "max_age",
 }
 
 // repeatedParam 找出出现了不止一次的参数 (RFC 6749 §3.1 / §3.2: 请求参数不得重复)。
@@ -113,6 +117,9 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	if name, repeated := repeatedParam(q, authorizeParams); repeated {
 		return nil, authErr(ErrCodeInvalidRequest, "parameter "+name+" must not be repeated")
 	}
+	if err := checkAuthorizeValues(q); err != nil {
+		return nil, err
+	}
 	// RFC 8707 允许一次要多个资源; 本服务一次授权只给一个 (签出的令牌只能用在一个应用),
 	// 多个时回 invalid_target 而不是 invalid_request: 请求本身合规, 只是这个目标给不了
 	if len(q["resource"]) > 1 {
@@ -125,6 +132,9 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	}
 	if q.Get("request_uri") != "" {
 		return nil, authErr(ErrCodeRequestURINotSupp, "the request_uri parameter is not supported")
+	}
+	if q.Get("response_type") == "" {
+		return nil, authErr(ErrCodeInvalidRequest, "missing required parameter: response_type")
 	}
 	if q.Get("response_type") != "code" {
 		return nil, authErr(ErrCodeUnsupportedRespType, "response_type must be code")
@@ -146,7 +156,13 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 		Prompt:        q.Get("prompt"),
 		UILocales:     q.Get("ui_locales"),
 		Resource:      q.Get("resource"),
+		IDTokenHint:   q.Get("id_token_hint"),
 	}
+	maxAge, err := parseMaxAge(q.Get("max_age"))
+	if err != nil {
+		return nil, err
+	}
+	req.MaxAge = maxAge
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, authErr(ErrCodeInvalidRequest, "client_id and redirect_uri are required")
 	}
@@ -163,9 +179,11 @@ func ParseAuthorizeRequest(q url.Values) (*AuthorizeRequest, error) {
 	}
 	// 普通登录的 scope 原样落进授权记录; 超过列宽的在这里就拒绝, 不等到写库才失败。
 	// 带资源的请求实际授予的范围由资源登记换算, 登记时已按同一个上限校验过
-	if len(req.Scope) > resource.MaxScopeLength {
+	if len(req.Scope) > MaxScopeLength {
 		return nil, authErr(ErrCodeInvalidScope, "scope is too long")
 	}
+	// 只留认得的: 认不得的忽略 (RFC 6749 §3.3), 不写进授权记录与令牌
+	req.Scope = retainLoginScopes(req.Scope)
 	return req, nil
 }
 
@@ -209,42 +227,6 @@ func UILocalesFromNext(next string) string {
 	return u.Query().Get("ui_locales")
 }
 
-// RedirectWithError 把错误回投给 RP (RFC 6749 §4.1.2.1)。
-//
-// ⚠️ 调用前【必须】已经确认 redirect_uri 属于该 client 的白名单。
-// 次序反了就是开放重定向漏洞: 任何人都能构造一个指向自己站点的 redirect_uri,
-// 让 akasha 把用户送过去 —— 而地址栏全程显示的是可信域名。
-//
-// issuer 作为 iss 参数带上 (RFC 9207), 与成功的回跳一样。
-func RedirectWithError(w http.ResponseWriter, r *http.Request, redirectURI string, ae *AuthorizeError, state, issuer string) error {
-	target, err := ErrorRedirectURL(redirectURI, ae, state, issuer)
-	if err != nil {
-		return err
-	}
-	http.Redirect(w, r, target, http.StatusFound)
-	return nil
-}
-
-// ErrorRedirectURL RedirectWithError 跳去的地址: 回调地址带上 error、error_description、state 与 iss。
-func ErrorRedirectURL(redirectURI string, ae *AuthorizeError, state, issuer string) (string, error) {
-	u, err := url.Parse(redirectURI)
-	if err != nil {
-		return "", fmt.Errorf("redirect_uri 解析失败: %w", err)
-	}
-	q := u.Query()
-	q.Set("error", ae.Code)
-	if ae.Desc != "" {
-		q.Set("error_description", ae.Desc)
-	}
-	// state 必须原样回传 —— RP 靠它把这次响应和自己发起的请求对上
-	if state != "" {
-		q.Set("state", state)
-	}
-	q.Set("iss", issuer)
-	u.RawQuery = q.Encode()
-	return u.String(), nil
-}
-
 // SafeLocalNext 登录后要续跑的断点必须是本站的 /authorize 请求 (防开放重定向)。
 //
 // 先解析再判, 不比字符串开头: 先过 rp.DefaultSafeNext 的判据 (不含控制字符与
@@ -268,39 +250,4 @@ func safeParkedNext(next, mount string) bool {
 		return false
 	}
 	return u.EscapedPath() == mount+authorizePath && u.RawQuery != ""
-}
-
-// RedirectWithCode 把 code(+state) 送回 RP 回调 (前信道, 只带非机密)。
-//
-// redirectURI 已过白名单精确匹配, 值来自部署者写进客户端名单的配置 ——
-// 但"可信来源"不等于"格式合法": 一个手滑写坏的白名单值会让 url.Parse 返回 nil,
-// 紧接着的 u.Query() 就是 nil 解引用 panic, 整个 IdP 随之崩溃。
-// 触发概率低而代价是全线不可用, 所以这里必须把 error 收上来。
-//
-// iss (RFC 9207): 告诉客户端这个响应来自哪个授权服务器。同时接了几个授权服务器的
-// 客户端靠它识破「把别处的授权码混进来」(mix-up 攻击); 不认它的客户端按 RFC 6749
-// 忽略不认识的参数, 不受影响。
-func RedirectWithCode(w http.ResponseWriter, r *http.Request, redirectURI, code, state, issuer string) error {
-	target, err := CodeRedirectURL(redirectURI, code, state, issuer)
-	if err != nil {
-		return err
-	}
-	http.Redirect(w, r, target, http.StatusFound)
-	return nil
-}
-
-// CodeRedirectURL RedirectWithCode 跳去的地址: 回调地址带上 code、state 与 iss。
-func CodeRedirectURL(redirectURI, code, state, issuer string) (string, error) {
-	u, err := url.Parse(redirectURI)
-	if err != nil {
-		return "", fmt.Errorf("redirect_uri 解析失败: %w", err)
-	}
-	q := u.Query()
-	q.Set("code", code)
-	if state != "" {
-		q.Set("state", state)
-	}
-	q.Set("iss", issuer)
-	u.RawQuery = q.Encode()
-	return u.String(), nil
 }

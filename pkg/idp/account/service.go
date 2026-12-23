@@ -1,33 +1,27 @@
 // account 身份权威的业务规则: 上游身份裁决 / 建号 / username 生成。
 //
-// 本包【没有】密码验证 —— akasha 不做本地密码认证,
-// 认证入口只有上游联邦。接入的应用各自保留自己的本地账号体系,
-// akasha 是它们登录页上的一个额外按钮, 不是唯一入口。
+// 本包没有口令校验: 本地账号 (口令、找回、会话等) 在 localaccount 包, 供内置身份内核的应用使用;
+// 托管形 (akasha 服务) 不启用它, 认证入口只有上游联邦。
 package account
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
-	"regexp"
-	"strings"
 )
 
 var ErrUserBanned = errors.New("账号已封禁")
 
-// NoUsername 给不用用户名的应用: 当 Policy.Username 用, 新账号的用户名一律为空 (账号存储要让多个空用户名
-// 不撞唯一约束)。
-func NoUsername(context.Context, UpstreamIdentity, func(string) (bool, error)) (string, error) {
-	return "", nil
-}
-
 // ErrNotAdmitted 账号策略不准这个新的上游身份建号 (Policy.Admit 返回 false)。
 var ErrNotAdmitted = errors.New("账号策略不准这个上游身份建号")
+
+// ErrProfileUnavailable 新的上游身份, 而这次没能从上游取全资料 (UpstreamIdentity.ProfileIncomplete), 缺的正是建号要用的:
+// 账号策略不准它建号 (多半因为没看到邮箱), 或起用户名时邮箱与名字都没有。什么都没建, 再登录一次多半就好 ——
+// 与 ErrNotAdmitted (资料齐全、就是不准) 分开。
+var ErrProfileUnavailable = errors.New("这次没能从上游取全资料, 还不能建号")
 
 // UpstreamIdentity 上游 IdP 验证后的身份断言 (federation 包产出, 本包消费)。
 type UpstreamIdentity struct {
@@ -37,13 +31,17 @@ type UpstreamIdentity struct {
 	EmailVerified bool
 	Name          string
 	AvatarURL     string
+	// ProfileIncomplete 这次没能从上游取全资料 (要去 /userinfo 取, 却没取到): 空着的字段是「这次不知道」, 不是「上游没有」。
+	// 老用户的这些字段留着原来的值。新的身份缺了建号要用的资料时先不建 (见 ErrProfileUnavailable)
+	ProfileIncomplete bool
 }
 
 // Service 身份权威门面。
 type Service struct {
-	repo   Store
-	policy Policy
-	logger *slog.Logger
+	repo       Store
+	policy     Policy
+	tombstones StableKeyTombstones
+	logger     *slog.Logger
 }
 
 // Policy 应用的账号策略: 每一项为 nil 时用默认做法。
@@ -52,10 +50,10 @@ type Service struct {
 // 并发首登复用先建好的账号; 每次登录刷新资料; 不可用的账号不放行。
 type Policy struct {
 	// Username 给新账号起用户名。taken 查一个用户名是否已被占用 (账号存储的 ExistsUsername)。
-	// 返回空串 = 这个应用不用用户名。nil = 默认: 邮箱前缀或名字 → 清洗 → 冲突时加 4 位随机数字
+	// 返回空串 = 这个应用不用用户名 (NoUsername)。nil = GenerateUsername: 邮箱前缀或名字 → 清洗 → 冲突时加随机数字
 	Username func(ctx context.Context, id UpstreamIdentity, taken func(username string) (bool, error)) (string, error)
 	// Admit 新的上游身份准不准建号 (已关联的身份不再问)。返回 false 时这次登录以 ErrNotAdmitted 失败,
-	// 什么都不写。nil = 都准
+	// 什么都不写; 资料没取全 (id.ProfileIncomplete) 时改为 ErrProfileUnavailable —— 稍后再登录一次, 再问一遍。nil = 都准
 	Admit func(ctx context.Context, id UpstreamIdentity) bool
 	// OnSignIn 经上游登录成功的通知 (created = 这次新建了账号)。在登录的请求里同步调用, 要尽快返回;
 	// panic 会被拦下并记日志, 不影响这次登录。nil = 不通知
@@ -124,7 +122,7 @@ func (s *Service) SignInWithUpstream(ctx context.Context, id UpstreamIdentity) (
 // resolve ResolveUpstreamIdentity 的三步; created = 这次新建了账号。
 func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool, error) {
 	// ① 老门客: 身份已关联。资料按这次上游给的刷新 (用户名除外)
-	if fi, err := s.repo.GetIdentity(ctx, id.Provider, id.Subject); err != nil {
+	if fi, err := FindIdentity(ctx, s.repo, id.Provider, id.Subject); err != nil {
 		return nil, false, err
 	} else if fi != nil {
 		u, err := s.loadActiveUserWithProfile(ctx, fi.UserID, id)
@@ -133,6 +131,10 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 
 	// ② 新面孔建号 (不查已有账号, 不认亲); 账号策略可以不准
 	if s.policy.Admit != nil && !s.policy.Admit(ctx, id) {
+		if id.ProfileIncomplete {
+			// 说「不在允许的名单里」多半是错的: 策略看的邮箱这次没取到。不留「不准建号」的痕
+			return nil, false, ErrProfileUnavailable
+		}
 		s.log().InfoContext(ctx, "账号策略不准这个上游身份建号", "event", eventNotAdmitted, "provider", id.Provider)
 		return nil, false, ErrNotAdmitted
 	}
@@ -140,9 +142,15 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	if err != nil {
 		return nil, false, err
 	}
-	profile := profileFrom(id, username)
+	given := cleanUpstreamProfile(id)
+	s.logUnusable(ctx, given, id.Provider)
+	profile := newProfile(given, username)
+	internalID, random, err := s.stableKeyFor(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
 	user := &User{
-		InternalID:    DeriveInternalID(id.Provider, id.Subject),
+		InternalID:    internalID,
 		Username:      username,
 		Email:         profile.Email,
 		EmailVerified: profile.EmailVerified,
@@ -154,9 +162,23 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 	fi := &FederatedIdentity{
 		Provider: id.Provider,
 		Subject:  id.Subject,
-		Email:    id.Email,
+		Email:    profile.Email,
 	}
-	if err := s.repo.CreateUserWithIdentity(ctx, user, fi); err != nil {
+	err = s.repo.CreateUserWithIdentity(ctx, user, fi)
+	if errors.Is(err, ErrInternalIDTaken) && !random {
+		// 派生的稳定键已属于别的用户: 并发首登 (同一个身份, 先来者已经建好) 先按下面的重查认出来;
+		// 不是的话, 是这个身份从原账号解绑之后又来登录 —— 改用随机值再建一次 (见 stablekey.go)
+		if existing, qerr := FindIdentity(ctx, s.repo, id.Provider, id.Subject); qerr == nil && existing == nil {
+			s.log().InfoContext(ctx, "派生的稳定键已被占用, 改用随机值建号", "event", eventStableKeyRandomized,
+				"provider", id.Provider, "reason", "taken")
+			if user.InternalID, err = NewRandomInternalID(); err != nil {
+				return nil, false, err
+			}
+			fi = &FederatedIdentity{Provider: id.Provider, Subject: id.Subject, Email: profile.Email}
+			err = s.repo.CreateUserWithIdentity(ctx, user, fi)
+		}
+	}
+	if err != nil {
 		// 并发首登: 另一个请求抢先建好了同一个上游身份, 我们这笔撞唯一索引整体回滚。
 		// 此时正确的行为是【复用它建好的那个账号】, 而不是把 500 抛给用户 ——
 		// 两个请求本来就在为同一个人建号, 谁先谁后无所谓。
@@ -172,10 +194,14 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 		// 重查可能查不到, 请求以错误结束。
 		// 撞的多是 users.uk_username: 并发请求邮箱相同, 生成的用户名基名也相同,
 		// 同一套补偿逻辑照样成立。
-		if existing, qerr := s.repo.GetIdentity(ctx, id.Provider, id.Subject); qerr == nil && existing != nil {
+		existing, qerr := FindIdentity(ctx, s.repo, id.Provider, id.Subject)
+		if qerr == nil && existing != nil {
 			s.log().InfoContext(ctx, "并发首登, 复用另一请求建好的账号", "provider", id.Provider)
 			u, err := s.loadActiveUserWithProfile(ctx, existing.UserID, id)
 			return u, false, err
+		}
+		if qerr != nil {
+			return nil, false, fmt.Errorf("联邦建号失败: %w (重查上游身份也失败了: %w)", err, qerr)
 		}
 		return nil, false, fmt.Errorf("联邦建号失败: %w", err)
 	}
@@ -189,10 +215,11 @@ func (s *Service) resolve(ctx context.Context, id UpstreamIdentity) (*User, bool
 
 // username 新账号的用户名: 账号策略给了就用它的, 否则用默认算法。
 func (s *Service) username(ctx context.Context, id UpstreamIdentity) (string, error) {
-	if s.policy.Username == nil {
-		return s.generateUsername(ctx, id)
+	generate := s.policy.Username
+	if generate == nil {
+		generate = GenerateUsername
 	}
-	return s.policy.Username(ctx, id, func(name string) (bool, error) { return s.repo.ExistsUsername(ctx, name) })
+	return generate(ctx, id, func(name string) (bool, error) { return s.repo.ExistsUsername(ctx, name) })
 }
 
 // notifySignIn 调账号策略的登录通知; 它 panic 时拦下并留痕, 不影响这次登录。
@@ -211,71 +238,14 @@ func (s *Service) notifySignIn(ctx context.Context, u *User, id UpstreamIdentity
 // errNoUserIDWritten 账号存储建号成功却没有写回用户编号 (违反 Store.CreateUserWithIdentity 的约定)。
 var errNoUserIDWritten = errors.New("联邦建号失败: 账号存储没有写回用户编号")
 
-// Profile users 表里随上游变化的资料。用户名不在其中: 它只在建号时生成一次。
-type Profile struct {
-	Email         string // 空 = 没有 (库里存 NULL)
-	EmailVerified bool
-	Name          string
-	AvatarURL     string
-}
-
-// profileFrom 上游断言 → 写进 users 的资料。建号与之后每次登录用这同一个规则:
-// 资料等于这次上游给的; 上游没给名字时用用户名 (展示名不能是空的), 其余没给的就是空。
-func profileFrom(id UpstreamIdentity, username string) Profile {
-	name := id.Name
-	if name == "" {
-		name = username
-	}
-	return Profile{Email: id.Email, EmailVerified: id.EmailVerified, Name: name, AvatarURL: id.AvatarURL}
-}
-
-// changedProfileFields 与 u 现在的资料相比, p 里不同的列名 (留痕用, 不带值)。
-func changedProfileFields(u *User, p Profile) []string {
-	var changed []string
-	if u.Email != p.Email {
-		changed = append(changed, "email")
-	}
-	if u.EmailVerified != p.EmailVerified {
-		changed = append(changed, "email_verified")
-	}
-	if u.Name != p.Name {
-		changed = append(changed, "name")
-	}
-	if u.AvatarURL != p.AvatarURL {
-		changed = append(changed, "avatar_url")
-	}
-	return changed
-}
-
-// loadActiveUserWithProfile 取用户、校验可用性, 再用这次上游给的资料刷新 (有变化才写)。
-//
-// 刷新失败不让这次登录失败: 身份已经确认, 资料晚一次更新的代价远小于登不进去。
-// 失败留痕, 返回的是库里原来的资料, 下次登录再试。
-func (s *Service) loadActiveUserWithProfile(ctx context.Context, userID UserID, id UpstreamIdentity) (*User, error) {
-	u, err := s.loadActiveUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	p := profileFrom(id, u.Username)
-	changed := changedProfileFields(u, p)
-	if len(changed) == 0 {
-		return u, nil
-	}
-	if err := s.repo.UpdateProfile(ctx, u.ID, p); err != nil {
-		s.log().ErrorContext(ctx, "刷新上游资料失败, 沿用旧资料", "event", eventProfileUpdateFailed, "provider", id.Provider, "err", err)
-		return u, nil
-	}
-	s.log().InfoContext(ctx, "上游资料已更新", "event", eventProfileUpdated, "provider", id.Provider, "fields", changed)
-	u.Email, u.EmailVerified, u.Name, u.AvatarURL = p.Email, p.EmailVerified, p.Name, p.AvatarURL
-	return u, nil
-}
-
 // 留痕日志的事件名 (固定, 便于检索)。字段里没有资料的值, 也没有任何用户标识。
 const (
 	eventProfileUpdated      = "account.profile_updated"
 	eventProfileUpdateFailed = "account.profile_update_failed"
+	eventProfileUnusable     = "account.profile_unusable"
 	eventNotAdmitted         = "account.not_admitted"
 	eventOnSignInPanicked    = "account.on_sign_in_panicked"
+	eventStableKeyRandomized = "account.stable_key_randomized"
 )
 
 // loadActiveUser 取用户并校验可用性 (查不到 / 已封禁都不该继续)。
@@ -308,46 +278,4 @@ func (s *Service) loadActiveUser(ctx context.Context, userID UserID) (*User, err
 func DeriveInternalID(provider, upstreamSubject string) string {
 	sum := sha256.Sum256([]byte(provider + "\x00" + upstreamSubject))
 	return hex.EncodeToString(sum[:])
-}
-
-// generateUsername 基名(邮箱前缀/上游名) → 清洗 → 冲突加 4 位随机后缀, 重试 3 次。
-// 随机而非递增: 防枚举猜账号 + 防并发抢同一后缀。
-func (s *Service) generateUsername(ctx context.Context, id UpstreamIdentity) (string, error) {
-	base := id.Name
-	if id.Email != "" {
-		base = strings.SplitN(id.Email, "@", 2)[0]
-	}
-	base = sanitizeUsername(base)
-	if base == "" {
-		base = id.Provider + "_user"
-	}
-
-	if taken, err := s.repo.ExistsUsername(ctx, base); err != nil {
-		return "", err
-	} else if !taken {
-		return base, nil
-	}
-	for range 3 {
-		n, err := rand.Int(rand.Reader, big.NewInt(10000))
-		if err != nil {
-			return "", err
-		}
-		candidate := fmt.Sprintf("%s_%04d", base, n.Int64())
-		if taken, err := s.repo.ExistsUsername(ctx, candidate); err != nil {
-			return "", err
-		} else if !taken {
-			return candidate, nil
-		}
-	}
-	return "", errors.New("用户名生成冲突次数过多, 请重试登录")
-}
-
-var usernameCleaner = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-
-func sanitizeUsername(raw string) string {
-	cleaned := usernameCleaner.ReplaceAllString(raw, "")
-	if len(cleaned) > 32 {
-		cleaned = cleaned[:32]
-	}
-	return cleaned
 }

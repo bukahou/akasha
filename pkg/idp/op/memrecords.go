@@ -12,7 +12,7 @@ import (
 // MemoryRecords GrantRecords 与 PairwiseSubStore 的内存实现: 进程内、不持久化。
 // 给库自己的测试与示例用; 应用一般经 store.NewMemory 拿 (它把这个与同意记录的内存实现合在一起)。
 //
-// 只管存取, 判定在 Grants 里。每个方法对应 akasha 外壳数据库实现 (storage.GrantStore) 的一条语句,
+// 只管存取, 判定在 Grants 里。每个方法对应 akasha 外壳数据库实现 (storage.GrantStore) 的一条语句或一个事务,
 // 两者跑同一组契约测试 (store/storetest 测存储本身, optest 测判定与存储合起来);
 // 改其中一边时两边一起改, 契约测试会指出哪里不一致。
 type MemoryRecords struct {
@@ -66,22 +66,27 @@ func (m *MemoryRecords) FindCode(_ context.Context, codeHash string) (*AuthCode,
 	return &out, nil
 }
 
-// ConsumeCodeIfFresh 对应 UPDATE ... WHERE code_hash = ? AND consumed = 0 AND expires_at > ?。
-// 持锁判断并标记, 所以并发时恰好一个得到 true。
-func (m *MemoryRecords) ConsumeCodeIfFresh(_ context.Context, codeHash string, now time.Time) (bool, error) {
+// ExchangeCode 对应一个事务: UPDATE ... SET consumed = 1 WHERE code_hash = ? AND consumed = 0 AND expires_at > ?,
+// 命中了再 INSERT next。整个动作在锁里做完, 所以并发时恰好一个得到 true, 别人看不到只做了一半的样子。
+func (m *MemoryRecords) ExchangeCode(_ context.Context, codeHash string, now time.Time, next *RefreshToken) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ac, ok := m.codes[codeHash]
 	if !ok || ac.Consumed || !ac.ExpiresAt.After(now) {
 		return false, nil
 	}
+	if err := m.insertRefresh(next); err != nil {
+		return false, err
+	}
 	ac.Consumed = true
 	return true, nil
 }
 
-func (m *MemoryRecords) InsertRefresh(_ context.Context, rt *RefreshToken) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// insertRefresh 登记一张 refresh (nil = 没有要登记的)。调用方已持锁; 出错时什么都没写。
+func (m *MemoryRecords) insertRefresh(rt *RefreshToken) error {
+	if rt == nil {
+		return nil
+	}
 	if _, exists := m.refreshes[rt.TokenHash]; exists { // uk_token_hash
 		return errDuplicateKey
 	}
@@ -104,15 +109,20 @@ func (m *MemoryRecords) FindRefresh(_ context.Context, tokenHash string) (*Refre
 	return &out, nil
 }
 
-// RevokeRefreshIfActive 对应 UPDATE ... WHERE token_hash = ? AND revoked = 0 AND expires_at > ?。
-func (m *MemoryRecords) RevokeRefreshIfActive(_ context.Context, tokenHash string, now time.Time) (bool, error) {
+// RotateRefresh 对应一个事务: UPDATE ... SET revoked = 1, replaced_at = ? WHERE token_hash = ? AND revoked = 0
+// AND expires_at > ?, 命中了再 INSERT next。
+func (m *MemoryRecords) RotateRefresh(_ context.Context, oldHash string, now time.Time, next *RefreshToken) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rt, ok := m.refreshes[tokenHash]
+	rt, ok := m.refreshes[oldHash]
 	if !ok || rt.Revoked || !rt.ExpiresAt.After(now) {
 		return false, nil
 	}
-	rt.Revoked = true
+	if err := m.insertRefresh(next); err != nil {
+		return false, err
+	}
+	at := now.Truncate(time.Second)
+	rt.Revoked, rt.ReplacedAt = true, &at
 	return true, nil
 }
 
@@ -163,11 +173,16 @@ func (m *MemoryRecords) ExpireRefresh(_ context.Context, tokenHash string, at ti
 	return 1, nil
 }
 
-// ExpireGrant 对应两条 UPDATE ... SET expires_at = ? (refresh 与未兑换的授权码)。
+// ExpireGrant 对应两条 UPDATE ... SET expires_at = ? (未兑换的授权码与 refresh)。
 func (m *MemoryRecords) ExpireGrant(_ context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	at := now.Truncate(time.Second)
+	for _, ac := range m.codes {
+		if ac.UserID == userID && ac.ClientID == clientID && ac.Resource == resource && !ac.Consumed && ac.ExpiresAt.After(at) {
+			ac.ExpiresAt = at
+		}
+	}
 	var n int64
 	for _, rt := range m.refreshes {
 		if rt.UserID == userID && rt.ClientID == clientID && rt.Resource == resource && !rt.Revoked && rt.ExpiresAt.After(at) {
@@ -175,26 +190,25 @@ func (m *MemoryRecords) ExpireGrant(_ context.Context, userID account.UserID, cl
 			n++
 		}
 	}
-	for _, ac := range m.codes {
-		if ac.UserID == userID && ac.ClientID == clientID && ac.Resource == resource && !ac.Consumed && ac.ExpiresAt.After(at) {
-			ac.ExpiresAt = at
-		}
-	}
 	return n, nil
 }
 
-// PurgeExpired 对应两条 DELETE ... WHERE expires_at < ?。
-func (m *MemoryRecords) PurgeExpired(_ context.Context, codesBefore, refreshesBefore time.Time) (codes, refreshes int64, err error) {
+// PurgeExpired 对应三条 DELETE (refresh 按有没有链的起点分两条)。
+func (m *MemoryRecords) PurgeExpired(_ context.Context, before PurgeCutoffs) (codes, refreshes int64, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, ac := range m.codes {
-		if ac.ExpiresAt.Before(codesBefore) {
+		if ac.ExpiresAt.Before(before.CodesExpired) {
 			delete(m.codes, k)
 			codes++
 		}
 	}
 	for k, rt := range m.refreshes {
-		if rt.ExpiresAt.Before(refreshesBefore) {
+		old := rt.ExpiresAt.Before(before.UndatedRefreshesExpired)
+		if rt.FamilyStartedAt != nil {
+			old = rt.FamilyStartedAt.Before(before.RefreshFamiliesStarted)
+		}
+		if old {
 			delete(m.refreshes, k)
 			refreshes++
 		}
@@ -216,4 +230,26 @@ func (m *MemoryRecords) LookupPairwiseSub(_ context.Context, clientID, sub strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.subs[pairwiseKey{clientID, sub}], nil
+}
+
+// DeleteUserRecords 删掉这个用户的全部授权码、refresh 与 pairwise 映射 (注销时; 见 store.UserGrantEraser)。
+func (m *MemoryRecords) DeleteUserRecords(_ context.Context, userID account.UserID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, ac := range m.codes {
+		if ac.UserID == userID {
+			delete(m.codes, k)
+		}
+	}
+	for k, rt := range m.refreshes {
+		if rt.UserID == userID {
+			delete(m.refreshes, k)
+		}
+	}
+	for k, u := range m.subs {
+		if u == userID {
+			delete(m.subs, k)
+		}
+	}
+	return nil
 }

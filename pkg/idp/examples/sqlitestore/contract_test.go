@@ -32,7 +32,7 @@ var users = [3]account.UserID{
 	"成员 Ab_09",
 }
 
-// openDB 一个建好两组表的临时文件库。
+// openDB 一个建好两组表的临时文件库: 按旧的整段建表语句建表, 补登版本, 再执行之后的步骤 (早先这样建表的应用升级的路子)。
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sqlitedb.Open(t.Context(), filepath.Join(t.TempDir(), "idp.db"))
@@ -40,8 +40,23 @@ func openDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := sqlitedb.Migrate(t.Context(), db, []string{sqlstore.SQLite.RecordsSchema(), sqlstore.SQLite.AccountsSchema()}); err != nil {
+	scripts := []string{sqlstore.SQLite.RecordsSchema(), sqlstore.SQLite.AccountsSchema()}
+	if err := sqlitedb.Migrate(t.Context(), db, scripts); err != nil {
+		t.Fatalf("按旧的建表语句建表: %v", err)
+	}
+	adopt, err := sqlstore.SQLite.AdoptExistingSchema(t.Context(), db, sqlstore.ComponentRecords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts = append(scripts, strings.Join(adopt, ";\n"))
+	for _, step := range sqlstore.SQLite.Migrations(sqlstore.ComponentRecords)[1:] {
+		scripts = append(scripts, step.Script())
+	}
+	if err := sqlitedb.Migrate(t.Context(), db, scripts); err != nil {
 		t.Fatalf("建表: %v", err)
+	}
+	if err := sqlstore.CheckSchema(t.Context(), db, sqlstore.SQLite, sqlstore.ComponentRecords); err != nil {
+		t.Fatalf("补登版本并执行之后的步骤之后: %v", err)
 	}
 	return db
 }
@@ -67,10 +82,13 @@ func newAccounts(t *testing.T, db *sql.DB) *sqlstore.Accounts {
 func TestRecordsContract_SQLite(t *testing.T) {
 	db := openDB(t)
 	records := newRecords(t, db)
-	storetest.Run(t, func(*testing.T) storetest.Env {
+	newEnv := func(*testing.T) storetest.Env {
 		return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users,
 			ConsentByID: consentByID(db)}
-	})
+	}
+	storetest.Run(t, newEnv)
+	storetest.RunUserGrantEraser(t, newEnv)
+	storetest.RunTombstones(t, newEnv)
 }
 
 // consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。
@@ -108,9 +126,54 @@ func TestGrantContract_SQLite(t *testing.T) {
 
 func TestAccountsContract_SQLite(t *testing.T) {
 	accounts := newAccounts(t, openDB(t))
-	accounttest.Run(t, func(*testing.T) accounttest.Env {
+	newEnv := func(*testing.T) accounttest.Env {
+		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
+	}
+	accounttest.Run(t, newEnv)
+	accounttest.RunEraser(t, newEnv)
+}
+
+// 外键没打开 (foreign_keys 只是建议, SQLite 默认关着) 时照样删得干净: 上游身份由 DeleteUser 自己删, 不靠外键的级联。
+func TestAccounts_没开外键时停用与删除契约(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "idp.db")
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(0)", path, sqlitedb.BusyTimeoutMillis))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := sqlitedb.Migrate(t.Context(), db, []string{sqlstore.SQLite.AccountsSchema()}); err != nil {
+		t.Fatalf("建表: %v", err)
+	}
+	var on int
+	if err := db.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&on); err != nil || on != 0 {
+		t.Fatalf("foreign_keys = %d (%v), 期望关着: 这个用例没在测它要测的情况", on, err)
+	}
+	accounts := newAccounts(t, db)
+	accounttest.RunEraser(t, func(*testing.T) accounttest.Env {
 		return accounttest.Env{Store: accounts, Tag: fmt.Sprintf("acct-%d", time.Now().UnixNano())}
 	})
+}
+
+// 注销的删用户那一步: 上游身份与用户行在一个事务里删 —— 删用户行失败时上游身份也还在 (只删掉上游身份的话, 这个人再登录
+// 会另建一个账号, 原来那一行谁也进不去)。
+func TestAccounts_删用户失败时什么都没删(t *testing.T) {
+	ctx := t.Context()
+	db := openDB(t)
+	accounts := newAccounts(t, db)
+	u := &account.User{InternalID: account.DeriveInternalID("https://upstream.example.test", "atomic"), Enabled: true}
+	fi := &account.FederatedIdentity{Provider: "https://upstream.example.test", Subject: "atomic"}
+	if err := accounts.CreateUserWithIdentity(ctx, u, fi); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER refuse_user_delete BEFORE DELETE ON idp_users BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.DeleteUser(ctx, u.ID); err == nil {
+		t.Fatal("删用户行被拒绝, DeleteUser 却返回了 nil")
+	}
+	if got, err := accounts.GetIdentity(ctx, fi.Provider, fi.Subject); err != nil || got == nil {
+		t.Fatalf("删用户失败之后上游身份 (%+v, %v), 期望还在", got, err)
+	}
 }
 
 // TestRecords_列宽按字节 client_id 512、scope 255、用户编号 128 字节, 按 UTF-8 字节数算 (不是字符数)。
@@ -206,7 +269,7 @@ func TestRecords_时刻存成整数秒(t *testing.T) {
 		t.Errorf("读回 %v, 期望 UTC 的 %v", ac.ExpiresAt, expires.Truncate(time.Second).UTC())
 	}
 	// 不足一秒的 now: 过期时刻 E 与 now 比较的结果与拿完整时刻比相同
-	if ok, err := r.ConsumeCodeIfFresh(ctx, op.HashOpaque("t"), expires.Truncate(time.Second).Add(-time.Nanosecond)); err != nil || !ok {
+	if ok, err := r.ExchangeCode(ctx, op.HashOpaque("t"), expires.Truncate(time.Second).Add(-time.Nanosecond), nil); err != nil || !ok {
 		t.Errorf("过期前 1 纳秒: (%v, %v), 期望标上", ok, err)
 	}
 }
@@ -223,7 +286,7 @@ func TestRecords_清理按截止时刻(t *testing.T) {
 		}
 	}
 	// 截止时刻 = base + 0.5 秒: "同一秒" (base) 早于它, 要删; "晚一秒" 不删
-	codes, _, err := r.PurgeExpired(ctx, base.Add(500*time.Millisecond), time.Time{})
+	codes, _, err := r.PurgeExpired(ctx, op.PurgeCutoffs{CodesExpired: base.Add(500 * time.Millisecond)})
 	if err != nil || codes != 2 {
 		t.Fatalf("删了 %d 条 (%v), 期望 2", codes, err)
 	}
@@ -335,7 +398,7 @@ func TestConnection_写锁被占时排队(t *testing.T) {
 		_, err := holder.ExecContext(ctx, "COMMIT")
 		released <- err
 	}()
-	ok, err := r.ConsumeCodeIfFresh(ctx, op.HashOpaque("busy"), time.Now())
+	ok, err := r.ExchangeCode(ctx, op.HashOpaque("busy"), time.Now(), nil)
 	if err := <-released; err != nil {
 		t.Fatal(err)
 	}

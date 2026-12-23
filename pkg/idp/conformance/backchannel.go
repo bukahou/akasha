@@ -139,6 +139,13 @@ func (s *suite) revoke(t *testing.T, token string, c ClientFixture, auth clientA
 	return s.post(t, s.endpoints.revocation, url.Values{"token": {token}}, c, auth)
 }
 
+// refreshScoped 续期时另带要的范围 (RFC 6749 §6)。
+func (s *suite) refreshScoped(t *testing.T, refreshToken string, c ClientFixture, scope string) backResponse {
+	t.Helper()
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "scope": {scope}}
+	return s.post(t, s.endpoints.token, form, c, authDefault)
+}
+
 // tokens /token 成功响应里的令牌。
 type tokens struct {
 	IDToken      string

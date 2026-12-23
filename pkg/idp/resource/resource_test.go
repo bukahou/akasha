@@ -110,6 +110,7 @@ func TestLoadFile_各条校验(t *testing.T) {
 		{"sector 不是登记过的客户端", one("resource: https://api.example.test/mcp\nname: A\nsector: ghost\n"), errUnknownSector},
 		{"sector 为空", one("resource: https://api.example.test/mcp\nname: A\n"), errUnknownSector},
 		{"时长为负", one(base + "access_token_ttl: -1m\n"), errInvalidTTL},
+		{"时长不到 1 秒", one(base + "access_token_ttl: 999ms\n"), errInvalidTTL},
 		{"时长超上限", one(base + "access_token_ttl: 25h\n"), errInvalidTTL},
 		{"scope 含空格", one(base + "scopes:\n  - name: \"a b\"\n"), errInvalidScopeName},
 		{"scope 为空", one(base + "scopes:\n  - name: \"\"\n"), errInvalidScopeName},

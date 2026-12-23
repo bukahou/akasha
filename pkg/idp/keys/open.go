@@ -49,12 +49,15 @@ func Open(ctx context.Context, s Settings) (*Signer, *Verifier, *ActiveKeySet, e
 // 按 Source 建在用公钥集并载入第一份。s.PrivateKeyPath 不用 (私钥由调用方给)。
 //
 // 当前公钥登记不进去时: 以数据库为准 (含比对模式) 返回错误 —— 否则 /jwks 里没有
-// 正在用来签名的那把; 只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
+// 正在用来签名的那把; 登记上了却不在在用的里面 (已停用) 同样返回错误 (ErrSigningKeyNotPublished)。只认挂载的时只留痕, 数据库只是历史, 不影响签发与验签。
 // ctx 约束登记与第一次载入。返回的 ActiveKeySet 要由调用方跑 RunRefresh。
 func OpenPublicKeys(ctx context.Context, private *rsa.PrivateKey, s Settings) (*ActiveKeySet, error) {
 	logger := s.Logger
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if private == nil {
+		return nil, errNoPrivateKey
 	}
 	current, err := NewPublicKey(&private.PublicKey)
 	if err != nil {
@@ -81,7 +84,16 @@ func OpenPublicKeys(ctx context.Context, private *rsa.PrivateKey, s Settings) (*
 		logger.ErrorContext(ctx, "当前公钥登记进 "+registryLabel(s.Registry)+" 失败; 在用公钥集以挂载的为准, 签发与验签不受影响",
 			"event", eventKeySetRegisterFailed, "kid", current.Kid, "err", err)
 	}
-	return OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)
+	keySet, err := OpenActiveKeySet(ctx, NewPublicKeySource(s.Source, s.Registry, mounted, logger), logger)
+	if err != nil {
+		return nil, err
+	}
+	if err := keySet.RequirePublished(current.Kid); err != nil {
+		// 只认挂载的时, 当前这把总在里面; 走到这里一定是以登记簿为准
+		return nil, fmt.Errorf("%w。在用的公钥以%s为准: 多半是换回了一把已停用的旧私钥 —— 换用没停用的那一把, 或者把这个 kid 的停用标记去掉; "+
+			"也可能是它的登记内容被改坏了 (日志里有 %s)", err, registryLabel(s.Registry), eventKeySetInvalidRow)
+	}
+	return keySet, nil
 }
 
 // OpenSigningKeyOnly 只有 private 的公钥的在用公钥集 (不登记、不读任何存储, 不做 I/O)。

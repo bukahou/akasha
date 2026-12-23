@@ -1,0 +1,49 @@
+{
+  "code": {
+    "code": "067590",
+    "hmac_hex": "7d3878971ad104f57e122b4f40df1b564dc0124b21850afad00f6c47fb3c4896",
+    "pepper_hex": "73796e7468657469632d7065707065722d30313233343536373839616263646566",
+    "purpose": "recover_password",
+    "subject": "u-1"
+  },
+  "generator": "github.com/bukahou/gokit/localauth v0.2.0 (提交 0b97e84e1b67ae18e42fd50f94ef762aff02e9d5) 的代码在临时目录里生成的合成数据; 口令、pepper、地址都是编的",
+  "login_counters": {
+    "account_keys": [
+      "Alice@Example.com"
+    ],
+    "source": "203.0.113.9",
+    "source_keys": [
+      "203.0.113.9"
+    ],
+    "submitted": "Alice@Example.com"
+  },
+  "password": {
+    "bcrypt_hash": "$2a$10$/DboVsCpRxQ5Sy3LmTexFeSRb4hEBsQhN9ElO1M6gSYR/60NOsbca",
+    "plain": "correct horse battery staple"
+  },
+  "password_change": {
+    "changed_at": "2030-01-02T03:04:05.4Z",
+    "epoch": "2030-01-02T03:04:06Z",
+    "reissue_issued_at": "2030-01-02T03:04:06Z"
+  },
+  "purposes": [
+    "register",
+    "recover_password",
+    "change_email"
+  ],
+  "refresh": {
+    "sha256_hex": "986c8253e53900e0fe0b1cd03e608332cff1dfdf9acdf074e521467de26ac871",
+    "token": "3obTqYkb54-9_UwydHoW82byUJfoI6zL1OKqsphinI0"
+  },
+  "send_counters": {
+    "address": "alice@example.com",
+    "address_keys": [
+      "send:recover_password:alice@example.com"
+    ],
+    "purpose": "recover_password",
+    "source": "203.0.113.9",
+    "source_keys": [
+      "send:ip:203.0.113.9"
+    ]
+  }
+}

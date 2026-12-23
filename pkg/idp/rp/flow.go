@@ -43,8 +43,8 @@ const (
 	// 协议上它同时涵盖"用户自己取消"与"provider 拒绝了这个用户"(例如账号被停用),
 	// 调用方无从区分 —— 给用户的提示宜用中性说法, 不要断言是用户取消的。
 	ReasonCancelled = "cancelled"
-	// ReasonState state 校验失败: cookie 缺失、签名不符、超时。
-	// 上下文已经丢了 —— 连"用户原本要去哪"都不知道。
+	// ReasonState state 校验失败: cookie 缺失、签名不符、超时, 或回来的不是出发时的那个 provider。
+	// 多半连"用户原本要去哪"都不知道 (上下文丢了)。
 	ReasonState = "state"
 	// ReasonUpstream 与 provider 通信失败, 或它返回的东西不合法, 或它在回调里
 	// 报告了 access_denied 以外的错误 (server_error 等)。可重试。
@@ -63,6 +63,9 @@ type Config struct {
 	// IssuerURL provider 的 issuer, 例如 https://idp.example.com。
 	// 构造时会去拉它的 /.well-known/openid-configuration。
 	IssuerURL string
+	// Upstream 这个 provider 的名字, 记进往返状态, 回调时核对: 一个应用接了几个 provider、共用密钥与 cookie 时, 从一个
+	// 出发、回到另一个的回调不认 (RFC 9700 §4.4)。留空则用 IssuerURL; 名字短, 往返 cookie 里留给 next 的地方就多。
+	Upstream string
 	// ClientID / ClientSecret 在 provider 处注册得到。
 	//
 	// 本应用是 confidential client: 换票发生在服务端, secret 不经过浏览器。
@@ -151,6 +154,9 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.CookiePath == "" {
 		cfg.CookiePath = "/"
+	}
+	if cfg.Upstream == "" {
+		cfg.Upstream = cfg.IssuerURL
 	}
 }
 

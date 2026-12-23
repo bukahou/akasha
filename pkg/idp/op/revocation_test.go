@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (f *flowFixture) revokeToken(form url.Values, c *flowClient) *httptest.ResponseRecorder {
@@ -48,7 +49,7 @@ func TestRevoke_必须被拒与照样回200(t *testing.T) {
 	f := newResourceFixture(t)
 	ts := f.loginAndExchange(t, appA, f.user.ID)
 
-	for name, token := range map[string]string{"随便一个串": "no-such-token", "访问令牌": ts.AccessToken} {
+	for name, token := range map[string]string{"随便一个串": "no-such-token", "别的客户端的访问令牌": f.loginAndExchange(t, appB, f.user.ID).AccessToken} {
 		if w := f.revokeToken(url.Values{"token": {token}}, &appA); w.Code != http.StatusOK {
 			t.Errorf("%s: 返回 %d, 期望 200 (RFC 7009 §2.2)", name, w.Code)
 		}
@@ -70,4 +71,34 @@ func TestRevoke_必须被拒与照样回200(t *testing.T) {
 		t.Fatalf("主人撤销: %d", w.Code)
 	}
 	mustInvalidGrant(t, f.token(refreshForm(ts.RefreshToken), &appA), "撤销后刷新")
+}
+
+// RFC 7009 §2.2.1: 交来的是本服务签给这个客户端的访问令牌 —— 签出去收不回, 照实说「撤销不了这种」, 不回 200 冒充撤销了。
+func TestRevoke_自己的访问令牌(t *testing.T) {
+	f := newResourceFixture(t)
+	ts := f.loginAndExchange(t, appA, f.user.ID)
+	code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierA, resAPI, ""), f.user.ID)
+	mcp := mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierA, mcpClient.redirect(), resAPI), nil))
+
+	mustTokenError(t, f.revokeToken(url.Values{"token": {ts.AccessToken}, "token_type_hint": {"access_token"}}, &appA),
+		http.StatusBadRequest, "unsupported_token_type", "登录的访问令牌")
+	mustTokenError(t, f.revokeToken(url.Values{"token": {mcp.AccessToken}, "client_id": {mcpClient.id}}, nil),
+		http.StatusBadRequest, "unsupported_token_type", "给资源的访问令牌")
+	mustTokenSet(t, f.token(refreshForm(ts.RefreshToken), &appA)) // 什么都没作废
+
+	expired := verifiedClaims(t, ts.AccessToken)
+	expired["exp"] = time.Now().Add(-time.Minute).Unix()
+	for name, c := range map[string]struct {
+		token  string
+		client *flowClient
+	}{
+		"别的客户端的访问令牌": {ts.AccessToken, &appB}, // 不告诉它这是什么
+		"已过期的访问令牌":   {resign(t, typAccessToken, expired), &appA},
+		"id_token":   {ts.IDToken, &appA},
+		"签名不对的":      {ts.AccessToken[:len(ts.AccessToken)-6] + "AAAAAA", &appA},
+	} {
+		if w := f.revokeToken(url.Values{"token": {c.token}}, c.client); w.Code != http.StatusOK || w.Body.Len() != 0 {
+			t.Errorf("%s: %d %s, 期望 200 什么都不说", name, w.Code, w.Body)
+		}
+	}
 }

@@ -11,8 +11,11 @@
 
 ## 边界
 
-akasha **不做本地密码认证**——没有注册页，没有找回密码，认证入口只有上游联邦。
-接入的应用保留各自完整的本地账号体系，akasha 是它们登录页上的一个额外按钮。
+akasha 服务**不开本地账号**——没有注册页，没有找回密码，认证入口只有上游联邦。
+接入的应用保留各自的本地账号体系，akasha 是它们登录页上的一个额外按钮。
+把登录编进自己服务的应用用身份内核库里两个互相独立的入口（见下「应用的两个入口」）：第三方登录（`pkg/idp/sociallogin`）
+与本地注册（`pkg/idp/localaccount`）。两种账号不互通；给别的应用签令牌只在 akasha 服务。
+akasha 服务自己不引用这两个入口（依赖方向测试守着）。
 
 akasha **不保留登录态**：没有会话 cookie，也就没有单点登录。每一次 `/authorize` 都重新走一遍上游认证
 （上游自己的会话通常让这一步只是一次选账号）。
@@ -41,7 +44,7 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 `pkg/idp` 里的包与它们之间的依赖：
 
 ```
-idp         入口 (idp.NewEngine: 一次装配, 对外只有一个 Engine)   → 下面各包 (conformance 除外)
+idp         akasha 服务的签发方 (idp.NewEngine: 一次装配, 对外只有一个 Engine) → 下面各包 (conformance、sociallogin、localaccount 除外)
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
             → consent / account / audit / client / keys / ratelimit / resource / rp
 consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / audit / i18n / securityheaders
@@ -49,8 +52,12 @@ federation  上游 broker (akasha 当 RP; 协议部分用 rp)         → accoun
 audit       事件通知 (上游登录、同意、签发令牌)               → account
 login       登录页、说明页、隐私政策 (纯渲染器)                → i18n
 clientmeta  按网址认客户端 (取客户端的说明文档; 默认关)         → client / ratelimit
-store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op
-            (store/sqlstore: database/sql 上的现成实现, 先只有 SQLite; 不带驱动、不建表)
+store       协议状态的存储合在一起 (Records)、内存实现、契约测试 → account / consent / op / sqlschema
+            (store/sqlstore: database/sql 上的现成实现, SQLite 与 MySQL / TiDB; 不带驱动、不建表)
+sociallogin 第三方登录入口 (应用画按钮; 不签发、不保存登录状态) → account / audit / federation / internal / rp
+internal    后台任务的看守与就绪检查项 (idp 与 sociallogin 共用) → audit / federation
+localaccount 本地注册入口 (只给门面与接口, 不给页面)            → account / audit / i18n / sqlschema
+            (localaccount/sqlstore、memstore: 现成的存储; localaccount/redisstore 是单独的 Go 模块)
 ```
 
 以下几个不依赖库里别的包：
@@ -65,6 +72,7 @@ ratelimit        按键限流 (进程内)
 resource         资源登记 (能给哪些应用接口签访问令牌)
 rp               RP 一侧的协议 (跟任意 OIDC Provider 走一遍登录)
 securityheaders  页面的安全响应头 (CSP)
+sqlschema        编号的建表步骤、版本表与版本核对 (两个 sqlstore 共用)
 ```
 
 `op` 的授权记录与 pairwise 映射（`op.GrantRecords`、`op.PairwiseSubStore`）、`consent` 的同意记录（`consent.Store`）
@@ -72,8 +80,10 @@ securityheaders  页面的安全响应头 (CSP)
 这些接口只管存取（每个方法一条语句）；授权码只能用一次、重放作废整组、过期无效等判定在 `op` 里，不随存储实现变。
 任何实现都要跑的契约测试：`account/accounttest`（账号存储）、`store/storetest`（逐个方法，用户编号由实现方给出）
 与 `op/optest`（判定与存储合起来）。
-现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言先只有 SQLite）：
-库不带 SQL 驱动、不建表，建表语句由 `sqlstore.SQLite.RecordsSchema()` / `AccountsSchema()` 给出，由应用放进自己的迁移。
+现成的 `store/sqlstore` 用标准库 `database/sql` 实现 `store.Records` 与 `account.Store`（方言 SQLite 与 MySQL / TiDB）：
+库不带 SQL 驱动、不建表；编号的建表步骤由 `Dialect.Migrations` 给出（已发布的步骤逐字节不变，库升级只追加），
+由应用放进自己的迁移，启动时用 `CheckSchema` 核对版本。早先按 `RecordsSchema()` 整段语句建好表的库，
+执行 `AdoptExistingSchema` 给的语句补登版本。
 
 入口 `idp.NewEngine(idp.Config{…})` 校验配置并装配各包（不访问网络、不读写存储）；得到的 `Engine` 有
 `Register(mux)`（挂上全部端点）、`Endpoints()`（协议端点的种类，宿主据此配全局限流与跨源）、
@@ -82,17 +92,15 @@ securityheaders  页面的安全响应头 (CSP)
 库里的日志写进 `Config.Logger`，事件（上游登录、同意、签发令牌）交给 `Config.Events`。
 `conformance.Run` 是 HTTP 黑盒测试，任何宿主都能对着自己的服务跑。
 
-库有两种形态，由 `Config.SignIn` 选：
+`Engine` 是 akasha 服务的签发方（托管形，`Config.SignIn` 零值）：授权请求停车后去库的登录页，每次都经上游登录，
+回来后库自己续跑；同意页、「已授权的应用」页也是库的。端点挂在根下。账号的起名、准入与登录通知可以经
+`Config.AccountPolicy` 换；签名私钥的生成与保存读回用 `keys` 包的 `GenerateSigningKey`、`MarshalPrivateKey` /
+`ParsePrivateKey`、`MarshalPublicKeys` / `ParsePublicKeys`。
 
-- 托管形（零值，akasha 用的）：授权请求停车后去库的登录页，每次都经上游登录，回来后库自己续跑；同意页、
-  「已授权的应用」页也是库的。端点挂在根下。
-- 内置形（`SignIn.ResumeURL` 非 nil）：应用有自己的账号与登录状态。端点可以挂在路径前缀下（`Config.Mount`，
-  如 `/oauth`；发现文档仍在根的 `/.well-known/` 下）。停车的请求交给应用的页面，应用确认是谁之后调
-  `Engine.ContinueAuthorize`；要问同意时库交回要显示的内容，应用自己画，用户决定后调 `ApproveConsent` /
-  `DenyConsent`；「已授权的应用」用 `AuthorizedApps` / `RevokeAuthorization`。这些入口返回浏览器该去的地址，
-  不写 HTTP 响应。上游登录成功后交给 `SignIn.AfterUpstream`（应用建自己的会话）。认出当前用户与挡跨站请求是应用的事。
-  账号的起名、准入与登录通知可以经 `Config.AccountPolicy` 换；签名私钥的生成与保存读回用 `keys` 包的
-  `GenerateSigningKey`、`MarshalPrivateKey` / `ParsePrivateKey`、`MarshalPublicKeys` / `ParsePublicKeys`。
+`Engine` 另有一种装法——**内置签发形（已弃用）**：应用把签发编进自己的服务（`SignIn.ResumeURL` 非 nil，端点可以挂在
+`Config.Mount` 下），自己认人、经 `ContinueAuthorize`、`ApproveConsent` / `DenyConsent` 续跑授权，并有绑定、再认证、
+解绑、注销的入口。这些导出名都标了 `Deprecated`、照常能用。不再提供的是「给别的应用当登录服务」这种用法；应用给外部程序
+（MCP 客户端等）签令牌的入口以后另给，用同一套底层。新应用不要用内置签发形：第三方登录用 `sociallogin`，本地注册用 `localaccount`。
 
 外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、给出上游的说明，交给 `idp.NewEngine`，
 再挂健康探针、套全局中间件、起服务；命令行子命令也在这里。`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
@@ -112,6 +120,35 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 
 `pkg/idp`（`github.com/bukahou/akasha/pkg/idp`）不从环境变量读配置、不连数据库，也不带数据库驱动与迁移工具；
 要持久化的东西经小接口交给调用方。akasha 服务在它上面加配置、数据库（`internal/storage` 里的实现）与 HTTP 服务。
+
+### 应用的两个入口
+
+应用的登录页上：自己画的「用 Google 登录」按钮（以后加别的上游 = 多配一项），旁边是「用户名或邮箱 + 口令」的表单
+和「注册」「忘记口令」。这是两条互不相干的路，背后是两个互相独立、互不引用的包；应用可以只用一个，也可以并排用。
+
+**两种账号不互通**：第三方账号没有口令（谁都不能给它设，管理员也不能），本地账号不能绑上游；同一个邮箱可以在两边各有
+一个账号，不合并、不互相找。两种账号放一张用户表时，交给本地注册入口的读取只看本地账号
+（`localaccounttest.RunLocalView` 核对），交给第三方登录入口的 `account.Store` 只看第三方账号；注销各走各的入口。
+
+**第三方登录**（`pkg/idp/sociallogin`）：`sociallogin.NewSocialLogin(cfg)` 装配；`Register` 挂上出发与回调两个端点，
+`StartURL` 给按钮的地址，在上游登记的回调地址是 `<PublicURL><Mount>/federation/<上游名>/callback`。库核对回调
+（state 绑定浏览器、PKCE、nonce、验 id_token），第一次登录自动建号（准不准由 `Policy.Admit` 定，不准时什么都不建；
+也可以先建后审），每次登录按上游刷新邮箱、名字、头像；成功交给 `AfterSignIn`（应用建自己的会话），失败交给 `Failed`
+（原因码）。注销：`DeleteAccount`（要「刚登录过」，默认 10 分钟）、`AdminDeleteAccount`。不签发令牌、不保存登录状态。
+
+**本地注册**（`pkg/idp/localaccount`）：应用自己的账号（用户名、邮箱、口令）的注册、认证、找回、会话与管理，只给 Go 门面
+（`localaccount.NewAccounts` → `SignIn`、`StepUp`、`Registration`、`Recovery`、`Password`、`Identifiers`、`Methods`、
+`Sessions`、`Deletion`、`Admin`）与应用要实现的小接口，不给页面与 HTTP 处理器。用户模型（表、编号、角色、状态）归应用，
+库只看 `account.User` 的几个字段。本模块不认识上游身份。
+
+登录与近期认证是流程：每一步说下一步能做什么（只开口令、没有待办时一次调用就走完）。口令新哈希用 argon2id、
+存量 bcrypt 登录时就地升级；内置常用口令表；失败按账号与来源两维计数；各种码只存 HMAC、一次性；
+管理员不替别人定口令（发一次性的设定码，本人凭码自己设）；注销是一个编排（停用 → 清库里的数据 → 删用户 → 应用的业务数据）。
+短期状态（流程、计数、码、会话、吊销纪元）每一样单独选后端：内存、SQL（SQLite、MySQL / TiDB）、Redis（单独的模块，Redis 7 起）。
+
+示例：`pkg/idp/examples/signinapp`（两个入口并排的页面应用：一张用户表放两种账号、两个适配层各看各的那一种、
+各自注销；经 HTTP 的黑盒测试，第三方登录走假上游）；`pkg/idp/examples/localapp`（只用本地注册入口的 JSON 接口应用）。
+`pkg/idp/examples/embedapp` 是内置签发形（已弃用）的测试宿主，不是给应用照抄的示例（OIDC 黑盒套件对它跑一遍）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
 akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
@@ -181,11 +218,11 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `GET /.well-known/openid-configuration` | 发现文档 |
 | `GET /.well-known/oauth-authorization-server` | 同一份元数据（RFC 8414 的地址） |
 | `GET /jwks` | 在用公钥集（下游验签用） |
-| `GET /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权） |
+| `GET /authorize`、`POST /authorize` | 授权入口（code + PKCE；带 `resource` 时是给某个应用接口的授权；带 `id_token_hint` 时回来的不是同一个人就不签） |
 | `POST /token` | 令牌端点（`authorization_code` / `refresh_token`） |
 | `GET`、`POST /userinfo` | 用 access_token 换用户资料 |
 | `GET`、`POST /end_session` | RP 发起的登出：只负责把人送回登记过的地址；不回跳时显示已登出页（按 `ui_locales` 挑语言） |
-| `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009） |
+| `POST /revoke` | 客户端作废自己的 refresh token（RFC 7009）；交来的是自己的访问令牌时回 `unsupported_token_type`（收不回，到期为止） |
 | `GET /federation/{provider}/start`、`/callback` | 上游联邦往返 |
 | `GET`、`POST /consent` | 同意页 |
 | `GET /account/authorized-apps`、`POST …/revoke` | 已授权的应用：查看与撤销 |
@@ -210,11 +247,12 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_OPERATOR_NAME` | 部署者的名称，显示在登录页、说明页与隐私页上 | 不配 = 页面不指名 |
 | `AKASHA_OPERATOR_CONTACT_EMAIL` | 隐私页上「查询、更正、删除账号信息」的联系邮箱（必须正好是一个地址） | 不配 = 隐私页不显示那一句 |
 | `AKASHA_SIGNING_KEY_PATH` | 签名私钥（PEM） | `./signing-key.pem` |
-| `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted` | `database` |
+| `AKASHA_PUBLIC_KEY_SOURCE` | 在用公钥集以哪里为准：`database` / `compare` / `mounted`。以数据库为准时，当前私钥的公钥在库里已停用就拒绝启动 | `database` |
 | `AKASHA_ADDITIONAL_PUBLIC_KEYS_FILE` | 附加公钥文件：除当前私钥的公钥之外还要公布并认可的公钥（轮换的上一把或下一把） | 不配 = 没有 |
 | `AKASHA_FEDERATION_TTL` | 一次上游往返的有效期 | `10m` |
-| `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期 | `10m` / `1h` / `720h` / `60s` |
+| `AKASHA_ID_TOKEN_TTL` / `_ACCESS_TOKEN_TTL` / `_REFRESH_TTL` / `_AUTH_CODE_TTL` | 各种令牌与授权码的有效期：都不短于 1 秒，授权码最长 10 分钟，访问令牌最长 24 小时，超出拒绝启动 | `10m` / `1h` / `720h` / `60s` |
 | `AKASHA_REFRESH_MAX_LIFETIME` | 一条 refresh 链从第一次签发起的总寿命 | `2160h` |
+| `AKASHA_REFRESH_REUSE_GRACE` | 续期的重用宽限：刚换掉的 refresh 在这段时间内又来，交回已经发过的同一张，不当重放（`1s`–`1m`） | `0s` = 不开 |
 | `AKASHA_RATE_LIMIT_ENABLED` | 应用内限流的总开关 | `true` |
 | `AKASHA_RATE_LIMIT_MAX_KEYS` | 每一类限流表最多记多少个键 | `10000` |
 | `AKASHA_RATE_LIMIT_{TOKEN,CLIENT,USERINFO,PUBLIC,BROWSER}_{RATE,BURST}` | 各类端点的每秒平均放行数与突发上限（每个实例各算各的） | 见 `.env.example` |
@@ -222,24 +260,36 @@ curl -s localhost:9100/.well-known/openid-configuration | jq
 | `AKASHA_DB_LOG_LEVEL` | 数据库日志级别：`silent` / `error` / `warn` / `info` | `warn` |
 | `OTEL_*` | 追踪按 OpenTelemetry 的标准环境变量配置；没配导出端点时不启用 | 不启用 |
 
+换签名私钥（公钥集以数据库为准时）按这个次序：
+
+1. 给**所有部署的所有实例**换上新私钥并重启。新公钥启动时自动登记，别的实例 30 秒内公布它。
+2. 再停用旧的那一把（给 `signing_keys` 里它那一行写 `retired_at`）。平时等它签的令牌都过期；私钥泄漏时第 1 步做完就停用。
+
+停用只对已经换过私钥的实例生效：还拿着旧私钥的实例会继续公布它、继续用它签（日志 `event=keyset.rejected`），重启时才拒绝启动。所以私钥泄漏时也要先换私钥，只停用公钥止不住；漏换一处，那一处签的令牌照样有效。
+
 ## 测试
 
 ```bash
 go test -short ./...                 # 只跑不需要数据库的测试
 AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 (cd pkg/idp && go test -race -count=1 ./...)           # 嵌套模块单独跑 (身份内核库, 不需要数据库)
-(cd pkg/idp/examples && go test -race -count=1 ./...)  # 不发布的嵌套模块: 示例内置应用、sqlstore 在 SQLite 上的契约测试
+(cd pkg/idp/examples && IDP_TEST_MYSQL_DSN="..." IDP_TEST_TIDB_DSN="..." go test -race -count=1 ./...)
+                                                       # 不发布的嵌套模块: 示例应用、两个 sqlstore 在 SQLite、MySQL 8、TiDB 上的契约测试
+(cd pkg/idp/localaccount/redisstore && IDP_TEST_REDIS_ADDR="..." go test -race -count=1 ./...)  # 单独的模块: Redis 上的契约测试
 (cd pkg/oidcrp && go test -race -count=1 ./...)        # 嵌套模块单独跑
 ```
 
 - 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
 - HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
   （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它，
-  `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着示例内置应用（SQLite 上的 `sqlstore`、
-  应用自己的用户模型）跑它。
-- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQLite 驱动只在它的依赖里。
-- `AKASHA_TEST_DB_DSN` 指向一个已执行过迁移的库（MySQL 协议；流水线里用 TiDB）。测试只动自己带标记的行；
-  表结构迁移的测试另建名字以 `akasha_scratch_` 开头的临时库，结束时删掉，所以这个账号要有建库、删库的权限。
+  `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着内置签发形的测试宿主（SQLite 上的 `sqlstore`、
+  应用自己的用户模型）跑它。`pkg/idp/examples/signinapp` 的黑盒测试经 HTTP 走一遍两个入口并排的各条路（含两种账号
+  不互通、各自注销），`pkg/idp/examples/localapp` 的走一遍本地账号的各个流程。
+- `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQL 驱动只在它的依赖里。
+  它的带库测试与 Redis 的测试同一个规矩：没配连接就失败，只有 `-short` 才跳过；MySQL / TiDB 上每次测试另建
+  `akasha_scratch_` 开头的临时库，结束时删掉。
+- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB）。连接串里的那个库不读也不写：测试都在自己新建的、
+  名字以 `akasha_scratch_` 开头的临时库里跑（表结构由程序里的迁移建出），结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。
   有意改了页面之后用 `(cd pkg/idp && AKASHA_UPDATE_GOLDEN=1 go test ./<包> -run TestPages_基准)` 重写，再看 `git diff`。

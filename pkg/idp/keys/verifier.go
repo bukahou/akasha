@@ -22,6 +22,9 @@ type Verifier struct {
 
 // NewVerifier 用当前公钥与在用公钥集构造验签方。装配见 Open。
 func NewVerifier(current *rsa.PublicKey, keySet *ActiveKeySet) (*Verifier, error) {
+	if current == nil || current.N == nil {
+		return nil, errNoPublicKey
+	}
 	kid, _, err := fingerprint(current)
 	if err != nil {
 		return nil, err
@@ -34,7 +37,8 @@ func NewVerifier(current *rsa.PublicKey, keySet *ActiveKeySet) (*Verifier, error
 // 固定的校验: 算法只认 RS256; exp 必须存在且未过期 (不带 exp 的令牌不能被当成永不过期)。
 // 其余随用途而定的校验 (iss、aud 等) 由调用方经 opts 指定。返回的令牌含头部与 claims。
 //
-// ctx 约束按 kid 刷新在用公钥集的那次查询 (只在遇到没见过的 kid 时才可能发生)。
+// 没见过的 kid 会触发一次刷新在用公钥集, ctx 管这次调用最多等它多久。返回的错误分两种: 含 ErrVerificationUnavailable 的
+// 是这边暂时验不了 (公钥集没取到最新的), 其余都是令牌不对。
 func (v *Verifier) VerifyToken(ctx context.Context, tokenStr string, opts ...jwt.ParserOption) (*jwt.Token, error) {
 	base := []jwt.ParserOption{
 		jwt.WithValidMethods(signedAlgorithms),

@@ -76,7 +76,7 @@ func (consentedBefore) Granted(context.Context, account.UserID, string, string, 
 	return true, nil
 }
 
-func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, account.UserID) error {
+func (consentedBefore) Ask(http.ResponseWriter, *http.Request, string, account.UserID, time.Time) error {
 	return errors.New("同意过的授权不该再去同意页")
 }
 
@@ -418,8 +418,8 @@ func TestResourceFlow_范围(t *testing.T) {
 		t.Errorf("不带 scope: 响应 scope = %v, 期望全部", all.Scope)
 	}
 	bare := exchange(resBare, "openid anything")
-	if bare.Scope != nil {
-		t.Errorf("没登记范围的资源: 响应带了 scope = %q", *bare.Scope)
+	if bare.Scope == nil || *bare.Scope != "" {
+		t.Errorf("没登记范围的资源: 响应的 scope = %v, 期望写出空串", bare.Scope)
 	}
 	c := verifiedClaims(t, bare.AccessToken)
 	if _, ok := c["scope"]; ok {

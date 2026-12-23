@@ -121,7 +121,7 @@ func locationOf(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
 	return u
 }
 
-// TestCallback_UpstreamCancel ⭐ 用户取消 → 回登录页且【保住 next】; 状态 cookie 不动。
+// TestCallback_UpstreamCancel ⭐ 用户取消 → 回登录页且【保住 next】; 状态 cookie 清掉。
 func TestCallback_UpstreamCancel(t *testing.T) {
 	f := newFedFixture(t, nil)
 
@@ -141,9 +141,8 @@ func TestCallback_UpstreamCancel(t *testing.T) {
 	if len(f.spy.completed) != 0 {
 		t.Error("取消却调用了 Complete —— 未认证的人拿到了授权码")
 	}
-	// 取消不消费状态: cookie 留着自然过期 (与 pkg/idp/rp 的 Flow 同一种做法)
-	if n := len(w.Result().Cookies()); n != 0 {
-		t.Errorf("取消时写了 %d 个 cookie, 期望不动状态 cookie", n)
+	if ck := w.Result().Cookies(); len(ck) != 1 || ck[0].MaxAge >= 0 {
+		t.Errorf("取消之后写的 cookie %v, 期望只有一条: 清掉往返状态", ck)
 	}
 }
 

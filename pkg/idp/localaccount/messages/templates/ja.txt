@@ -1,0 +1,224 @@
+{{/* ローカルアカウントモジュールのメールテンプレート: 日本語。段の名前は zh-CN.txt / en.txt と同じ (書き方は Catalog の説明を参照)。 */}}
+
+{{- define "service"}}{{with .Operator.Name}}[{{.}}] {{end}}{{end}}
+
+{{- define "duration"}}{{if ge (hours .) 1}}{{hours .}} 時間{{else}}{{minutes .}} 分{{end}}{{end}}
+
+{{- define "validity"}}{{template "duration" .ValidFor}}{{end}}
+
+{{- define "signature"}}—— {{with .Operator.Name}}{{.}}{{else}}アカウントサービス{{end}}{{end}}
+
+{{- define "ignore"}}お心当たりがない場合は、このメールを無視してください。{{end}}
+
+{{- define "not_you"}}お心当たりがない場合は、{{- if .Support}}すぐに {{.Support}} からお問い合わせください{{else if .Operator.ContactEmail}}すぐに {{.Operator.ContactEmail}} までご連絡ください{{else}}すぐにこのサービスの管理者にご連絡ください{{end}}。{{end}}
+
+{{- define "code"}}    {{.Code}}
+
+有効期限は {{template "validity" .}}で、一度だけ使えます。{{end}}
+
+{{- define "code.register.subject"}}{{template "service" .}}登録の確認コード{{end}}
+{{- define "code.register.text"}}
+このメールアドレスでアカウントを登録しようとしています。確認コードは次のとおりです。
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.recover_password.subject"}}{{template "service" .}}パスワード再設定の確認コード{{end}}
+{{- define "code.recover_password.text"}}
+このメールアドレスのアカウントについて、パスワードの再設定が申請されました。
+{{- if .Link}}次のどちらかの方法で再設定してください。
+
+このリンクを開いて、新しいパスワードを設定する：
+
+    {{.Link}}
+
+リンクの有効期限は {{template "duration" .LinkValidFor}}で、一度だけ使えます。パスワードを変更すると無効になります。
+
+または、再設定を申請した画面でこの確認コードを入力する：
+{{- else}}確認コードは次のとおりです。
+{{- end}}
+
+{{template "code" .}}
+
+申請した覚えがない場合は、このメールを無視してください。パスワードは変わりません。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.change_email.subject"}}{{template "service" .}}メールアドレスの確認{{end}}
+{{- define "code.change_email.text"}}
+このメールアドレスがご本人のものであることを、次の確認コードで確かめてください。
+
+{{template "code" .}}
+
+{{template "ignore" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.setup_password.subject"}}{{template "service" .}}パスワードの設定{{end}}
+{{- define "code.setup_password.text"}}
+次の設定コードで、アカウントのパスワードを設定してください。
+
+{{template "code" .}}
+
+{{with .Identifier}}パスワードの設定時に入力するログイン名：{{.}}
+
+{{end}}このメールに心当たりがない場合は、このサービスの管理者にご連絡ください。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_identity.subject"}}{{template "service" .}}ご本人の確認{{end}}
+{{- define "code.confirm_identity.text"}}
+本人確認が必要な操作を行おうとしています。確認コードは次のとおりです。
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.confirm_email_change.subject"}}{{template "service" .}}メールアドレスの変更の確認{{end}}
+{{- define "code.confirm_email_change.text"}}
+アカウントのメールアドレスを別のアドレスに変更しようとしています。変更を確認するコードは次のとおりです。
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "code.sign_in.subject"}}{{template "service" .}}ログインの確認コード{{end}}
+{{- define "code.sign_in.text"}}
+次の確認コードでログインしてください。
+
+{{template "code" .}}
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.existing_account.subject"}}{{template "service" .}}あなたのメールアドレスで登録が試みられました{{end}}
+{{- define "notice.existing_account.text"}}
+このメールアドレスで新しいアカウントの登録が試みられました。このアドレスはすでにアカウントに使われているため、新しいアカウントは作成されていません。
+
+ご本人の場合は、そのままログインしてください。パスワードを忘れた場合は「パスワードを忘れた」から再設定できます。お心当たりがない場合は、このメールを無視してください。
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.email_changed.subject"}}{{template "service" .}}メールアドレスが変更されました{{end}}
+{{- define "notice.email_changed.text"}}
+アカウントのメールアドレスが {{.NewAddress}} に変更されました。今後のお知らせは新しいアドレスに届きます。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_changed.subject"}}{{template "service" .}}パスワードが変更されました{{end}}
+{{- define "notice.password_changed.text"}}
+アカウントのパスワードが変更されました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.password_set.subject"}}{{template "service" .}}パスワードが設定されました{{end}}
+{{- define "notice.password_set.text"}}
+アカウントにパスワードが設定されました。今後はパスワードでもログインできます。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_completed.subject"}}{{template "service" .}}パスワードが再設定されました{{end}}
+{{- define "notice.recovery_completed.text"}}
+「パスワードを忘れた」からアカウントのパスワードが再設定されました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.setup_issued.subject"}}{{template "service" .}}管理者がパスワードの再設定を開始しました{{end}}
+{{- define "notice.setup_issued.text"}}
+管理者があなたのアカウントのパスワード再設定を開始しました。設定コードが別途届きます (または管理者から渡されます)。それを使って新しいパスワードを設定してください。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.account_deleted.subject"}}{{template "service" .}}アカウントが削除されました{{end}}
+{{- define "notice.account_deleted.text"}}
+アカウントは削除されました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_enabled.subject"}}{{template "service" .}}2 段階認証がオンになりました{{end}}
+{{- define "notice.second_factor_enabled.text"}}
+アカウントの 2 段階認証がオンになりました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_disabled.subject"}}{{template "service" .}}2 段階認証がオフになりました{{end}}
+{{- define "notice.second_factor_disabled.text"}}
+アカウントの 2 段階認証がオフになりました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.second_factor_reset.subject"}}{{template "service" .}}管理者が 2 段階認証をリセットしました{{end}}
+{{- define "notice.second_factor_reset.text"}}
+管理者がアカウントの 2 段階認証をリセットしました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.recovery_codes_regenerated.subject"}}{{template "service" .}}リカバリーコードが再発行されました{{end}}
+{{- define "notice.recovery_codes_regenerated.text"}}
+アカウントのリカバリーコードが再発行されました。以前のリカバリーコードはすべて使えなくなります。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_added.subject"}}{{template "service" .}}新しいパスキーが登録されました{{end}}
+{{- define "notice.passkey_added.text"}}
+アカウントに新しいパスキーが登録されました。今後はそれでもログインできます。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}
+
+{{- define "notice.passkey_removed.subject"}}{{template "service" .}}パスキーが削除されました{{end}}
+{{- define "notice.passkey_removed.text"}}
+アカウントからパスキーが削除されました。
+
+{{template "not_you" .}}
+
+{{template "signature" .}}
+{{end}}

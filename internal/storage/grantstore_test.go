@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func seedFixture(t *testing.T, db *gorm.DB, repo *storage.GrantStore) (code stri
 	for i := range 2 {
 		rt := fmt.Sprintf("%s-refresh-%d", tag, i)
 		refreshes = append(refreshes, rt)
-		if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
+		if err := optest.SeedRefresh(context.Background(), repo, &op.RefreshToken{
 			TokenHash: op.HashOpaque(rt), FamilyID: familyID, UserID: "1",
 			ClientID: tag, Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 		}); err != nil {
@@ -111,7 +112,7 @@ func TestRevokeFamily_EmptyIDIsNoop(t *testing.T) {
 
 	// 脏数据: family_id 为空的 refresh
 	orphanTag := tag + "-orphan"
-	if err := repo.InsertRefresh(context.Background(), &op.RefreshToken{
+	if err := optest.SeedRefresh(context.Background(), repo, &op.RefreshToken{
 		TokenHash: op.HashOpaque(orphanTag), FamilyID: "", UserID: "1",
 		ClientID: orphanTag, Scope: "openid", ExpiresAt: time.Now().Add(24 * time.Hour),
 	}); err != nil {
@@ -145,7 +146,7 @@ func TestRepository_旧版本写的行没有资源(t *testing.T) {
 		op.HashOpaque(code), tag, time.Now().Add(time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	ac, err := op.NewGrants(repo).ConsumeCode(ctx, code, optest.AcceptCode)
+	ac, err := optest.NewStore(repo).ConsumeCode(ctx, code, optest.AcceptCode)
 	if err != nil || ac.Resource != "" {
 		t.Fatalf("NULL 资源的授权码: %v, 资源 = %q", err, optest.ResourceOf(ac))
 	}
@@ -154,7 +155,7 @@ func TestRepository_旧版本写的行没有资源(t *testing.T) {
 		op.HashOpaque(token), tag, time.Now().Add(time.Hour), time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	rt, err := op.NewGrants(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh)
+	rt, err := optest.NewStore(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh)
 	if err != nil || rt.Resource != "" {
 		t.Fatalf("NULL 资源的 refresh: %v, %+v", err, rt)
 	}
@@ -186,12 +187,12 @@ func TestRepository_撤销同意也作废旧版本写的行(t *testing.T) {
 	if n, err := repo.ExpireGrant(ctx, "7", tag, "", time.Now()); err != nil || n != 1 {
 		t.Fatalf("按空资源撤销: %d 条 (%v), 期望 1", n, err)
 	}
-	if _, err := op.NewGrants(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); err != op.ErrRefreshInvalid {
+	if _, err := optest.NewStore(repo).ConsumeRefresh(ctx, token, optest.AcceptRefresh); !errors.Is(err, op.ErrRefreshInvalid) {
 		t.Errorf("作废后再用: %v", err)
 	}
 }
 
-// TestRepository_撤销后的行由清理任务删掉 撤销 (让它立即过期) 的行照常在保留期后被清理。
+// TestRepository_撤销后的行由清理任务删掉 撤销 (让它立即过期) 的行照常在这条链的保留期后被清理。
 // 清理按时间删整张表, 所以在本测试独占的临时库里跑。
 func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 	db := storagetest.OpenMigratedScratchDatabase(t)
@@ -201,19 +202,21 @@ func TestRepository_撤销后的行由清理任务删掉(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now()
 	for _, name := range []string{"revoked", "kept"} {
-		if err := repo.InsertRefresh(ctx, &op.RefreshToken{
+		if err := optest.SeedRefresh(ctx, repo, &op.RefreshToken{
 			TokenHash: op.HashOpaque(tag + name), FamilyID: tag + name, UserID: "7", ClientID: tag,
 			ExpiresAt: time.Now().Add(30 * 24 * time.Hour), FamilyStartedAt: &started, Resource: map[string]string{"revoked": "https://api.example.test/mcp", "kept": ""}[name],
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// 撤销的时刻放在保留期之前, 清理用真实的「现在」
-	if n, err := repo.ExpireGrant(ctx, "7", tag, "https://api.example.test/mcp", time.Now().Add(-op.RefreshRetention-time.Hour)); err != nil || n != 1 {
+	if n, err := repo.ExpireGrant(ctx, "7", tag, "https://api.example.test/mcp", time.Now()); err != nil || n != 1 {
 		t.Fatalf("撤销: %d (%v)", n, err)
 	}
-	now := time.Now()
-	if _, _, err := repo.PurgeExpired(ctx, now.Add(-op.AuthCodeRetention), now.Add(-op.RefreshRetention)); err != nil {
+	// 撤销掉的那一条链在保留期结束之后, 没撤销的那一条的起点晚一小时
+	if err := db.Model(&storage.RefreshTokenRow{}).Where("family_id = ?", tag+"kept").Update("family_started_at", started.Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.PurgeExpired(ctx, op.PurgeCutoffs{RefreshFamiliesStarted: started.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	var left []string

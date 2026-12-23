@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +75,42 @@ func runConsents(t *testing.T, newEnv NewEnv) {
 		}
 		if got, _ := s.ActiveFor(ctx, user, tag+"-a", a.Resource); len(got) != 1 || got[0].ID != c.ID {
 			t.Errorf("再次同意后有效的 = %+v", got)
+		}
+	})
+
+	t.Run("同时撤销几次: 每一行恰好由一次撤销交回, 不多记也不漏", func(t *testing.T) {
+		for round := range 8 {
+			e := newEnv(t)
+			want := map[int64]bool{}
+			for i := range 3 {
+				rec := consentRecord(e.Tag, e.Users[0], at.Add(time.Duration(i)*time.Second))
+				if err := e.Records.Insert(ctx, rec); err != nil {
+					t.Fatal(err)
+				}
+				want[rec.ID] = true
+			}
+			var mu sync.Mutex
+			got := map[int64]int{}
+			_, errs := race(func() (bool, error) {
+				ids, err := e.Records.RevokeActive(ctx, e.Users[0], e.Tag, "", at.Add(time.Hour))
+				mu.Lock()
+				defer mu.Unlock()
+				for _, id := range ids {
+					got[id]++
+				}
+				return len(ids) > 0, err
+			})
+			if len(errs) != 0 {
+				t.Fatalf("第 %d 轮: %v", round, errs)
+			}
+			for id := range want {
+				if got[id] != 1 {
+					t.Errorf("第 %d 轮: 行 %d 被交回 %d 次, 期望 1 —— 留痕里同一条撤销记了几遍, 或漏记了", round, id, got[id])
+				}
+			}
+			if len(got) != len(want) {
+				t.Errorf("第 %d 轮: 交回了 %d 行, 期望 %d", round, len(got), len(want))
+			}
 		}
 	})
 

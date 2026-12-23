@@ -75,7 +75,8 @@ func TestStateKeeper_TamperedPayload(t *testing.T) {
 
 	// 把 next 改成钓鱼站, 签名照抄
 	payload, sig, _ := strings.Cut(orig.Value, ".")
-	tampered := payload[:len(payload)-4] + "AAAA" + "." + sig
+	// 改内容的第一个字符 (每一位都是数据; 改末尾几个字符可能只动了多余的位, 或恰好与原来相同)
+	tampered := map[bool]string{true: "B", false: "A"}[payload[0] == 'A'] + payload[1:] + "." + sig
 
 	r := httptest.NewRequest(http.MethodGet, "/cb/callback", nil)
 	r.AddCookie(&http.Cookie{Name: orig.Name, Value: tampered})
