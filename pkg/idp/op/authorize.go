@@ -70,7 +70,12 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 			"the authorization request cannot be resumed after sign-in; percent-encode characters such as backslash"))
 		return
 	}
-	http.Redirect(w, r, h.login.Resume(next), http.StatusFound)
+	location, err := h.parkedLocation(r.Context(), next)
+	if err != nil {
+		h.returnError(w, r, a, fmt.Errorf("存停车的请求失败: %w", err))
+		return
+	}
+	http.Redirect(w, r, location, http.StatusFound)
 }
 
 // MaxAuthorizeQueryLength /authorize 查询串的长度上限 (字节); 表单提交的, 按写成查询串之后的长度算。
@@ -407,6 +412,9 @@ type authorization struct {
 // validateAuthorizeRequest 解析并校验 authorize 参数 + client 注册状态 + 回调白名单 + 资源登记。
 // authorize 入口与 CompleteAuthorize 共用它, 保证"进来时"和"发 code 前"用的是同一套判据。
 func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*authorization, error) {
+	if err := h.checkOnlyResource(q); err != nil {
+		return nil, err
+	}
 	req, err := ParseAuthorizeRequest(q)
 	if err != nil {
 		return nil, err
@@ -439,6 +447,9 @@ func (h *Handler) validateAuthorizeRequest(ctx context.Context, q url.Values) (*
 		}
 		req.Scope = res.GrantScope(req.Scope)
 		a.res = res
+	}
+	if h.onlyResource != nil {
+		return a, nil // 不签 id_token, 也就没有 id_token_hint 说的人
 	}
 	if a.hintSub, err = h.hintedSubject(ctx, req); err != nil {
 		return nil, err

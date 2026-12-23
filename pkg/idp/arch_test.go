@@ -37,7 +37,7 @@ var declaredDeps = map[string][]string{
 	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
 	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造。
 	// 另有两个只用标准库的: database/sql 实现共用的死锁重试 (internal/deadlock)、签发与本地账号共用的续期重用宽限
-	// (internal/refreshreuse)
+	// (internal/refreshreuse); 以及交给应用保管的签名句柄 (internal/sealed, 另用 HKDF)
 	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
@@ -100,6 +100,11 @@ var declaredDeps = map[string][]string{
 	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,
 	// 后台任务的看守与就绪检查项的类型在 internal (与 Engine 共用), 注销的事件经 audit 通知 (引用闭包另见 entries_arch_test.go)
 	"sociallogin": {"account", "audit", "federation", "internal", "rp"},
+
+	// MCP 入口 (应用给自己的接口签访问令牌, 自己核对; 不引用入口包与另外两个入口, 见 entries_arch_test.go): 协议核心、同意记录、
+	// 按网址认程序、资源登记与存储接口都用现成的; federation 只用对外根地址与路径前缀的判据; 后台任务的看守、就绪检查项与
+	// 签名的句柄在 internal
+	"mcpaccess": {"account", "audit", "client", "clientmeta", "consent", "federation", "internal", "op", "resource", "store"},
 }
 
 // modulePath 本模块的路径。

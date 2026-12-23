@@ -142,6 +142,9 @@ type AuthorizedApp struct {
 // 只占一项, 顺序按最早出现的那条同意记录。名字经 lookup 取。
 func (g *Gate) AuthorizedApps(ctx context.Context, lookup Lookup, userID account.UserID) ([]AuthorizedApp, error) {
 	recs, err := g.store.ListActive(ctx, userID)
+	if err == nil {
+		recs, err = g.inForce(ctx, userID, recs)
+	}
 	if err != nil {
 		return nil, err
 	}

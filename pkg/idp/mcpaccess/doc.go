@@ -1,0 +1,72 @@
+// Package mcpaccess MCP 入口: 让外部程序 (Claude 这类 MCP 客户端) 代表用户调应用自己的 MCP 地址。应用自己签访问令牌、自己核对,
+// 不依赖任何外部的授权服务器。用户在应用自己的登录页登录, 在应用自己画的页面上点允许。
+//
+// 它不做: 给别的应用登录 (没有 id_token)、调别的应用的令牌、程序自助登记、不经过用户的机器账号、MCP 协议本身。
+//
+// # 装配
+//
+//	trusted, err := clientmeta.ParseTrustedPrefixes([]string{"https://client.example.com/oauth/"}) // 信任哪些程序
+//	access, err := mcpaccess.NewMCPAccess(mcpaccess.Config{
+//		Issuer: "https://app.example.com",
+//		Mount:  "/connect",
+//		Server: mcpaccess.Server{
+//			URL:           "https://app.example.com/mcp", // 用户在程序里填的地址, 逐字
+//			Name:          "示例应用",
+//			Scopes:        []resource.Scope{{Name: "read", Description: …}, {Name: "write", Description: …}},
+//			InitialScopes: []string{"read"},              // 第一次连接给哪几种; 用到更多时再问一次
+//		},
+//		Secret:          secret,   // 至少 32 字节的随机值, 只给它用
+//		TrustedPrograms: trusted,  // 零值 = 一个都不信
+//		Accounts:        accounts, // 一个方法: 这个编号的账号现在能不能用
+//		Records:         records,  // sqlstore.NewMCPRecords(db, 方言); 建表步骤是 sqlstore.ComponentMCPAccess
+//		RequestPage:     func(handle string) string { return "/connect/confirm?request=" + url.QueryEscape(handle) },
+//	})
+//	access.Register(mux) // <Mount>/authorize、/token、/revoke 与 /.well-known/oauth-authorization-server
+//	go access.Run(ctx)   // 清理过期的记录
+//
+// NewMCPAccess 不访问网络、不读写存储。签发方的 /.well-known/ 要能路由到应用; 前端与后端分开部署的要单独加一条规则。
+//
+// # 两个页面 (应用自己画)
+//
+// 允许页 (RequestPage 指的那一页): 没登录就先去登录, 登录完带着原来的地址回来 —— 句柄很短, 放得进第三方登录的往返状态。
+// 然后后端调 ContinueRequest(句柄, 当前账号): 给了 RedirectURL 就把浏览器送过去; 给了 Prompt 就显示 ——
+//
+//   - 哪个程序: Program.Name (网址的主机名) 放在最显眼处; ClaimedName 是它自称的, 要标明「未核实」
+//   - 用的是哪个账号 (应用自己知道), 让用户看清楚没有点错账号
+//   - 要哪几种权限: Scopes 与说明
+//   - LocalRedirect 为 true 时多一句提醒: 只有刚刚是自己在电脑上发起的才点允许
+//
+// 用户点了之后, 表单把 Ticket 原样交回, 后端调 Allow 或 Deny, 再把浏览器送去返回的地址。句柄或凭证过期 (ErrInvalidHandle)
+// 时请用户回到程序里重新连接; ErrPromptChanged 时用 Handle 再调一次 ContinueRequest。
+//
+// 「已连接的程序」页: Connections 列出、Disconnect 断开。LastUsedAt 精确到访问令牌的时长 (默认 1 小时) 左右。
+//
+// # 应用自己要做好的
+//
+//   - 认出当前账号: ContinueRequest、Allow、Deny、Connections、Disconnect 相信交来的用户编号就是现在登录的那个人
+//   - 挡住跨站请求 (允许、拒绝、断开三个表单都要防), 三个都只收 POST
+//   - 允许页不许被嵌进别的网站 (Content-Security-Policy: frame-ancestors 'none')。这一页的 CSP 不要带 form-action:
+//     提交之后跳去程序的回调地址, 会被它拦下
+//   - 用户改口令、找回口令成功之后调 DisconnectAll。借着旧口令连上来的程序, 光改口令赶不走; 库查不出应用漏没漏这一步
+//   - 注销时先停用账号, 再调 EraseUser; 停用账号不用另外通知, 每次核对都会问 Accounts
+//   - 按来源限流: 授权端点每次写一行库, 令牌端点每次查库。每个来源每分钟几十次够用
+//   - 账号编号不能重复: 两种账号分开放两张表的, 先变成不重复的编号 (见 Accounts)
+//
+// # 令牌
+//
+// 访问令牌是一串随机数, 库里只存它的哈希, 每次调用都查库 (Authenticate)。所以断开、停用、撤销下一次调用就生效。核对要放在
+// 连得到这个库的进程里。续期默认有 10 秒的重用宽限 (Lifetimes.RefreshReuse); 宽限之外, 用过的那一张又出现就整组作废。
+//
+// 点一次允许默认最长管 90 天, 30 天没用就失效 (Lifetimes); 失效之后程序再来连接, 用户要重新点允许。
+//
+// # 哪些程序能来
+//
+// 程序的 client_id 是一个网址, 上面放着它的说明文件 (名字、回调地址)。只认落在 TrustedPrograms 下的; 从里面删掉一个前缀,
+// 它下面的程序立即不能用。取说明文件只在有人来连接时, 已经连着的续期不去取: 对方的网站打不开, 不影响它们。
+// 取到的文件写的是别的网址时, 签给它的令牌全部作废。
+//
+// # 与另外两个入口的关系
+//
+// 与第三方登录 (sociallogin)、本地注册 (localaccount) 互相独立、互不引用: 用哪一种登录、两种都用都行, 它只问 Accounts
+// 「这个编号的账号现在能不能用」。
+package mcpaccess

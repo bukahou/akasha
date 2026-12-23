@@ -1,18 +1,11 @@
 package idp
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io"
-	"strings"
 	"time"
 
-	"golang.org/x/crypto/hkdf"
-
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/internal/sealed"
 )
 
 // # 内置形交给应用的两种句柄
@@ -64,14 +57,7 @@ func newHandleSealer(secret string, requestTTL time.Duration) *handleSealer {
 	}
 }
 
-func deriveKey(secret, info string) []byte {
-	key := make([]byte, 32)
-	// HKDF 的输出长度远低于上限, 读不满只可能是实现错误
-	if _, err := io.ReadFull(hkdf.New(sha256.New, []byte(secret), nil, []byte(info)), key); err != nil {
-		panic("派生句柄密钥失败: " + err.Error())
-	}
-	return key
-}
+func deriveKey(secret, info string) []byte { return sealed.DeriveKey(secret, info) }
 
 // handleBody 句柄的内容。
 type handleBody struct {
@@ -116,30 +102,13 @@ func (s *handleSealer) openConsent(ticket string, userID account.UserID) (next, 
 	return b.Next, b.Scope, time.Unix(b.Parked, 0), nil
 }
 
-// seal base64url(内容) "." base64url(HMAC(key, bound \0 内容的 base64url))。
 func (s *handleSealer) seal(key []byte, bound string, body handleBody) string {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		// 只有字符串与整数, 编码不会失败
-		panic("编码句柄失败: " + err.Error())
-	}
-	payload := base64.RawURLEncoding.EncodeToString(raw)
-	return payload + "." + base64.RawURLEncoding.EncodeToString(mac(key, bound, payload))
+	return sealed.Seal(key, bound, body)
 }
 
 func (s *handleSealer) open(key []byte, bound, handle string, ttl time.Duration) (handleBody, error) {
 	var b handleBody
-	payload, sig, ok := strings.Cut(handle, ".")
-	if !ok {
-		return b, ErrInvalidHandle
-	}
-	// 严格解码: 末位多余的比特不为零的写法不认, 一个句柄只有一种写法
-	got, err := strictBase64.DecodeString(sig)
-	if err != nil || !hmac.Equal(got, mac(key, bound, payload)) {
-		return b, ErrInvalidHandle
-	}
-	raw, err := strictBase64.DecodeString(payload)
-	if err != nil || json.Unmarshal(raw, &b) != nil || b.Next == "" {
+	if !sealed.Open(key, bound, handle, &b) || b.Next == "" {
 		return b, ErrInvalidHandle
 	}
 	issued := time.Unix(b.At, 0)
@@ -147,14 +116,4 @@ func (s *handleSealer) open(key []byte, bound, handle string, ttl time.Duration)
 		return b, ErrInvalidHandle
 	}
 	return b, nil
-}
-
-var strictBase64 = base64.RawURLEncoding.Strict()
-
-func mac(key []byte, bound, payload string) []byte {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte(bound))
-	m.Write([]byte{0})
-	m.Write([]byte(payload))
-	return m.Sum(nil)
 }

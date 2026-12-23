@@ -95,9 +95,9 @@ func mountedPath(mount, path string) string {
 // wellKnownPrefix 发现文档所在的路径前缀。
 const wellKnownPrefix = "/.well-known/"
 
-// Register 挂载协议端点 (见 routes)。
+// Register 挂载协议端点 (见 routes; 只给一个资源签时见 resourceOnlyRoutes)。
 func (h *Handler) Register(mux *http.ServeMux) {
-	for _, rt := range routes {
+	for _, rt := range h.routes() {
 		serve := rt.serve
 		path := mountedPath(h.mount, rt.Path)
 		for _, method := range rt.methods {

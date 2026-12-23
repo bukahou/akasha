@@ -191,7 +191,7 @@ func (h *Handler) authenticateClient(w http.ResponseWriter, r *http.Request, cli
 			return nil, clientAuthFailure{clientID: c.ClientID}, false
 		}
 	}
-	if err := c.VerifySecret(clientSecret); err != nil {
+	if err := c.VerifySecret(clientSecret); err != nil || h.unexpectedClientAuth(r, c) {
 		writeInvalidClient(w)
 		return nil, clientAuthFailure{clientID: c.ClientID, reason: "client_secret_mismatch"}, false
 	}

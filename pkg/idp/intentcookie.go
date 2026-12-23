@@ -1,9 +1,6 @@
 package idp
 
 import (
-	"crypto/hmac"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -12,6 +9,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/federation"
+	"github.com/bukahou/akasha/pkg/idp/internal/sealed"
 )
 
 // # 带意图的上游往返 (绑定、上游再认证) 的状态
@@ -115,12 +113,7 @@ func (c *intentCookies) set(w http.ResponseWriter, provider, state, kind string,
 	if !ok || len(state) < intentStateLen {
 		return errNoState
 	}
-	raw, err := json.Marshal(intentBody{Kind: kind, At: c.now().Unix()})
-	if err != nil {
-		return err
-	}
-	payload := base64.RawURLEncoding.EncodeToString(raw)
-	value := payload + "." + base64.RawURLEncoding.EncodeToString(mac(c.key, intentBound(userID, state, provider), payload))
+	value := sealed.Seal(c.key, intentBound(userID, state, provider), intentBody{Kind: kind, At: c.now().Unix()})
 	http.SetCookie(w, &http.Cookie{
 		Name: c.name(spot, state), Value: value, Path: spot.path, MaxAge: int(c.ttl[provider] / time.Second),
 		HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,
@@ -158,17 +151,8 @@ func (c *intentCookies) peek(r *http.Request, provider, state string) (string, b
 
 // open 用现在登录的用户核对意图 cookie, 返回意图。
 func (c *intentCookies) open(value string, userID account.UserID, state, provider string) (string, error) {
-	payload, sig, ok := strings.Cut(value, ".")
-	if !ok || userID == "" {
-		return "", errIntentInvalid
-	}
-	got, err := strictBase64.DecodeString(sig)
-	if err != nil || !hmac.Equal(got, mac(c.key, intentBound(userID, state, provider), payload)) {
-		return "", errIntentInvalid
-	}
-	raw, err := strictBase64.DecodeString(payload)
 	var b intentBody
-	if err != nil || json.Unmarshal(raw, &b) != nil {
+	if userID == "" || !sealed.Open(c.key, intentBound(userID, state, provider), value, &b) {
 		return "", errIntentInvalid
 	}
 	issued := time.Unix(b.At, 0)

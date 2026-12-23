@@ -10,6 +10,7 @@ package resource
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -27,6 +28,8 @@ type Resource struct {
 	AccessTokenTTL time.Duration `yaml:"access_token_ttl"`
 	// Scopes 这个资源认的授权范围 (可以为空)。范围是「这次授权允许做什么」, 不是应用内的权限。
 	Scopes []Scope `yaml:"scopes"`
+	// DefaultScopes 请求里一个认得的范围都没有时给哪几种; 空 = 给全部。只由程序设置, 资源文件里写不了。
+	DefaultScopes []string `yaml:"-"`
 }
 
 // Scope 资源登记的一个授权范围。
@@ -82,21 +85,23 @@ func (r *Registry) Size() int { return len(r.byURI) }
 //
 // 请求里登记以外的范围 (包括 openid 这类身份范围、offline_access) 一律忽略
 // (RFC 6749 §3.3 允许授权服务器给的比请求的少); 请求里一个认得的都没有 (含没带
-// scope) 时, 给这个资源登记的全部范围。资源没登记任何范围时结果为空。
+// scope) 时, 给 DefaultScopes, 没设就给这个资源登记的全部范围。资源没登记任何范围时结果为空。
 func (res *Resource) GrantScope(requested string) string {
 	want := map[string]bool{}
 	for _, s := range strings.Fields(requested) {
 		want[s] = true
 	}
-	var picked, all []string
+	var picked, byDefault []string
 	for _, s := range res.Scopes {
-		all = append(all, s.Name)
+		if len(res.DefaultScopes) == 0 || slices.Contains(res.DefaultScopes, s.Name) {
+			byDefault = append(byDefault, s.Name)
+		}
 		if want[s.Name] {
 			picked = append(picked, s.Name)
 		}
 	}
 	if len(picked) == 0 {
-		picked = all
+		picked = byDefault
 	}
 	return strings.Join(picked, " ")
 }
