@@ -44,18 +44,18 @@ func (c conn) insert(ctx context.Context, query string, args ...any) (int64, err
 // revokeActiveLocked RevokeActive 在不认 RETURNING 的方言上: 一个事务里先锁住还有效的那几行 (SELECT … FOR UPDATE),
 // 再逐行写撤销时刻 (条件里仍带「还没撤销」), 交回写到了的行号。与 UPDATE … RETURNING 相同: 并发的撤销各自交回的行号
 // 不重叠; 事务开始之后才插进来的新同意不在这一次之内。
-func (r *Records) revokeActiveLocked(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
+func (r *grants) revokeActiveLocked(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error) {
 	var ids []int64
 	err := r.inTx(ctx, func(tx *sql.Tx) error {
 		ids = nil
-		locked, err := lockedIDs(tx.QueryContext(ctx, r.d.bind(`SELECT id FROM idp_consents
+		locked, err := lockedIDs(tx.QueryContext(ctx, r.d.bind(`SELECT id FROM `+r.t.consents+`
 			WHERE user_id = ? AND client_id = ? AND resource = ? AND revoked_at IS NULL ORDER BY id FOR UPDATE`),
 			string(userID), clientID, resource))
 		if err != nil {
 			return err
 		}
 		for _, id := range locked {
-			n, err := r.execIn(ctx, tx, `UPDATE idp_consents SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, unixFloor(at), id)
+			n, err := r.execIn(ctx, tx, `UPDATE `+r.t.consents+` SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, unixFloor(at), id)
 			if err != nil {
 				return err
 			}

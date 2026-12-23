@@ -76,20 +76,24 @@ type settling struct {
 	set, fresh        string
 }
 
-var (
-	settleCode = settling{"idp_auth_codes", "code_hash", "consumed = 1", "consumed = 0 AND expires_at > ?"}
-	// 换掉的时刻存成整秒, 往早里截
-	settleRefresh = settling{"idp_refresh_tokens", "token_hash", "revoked = 1, replaced_at = ?", "revoked = 0 AND expires_at > ?"}
-)
+func (t grantTables) settleCode() settling {
+	return settling{t.codes, "code_hash", "consumed = 1", "consumed = 0 AND expires_at > ?"}
+}
 
-// settle 兑换与续期的落定: 一条带条件的 UPDATE 把哈希是 hash 的那一行标掉, 标上了再登记 next (nil = 没有要登记的), 在一个事务里。
+// settleRefresh 换掉的时刻存成整秒, 往早里截。
+func (t grantTables) settleRefresh() settling {
+	return settling{t.refreshes, "token_hash", "revoked = 1, replaced_at = ?", "revoked = 0 AND expires_at > ?"}
+}
+
+// settle 兑换与续期的落定: 一条带条件的 UPDATE 把哈希是 hash 的那一行标掉, 标上了再登记 next 与和它一起签出的 access (nil = 没有要登记的),
+// 在一个事务里。
 // 没标上返回 false; 登记失败时连同标记一起回滚, 旧的仍可用。
 //
 // 条件与标记在同一条语句里, 并发时只有一个命中这一行; 另一个等在行锁上, 等到时 next 已经提交。
 //
 // MySQL / TiDB 上先按哈希找出行号 (一行的行号不变, 不必在事务里), 再按行号更新: 按哈希更新时 TiDB 先锁唯一索引、后锁行,
 // 而撤销 (按用户、按组更新) 先锁行、后锁唯一索引, 两条语句单独就会互相死锁。SQLite 的写是串行的, 行号又会重用, 直接按哈希更新。
-func (r *Records) settle(ctx context.Context, s settling, hash string, next *op.RefreshToken, setArgs []any, now int64) (bool, error) {
+func (r *grants) settle(ctx context.Context, s settling, hash string, next *op.RefreshToken, access *op.AccessToken, setArgs []any, now int64) (bool, error) {
 	row, key := s.hashColumn+" = ?", any(hash)
 	if !r.d.returning {
 		var id int64
@@ -112,7 +116,7 @@ func (r *Records) settle(ctx context.Context, s settling, hash string, next *op.
 		if err != nil || !won || next == nil {
 			return err
 		}
-		nextID, err = r.insertRefresh(ctx, tx, next)
+		nextID, err = r.insertRefresh(ctx, tx, next, access)
 		return err
 	})
 	if err != nil {

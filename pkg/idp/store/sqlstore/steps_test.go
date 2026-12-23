@@ -14,14 +14,16 @@ import (
 // frozen 已发布的建表步骤的 Checksum (按方言)。⛔ 已有的行不许改: 改表结构只追加新的一步, 并在这里追加它的值。
 var frozen = map[string]map[string]string{
 	"sqlite": {
-		"records/1":  "cf92131a63759e04c592376b5b64e7c7cd88c8b2f8e30fcc2c7f438bce27d7a2",
-		"records/2":  "dc7d763b3c42b84881ad2d8d03eae58610384dc80522e408dd72eb220e628904",
-		"accounts/1": "1dfdc3790d915a0f2f19e335e241414660fd45dadcda42650c5fdb2fad5a4994",
+		"records/1":   "cf92131a63759e04c592376b5b64e7c7cd88c8b2f8e30fcc2c7f438bce27d7a2",
+		"records/2":   "dc7d763b3c42b84881ad2d8d03eae58610384dc80522e408dd72eb220e628904",
+		"accounts/1":  "1dfdc3790d915a0f2f19e335e241414660fd45dadcda42650c5fdb2fad5a4994",
+		"mcpaccess/1": "b10d3e987368e6b7f7abe07fc68f174008b9b3a1f96d8b578dede771830a69c5",
 	},
 	"mysql": {
-		"records/1":  "7e2b5b447b978f84bea83aa65c3290aafa5083a6c645882ee36db6b7b51ec4b3",
-		"records/2":  "c3a21b694119bd02b0590f8a42c47019646eeab0c970434815afd9b402a1b263",
-		"accounts/1": "c169c2a798699f67a4a57e6c8f5cfe76ed32b00937df73580f92f010b6d36c29",
+		"records/1":   "7e2b5b447b978f84bea83aa65c3290aafa5083a6c645882ee36db6b7b51ec4b3",
+		"records/2":   "c3a21b694119bd02b0590f8a42c47019646eeab0c970434815afd9b402a1b263",
+		"accounts/1":  "c169c2a798699f67a4a57e6c8f5cfe76ed32b00937df73580f92f010b6d36c29",
+		"mcpaccess/1": "d56586c92774378d9985e772490a6fc6dda33d0dd39f8846e38a2e0856dc869f",
 	},
 }
 
@@ -33,7 +35,7 @@ var publishedSQLiteSchemas = map[sqlstore.Component]string{
 
 var (
 	dialects   = []sqlstore.Dialect{sqlstore.SQLite, sqlstore.MySQL}
-	components = []sqlstore.Component{sqlstore.ComponentRecords, sqlstore.ComponentAccounts}
+	components = []sqlstore.Component{sqlstore.ComponentRecords, sqlstore.ComponentAccounts, sqlstore.ComponentMCPAccess}
 )
 
 func TestMigrations_已发布的步骤逐字节不变(t *testing.T) {

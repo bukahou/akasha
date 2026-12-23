@@ -30,3 +30,10 @@ func TestRecordsContract_Memory(t *testing.T) {
 	storetest.RunUserGrantEraser(t, newEnv)
 	storetest.RunTombstones(t, newEnv)
 }
+
+func TestMCPRecordsContract_Memory(t *testing.T) {
+	storetest.RunMCP(t, func(*testing.T) storetest.MCPEnv {
+		mem := store.NewMCPMemory()
+		return storetest.MCPEnv{Records: mem, Tag: fmt.Sprintf("mcp-%d", time.Now().UnixNano()), Users: opaqueUsers, ConsentByID: mem.ConsentByID}
+	})
+}

@@ -48,17 +48,20 @@ func (a *Accounts) DeleteUser(ctx context.Context, userID account.UserID) error 
 	return nil
 }
 
-// userGrantTables 按用户编号删行的表 (每张表在 user_id 上都有索引)。同意记录平时不删行, 注销是唯一的例外。
-// 顺序与 ExpireGrant 一致, 也是全仓锁表的顺序 (见 op.GrantRecords): 反过来, 撤销与注销会互相死锁。
-var userGrantTables = []string{"idp_auth_codes", "idp_refresh_tokens", "idp_consents", "idp_pairwise_subs"}
-
-// EraseUserGrants 四张表的 DELETE 放在一个事务里: 要么全删, 要么一行不动 (失败之后注销从头再跑)。
+// EraseUserGrants 授权码、refresh、同意记录与 pairwise 映射。
 func (r *Records) EraseUserGrants(ctx context.Context, userID account.UserID) error {
+	return r.eraseUser(ctx, userID, "idp_pairwise_subs")
+}
+
+// eraseUser 按用户编号删这一组表与 more 里的行 (每张表在 user_id 上都有索引)。同意记录平时不删行, 注销是唯一的例外。
+// 几张表的 DELETE 放在一个事务里: 要么全删, 要么一行不动 (失败之后注销从头再跑)。
+// 顺序与 ExpireGrant 一致, 也是全仓锁表的顺序 (见 op.GrantRecords): 反过来, 撤销与注销会互相死锁。
+func (r *grants) eraseUser(ctx context.Context, userID account.UserID, more ...string) error {
 	if userID == "" {
 		return errEmptyUserID
 	}
 	err := r.inTx(ctx, func(tx *sql.Tx) error {
-		for _, table := range userGrantTables {
+		for _, table := range append([]string{r.t.codes, r.t.refreshes, r.t.consents}, more...) {
 			if _, err := r.execIn(ctx, tx, `DELETE FROM `+table+` WHERE user_id = ?`, string(userID)); err != nil {
 				return fmt.Errorf("%s: %w", table, err)
 			}

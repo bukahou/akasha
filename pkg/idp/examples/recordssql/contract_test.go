@@ -39,7 +39,7 @@ type backend struct {
 
 func migrated(t *testing.T, db *sql.DB, d sqlstore.Dialect) *sql.DB {
 	t.Helper()
-	if err := dbtest.ApplySteps(t.Context(), db, d.Migrations(sqlstore.ComponentRecords), d.Migrations(sqlstore.ComponentAccounts)); err != nil {
+	if err := dbtest.ApplySteps(t.Context(), db, d.Migrations(sqlstore.ComponentRecords), d.Migrations(sqlstore.ComponentAccounts), d.Migrations(sqlstore.ComponentMCPAccess)); err != nil {
 		t.Fatalf("建表: %v", err)
 	}
 	return db
@@ -70,7 +70,7 @@ func TestContracts(t *testing.T) {
 			}
 			t.Run("records", func(t *testing.T) {
 				newEnv := func(*testing.T) storetest.Env {
-					return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users, ConsentByID: consentByID(db)}
+					return storetest.Env{Records: records, Tag: fmt.Sprintf("sql-%d", time.Now().UnixNano()), Users: users, ConsentByID: consentByID(db, "idp_consents")}
 				}
 				storetest.Run(t, newEnv)
 				storetest.RunUserGrantEraser(t, newEnv)
@@ -79,6 +79,15 @@ func TestContracts(t *testing.T) {
 			t.Run("grants", func(t *testing.T) {
 				optest.Run(t, func(*testing.T) optest.Env {
 					return optest.Env{Store: optest.NewStore(records), Tag: optest.UniqueTag("sql"), Users: [2]account.UserID{users[0], users[2]}}
+				})
+			})
+			t.Run("mcp", func(t *testing.T) {
+				mcp, err := sqlstore.NewMCPRecords(db, b.d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				storetest.RunMCP(t, func(*testing.T) storetest.MCPEnv {
+					return storetest.MCPEnv{Records: mcp, Tag: optest.UniqueTag("mcp"), Users: users, ConsentByID: consentByID(db, "idp_mcp_consents")}
 				})
 			})
 			t.Run("accounts", func(t *testing.T) {
@@ -93,7 +102,7 @@ func TestContracts(t *testing.T) {
 }
 
 // consentByID 按行号读一条同意记录 (含已撤销的), 给契约测试看撤销之后的行。
-func consentByID(db *sql.DB) func(ctx context.Context, id int64) (*consent.Record, error) {
+func consentByID(db *sql.DB, table string) func(ctx context.Context, id int64) (*consent.Record, error) {
 	return func(ctx context.Context, id int64) (*consent.Record, error) {
 		var (
 			rec     consent.Record
@@ -101,7 +110,7 @@ func consentByID(db *sql.DB) func(ctx context.Context, id int64) (*consent.Recor
 			created int64
 			revoked sql.NullInt64
 		)
-		err := db.QueryRowContext(ctx, `SELECT id, user_id, client_id, resource, scope, created_at, revoked_at FROM idp_consents WHERE id = ?`, id).
+		err := db.QueryRowContext(ctx, `SELECT id, user_id, client_id, resource, scope, created_at, revoked_at FROM `+table+` WHERE id = ?`, id).
 			Scan(&rec.ID, &userID, &rec.ClientID, &rec.Resource, &rec.Scope, &created, &revoked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil

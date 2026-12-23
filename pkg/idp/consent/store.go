@@ -53,6 +53,13 @@ type Store interface {
 	RevokeActive(ctx context.Context, userID account.UserID, clientID, resource string, at time.Time) ([]int64, error)
 }
 
+// NamedStore 另存得下程序自称的名字的 Store (没人核实过; 用户查看连着哪些程序时显示)。没实现它的照旧用 Insert。
+type NamedStore interface {
+	Store
+	// InsertNamed 同 Insert, 另存 claimedName (可空)。
+	InsertNamed(ctx context.Context, rec *Record, claimedName string) error
+}
+
 // covers 同意过的范围是否包含这次要的全部范围。
 //
 // 范围为空表示不分范围 (要的是整个资源): 只有同样不分范围的同意才包含它。同意过其中几项之后, 资源改成不分范围的,

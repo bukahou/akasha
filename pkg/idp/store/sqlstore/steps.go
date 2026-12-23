@@ -18,6 +18,8 @@ const (
 	ComponentRecords Component = "records"
 	// ComponentAccounts 账号的表 (Accounts; 自己实现 account.Store 的应用不需要)
 	ComponentAccounts Component = "accounts"
+	// ComponentMCPAccess MCP 入口的表 (MCPRecords)
+	ComponentMCPAccess Component = "mcpaccess"
 )
 
 // 建表步骤。⛔ 已发布的步骤逐字节不变 (steps_test.go 冻结了每一步的 Checksum): 改表结构只追加新的一步。
@@ -87,6 +89,8 @@ func (d Dialect) Migrations(c Component) []sqlschema.Step {
 		steps = d.recordsSteps
 	case ComponentAccounts:
 		steps = d.accountsSteps
+	case ComponentMCPAccess:
+		steps = d.mcpSteps
 	}
 	out := slices.Clone(steps)
 	for i := range out {

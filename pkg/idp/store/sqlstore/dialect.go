@@ -27,6 +27,7 @@ type Dialect struct {
 	buryStableKey string
 	recordsSteps  []sqlschema.Step
 	accountsSteps []sqlschema.Step
+	mcpSteps      []sqlschema.Step
 }
 
 // SQLite SQLite 3.35 起。连接的设置见包说明 (busy_timeout 必须设)。
@@ -42,6 +43,7 @@ var SQLite = Dialect{
 	buryStableKey: `INSERT INTO idp_stable_key_tombstones (key_digest, buried_at) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 	recordsSteps:  sqliteRecordsSteps,
 	accountsSteps: sqliteAccountsSteps,
+	mcpSteps:      sqliteMCPSteps,
 }
 
 // MySQL MySQL 8.0 与 TiDB。连接要求见包说明 (严格模式、TiDB 用悲观事务)。
@@ -58,6 +60,7 @@ var MySQL = Dialect{
 		ON DUPLICATE KEY UPDATE key_digest = key_digest`,
 	recordsSteps:  mysqlRecordsSteps,
 	accountsSteps: mysqlAccountsSteps,
+	mcpSteps:      mysqlMCPSteps,
 }
 
 //go:embed schema/sqlite_records.sql
