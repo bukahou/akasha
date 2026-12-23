@@ -7,7 +7,6 @@
 // 用法:
 //
 //	read -rs SECRET && printf '%s' "$SECRET" | go run ./scripts/secrethash; unset SECRET
-//	go run ./scripts/secrethash < <只含 secret 的文件>
 //
 // ⚠️ SHA-256 存法只适用于高强度随机的 secret (例如 openssl rand -hex 32)。从哈希看不出
 // secret 的强度, 这里是唯一能检查的地方: 短于 client.MinSHA256SecretLength 个字符的拒绝。
@@ -24,11 +23,11 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(in io.Reader, out, errOut io.Writer) int {
-	secret, err := readSecret(in)
+func run(args []string, in io.Reader, out, errOut io.Writer) int {
+	secret, err := readSecret(args, in)
 	if err != nil {
 		fmt.Fprintln(errOut, "✗", err)
 		return 1
@@ -40,8 +39,8 @@ func run(in io.Reader, out, errOut io.Writer) int {
 var errTooShort = fmt.Errorf("secret 短于 %d 个字符: SHA-256 存法只适用于高强度随机串 (例如 openssl rand -hex 32); 较短的 secret 请继续用 bcrypt", client.MinSHA256SecretLength)
 
 // readSecret 读一行 secret (见 secretinput), 检查长度。错误信息里不带输入的内容。
-func readSecret(in io.Reader) (string, error) {
-	secret, err := secretinput.ReadSecret(in)
+func readSecret(args []string, in io.Reader) (string, error) {
+	secret, err := secretinput.ReadSecret(args, in)
 	if err != nil {
 		return "", err
 	}

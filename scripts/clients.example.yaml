@@ -13,7 +13,8 @@ clients:
     #                               换令牌时不必做 bcrypt。从哈希看不出 secret 强度 —— 人编的
     #                               或短的 secret 不要用这种。生成 (secret 从标准输入读):
     #                               read -rs S && printf '%s' "$S" | go run ./scripts/secrethash; unset S
-    #   bcrypt ($2a$…)              其余情况。生成: go run ./scripts/bcryptgen < <只含 secret 的文件>
+    #   bcrypt ($2a$…)              其余情况。生成 (同样从标准输入读):
+    #                               read -rs S && printf '%s' "$S" | go run ./scripts/bcryptgen; unset S
     # ⚠️ 这里只放哈希; 明文放该应用自己的 K8s Secret。校验器会拒绝两种存法以外的值。
     secret_hash: "$2a$10$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     redirect_uris:                     # 精确匹配; 127.0.0.1/[::1] 豁免端口, 公开客户端的 localhost 也豁免端口

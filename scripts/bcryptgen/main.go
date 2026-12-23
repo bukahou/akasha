@@ -25,11 +25,7 @@ func main() {
 }
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
-	if len(args) != 0 {
-		fmt.Fprintln(errOut, "✗ 不收参数: secret 从标准输入读, 写在命令行上会留在 shell 历史里 (刚才写上的那一个宜换掉)")
-		return 2
-	}
-	secret, err := secretinput.ReadSecret(in)
+	secret, err := secretinput.ReadSecret(args, in)
 	if err != nil {
 		fmt.Fprintln(errOut, "✗", err)
 		return 1

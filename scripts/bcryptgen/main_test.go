@@ -22,7 +22,7 @@ func TestRun(t *testing.T) {
 		input string
 		code  int
 	}{
-		"写在命令行上": {[]string{secret}, "", 2},
+		"写在命令行上": {[]string{secret}, secret, 1},
 		"没有输入":   {nil, "", 1},
 		"两行":     {nil, secret + "\n" + secret, 1},
 		"带空格":    {nil, " " + secret, 1},
