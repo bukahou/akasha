@@ -15,17 +15,13 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/bukahou/akasha/pkg/idp/client"
+	"github.com/bukahou/akasha/scripts/internal/secretinput"
 )
-
-// maxSecretInput 读标准输入的上限: secret 不会有这么长, 超了说明输入接错了。
-const maxSecretInput = 4096
 
 func main() {
 	os.Exit(run(os.Stdin, os.Stdout, os.Stderr))
@@ -41,29 +37,15 @@ func run(in io.Reader, out, errOut io.Writer) int {
 	return 0
 }
 
-var (
-	errInputTooLong = fmt.Errorf("输入超过 %d 字节: 标准输入只应是 secret 本身", maxSecretInput)
-	errMultiLine    = errors.New("输入有多行: 标准输入只应是一行 secret")
-	errSurrounding  = errors.New("secret 首尾有空白字符, 多半是粘贴时带进来的; 请只输入 secret 本身")
-	errTooShort     = fmt.Errorf("secret 短于 %d 个字符: SHA-256 存法只适用于高强度随机串 (例如 openssl rand -hex 32); 较短的 secret 请继续用 bcrypt", client.MinSHA256SecretLength)
-)
+var errTooShort = fmt.Errorf("secret 短于 %d 个字符: SHA-256 存法只适用于高强度随机串 (例如 openssl rand -hex 32); 较短的 secret 请继续用 bcrypt", client.MinSHA256SecretLength)
 
-// readSecret 读一行 secret, 去掉结尾的换行, 检查长度。错误信息里不带输入的内容。
+// readSecret 读一行 secret (见 secretinput), 检查长度。错误信息里不带输入的内容。
 func readSecret(in io.Reader) (string, error) {
-	raw, err := io.ReadAll(io.LimitReader(in, maxSecretInput+1))
+	secret, err := secretinput.ReadSecret(in)
 	if err != nil {
-		return "", fmt.Errorf("读标准输入失败: %w", err)
+		return "", err
 	}
-	if len(raw) > maxSecretInput {
-		return "", errInputTooLong
-	}
-	secret := strings.TrimRight(string(raw), "\r\n")
-	switch {
-	case strings.ContainsAny(secret, "\r\n"):
-		return "", errMultiLine
-	case strings.TrimSpace(secret) != secret:
-		return "", errSurrounding
-	case len(secret) < client.MinSHA256SecretLength:
+	if len(secret) < client.MinSHA256SecretLength {
 		return "", errTooShort
 	}
 	return secret, nil

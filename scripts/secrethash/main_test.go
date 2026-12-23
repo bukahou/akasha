@@ -32,7 +32,7 @@ func TestRun(t *testing.T) {
 		"多行":     secret + "\n" + secret,
 		"首部有空格":  " " + secret,
 		"尾部有制表符": secret + "\t",
-		"太长":     strings.Repeat("a", maxSecretInput+1),
+		"太长":     strings.Repeat("a", 4097),
 	} {
 		var out, errOut bytes.Buffer
 		if code := run(strings.NewReader(input), &out, &errOut); code == 0 {
