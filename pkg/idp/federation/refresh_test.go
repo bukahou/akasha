@@ -63,6 +63,16 @@ func TestDiscovery_刷新后用新的端点(t *testing.T) {
 	waitFor(t, 5*time.Second, "换用新的授权端点", func() bool { return authURLOf(t, p) == up.srv.URL+"/moved" })
 }
 
+// 上游开始声明授权响应会带 iss: 刷新之后就按新的声明核对。
+func TestDiscovery_刷新后开始要求iss(t *testing.T) {
+	up, p := refreshing(t)
+	before := p.client.Load()
+	up.set(func(u *fakeUpstream) {
+		u.discovery = func(doc map[string]any) { doc["authorization_response_iss_parameter_supported"] = true }
+	})
+	waitFor(t, 5*time.Second, "换用新的发现文档", func() bool { return p.client.Load() != before })
+}
+
 // 刷新失败、issuer 对不上、缺端点的新文档: 都留着旧的, 上游照常可用; 恢复之后接着刷新。
 func TestDiscovery_刷新失败留着旧的(t *testing.T) {
 	for name, broken := range map[string]func(u *fakeUpstream){

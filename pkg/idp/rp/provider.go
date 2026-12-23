@@ -42,6 +42,7 @@ type providerMetadata struct {
 	JWKSURI               string   `json:"jwks_uri"`
 	UserinfoEndpoint      string   `json:"userinfo_endpoint"` // 可以没有
 	SigningAlgs           []string `json:"id_token_signing_alg_values_supported"`
+	IssInResponse         bool     `json:"authorization_response_iss_parameter_supported"` // 授权响应会带 iss (RFC 9207)
 }
 
 // check 走完一次登录少不了的端点都在。

@@ -85,7 +85,7 @@ func (e *CallbackError) Error() string {
 
 func (e *CallbackError) Unwrap() error { return e.Err }
 
-// SameDiscovery 两个 Client 取到的发现文档里, 登录用得到的内容是否相同 (端点、公钥地址、签名算法)。
+// SameDiscovery 两个 Client 取到的发现文档里, 登录用得到的内容是否相同 (端点、公钥地址、签名算法、回调带不带 iss)。
 // 定期重取发现文档的调用方据此决定要不要换: 没变就留着旧的, 它已经缓存了验签的公钥。
 func (c *Client) SameDiscovery(other *Client) bool {
 	return other != nil && c.provider.metadata.equal(other.provider.metadata)
@@ -140,6 +140,12 @@ func (c *Client) Complete(w http.ResponseWriter, r *http.Request) (Result, error
 	if code == "" {
 		c.log.Warn("provider 未返回授权码")
 		return Result{}, &CallbackError{Reason: ReasonUpstream, Next: fs.Next, Err: errors.New("provider 未返回授权码")}
+	}
+	// RFC 9207 §2.4: 发现文档声明了授权响应会带 iss, 却没带: 分不清 code 是不是这个 provider 发的, 不拿去兑换。
+	// 只管带 code 的回调: 有的 provider 声明了, 报错时却不带 (用户取消也是报错); 那里没有 code 可以错交
+	if len(q["iss"]) == 0 && c.provider.metadata.IssInResponse {
+		c.log.Warn("provider 声明了回调会带 iss, 这次没带")
+		return Result{}, &CallbackError{Reason: ReasonState, Next: fs.Next, Err: errors.New("provider 声明了回调会带 iss, 这次没带")}
 	}
 
 	identity, err := c.provider.exchange(r.Context(), code, fs)

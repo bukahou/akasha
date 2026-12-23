@@ -122,6 +122,53 @@ func TestComplete_回调的iss必须是这个上游(t *testing.T) {
 	wantReason(t, "报错的回调, iss 对不上", err, ReasonState, "/app/home")
 }
 
+// 发现文档声明了授权响应会带 iss: 带 code 的回调里没有就不认, 也不兑换。报告错误的回调不要求
+// (有的 provider 声明了, 报错时却不带), 照旧按报的错误处理。
+func TestComplete_声明了会带iss却没带(t *testing.T) {
+	fi := newFakeIssuer(t)
+	fi.discovery = func(doc map[string]any) { doc["authorization_response_iss_parameter_supported"] = true }
+	c := newNamedClient(t, fi, "one")
+	for name, tc := range map[string]struct {
+		query     url.Values
+		reason    string
+		exchanges int
+	}{
+		"带了":       {url.Values{"code": {"c"}, "iss": {fi.srv.URL}}, "", 1},
+		"没带":       {url.Values{"code": {"c"}}, ReasonState, 0},
+		"带的是别的":    {url.Values{"code": {"c"}, "iss": {"https://evil.example.test"}}, ReasonState, 0},
+		"用户取消, 没带": {url.Values{"error": {"access_denied"}}, ReasonCancelled, 0},
+		"上游报错, 没带": {url.Values{"error": {"server_error"}}, ReasonUpstream, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, callback := beginClient(t, c, fi, "/app/home", AuthOptions{})
+			before := fi.exchanges()
+			tc.query.Set("state", q.Get("state"))
+			res, err := c.Complete(httptest.NewRecorder(), callback(tc.query))
+			switch {
+			case tc.reason != "":
+				wantReason(t, name, err, tc.reason, "/app/home")
+			case err != nil || res.Next != "/app/home":
+				t.Errorf("(%+v, %v), 期望照常登录", res, err)
+			}
+			if got := fi.exchanges() - before; got != tc.exchanges {
+				t.Errorf("授权码兑换了 %d 次, 期望 %d", got, tc.exchanges)
+			}
+		})
+	}
+}
+
+// 声明写成了别的类型 (字符串 "true"): 构造时就失败, 不当成没声明。
+func TestNewClient_会带iss的声明写错类型(t *testing.T) {
+	fi := newFakeIssuer(t)
+	fi.discovery = func(doc map[string]any) { doc["authorization_response_iss_parameter_supported"] = "true" }
+	if _, err := NewClient(t.Context(), Config{
+		IssuerURL: fi.srv.URL, ClientID: fakeClientID, ClientSecret: "client-secret-not-real",
+		RedirectURL: "https://rp.example/cb", CookieSecret: "cookie-secret-not-a-real-key",
+	}); err == nil {
+		t.Error("声明不是布尔值, 构造却成功了")
+	}
+}
+
 // 往返 cookie (名字 + 值) 放不进浏览器的上限时丢掉 next, 登录照常; 放得进的不丢。
 func TestBegin_过长的next被丢掉(t *testing.T) {
 	const browserLimit = 4096
