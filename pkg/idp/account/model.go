@@ -51,7 +51,7 @@ type User struct {
 }
 
 // LogValue 写进日志时只露出「能不能用」: 编号、稳定键 (InternalID)、用户名与资料一律不出现 ——
-// 应用在 AfterUpstream、AccountPolicy.OnSignIn 里顺手把 *User 交给 slog 时, 不会把稳定键写进日志
+// 应用在 AfterUpstreamSignIn、AccountPolicy.OnSignIn 里顺手把 *User 交给 slog 时, 不会把稳定键写进日志
 // (稳定键泄漏了, 下游就能比对出同一个人)。要记哪些字段由调用方逐个写明。
 func (u User) LogValue() slog.Value {
 	return slog.GroupValue(slog.Bool("enabled", u.Enabled), slog.String("redacted", "account.User"))
