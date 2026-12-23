@@ -116,7 +116,7 @@ func (m *MCPAccess) Readiness() []ReadinessCheck {
 // allowedNow 点过的一次允许现在还管不管用 (consent.Validity): 从点的那一刻起最长 Lifetimes.Connection; 之后超过
 // Lifetimes.Idle 没有连接或续期过的也不算了。不管用的当成没点过: 要重新问, 手里的 refresh 不再续, 也不列在「已连接的程序」里。
 func (m *MCPAccess) allowedNow(ctx context.Context, userID account.UserID) (func(consent.Record) bool, error) {
-	lastIssued, err := m.records.LastIssuedAt(ctx, userID)
+	lastIssued, err := m.records.LastIssuedAt(ctx, userID, m.server.URI)
 	if err != nil {
 		return nil, err
 	}

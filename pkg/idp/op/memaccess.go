@@ -100,13 +100,13 @@ func (m *MemoryRecords) ExpireClient(_ context.Context, clientID string, now tim
 	return n, nil
 }
 
-// LastIssuedAt 这个用户名下每个客户端最近一次签出访问令牌 (兑换或续期) 的时刻; 键是 client_id。
-func (m *MemoryRecords) LastIssuedAt(_ context.Context, userID account.UserID) (map[string]time.Time, error) {
+// LastIssuedAt 这个用户名下每个客户端最近一次签出 resource 的访问令牌 (兑换或续期) 的时刻; 键是 client_id。
+func (m *MemoryRecords) LastIssuedAt(_ context.Context, userID account.UserID, resource string) (map[string]time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := map[string]time.Time{}
 	for refreshHash, a := range m.accesses {
-		if rt := m.refreshes[refreshHash]; rt.UserID == userID && a.IssuedAt.After(out[rt.ClientID]) {
+		if rt := m.refreshes[refreshHash]; rt.UserID == userID && rt.Resource == resource && a.IssuedAt.After(out[rt.ClientID]) {
 			out[rt.ClientID] = a.IssuedAt
 		}
 	}

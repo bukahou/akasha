@@ -38,7 +38,7 @@ func MismatchedClientExpirer(records GrantRecords, logger *slog.Logger) func(ctx
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientExpiryTimeout)
 		defer cancel()
-		expired, err := expirer.ExpireClient(ctx, clientID, time.Now())
+		expired, err := expirer.ExpireClient(ctx, clientID, EndedAt)
 		if err != nil {
 			log.ErrorContext(ctx, "客户端的说明文件写的是别的网址, 作废签给它的令牌失败", "event", eventClientMismatch, "client_id", clientID, "err", err)
 			return

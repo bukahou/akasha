@@ -417,12 +417,15 @@ func runMCPPrograms(t *testing.T, newEnv NewMCPEnv) {
 		if _, err := e.Records.RevokeFamily(ctx, e.hash("family-f")); err != nil {
 			t.Fatal(err)
 		}
-		last, err := e.Records.LastIssuedAt(ctx, user)
+		last, err := e.Records.LastIssuedAt(ctx, user, mcpResource)
 		if err != nil || !last[a].Equal(later.IssuedAt) {
 			t.Errorf("最近签出: %v (%v), 期望 %v (作废了也算)", last[a], err, later.IssuedAt)
 		}
 		if _, ok := last[b]; ok {
 			t.Error("没签出过的不该在里面")
+		}
+		if other, err := e.Records.LastIssuedAt(ctx, user, mcpResource+"/other"); err != nil || len(other) != 0 {
+			t.Errorf("别的 MCP 地址的不算: %v (%v)", other, err)
 		}
 	})
 

@@ -11,7 +11,7 @@ import (
 //   - 允许的记录另存程序当时自称的名字
 //   - 按 client_id 作废用的索引
 //
-// 索引 (user_id, client_id, access_issued_at): 按用户与程序作废、按用户清除, 取「最近使用」时只读索引。
+// 索引 (user_id, client_id, resource, access_issued_at): 按用户与程序作废、按用户清除, 取「最近使用」时只读索引。
 
 var sqliteMCPSteps = []sqlschema.Step{{
 	Component: string(ComponentMCPAccess), Version: 1, Name: mcpStep1Name,
@@ -71,7 +71,7 @@ var sqliteMCPTables = []string{
   access_expires_at INTEGER                              -- 0 = 作废了
 )`,
 	`CREATE INDEX idp_mcp_refresh_tokens_family ON idp_mcp_refresh_tokens (family_id)`,
-	`CREATE INDEX idp_mcp_refresh_tokens_grant ON idp_mcp_refresh_tokens (user_id, client_id, access_issued_at)`,
+	`CREATE INDEX idp_mcp_refresh_tokens_grant ON idp_mcp_refresh_tokens (user_id, client_id, resource, access_issued_at)`,
 	`CREATE INDEX idp_mcp_refresh_tokens_client ON idp_mcp_refresh_tokens (client_id)`,
 	`CREATE INDEX idp_mcp_refresh_tokens_purge ON idp_mcp_refresh_tokens (family_started_at, expires_at)`,
 	`CREATE TABLE idp_mcp_consents (
@@ -136,7 +136,7 @@ var mysqlMCPTables = []string{
   UNIQUE KEY idp_mcp_refresh_tokens_hash (token_hash),
   UNIQUE KEY idp_mcp_refresh_tokens_access (access_hash),
   KEY idp_mcp_refresh_tokens_family (family_id),
-  KEY idp_mcp_refresh_tokens_grant (user_id, client_id, access_issued_at),
+  KEY idp_mcp_refresh_tokens_grant (user_id, client_id, resource, access_issued_at),
   KEY idp_mcp_refresh_tokens_client (client_id),
   KEY idp_mcp_refresh_tokens_purge (family_started_at, expires_at),
   CHECK (LENGTH(user_id) >= 1),

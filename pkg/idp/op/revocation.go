@@ -87,7 +87,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 	rt, expired, err := h.svc.grants.RevokeRefreshFamily(r.Context(), token, owned, time.Now())
 	if errors.Is(err, ErrRefreshInvalid) {
 		// 不是 refresh: 随机串的访问令牌登记着, 真的能撤销
-		rt, expired, err = h.svc.revokeByAccessToken(r.Context(), token, owned, time.Now())
+		rt, expired, err = h.svc.revokeByAccessToken(r.Context(), token, owned)
 	}
 	switch {
 	case errors.Is(err, ErrRefreshInvalid):

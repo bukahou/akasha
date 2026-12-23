@@ -167,8 +167,8 @@ func (g *Grants) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
 
 // RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
 // 核对归属, 通过后让它所在家族里仍有效的 refresh 立即过期, 返回这张的记录与过期条数。
-// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。
-func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+// 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。最后一个参数 (现在几点) 不再用到, 留着只为不改签名。
+func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, _ time.Time) (*RefreshToken, int64, error) {
 	rt, err := g.findRefresh(ctx, HashOpaque(token))
 	if err != nil {
 		return nil, 0, err
@@ -176,7 +176,7 @@ func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify f
 	if err := verify(rt); err != nil {
 		return nil, 0, err
 	}
-	expired, err := g.expireChain(ctx, rt, now)
+	expired, err := g.expireChain(ctx, rt)
 	return rt, expired, err
 }
 
@@ -184,7 +184,7 @@ func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify f
 func (g *Grants) consentWithdrawn(ctx context.Context, rt *RefreshToken) error {
 	ctx, cancel := revocationContext(ctx)
 	defer cancel()
-	expired, err := g.expireChain(ctx, rt, time.Now())
+	expired, err := g.expireChain(ctx, rt)
 	if err != nil {
 		return err
 	}
@@ -197,13 +197,11 @@ func (g *Grants) consentWithdrawn(ctx context.Context, rt *RefreshToken) error {
 // 用过期而不是吊销: 已吊销的 refresh 再出现会被当成重放, 而客户端主动撤销、用户收回同意之后
 // 再出示它不是安全事件。
 //
-// 过期时刻截到秒: 存储的时间列可能只存到秒, 带小数写进去会被进位成下一秒,
-// 那一秒里凭证还算有效。过期的行照常由清理任务在保留期后删掉。
-func (g *Grants) expireChain(ctx context.Context, rt *RefreshToken, now time.Time) (int64, error) {
-	at := now.Truncate(time.Second)
+// 过期时刻写 EndedAt, 不写「现在」(理由见 consent.EndedAt)。过期的行照常由清理任务删掉。
+func (g *Grants) expireChain(ctx context.Context, rt *RefreshToken) (int64, error) {
 	if rt.FamilyID == "" {
 		// 没有家族标识的老记录: 只动它自己, 不波及别的同样没有标识的行
-		return g.records.ExpireRefresh(ctx, rt.TokenHash, at)
+		return g.records.ExpireRefresh(ctx, rt.TokenHash, EndedAt)
 	}
-	return g.records.ExpireFamily(ctx, rt.FamilyID, at)
+	return g.records.ExpireFamily(ctx, rt.FamilyID, EndedAt)
 }

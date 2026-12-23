@@ -9,6 +9,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
+	"github.com/bukahou/akasha/pkg/idp/consent"
 	"github.com/bukahou/akasha/pkg/idp/internal/refreshreuse"
 	"github.com/bukahou/akasha/pkg/idp/resource"
 )
@@ -29,8 +30,8 @@ type AccessToken struct {
 	ExpiresAt time.Time
 }
 
-// EndedAt 作废了的访问令牌的 ExpiresAt (Unix 0 时)。
-var EndedAt = time.Unix(0, 0).UTC()
+// EndedAt 作废了的凭证的 ExpiresAt (Unix 0 时; 与 consent.EndedAt 是同一个, 理由见那里)。
+var EndedAt = consent.EndedAt
 
 // IssuedAccessToken 一张登记着的访问令牌, 与一起签出的那一张 refresh (它说明是谁、哪个客户端、哪个资源、哪一组)。
 type IssuedAccessToken struct {
@@ -157,7 +158,7 @@ func NewResourceService(records AccessTokenRecords, users UserReader, issuer str
 
 // revokeByAccessToken 撤销接口收到的是随机串访问令牌: 让签出它的那一组一起过期 (RFC 7009 §2.1 允许连 refresh 一起作废:
 // 只作废这一张的话, 客户端以为断开了, 手里的 refresh 还能续下去)。verify 与返回值同 RevokeRefreshFamily。
-func (s *Service) revokeByAccessToken(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+func (s *Service) revokeByAccessToken(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, int64, error) {
 	if s.registered == nil {
 		return nil, 0, ErrRefreshInvalid
 	}
@@ -172,7 +173,7 @@ func (s *Service) revokeByAccessToken(ctx context.Context, token string, verify 
 	if err := verify(rt); err != nil {
 		return nil, 0, err
 	}
-	expired, err := s.grants.expireChain(ctx, rt, now)
+	expired, err := s.grants.expireChain(ctx, rt)
 	return rt, expired, err
 }
 

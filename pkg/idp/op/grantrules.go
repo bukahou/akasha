@@ -151,7 +151,7 @@ func revocationContext(ctx context.Context) (context.Context, context.CancelFunc
 func (g *Grants) codeConsentWithdrawn(ctx context.Context, ac *AuthCode) error {
 	ctx, cancel := revocationContext(ctx)
 	defer cancel()
-	expired, err := g.records.ExpireGrant(ctx, ac.UserID, ac.ClientID, ac.Resource, time.Now())
+	expired, err := g.records.ExpireGrant(ctx, ac.UserID, ac.ClientID, ac.Resource, EndedAt)
 	if err != nil {
 		return err
 	}

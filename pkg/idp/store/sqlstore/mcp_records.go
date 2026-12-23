@@ -74,8 +74,8 @@ func (r *MCPRecords) accessToken(ctx context.Context, where, hash string) (*op.I
 	return &op.IssuedAccessToken{AccessToken: a, Refresh: *rt}, nil
 }
 
-// LastIssuedAt 只读索引 (user_id, client_id, access_issued_at)。
-func (r *MCPRecords) LastIssuedAt(ctx context.Context, userID account.UserID) (map[string]time.Time, error) {
+// LastIssuedAt 只读索引 (user_id, client_id, resource, access_issued_at)。
+func (r *MCPRecords) LastIssuedAt(ctx context.Context, userID account.UserID, resource string) (map[string]time.Time, error) {
 	out := map[string]time.Time{}
 	err := r.perClient(ctx, func(rows *sql.Rows) error {
 		var (
@@ -87,7 +87,7 @@ func (r *MCPRecords) LastIssuedAt(ctx context.Context, userID account.UserID) (m
 		}
 		out[clientID] = timeOf(sec)
 		return nil
-	}, `SELECT client_id, MAX(access_issued_at) FROM `+r.t.refreshes+` WHERE user_id = ? AND access_issued_at IS NOT NULL GROUP BY client_id`, string(userID))
+	}, `SELECT client_id, MAX(access_issued_at) FROM `+r.t.refreshes+` WHERE user_id = ? AND resource = ? AND access_issued_at IS NOT NULL GROUP BY client_id`, string(userID), resource)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: 取最近签发的时刻: %w", err)
 	}

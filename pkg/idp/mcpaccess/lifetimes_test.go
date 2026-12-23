@@ -44,8 +44,8 @@ func (a agedRecords) ListActive(ctx context.Context, u account.UserID) ([]consen
 	return a.aged(a.MCPRecords.ListActive(ctx, u))
 }
 
-func (a agedRecords) LastIssuedAt(ctx context.Context, u account.UserID) (map[string]time.Time, error) {
-	last, err := a.MCPRecords.LastIssuedAt(ctx, u)
+func (a agedRecords) LastIssuedAt(ctx context.Context, u account.UserID, resource string) (map[string]time.Time, error) {
+	last, err := a.MCPRecords.LastIssuedAt(ctx, u, resource)
 	for k, at := range last {
 		last[k] = at.Add(-a.issuedAge)
 	}

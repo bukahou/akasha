@@ -48,6 +48,11 @@ func (m *MCPAccess) Authenticate(ctx context.Context, token string) (*Caller, er
 	if issued == nil || !issued.ExpiresAt.After(time.Now()) || issued.Refresh.Resource != m.server.URI {
 		return nil, ErrInvalidToken
 	}
+	// 签的时候有的权限, 现在的登记里一项都没有了: 不能当成「不分权限, 全都可以」。续期那边也是同一条规则
+	scopes := strings.Fields(m.server.RetainScope(issued.Scope))
+	if len(scopes) == 0 && issued.Scope != "" {
+		return nil, ErrInvalidToken
+	}
 	// 部署者从信任之列删掉的程序, 不等令牌到期
 	program, err := m.known.FindByClientID(ctx, issued.Refresh.ClientID)
 	if errors.Is(err, client.ErrClientNotFound) {
@@ -63,6 +68,5 @@ func (m *MCPAccess) Authenticate(ctx context.Context, token string) (*Caller, er
 	if !usable {
 		return nil, ErrAccountUnavailable
 	}
-	return &Caller{UserID: issued.Refresh.UserID, Program: Program{ID: program.ClientID, Name: program.Name},
-		Scopes: strings.Fields(m.server.RetainScope(issued.Scope))}, nil
+	return &Caller{UserID: issued.Refresh.UserID, Program: Program{ID: program.ClientID, Name: program.Name}, Scopes: scopes}, nil
 }

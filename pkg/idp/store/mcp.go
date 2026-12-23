@@ -32,8 +32,8 @@ type MCPRecords interface {
 
 	// ClaimedNames 这个用户还没撤销的允许里, 每个程序最近一次自称的名字; 键是 client_id, 没有名字的不在里面。
 	ClaimedNames(ctx context.Context, userID account.UserID) (map[string]string, error)
-	// LastIssuedAt 每个程序最近一次替这个用户签出访问令牌 (连接或续期) 的时刻, 不论那一张还有没有效; 键是 client_id。
-	LastIssuedAt(ctx context.Context, userID account.UserID) (map[string]time.Time, error)
+	// LastIssuedAt 每个程序最近一次替这个用户签出 resource 的访问令牌 (连接或续期) 的时刻, 不论那一张还有没有效; 键是 client_id。
+	LastIssuedAt(ctx context.Context, userID account.UserID, resource string) (map[string]time.Time, error)
 
 	// ClientExpirer 作废一个程序名下的全部 (它的说明文件写的是别的网址时)
 	op.ClientExpirer

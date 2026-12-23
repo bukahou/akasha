@@ -74,17 +74,17 @@ func TestAuthorize_resource必须带且逐字相同(t *testing.T) {
 	if _, loc := w.authorize(q); w.callbackParams(loc.String(), webCallback).Get("error") != "invalid_target" {
 		t.Error("一次要两个资源")
 	}
-	// 换令牌时没带, 不消费授权码
+	// 换令牌时带了别的, 不消费授权码; 没带就是这一个
 	p := w.prompt(authorizeQuery(programURL, webCallback), "alice")
 	target, _ := w.m.Allow(context.Background(), p.Ticket, "alice")
 	form := codeForm(programURL, webCallback, w.callbackParams(target, webCallback).Get("code"))
-	form.Del("resource")
+	form.Set("resource", serverURL+"/")
 	if status, ts := w.post("/connect/token", form); status != http.StatusBadRequest || ts.Error != "invalid_target" {
-		t.Errorf("换令牌没带 resource: %d %q", status, ts.Error)
+		t.Errorf("换令牌带了别的 resource: %d %q", status, ts.Error)
 	}
-	form.Set("resource", serverURL)
+	form.Del("resource")
 	if status, _ := w.post("/connect/token", form); status != http.StatusOK {
-		t.Errorf("带对了重试: %d", status)
+		t.Errorf("没带: %d", status)
 	}
 }
 

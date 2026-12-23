@@ -36,7 +36,7 @@ func (m *MCPAccess) Connections(ctx context.Context, userID account.UserID) ([]C
 	if err != nil {
 		return nil, err
 	}
-	lastIssued, err := m.records.LastIssuedAt(ctx, userID)
+	lastIssued, err := m.records.LastIssuedAt(ctx, userID, m.server.URI)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (m *MCPAccess) Connections(ctx context.Context, userID account.UserID) ([]C
 }
 
 // Disconnect 断开一个程序 (programID 是 Program.ID): 允许收回, 它手里的令牌立即失效, 下一次调用就被拒。没有这个连接时返回 nil。
-// 返回错误 = 可能没断干净, 要让用户再点一次。
+// 返回错误 = 可能没断干净, 要让用户再点一次。这个方法与下面两个都不随 ctx 取消 (用户点完就关掉页面, 也要做完), 各有时限。
 func (m *MCPAccess) Disconnect(ctx context.Context, userID account.UserID, programID string) error {
 	if userID == "" {
 		return errNoUserID
@@ -75,7 +75,9 @@ func (m *MCPAccess) DisconnectAll(ctx context.Context, userID account.UserID) er
 	if userID == "" {
 		return errNoUserID
 	}
-	recs, err := m.records.ListActive(ctx, userID)
+	listing, cancel := detached(ctx)
+	defer cancel()
+	recs, err := m.records.ListActive(listing, userID)
 	if err != nil {
 		return err
 	}
@@ -99,5 +101,14 @@ func (m *MCPAccess) EraseUser(ctx context.Context, userID account.UserID) error 
 	if userID == "" {
 		return errNoUserID
 	}
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	return m.records.EraseUser(ctx, userID)
+}
+
+// detachedTimeout 不随请求取消的一步存储操作最多做多久。
+const detachedTimeout = 10 * time.Second
+
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
 }

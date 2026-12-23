@@ -208,24 +208,31 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
 }
 
+// revokeTimeout 收回一个授权最多做多久。
+const revokeTimeout = 10 * time.Second
+
 // Revoke userID 收回对 (clientID, resource) 的授权: 同意记录写撤销时刻, 这个授权签出的 refresh 与
 // 未兑换的授权码立即过期; 留痕、发事件。已签出的访问令牌收不回 (应用离线验签), 到期后失效。
 // 失败时留痕后返回错误。
+//
+// 不随请求取消, 最多做 revokeTimeout: 用户点完就关掉页面, 也要断干净。
 func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Observer, grants GrantRevoker,
 	userID account.UserID, clientID, resource string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
 	now := time.Now().UTC().Truncate(time.Second)
 	// 顺序: 先作废凭证, 再撤销同意, 再作废一次。
 	//   - 撤销同意这一步失败时, 这一行还在页面上, 用户可以再点 (先撤销同意的话, 行没了,
 	//     凭证却可能没作废, 用户再也点不到)
 	//   - 两步之间, 仍有效的同意可能让一次新的授权自动通过并签出 refresh; 最后再作废一次收掉它
-	expired, err := grants.ExpireGrant(ctx, userID, clientID, resource, now)
+	expired, err := grants.ExpireGrant(ctx, userID, clientID, resource, EndedAt)
 	var ids []int64
 	if err == nil {
 		ids, err = g.store.RevokeActive(ctx, userID, clientID, resource, now)
 	}
 	if err == nil {
 		var more int64
-		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, now)
+		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, EndedAt)
 		expired += more
 	}
 	if err != nil {

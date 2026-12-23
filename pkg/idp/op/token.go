@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -57,6 +58,9 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		h.rejectToken(w, r, c.ClientID, *rejection)
 		return
 	}
+	if res == nil && r.PostForm.Get("grant_type") == "refresh_token" {
+		res = h.resourceOfRefresh(ctx, r.PostForm.Get("refresh_token"))
+	}
 
 	var ts *TokenSet
 	switch grantType := r.PostFormValue("grant_type"); grantType {
@@ -104,20 +108,35 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 // rejection 非 nil 表示要回 invalid_target。
 //
 // 带了的必须登记过。与授权时是否一致由 Service 在消费凭证之前核对 ——
-// 授权时带了资源、换令牌时没带, 同样不一致。
+// 授权时带了资源、兑换时没带, 同样不一致。只给一个资源签时 (OnlyResource) 没带就是那一个 (RFC 8707 §2.2 允许有默认的)。
+// 续期时没带的见 resourceOfRefresh。
 func (h *Handler) tokenResource(form url.Values) (res *resource.Resource, rejection *tokenRejection) {
 	if len(form["resource"]) > 1 {
 		return nil, &tokenRejection{code: ErrCodeInvalidTarget, desc: "only one resource may be requested", reason: "resource_repeated"}
 	}
 	uri := form.Get("resource")
 	if uri == "" {
-		return nil, nil
+		return h.onlyResource, nil // 平时是 nil
 	}
 	res, err := h.resources.FindResource(uri)
 	if err != nil {
 		return nil, &tokenRejection{code: ErrCodeInvalidTarget, desc: "the requested resource is not registered", reason: "resource_not_registered"}
 	}
 	return res, nil
+}
+
+// resourceOfRefresh 续期没带 resource 时, 就是授权时的那一个: 令牌本来只能给它用, 说不说都一样, 而有的客户端续期时不说
+// (golang.org/x/oauth2; 官方的 Go MCP 开发包用它)。登录的、查不到的、资源已不在登记里的返回 nil, 照没带处理, 由 Service 核对。
+func (h *Handler) resourceOfRefresh(ctx context.Context, refreshToken string) *resource.Resource {
+	rt, err := h.svc.records.FindRefresh(ctx, HashOpaque(refreshToken))
+	if err != nil || rt == nil || rt.Resource == "" {
+		return nil // 查询出错的, Service 接着查同一张时会报出来
+	}
+	res, err := h.resources.FindResource(rt.Resource)
+	if err != nil {
+		return nil
+	}
+	return res
 }
 
 // clientCredentials 取出请求里的 client 凭证 (RFC 6749 §2.3.1)。

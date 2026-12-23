@@ -57,6 +57,14 @@ func RunClientExpirer(t *testing.T, newEnv NewEnv) {
 		if n, err := expirer.ExpireClient(ctx, e.Tag+"-app", time.Now()); err != nil || n != 0 {
 			t.Errorf("再来一次: %d 条 (%v), 期望 0", n, err)
 		}
+		// 钟慢的一方拿着更早的「现在」来续期, 也写不成
+		slow := seed("slow", e.Tag+"-app", e.Users[0], "")
+		if _, err := expirer.ExpireClient(ctx, e.Tag+"-app", op.EndedAt); err != nil {
+			t.Fatal(err)
+		}
+		if won, err := e.Store.RotateRefresh(ctx, op.HashOpaque(slow.refresh), time.Now().Add(-time.Hour), nil); err != nil || won {
+			t.Errorf("作废之后续期: %v (%v), 期望没换上", won, err)
+		}
 		e.MustConsumeRefresh(t, kept.refresh, "别的 client 的 refresh")
 		if _, err := e.Store.ConsumeCode(ctx, kept.code, AcceptCode); err != nil {
 			t.Errorf("别的 client 的授权码: %v", err)

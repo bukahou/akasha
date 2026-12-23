@@ -124,9 +124,10 @@ func (s *suite) testResource(t *testing.T) {
 	// /userinfo 只认 aud 是 issuer 的: 给资源的不认
 	mustUnauthorizedBearer(t, s.userinfo(t, http.MethodGet, ts.AccessToken), "拿给资源的令牌调 /userinfo")
 
-	// 刷新: 不带 resource 被拒且不消费; 带上就换出新的一套, aud 与 sub 不变
-	mustTokenError(t, s.refresh(t, ts.RefreshToken, public, ""), http.StatusBadRequest, "invalid_target", "刷新时不带 resource")
-	r = s.refresh(t, ts.RefreshToken, public, res.URI)
+	// 刷新: 带不带 resource 都换出新的一套, aud 与 sub 不变 (没带就是授权时的那一个: 有的客户端刷新时不带)
+	unnamed := mustTokens(t, s.refresh(t, ts.RefreshToken, public, ""), "不带 resource 刷新")
+	s.mustResourceToken(t, "不带 resource 刷新签出的 access_token", unnamed.AccessToken, public.ID, sectorSub)
+	r = s.refresh(t, unnamed.RefreshToken, public, res.URI)
 	refreshed := mustTokens(t, r, "带 resource 刷新")
 	if _, has := r.fields["id_token"]; has {
 		t.Error("刷新给资源的授权签了 id_token")
