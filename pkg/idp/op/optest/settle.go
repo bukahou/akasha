@@ -130,6 +130,7 @@ func runSettle(t *testing.T, newEnv NewEnv) {
 		}
 	})
 
+	// 撤销写 EndedAt, 与库里的调用相同。写「现在」的话, 途中那一边取的「现在」要是还在前一秒, 会当它没过期
 	races := map[string]struct {
 		code bool // 途中的是兑换 (否则是续期)
 		// against 同时发生的另一件事; 做完之后组里不该再有可用的
@@ -148,11 +149,11 @@ func runSettle(t *testing.T, newEnv NewEnv) {
 			return err
 		}},
 		"续期撞上用户撤销同意": {false, func(e Env, _ string) error {
-			_, err := e.Store.ExpireGrant(ctx, e.Users[0], e.Tag, "", time.Now())
+			_, err := e.Store.ExpireGrant(ctx, e.Users[0], e.Tag, "", op.EndedAt)
 			return err
 		}},
 		"兑换撞上用户撤销同意": {true, func(e Env, _ string) error {
-			_, err := e.Store.ExpireGrant(ctx, e.Users[0], e.Tag, "", time.Now())
+			_, err := e.Store.ExpireGrant(ctx, e.Users[0], e.Tag, "", op.EndedAt)
 			return err
 		}},
 	}
