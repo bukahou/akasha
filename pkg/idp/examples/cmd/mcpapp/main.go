@@ -108,7 +108,7 @@ func run(logger *slog.Logger) error {
 	return serveUntilDone(ctx, server, listener, logger)
 }
 
-// drainTimeout 停的时候最多等正在处理的请求多久: 比「断开」「断开全部」自己的 10 秒时限长一点。
+// drainTimeout 停的时候最多等正在处理的请求多久: 平时都在一秒之内做完, 数据库卡住时「断开」自己的时限是 10 秒。
 const drainTimeout = 15 * time.Second
 
 // serveUntilDone 接请求, 直到 ctx 取消; 正在处理的 (例如用户刚点的「断开」) 做完才返回, 之后主函数才能关库。

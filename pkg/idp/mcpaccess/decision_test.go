@@ -237,27 +237,51 @@ func (a canceledAccounts) AccountUsable(ctx context.Context, id account.UserID) 
 	return a.Accounts.AccountUsable(ctx, id)
 }
 
-// 记下允许的同时账号注销, 用户又正好关掉了页面: 照样要把刚记下的收回。
-func TestAllow_同时注销又关掉页面(t *testing.T) {
-	w := newWorld(t)
-	ctx, closePage := context.WithCancel(context.Background())
-	defer closePage()
-	leaving := w.sharing(func(c *mcpaccess.Config) {
-		c.Accounts = canceledAccounts{c.Accounts}
-		c.Records = leavingRecords{c.Records, func() {
-			w.acc.set("alice", false, nil)
-			if err := w.m.EraseUser(ctx, "alice"); err != nil {
-				t.Error(err)
-			}
-			closePage()
-		}}
-	})
-	p := leaving.prompt(authorizeQuery(programURL, webCallback), "alice")
-	if d, err := leaving.m.Allow(ctx, p.Ticket, "alice"); err == nil && leaving.callbackParams(d.RedirectURL, webCallback).Get("code") != "" {
-		t.Errorf("账号没了却签了授权码: %+v", d)
+// closingRecords 记下允许的那条语句做完了, 回话还没到, 用户就关掉了页面: 请求取消时数据库驱动交回错误, 那一行却在。
+type closingRecords struct {
+	store.MCPRecords
+	closePage func()
+}
+
+func (r closingRecords) InsertNamed(ctx context.Context, rec *consent.Record, name string) error {
+	if err := r.MCPRecords.InsertNamed(ctx, rec, name); err != nil {
+		return err
 	}
-	w.acc.set("alice", true, nil) // 同一个编号给了新用户
-	if list, _ := w.m.Connections(context.Background(), "alice"); len(list) != 0 {
-		t.Errorf("新用户名下已经有连接: %+v", list)
+	r.closePage()
+	return ctx.Err()
+}
+
+// 记下允许的同时账号注销, 用户又正好关掉了页面 (在记下之前或之后): 照样要把刚记下的收回。
+func TestAllow_同时注销又关掉页面(t *testing.T) {
+	for name, closeAfter := range map[string]bool{"记下之前关": false, "记下之后关": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			ctx, closePage := context.WithCancel(context.Background())
+			defer closePage()
+			leaving := w.sharing(func(c *mcpaccess.Config) {
+				c.Accounts = canceledAccounts{c.Accounts}
+				inner := c.Records
+				if closeAfter {
+					inner = closingRecords{inner, closePage}
+				}
+				c.Records = leavingRecords{inner, func() {
+					w.acc.set("alice", false, nil)
+					if err := w.m.EraseUser(ctx, "alice"); err != nil {
+						t.Error(err)
+					}
+					if !closeAfter {
+						closePage()
+					}
+				}}
+			})
+			p := leaving.prompt(authorizeQuery(programURL, webCallback), "alice")
+			if d, err := leaving.m.Allow(ctx, p.Ticket, "alice"); err == nil && leaving.callbackParams(d.RedirectURL, webCallback).Get("code") != "" {
+				t.Errorf("账号没了却签了授权码: %+v", d)
+			}
+			w.acc.set("alice", true, nil) // 同一个编号给了新用户
+			if list, _ := w.m.Connections(context.Background(), "alice"); len(list) != 0 {
+				t.Errorf("新用户名下已经有连接: %+v", list)
+			}
+		})
 	}
 }

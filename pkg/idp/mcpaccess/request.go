@@ -147,10 +147,12 @@ func (m *MCPAccess) Allow(ctx context.Context, allowTicket string, userID accoun
 		return nil, ErrPromptChanged
 	}
 	target, err := m.handler.ApproveParked(ctx, next, userID, t.Scope, func(p *consent.Prompt) error {
-		if _, err := m.consents.Grant(ctx, m.log(), m.events, userID, p); err != nil {
+		recording, cancel := detached(ctx) // 用户这时关掉页面, 也要记完、再看一次账号
+		defer cancel()
+		if _, err := m.consents.Grant(recording, m.log(), m.events, userID, p); err != nil {
 			return err
 		}
-		return m.keepOnlyIfUsable(ctx, userID, p)
+		return m.keepOnlyIfUsable(recording, userID, p)
 	})
 	if errors.Is(err, errAccountLeft) {
 		return m.deny(ctx, next, userID)
@@ -159,11 +161,10 @@ func (m *MCPAccess) Allow(ctx context.Context, allowTicket string, userID accoun
 }
 
 // keepOnlyIfUsable 记下允许之后再看一次账号: 上一次核对与记下之间账号可能刚好注销, 那时注销已经删过一遍, 刚记下的这一行没有谁
-// 再来删。编号以后给了别人的话, 程序再来连接就不会问那个人。不能用了就收回它。
+// 再来删。编号以后给了别人的话, 程序再来连接就不会问那个人。不能用了就收回它。查不出来的报错, 刚记下的留着: 用户确实点了允许,
+// 程序再来一次就接得上。
 func (m *MCPAccess) keepOnlyIfUsable(ctx context.Context, userID account.UserID, p *consent.Prompt) error {
-	checking, cancel := detached(ctx) // 用户这时关掉页面, 也要查完
-	defer cancel()
-	usable, err := m.accounts.AccountUsable(checking, userID)
+	usable, err := m.accounts.AccountUsable(ctx, userID)
 	if err != nil || usable {
 		return err
 	}
