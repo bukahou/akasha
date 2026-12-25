@@ -18,6 +18,8 @@ const (
 	ComponentRecords Component = "records"
 	// ComponentAccounts 账号的表 (Accounts; 自己实现 account.Store 的应用不需要)
 	ComponentAccounts Component = "accounts"
+	// ComponentMCPAccess MCP 入口的表 (MCPRecords)
+	ComponentMCPAccess Component = "mcpaccess"
 )
 
 // 建表步骤。⛔ 已发布的步骤逐字节不变 (steps_test.go 冻结了每一步的 Checksum): 改表结构只追加新的一步。
@@ -53,7 +55,7 @@ var (
 	}}
 )
 
-// recordsStep2Name Records 第 2 步: 稳定键的墓碑 (注销用), 以及第 1 步发布之后才要的列与索引。
+// recordsStep2Name Records 第 2 步: 稳定键的墓碑 (现在没有代码读写它), 以及第 1 步发布之后才要的列与索引。
 const recordsStep2Name = "稳定键的墓碑; 续期换掉的时刻; 清理与按用户清除用的索引"
 
 // sqliteRecordsStep2 SQLite 的第 1 步早已发布, 后来要的列与索引只能在这里补。先建表、后动已有的表。
@@ -87,6 +89,8 @@ func (d Dialect) Migrations(c Component) []sqlschema.Step {
 		steps = d.recordsSteps
 	case ComponentAccounts:
 		steps = d.accountsSteps
+	case ComponentMCPAccess:
+		steps = d.mcpSteps
 	}
 	out := slices.Clone(steps)
 	for i := range out {

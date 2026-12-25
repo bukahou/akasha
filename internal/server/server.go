@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// writeTimeout 见 Run 里的 WriteTimeout。
+const writeTimeout = 30 * time.Second
+
 // Run 阻塞运行 HTTP 服务直到 SIGINT/SIGTERM, 然后 10s 窗口优雅关停。
 // errorLog 接收 net/http 自己的错误日志 (见 NewErrorLog); nil 时写进标准库 log 包。
 func Run(addr string, handler http.Handler, errorLog *log.Logger) error {
@@ -32,8 +35,9 @@ func Run(addr string, handler http.Handler, errorLog *log.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		// 读完整个请求 (含 body)
 		ReadTimeout: 30 * time.Second,
-		// 从读完请求头到写完响应的总时长, 覆盖 handler 执行时间
-		WriteTimeout: 30 * time.Second,
+		// 从读完请求头起, 到这时还没写完的响应写不出去。它不叫停 handler: handler 卡在哪里照样卡着,
+		// 叫停靠 LimitTime 的 requestTimeout (比它短, 出错的响应才写得出去)
+		WriteTimeout: writeTimeout,
 		// keep-alive 连接的空闲上限
 		IdleTimeout: 120 * time.Second,
 		// 请求头总大小上限 (默认 1MB 偏大)

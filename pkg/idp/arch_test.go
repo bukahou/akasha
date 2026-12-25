@@ -30,14 +30,13 @@ import (
 // 【不要】只改这里让测试变绿 —— 那等于把架构约束改成了架构描述。
 var declaredDeps = map[string][]string{
 	// 入口: 装配各子包 (一次装配, 对外只有一个 Engine)。子包都不引用它; 黑盒测试 (conformance) 不在其中
-	// 内置形的句柄与 rp 的默认回跳判据 (只认本站路径) 也在这里
 	// 后台任务的看守与就绪检查项的类型在 internal (与第三方登录入口共用)
-	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "internal", "keys", "login", "op", "ratelimit", "resource", "rp", "store"},
+	"idp": {"account", "audit", "client", "clientmeta", "consent", "federation", "i18n", "internal", "keys", "login", "op", "ratelimit", "resource", "store"},
 
 	// 入口之间共用、不对外的装配: 后台任务的看守 (internal/background)、就绪检查项的类型 (internal/readiness)。
 	// 看守的事件经 audit 通知; 上游发现的任务与上游的就绪检查项从 federation 的上游构造。
 	// 另有两个只用标准库的: database/sql 实现共用的死锁重试 (internal/deadlock)、签发与本地账号共用的续期重用宽限
-	// (internal/refreshreuse)
+	// (internal/refreshreuse); 以及交给应用保管的签名句柄 (internal/sealed, 另用 HKDF)、跨源的响应头 (internal/crossorigin)
 	"internal": {"audit", "federation"},
 
 	// 事件通知的类型与分发: 事件里的用户编号是 account.UserID
@@ -63,7 +62,8 @@ var declaredDeps = map[string][]string{
 	// 协议层调所有下层。对 consent 只用它的数据类型 (给同意页整理的 Prompt) 与提示页;
 	// 同意页要的协议能力反过来由调用方注入, consent 不依赖 op。
 	// 对 rp 只用回跳地址的判据 (DefaultSafeNext), 与上游一侧同一个出处
-	// 签发令牌的事件经 audit 通知; 续期重用宽限的规则在 internal/refreshreuse (与本地账号共用)
+	// 签发令牌的事件经 audit 通知; 续期重用宽限的规则在 internal/refreshreuse (与本地账号共用); 只给一个资源签时自己放行跨源
+	// (internal/crossorigin, 与 MCP 入口共用)
 	"op": {"account", "audit", "client", "consent", "internal", "keys", "ratelimit", "resource", "rp"},
 
 	// 同意页与同意记录、全站共用的提示页: 页面文案来自 i18n, 页面的 CSP 来自 securityheaders
@@ -100,6 +100,11 @@ var declaredDeps = map[string][]string{
 	// 第三方登录入口 (不签发, 不认识本地账号): 上游往返与身份裁决用 federation、account, 回跳目标的默认判据来自 rp,
 	// 后台任务的看守与就绪检查项的类型在 internal (与 Engine 共用), 注销的事件经 audit 通知 (引用闭包另见 entries_arch_test.go)
 	"sociallogin": {"account", "audit", "federation", "internal", "rp"},
+
+	// MCP 入口 (应用给自己的接口签访问令牌, 自己核对; 不引用入口包与另外两个入口, 见 entries_arch_test.go): 协议核心、同意记录、
+	// 按网址认程序、资源登记与存储接口都用现成的; federation 只用对外根地址与路径前缀的判据; 后台任务的看守、就绪检查项、
+	// 签名的句柄与跨源的响应头在 internal
+	"mcpaccess": {"account", "audit", "client", "clientmeta", "consent", "federation", "internal", "op", "resource", "store"},
 }
 
 // modulePath 本模块的路径。

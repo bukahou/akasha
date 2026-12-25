@@ -142,6 +142,9 @@ type AuthorizedApp struct {
 // 只占一项, 顺序按最早出现的那条同意记录。名字经 lookup 取。
 func (g *Gate) AuthorizedApps(ctx context.Context, lookup Lookup, userID account.UserID) ([]AuthorizedApp, error) {
 	recs, err := g.store.ListActive(ctx, userID)
+	if err == nil {
+		recs, err = g.inForce(ctx, userID, recs)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -205,32 +208,47 @@ func (h *Handler) revokeApp(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, accountPagePath+"?revoked=1", http.StatusSeeOther)
 }
 
+// revokeTimeout 收回一个授权最多做多久。
+const revokeTimeout = 10 * time.Second
+
 // Revoke userID 收回对 (clientID, resource) 的授权: 同意记录写撤销时刻, 这个授权签出的 refresh 与
 // 未兑换的授权码立即过期; 留痕、发事件。已签出的访问令牌收不回 (应用离线验签), 到期后失效。
-// 失败时留痕后返回错误。
+// 失败时留痕后返回错误。本来就没有这个授权时什么都不做, 返回 nil, 不发事件。
+//
+// 不随请求取消, 最多做 revokeTimeout: 用户点完就关掉页面, 也要断干净。
 func (g *Gate) Revoke(ctx context.Context, logger *slog.Logger, events audit.Observer, grants GrantRevoker,
 	userID account.UserID, clientID, resource string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
 	now := time.Now().UTC().Truncate(time.Second)
 	// 顺序: 先作废凭证, 再撤销同意, 再作废一次。
 	//   - 撤销同意这一步失败时, 这一行还在页面上, 用户可以再点 (先撤销同意的话, 行没了,
 	//     凭证却可能没作废, 用户再也点不到)
 	//   - 两步之间, 仍有效的同意可能让一次新的授权自动通过并签出 refresh; 最后再作废一次收掉它
-	expired, err := grants.ExpireGrant(ctx, userID, clientID, resource, now)
+	expired, err := grants.ExpireGrant(ctx, userID, clientID, resource, EndedAt)
 	var ids []int64
 	if err == nil {
 		ids, err = g.store.RevokeActive(ctx, userID, clientID, resource, now)
 	}
 	if err == nil {
 		var more int64
-		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, now)
+		more, err = grants.ExpireGrant(ctx, userID, clientID, resource, EndedAt)
 		expired += more
+	}
+	if len(ids) == 0 && expired == 0 && err == nil {
+		// 本来就没有这个授权 (重复点了一次, 或交来的编号不对): clientID 可能是随便填的一串, 不写进日志与事件
+		logger.InfoContext(ctx, "没有要撤销的授权")
+		return nil
 	}
 	if err != nil {
 		logger.ErrorContext(ctx, "撤销授权失败", "event", eventFailed, "err", err, "client_id", clientID, "resource", resource)
-		return err
+	} else {
+		logger.InfoContext(ctx, "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
+			"resource", resource, "tokens_expired", expired)
 	}
-	logger.InfoContext(ctx, "用户撤销授权", "event", eventRevoked, "consent_ids", ids, "client_id", clientID,
-		"resource", resource, "tokens_expired", expired)
-	audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
-	return nil
+	if err == nil || len(ids) > 0 {
+		// 同意已经收回、最后一步没做成的也要通知: 再来一次时没有同意可收了, 只有又作废了夹在中间签出的 refresh 才会再通知一次
+		audit.Notify(ctx, logger, events, audit.Event{Kind: audit.ConsentRevoked, UserID: userID, ClientID: clientID, Resource: resource})
+	}
+	return err
 }

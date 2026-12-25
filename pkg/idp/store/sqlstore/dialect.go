@@ -21,12 +21,11 @@ type Dialect struct {
 	flavor         sqlschema.Flavor
 	// returning 认 INSERT / UPDATE … RETURNING (SQLite); 否则插入后取 LastInsertId、要交回行号的更新放进事务
 	returning bool
-	// recordPairwise 登记 pairwise 映射: 已有时什么都不做, 不报错
+	// recordPairwise 登记 pairwise 映射: 已有时改成这次的用户, 不报错
 	recordPairwise string
-	// buryStableKey 记下注销的稳定键 (摘要): 已有时什么都不做, 不报错
-	buryStableKey string
-	recordsSteps  []sqlschema.Step
-	accountsSteps []sqlschema.Step
+	recordsSteps   []sqlschema.Step
+	accountsSteps  []sqlschema.Step
+	mcpSteps       []sqlschema.Step
 }
 
 // SQLite SQLite 3.35 起。连接的设置见包说明 (busy_timeout 必须设)。
@@ -38,10 +37,10 @@ var SQLite = Dialect{
 	flavor:         sqlschema.FlavorSQLite,
 	returning:      true,
 	recordPairwise: `INSERT INTO idp_pairwise_subs (client_id, sub, user_id, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT DO NOTHING`,
-	buryStableKey: `INSERT INTO idp_stable_key_tombstones (key_digest, buried_at) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+		ON CONFLICT (client_id, sub) DO UPDATE SET user_id = excluded.user_id`,
 	recordsSteps:  sqliteRecordsSteps,
 	accountsSteps: sqliteAccountsSteps,
+	mcpSteps:      sqliteMCPSteps,
 }
 
 // MySQL MySQL 8.0 与 TiDB。连接要求见包说明 (严格模式、TiDB 用悲观事务)。
@@ -53,11 +52,10 @@ var MySQL = Dialect{
 	flavor:         sqlschema.FlavorMySQL,
 	// INSERT IGNORE 会把列宽超长等错误也降成警告 (值被截断后照样写进去); 这里只吞主键冲突
 	recordPairwise: `INSERT INTO idp_pairwise_subs (client_id, sub, user_id, created_at) VALUES (?, ?, ?, ?)
-		ON DUPLICATE KEY UPDATE client_id = client_id`,
-	buryStableKey: `INSERT INTO idp_stable_key_tombstones (key_digest, buried_at) VALUES (?, ?)
-		ON DUPLICATE KEY UPDATE key_digest = key_digest`,
+		ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)`,
 	recordsSteps:  mysqlRecordsSteps,
 	accountsSteps: mysqlAccountsSteps,
+	mcpSteps:      mysqlMCPSteps,
 }
 
 //go:embed schema/sqlite_records.sql

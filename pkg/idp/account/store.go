@@ -34,7 +34,7 @@ type Store interface {
 	UpdateProfile(ctx context.Context, userID UserID, p Profile) error
 }
 
-// IdentityFinder 按上游身份找关联 (Store 与 IdentityLinker 都满足)。
+// IdentityFinder 按上游身份找关联 (Store 满足)。
 type IdentityFinder interface {
 	GetIdentity(ctx context.Context, provider, subject string) (*FederatedIdentity, error)
 }

@@ -7,15 +7,14 @@ import (
 	"time"
 )
 
-// 注销编排: 自助注销与管理员删人共用这一份顺序 (本地账号经 localaccount 调它, 第三方账号经 sociallogin,
-// 内置签发形 (已弃用) 经 Engine)。
+// 注销编排: 自助注销与管理员删人共用这一份顺序 (本地账号经 localaccount 调它, 第三方账号经 sociallogin)。
 //
 //	1. 近期认证 (自助) / 免 (管理面) —— 调用方做
 //	2. Hooks.Before → 返回错误即否决, 什么都不动 (至少留一个管理员之类的不变量)
 //	3. 停用: Eraser.MarkDeleting → 之后这个账号 Enabled 恒为 false (不能登录、续期、换令牌)
 //	4. 本地数据 (口令、会话、待用的码, 推进吊销纪元)
-//	5. 协议状态 (授权码、refresh、同意记录、pairwise 映射; 只在内置 Engine 时有)
-//	6. 上游 (各上游可选的撤销授权; 只在内置 Engine 时有)
+//	5. 协议状态 (授权码、refresh、同意记录、pairwise 映射; 用 Engine 签发的宿主才有)
+//	6. 上游 (撤销上游授权; 保存了上游令牌的宿主才有)
 //	7. 用户: Eraser.DeleteUser (上游身份关联 + 用户行, 一个事务)
 //	8. Hooks.After → 应用删业务数据
 //
@@ -72,9 +71,9 @@ type Deletion struct {
 	Eraser Eraser
 	// LocalData 第 4 步; nil = 没有本地数据要清
 	LocalData func(ctx context.Context, userID UserID) error
-	// Grants 第 5 步 (内置 Engine 时清协议状态); nil = 跳过
+	// Grants 第 5 步 (清协议状态, 如 store.UserGrantEraser); nil = 跳过
 	Grants func(ctx context.Context, userID UserID) error
-	// Upstream 第 6 步 (内置 Engine 时撤销上游授权); nil = 跳过
+	// Upstream 第 6 步 (撤销上游授权); nil = 跳过
 	Upstream func(ctx context.Context, userID UserID) error
 	// Progress 每一步做完之后调 (调用方据此发事件); nil = 不报
 	Progress func(ctx context.Context, step DeletionStep)

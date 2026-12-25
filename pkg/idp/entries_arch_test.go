@@ -16,12 +16,42 @@ import (
 // 入口互不引用。
 // 只看直接依赖的 declaredDeps 管不到间接的一层, 所以按 go list 的闭包查。
 var localAccountMustNotReach = []string{rootPackage, "federation", "rp", "op", "keys", "consent", "client", "clientmeta", "resource",
-	"store", "login", "sociallogin"}
+	"store", "login", "sociallogin", "mcpaccess"}
 
 // socialLoginMustNotReach 第三方登录入口经任何一层间接引用都不能带进来的包: 它不签发 (入口包、op、keys、consent、
 // client、clientmeta、resource、store、login 与页面文案 i18n、协议状态的建表 sqlschema), 与本地账号模块互不引用。
 var socialLoginMustNotReach = []string{rootPackage, "op", "keys", "consent", "client", "clientmeta", "resource", "store", "login",
-	"i18n", "sqlschema", "localaccount"}
+	"i18n", "sqlschema", "localaccount", "mcpaccess"}
+
+// mcpAccessMustNotReach MCP 入口经任何一层间接引用都不能带进来的包: 与另外两个入口互不引用, 也不引用入口包 (它装配的是给别的应用
+// 登录的那一套) 与库的登录页。
+var mcpAccessMustNotReach = []string{rootPackage, "sociallogin", "localaccount", "login"}
+
+func TestMCPAccess_引用闭包不含别的入口(t *testing.T) {
+	deps := listDeps(t, ".", "./mcpaccess/...")
+	for _, want := range []string{modulePath + "/mcpaccess", modulePath + "/op", modulePath + "/store"} {
+		if !slices.Contains(deps, want) {
+			t.Fatalf("./mcpaccess/... 的闭包里没有 %s (%d 个包): 这条检查没在看 MCP 入口", want, len(deps))
+		}
+	}
+	if bad := reachedPackages(deps, mcpAccessMustNotReach); len(bad) > 0 {
+		t.Errorf("MCP 入口的引用闭包里有 %v", bad)
+	}
+}
+
+// 阳性对照: 整个模块的闭包里这几样都在, 名单里的每一项都认得出来; 名字相近的不误报。
+func TestMCPAccess_引用闭包不含别的入口_阳性对照(t *testing.T) {
+	got := reachedPackages(listDeps(t, ".", "./..."), mcpAccessMustNotReach)
+	for _, want := range []string{modulePath, modulePath + "/sociallogin", modulePath + "/localaccount", modulePath + "/login"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("整个模块的闭包里没认出 %s (认出的: %v)", want, got)
+		}
+	}
+	synthetic := []string{modulePath + "/mcpaccess", modulePath + "/loginx", modulePath + "/localaccount/memstore", modulePath + "/op"}
+	if got := reachedPackages(synthetic, mcpAccessMustNotReach); !slices.Equal(got, []string{modulePath + "/localaccount/memstore"}) {
+		t.Errorf("人为的闭包: 得到 %v, 期望只认出 localaccount/memstore", got)
+	}
+}
 
 func TestSocialLogin_引用闭包不含签发的包与本地账号模块(t *testing.T) {
 	deps := listDeps(t, ".", "./sociallogin/...")

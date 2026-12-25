@@ -10,6 +10,7 @@ import (
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op"
+	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
 // GrantStore op.GrantRecords 与 op.PairwiseSubStore 的 GORM 实现: auth_codes / refresh_tokens
@@ -29,6 +30,7 @@ var (
 	_ op.GrantRecords     = (*GrantStore)(nil)
 	_ op.PairwiseSubStore = (*GrantStore)(nil)
 	_ op.ExpiredPurger    = (*GrantStore)(nil)
+	_ op.ClientExpirer    = (*GrantStore)(nil)
 )
 
 func (r *GrantStore) InsertCode(ctx context.Context, ac *op.AuthCode) error {
@@ -162,28 +164,38 @@ func (r *GrantStore) ExpireRefresh(ctx context.Context, hash string, at time.Tim
 	})
 }
 
-// ExpireGrant 让 (用户, client, 资源) 未兑换的授权码与仍有效的 refresh 立即过期, 在一个事务里 (契约见 op.GrantRecords)。
-// 先授权码、后 refresh: 正在兑换的那张授权码上有行锁, 等到它时兑换已经提交, 接着扫 refresh 就看得见它登记的那一张。
+// ExpireGrant 让 (用户, client, 资源) 未兑换的授权码与仍有效的 refresh 立即过期 (契约见 op.GrantRecords; 做法见 expireGrants)。
 // 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不动。
-//
-// 过期时刻截到秒: 列只存到秒, 带小数写进去会被进位成下一秒, 那一秒里凭证还算有效。
-// 过期的行照常由 op.Janitor 在保留期后清掉。
 func (r *GrantStore) ExpireGrant(ctx context.Context, user account.UserID, clientID, resource string, now time.Time) (int64, error) {
 	userID, ok := rowUserID(user)
 	if !ok {
 		return 0, errInvalidUserID
 	}
+	return r.expireGrants(ctx, now, func(q *gorm.DB) *gorm.DB {
+		return whereResource(q.Where("user_id = ? AND client_id = ?", userID, clientID), resource)
+	})
+}
+
+// ExpireClient 见 op.ClientExpirer: 与 ExpireGrant 同一个事务, 只是按 client_id 挑。没有单独的 client_id 索引, 是一次全表扫描:
+// 只在客户端的说明文件写了别的网址时才做, 次数受取文件的限量管着。
+func (r *GrantStore) ExpireClient(ctx context.Context, clientID string, now time.Time) (int64, error) {
+	return r.expireGrants(ctx, now, func(q *gorm.DB) *gorm.DB { return q.Where("client_id = ?", clientID) })
+}
+
+// expireGrants which 挑出的那些授权: 未兑换的授权码与仍有效的 refresh 在 now 过期, 在一个事务里; 返回 refresh 的条数。
+// 先授权码、后 refresh: 正在兑换的那张授权码上有行锁, 等到它时兑换已经提交, 接着扫 refresh 就看得见它登记的那一张。
+//
+// 过期时刻截到秒: 列只存到秒, 带小数写进去会被进位成下一秒, 那一秒里凭证还算有效。
+// 过期的行照常由 op.Janitor 清掉: refresh 留到整条链结束; at 是 Unix 0 时的授权码早已过了保留期, 下一轮就删。
+func (r *GrantStore) expireGrants(ctx context.Context, now time.Time, which func(q *gorm.DB) *gorm.DB) (int64, error) {
 	at := now.Truncate(time.Second)
 	var expired int64
 	err := inTx(ctx, r.db, func(tx *gorm.DB) error {
-		codes := tx.Model(&authCodeRow{}).
-			Where("user_id = ? AND client_id = ? AND consumed = 0 AND expires_at > ?", userID, clientID, at)
-		if err := whereResource(codes, resource).Update("expires_at", at).Error; err != nil {
+		codes := tx.Model(&authCodeRow{}).Where("consumed = 0 AND expires_at > ?", at)
+		if err := which(codes).Update("expires_at", at).Error; err != nil {
 			return err
 		}
-		refresh := tx.Model(&refreshTokenRow{}).
-			Where("user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?", userID, clientID, at)
-		res := whereResource(refresh, resource).Update("expires_at", at)
+		res := which(tx.Model(&refreshTokenRow{}).Where("revoked = 0 AND expires_at > ?", at)).Update("expires_at", at)
 		expired = res.RowsAffected
 		return res.Error
 	})
@@ -201,9 +213,9 @@ func whereResource(q *gorm.DB, resource string) *gorm.DB {
 	return q.Where("resource = ?", resource)
 }
 
-// RecordPairwiseSub 登记一条 sub → user 映射 (已存在则忽略)。
+// RecordPairwiseSub 登记一条 sub → user 映射 (已有时改成这个用户, 理由见 op.PairwiseSubStore)。
 //
-// 每次签发 token 时调用。用 INSERT IGNORE 而非"先查后插": 同一用户重复登录会
+// 每次签发 token 时调用。用 ON DUPLICATE KEY UPDATE 而非"先查后插": 同一用户重复登录会
 // 反复走到这里, 先查后插在并发下会撞唯一索引; 交给数据库幂等处理最省事。
 // 用户编号不是本服务给出的格式时返回 errInvalidUserID, 什么都不写。
 func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string, user account.UserID) error {
@@ -211,9 +223,11 @@ func (r *GrantStore) RecordPairwiseSub(ctx context.Context, clientID, sub string
 	if !ok {
 		return errInvalidUserID
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
+	return store.RetryOnDeadlock(func() error {
+		return r.db.WithContext(ctx).
+			Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"user_id"})}).
+			Create(&pairwiseSubRow{ClientID: clientID, Sub: sub, UserID: userID}).Error
+	})
 }
 
 // LookupPairwiseSub 由 (client_id, sub) 反查用户编号; 查不到返回空串。

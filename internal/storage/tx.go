@@ -20,7 +20,7 @@ func inTx(ctx context.Context, db *gorm.DB, f func(tx *gorm.DB) error) error {
 	})
 }
 
-// updateRows 一条自动提交的 UPDATE, 返回受影响行数。
+// updateRows 一条 UPDATE (GORM 给它单独包一个事务), 返回受影响行数。
 func updateRows(update func() *gorm.DB) (int64, error) {
 	var n int64
 	err := store.RetryOnDeadlock(func() error {

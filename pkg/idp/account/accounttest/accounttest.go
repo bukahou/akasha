@@ -142,7 +142,7 @@ func Run(t *testing.T, newEnv NewEnv) {
 		if err == nil {
 			t.Fatal("两个用户建成了同一个内部稳定标识 —— 他们在每个客户端看到的 sub 相同, 会被当成一个人")
 		}
-		// 可以包一层。上游身份从原账号解绑、或注销之后又来登录时, 库据此改用随机值建号; 认不出就登录不了
+		// 可以包一层。派生的稳定键已被别的用户占用时, 库据此改用随机值建号; 认不出就登录不了
 		if !errors.Is(err, account.ErrInternalIDTaken) {
 			t.Errorf("撞稳定键返回 %v, 期望 account.ErrInternalIDTaken", err)
 		}

@@ -27,8 +27,8 @@ var errSigningKeyNotPublished = errors.New("当前签名公钥不在公布的公
 
 // signingKeyCheck 就绪检查: 当前签名私钥的公钥在公布的公钥集 (/jwks) 里。
 //
-// 不在 = 本实例签出的每一张令牌下游都验不过 —— 例如以数据库为准时, 这把公钥在
-// signing_keys 里被标成了停用, 刷新后它就从 /jwks 消失了。这样的实例不该接流量。
+// 不在 = 本实例签出的每一张令牌下游都验不过, 这样的实例不该接流量。keys.ActiveKeySet 自己也守着这一条 (RequirePublished:
+// 启动时不在就起不来, 刷新得到的一份里没有它就不换上、记错误日志), 所以运行中把这把公钥标成停用, 这一项不会变红, 要看日志。
 func signingKeyCheck(kid string, keys publishedKeys) ReadinessCheck {
 	return ReadinessCheck{Name: "signing-key", Probe: func(context.Context) error {
 		if !keys.Publishes(kid) {

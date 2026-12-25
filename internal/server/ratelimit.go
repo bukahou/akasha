@@ -133,6 +133,7 @@ type Options struct {
 //	CORS               不依赖 cookie 的端点放行跨源 (429 也带上, 浏览器里的脚本才读得到)
 //	Recover            崩溃兜底
 //	RateLimitBySource  按来源地址限流 (在认证与读请求体之前)
+//	LimitTime          一个请求最多做多久
 //	LimitBody          请求体上限
 //	RecordRoute        路由之后记下匹配上的路由模式
 //	mux                各 feature 注册的路由
@@ -142,6 +143,7 @@ type Options struct {
 func Wrap(mux http.Handler, o Options) http.Handler {
 	h := RecordRoute(mux)
 	h = LimitBody(h)
+	h = LimitTime(requestTimeout, h)
 	h = RateLimitBySource(o.Routes, o.Limits, h)
 	h = Recover(h)
 	h = CORS(o.Routes, h)

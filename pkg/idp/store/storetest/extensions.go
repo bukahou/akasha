@@ -3,16 +3,14 @@ package storetest
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/account"
 	"github.com/bukahou/akasha/pkg/idp/op"
 	"github.com/bukahou/akasha/pkg/idp/store"
 )
 
-// Run 之外的两组契约: 内置 Engine 的应用要开注销时跑 (存储没实现的功能不跑)。
+// Run 之外的契约: 宿主删账号时要清协议状态的跑 (存储没实现的不跑)。
 //   - RunUserGrantEraser: 注销时按用户清协议状态 (store.UserGrantEraser)
-//   - RunTombstones: 注销留下的稳定键 (account.StableKeyTombstones)
 //
 // ⚠️ RunUserGrantEraser 按用户删行、不按标记: 它删 Env.Users[2] 的全部行。库共用时 Users[2] 要是只给契约测试用的编号。
 
@@ -101,35 +99,5 @@ func RunUserGrantEraser(t *testing.T, newEnv NewEnv) {
 			t.Error("空编号没报错: 不能变成「删掉所有编号为空的行」")
 		}
 		e.code(t, e.hashOf("code"))
-	})
-}
-
-// RunTombstones 稳定键的墓碑: 没记过的不在; 记下之后在; 再记一次不报错、不影响别的键。
-// Env.Records 要实现 account.StableKeyTombstones。
-func RunTombstones(t *testing.T, newEnv NewEnv) {
-	t.Run("稳定键的墓碑: 记下之后查得到, 再记一次不报错; 别的键不受影响", func(t *testing.T) {
-		ctx := context.Background()
-		e := newEnv(t)
-		tombs, ok := e.Records.(account.StableKeyTombstones)
-		if !ok {
-			t.Fatalf("%T 没有实现 account.StableKeyTombstones", e.Records)
-		}
-		buried := account.StableKeyDigest(e.Tag + "-buried")
-		other := account.StableKeyDigest(e.Tag + "-other")
-		if in, err := tombs.StableKeyBuried(ctx, buried); in || err != nil {
-			t.Fatalf("没记过的键: (%v, %v), 期望 (false, nil)", in, err)
-		}
-		at := time.Now().Truncate(time.Second)
-		for range 2 {
-			if err := tombs.BuryStableKey(ctx, buried, at); err != nil {
-				t.Fatalf("记下稳定键: %v", err)
-			}
-		}
-		if in, err := tombs.StableKeyBuried(ctx, buried); !in || err != nil {
-			t.Errorf("记下之后: (%v, %v), 期望 (true, nil)", in, err)
-		}
-		if in, err := tombs.StableKeyBuried(ctx, other); in || err != nil {
-			t.Errorf("别的键: (%v, %v), 期望 (false, nil)", in, err)
-		}
 	})
 }

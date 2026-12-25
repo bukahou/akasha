@@ -37,11 +37,15 @@ const (
 	reasonTooLarge    = "too_large"    // 超过 MaxDocumentBytes
 	reasonInvalidJSON = "invalid_json" // 不是一个 JSON 对象, 或有重复的键
 	reasonInvalid     = "invalid"      // 内容不合规矩 (见 document.go)
-	reasonMismatch    = "client_id_mismatch"
+	reasonMismatch    = ReasonClientIDMismatch
 	reasonCanceled    = "canceled"     // 等别人取的时候, 自己的请求取消了
 	reasonRateLimited = "rate_limited" // 取文档的次数超了 (本服务这边的限制)
 	reasonUnsupported = "unsupported"  // 合规矩, 但本服务给不了它要的 (认证方式、授权类型)
 )
+
+// ReasonClientIDMismatch client.MetadataError.Reason 之一: 文档里写的 client_id 不是取它的那个网址 —— 这个网址上现在是别人的
+// 文档, 之前签给它的 refresh 应当立即作废 (draft-ietf-oauth-client-id-metadata-document §6.1)。
+const ReasonClientIDMismatch = "client_id_mismatch"
 
 // fetchError 取文档失败。
 type fetchError struct {

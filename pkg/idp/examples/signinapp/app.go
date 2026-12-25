@@ -31,7 +31,8 @@ type Config struct {
 	DB *sql.DB
 	// Secret 至少 32 字节的高熵根秘密: 第三方登录的往返 cookie 密钥、本地账号的验证码与设定码密钥都由它派生 (各用途一把)
 	Secret []byte
-	// Upstreams 第三方登录的上游 (federation.Google(id, secret), 或任意标准 OIDC 的 federation.OIDCUpstream); 至少一个
+	// Upstreams 第三方登录的上游 (federation.Google(id, secret), 或任意标准 OIDC 的 federation.OIDCUpstream);
+	// 一个都没有 = 只有本地注册, 登录页上没有按钮
 	Upstreams []federation.OIDCUpstream
 	// AdmitSocial 新的上游身份准不准建号 (第一次用它登录时问; nil = 都准)。不准的那次登录什么都不建
 	AdmitSocial func(ctx context.Context, id account.UpstreamIdentity) bool
@@ -44,6 +45,13 @@ type Config struct {
 	Mail localaccount.MessageSender
 	// Password 口令的策略; 零值 = 库的默认
 	Password localaccount.PasswordPolicy
+	// PasswordReplaced 可选: 口令换掉之后 (改口令、找回) 还要做的, 例如断开连着的外部程序 (见 examples/mcpapp)。那时口令已经换了;
+	// 返回错误时页面告诉用户没做完
+	PasswordReplaced func(ctx context.Context, id account.UserID) error
+	// EraseMore 可选: 注销时另外要删的数据 (用户行删掉之后调, 可能重复调)
+	EraseMore func(ctx context.Context, id account.UserID) error
+	// HomeLinks 首页上另外的链接 (登录之后显示)
+	HomeLinks []Link
 	// Events 另外再交给它一份两个入口的事件 (可选; 应用自己的日志总会写)
 	Events audit.Observer
 	// Clock nil = time.Now (本地注册入口与应用的会话用; 第三方登录入口用墙上时间)
@@ -51,12 +59,16 @@ type Config struct {
 	Logger *slog.Logger
 }
 
+// Link 页面上的一个链接。
+type Link struct{ URL, Text string }
+
 // App 示例应用: 第三方登录入口与本地注册入口并排, 共用一张用户表、各看各的那一种账号。
 type App struct {
 	cfg      Config
 	users    *UserTable
 	accounts *localaccount.Accounts
-	social   *sociallogin.SocialLogin
+	social   *sociallogin.SocialLogin // 没有上游时为 nil
+	mux      *http.ServeMux
 	sessions *sessionStore
 	logger   *slog.Logger
 	handler  http.Handler
@@ -84,8 +96,10 @@ func NewSignInApp(ctx context.Context, cfg Config) (*App, error) {
 	if a.accounts, err = a.newLocalAccounts(); err != nil {
 		return nil, err
 	}
-	if a.social, err = a.newSocialLogin(); err != nil {
-		return nil, err
+	if len(cfg.Upstreams) > 0 {
+		if a.social, err = a.newSocialLogin(); err != nil {
+			return nil, err
+		}
 	}
 	a.handler = a.routes()
 	return a, nil
@@ -121,7 +135,7 @@ func (a *App) newLocalAccounts() (*localaccount.Accounts, error) {
 		Users: local, Identifiers: local, Creator: local, Eraser: local,
 		Passwords: store, Flows: store, LoginCounters: store, Codes: store,
 		Revoker:  a.sessions,
-		Messages: cfg.Mail,
+		Messages: cfg.Mail, DefaultLocale: "zh-CN",
 		// 找回信里的长链接 (见 handlers_recovery_link.go)
 		RecoveryLink: a.recoveryLinkURL,
 		Policy:       policy,
@@ -184,13 +198,13 @@ func (a *App) Users() *UserTable { return a.users }
 // LocalAccounts 本地注册入口 (管理功能用: 管理员建号、发设定码等)。
 func (a *App) LocalAccounts() *localaccount.Accounts { return a.accounts }
 
-// SocialLogin 第三方登录入口 (管理功能用)。
+// SocialLogin 第三方登录入口 (管理功能用); 没有上游时为 nil。
 func (a *App) SocialLogin() *sociallogin.SocialLogin { return a.social }
 
 // Run 后台任务, 阻塞到 ctx 取消: 取上游的发现文档 (启动时先有时限地取一次, 取不到照常启动, 后台接着取; 这期间用它登录
 // 会以 unavailable 失败)、定时清掉本地注册入口过期的计数、码与流程。
 func (a *App) Run(ctx context.Context) {
-	for _, name := range a.social.UpstreamNames() {
+	for _, name := range a.upstreamNames() {
 		discoverCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := a.social.DiscoverUpstream(discoverCtx, name); err != nil {
 			a.logger.WarnContext(ctx, "启动时取上游的发现文档失败, 后台重试", "upstream", name, "err", err)
@@ -200,7 +214,9 @@ func (a *App) Run(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.social.Run(ctx)
+		if a.social != nil {
+			a.social.Run(ctx)
+		}
 	}()
 	if err := a.accounts.RunMaintenance(ctx); err != nil {
 		a.logger.ErrorContext(ctx, "本地账号的定时清理退出", "err", err)
@@ -220,12 +236,26 @@ func (a *App) AdminDeleteAccount(ctx context.Context, id account.UserID) error {
 		return err
 	}
 	hooks := a.deleteHooks()
-	if kind == KindLocal {
+	switch {
+	case kind == KindLocal:
 		_, err = a.accounts.Admin.DeleteAccount(ctx, id, hooks)
-	} else {
+	case a.social == nil:
+		return errNoSocialLogin
+	default:
 		_, err = a.social.AdminDeleteAccount(ctx, id, hooks)
 	}
 	return err
+}
+
+// errNoSocialLogin 要动一个第三方账号, 但现在一个上游都没配 (以前配过、后来去掉了)。
+var errNoSocialLogin = errors.New("signinapp: 没有配置第三方登录的上游, 动不了第三方账号")
+
+// upstreamNames 上游的名字; 没有上游时为空。
+func (a *App) upstreamNames() []string {
+	if a.social == nil {
+		return nil
+	}
+	return a.social.UpstreamNames()
 }
 
 // deleteHooks 两种账号注销时应用要做的: 用户行删掉之后删业务数据、结束这个账号的全部会话。
@@ -235,6 +265,9 @@ func (a *App) deleteHooks() account.DeleteHooks {
 			return err
 		}
 		a.sessions.endAllFor(id)
+		if a.cfg.EraseMore != nil {
+			return a.cfg.EraseMore(ctx, id)
+		}
 		return nil
 	}}
 }

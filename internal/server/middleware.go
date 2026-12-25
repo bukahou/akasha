@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/idp/securityheaders"
 )
@@ -77,6 +79,21 @@ func CORS(routes Routes, next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// requestTimeout 一个请求最多做多久。
+//
+// 数据库连接卡住 (不断开、也不回话) 时, 语句会一直等: 没有它, 请求就一直占着连接, 连接池占满之后其余请求也跟着排队。
+// 最慢的正常请求是登录回调 (出站调上游), 通常 1-3 秒。提交事务那一步不看 ctx, 归连接的读时限管 (storage.OpenServiceMySQL)。
+const requestTimeout = 25 * time.Second
+
+// LimitTime 给请求的 ctx 加时限: 到了时限, 正在做的数据库语句与出站请求被取消, handler 按出错返回。
+func LimitTime(timeout time.Duration, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

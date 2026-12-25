@@ -22,7 +22,9 @@ func profileFixture(t *testing.T) (f *fedFixture, signIns *[]UpstreamSignIn) {
 		Registry: NewRegistry(provider), Accounts: account.NewService(account.NewMemoryStore()), OP: OPBridge{SafeNext: spySafeNext},
 		Host: &HostHooks{
 			AfterUpstreamSignIn: func(_ http.ResponseWriter, _ *http.Request, s UpstreamSignIn) { *signIns = append(*signIns, s) },
-			FailedPage:          func(_ http.ResponseWriter, _ *http.Request, reason string) { t.Errorf("登录没成功: %s", reason) },
+			UpstreamFailed: func(_ http.ResponseWriter, _ *http.Request, f UpstreamFailure) {
+				t.Errorf("登录没成功: %s", f.Reason)
+			},
 		},
 	})
 	if err != nil {

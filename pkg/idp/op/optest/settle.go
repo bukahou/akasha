@@ -97,6 +97,39 @@ func runSettle(t *testing.T, newEnv NewEnv) {
 		}
 	})
 
+	t.Run("作废写 EndedAt: 钟慢的一方拿着更早的「现在」来兑换、续期, 也写不成", func(t *testing.T) {
+		later, slow := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+		for name, end := range map[string]func(e Env, token string) error{
+			"ExpireGrant": func(e Env, _ string) error {
+				_, err := e.Store.ExpireGrant(ctx, e.Users[0], e.Tag, "", op.EndedAt)
+				return err
+			},
+			"ExpireFamily": func(e Env, _ string) error {
+				_, err := e.Store.ExpireFamily(ctx, "ended-"+e.Tag, op.EndedAt)
+				return err
+			},
+			"ExpireRefresh": func(e Env, token string) error {
+				_, err := e.Store.ExpireRefresh(ctx, op.HashOpaque(token), op.EndedAt)
+				return err
+			},
+		} {
+			e := newEnv(t)
+			code, token := e.InsertCode(t, "ended-"+name, later), e.InsertRefresh(t, "ended-"+name, "ended-"+e.Tag, later)
+			if err := end(e, token); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if won, err := e.Store.RotateRefresh(ctx, op.HashOpaque(token), slow, nil); err != nil || won {
+				t.Errorf("%s 之后续期: %v (%v), 期望没换上", name, won, err)
+			}
+			if name != "ExpireGrant" {
+				continue // 另两个只管 refresh
+			}
+			if won, err := e.Store.ExchangeCode(ctx, op.HashOpaque(code), slow, nil); err != nil || won {
+				t.Errorf("%s 之后兑换: %v (%v), 期望没标上", name, won, err)
+			}
+		}
+	})
+
 	races := map[string]struct {
 		code bool // 途中的是兑换 (否则是续期)
 		// against 同时发生的另一件事; 做完之后组里不该再有可用的
@@ -111,7 +144,7 @@ func runSettle(t *testing.T, newEnv NewEnv) {
 			return ignore(err, op.ErrRefreshReplayed)
 		}},
 		"续期撞上客户端撤销": {false, func(e Env, token string) error {
-			_, _, err := e.Store.RevokeRefreshFamily(ctx, token, AcceptRefresh, time.Now())
+			_, _, err := e.Store.RevokeRefreshFamily(ctx, token, AcceptRefresh)
 			return err
 		}},
 		"续期撞上用户撤销同意": {false, func(e Env, _ string) error {

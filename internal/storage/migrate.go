@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"strings"
 
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
@@ -137,11 +138,47 @@ func MigrationStatuses(ctx context.Context, db *gorm.DB) ([]MigrationStatus, err
 	return out, nil
 }
 
+// ErrCollation 库的排序规则不区分大小写。
+var ErrCollation = errors.New("库的默认排序规则要区分大小写")
+
+// checkCollation 建表之前核对: 表不另写排序规则, 跟着库的默认。上游的用户编号与 client_id 区分大小写, 而 MySQL 8 默认的
+// 不区分: 只差大小写的两个上游身份会登进同一个账号, 只差大小写的两个客户端会共用同意记录。TiDB 默认区分。
+//
+// 只在空库上核对: 已经建了表的库, 改库的默认不影响那些表。
+func checkCollation(ctx context.Context, db *gorm.DB) error {
+	var collation string
+	// 不用 @@collation_database: TiDB 上它是连接建立时的值, 库改过之后不跟着变
+	if err := db.WithContext(ctx).Raw("SELECT default_collation_name FROM information_schema.schemata WHERE schema_name = DATABASE()").
+		Scan(&collation).Error; err != nil {
+		return fmt.Errorf("读取库的排序规则失败: %w", err)
+	}
+	if caseSensitive(collation) {
+		return nil
+	}
+	return fmt.Errorf("%w, 现在是 %s。库还是空的: 执行 ALTER DATABASE 库名 COLLATE utf8mb4_bin 之后再来一次", ErrCollation, collation)
+}
+
+// caseSensitive 按名字判断排序规则区不区分大小写。_cs 不一定在末尾 (utf8mb4_ja_0900_as_cs_ks); 只找 _cs_ 又会认错捷克语的
+// (utf8mb4_cs_0900_ai_ci, 不区分)。
+func caseSensitive(collation string) bool {
+	return strings.HasSuffix(collation, "_bin") || strings.HasSuffix(collation, "_cs") || strings.Contains(collation, "_as_cs_")
+}
+
 // MigrateUp 依次执行全部未执行的迁移, 返回本次执行了哪些。已全部执行时什么都不做。
+// 空库的排序规则不区分大小写时返回 ErrCollation, 什么都不建。
 func MigrateUp(ctx context.Context, db *gorm.DB) ([]MigrationStatus, error) {
 	p, err := newMigrationProvider(db)
 	if err != nil {
 		return nil, err
+	}
+	current, err := SchemaVersion(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if current == 0 {
+		if err := checkCollation(ctx, db); err != nil {
+			return nil, err
+		}
 	}
 	results, err := p.Up(ctx)
 	var out []MigrationStatus

@@ -53,5 +53,5 @@ func (a *App) recoveryLinkComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setRecoveryLinkCookie(w, "", -1)
-	a.finishLocalStep(w, r, step, "")
+	a.finishRecovery(w, r, step)
 }

@@ -95,33 +95,40 @@ func (g *Grants) deriveNext(presented string) string {
 // 没换上说明核对之后被别的请求抢先换掉了 (或恰好过期), 重查一次定性。抢先的那一次作废旧的与登记新的是一个动作,
 // 所以这时作废整组不会漏掉它登记的那一张。在宽限之内的例外: 抢先登记的就是 next 自己, 两边交出去的是同一张。
 func (g *Grants) SettleRefresh(ctx context.Context, rt, next *RefreshToken) error {
+	_, err := g.settleRefresh(ctx, rt, next, nil)
+	return err
+}
+
+// settleRefresh 同 SettleRefresh, 另在同一个动作里登记随机串访问令牌 access (nil = 没有要登记的)。
+// reused 为 true = 在宽限之内, 什么都没登记: 交出去的是之前登记过的那一张 (连同它的访问令牌)。
+func (g *Grants) settleRefresh(ctx context.Context, rt, next *RefreshToken, access *AccessToken) (reused bool, err error) {
 	if !rt.Revoked {
-		won, err := g.records.RotateRefresh(ctx, rt.TokenHash, time.Now(), next)
+		won, err := g.rotateRefresh(ctx, rt.TokenHash, time.Now(), next, access)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if won {
 			rt.Revoked = true
-			return nil
+			return false, nil
 		}
 		if rt, err = g.findRefresh(ctx, rt.TokenHash); err != nil {
-			return err
+			return false, err
 		}
 		if !rt.Revoked {
-			return errRefreshExpired
+			return false, errRefreshExpired
 		}
 	}
 	if next != nil {
 		live, err := g.successorLive(ctx, rt, next.TokenHash)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if live {
 			g.log().InfoContext(ctx, "重用宽限内又来续期, 交回同一张 refresh", "event", eventRefreshReuseGrace, "client_id", rt.ClientID)
-			return nil
+			return true, nil
 		}
 	}
-	return g.refreshReplayed(ctx, rt)
+	return false, g.refreshReplayed(ctx, rt)
 }
 
 // successorLive 已吊销的 rt 还在不在宽限内, 而且取代它的 (哈希是 nextHash) 就是同一组里现在能用的那一张。
@@ -159,9 +166,9 @@ func (g *Grants) refreshReplayed(ctx context.Context, rt *RefreshToken) error {
 }
 
 // RevokeRefreshFamily 撤销接口 (RFC 7009) 用: 找到这张 refresh (不论状态), 交给 verify
-// 核对归属, 通过后让它所在家族里仍有效的 refresh 立即过期, 返回这张的记录与过期条数。
+// 核对归属, 通过后让它所在家族里没被换掉的 refresh 立即过期, 返回这张的记录与改动的条数 (含早已自然过期的)。
 // 查不到返回 ErrRefreshInvalid; verify 的错误原样返回, 什么都不动。
-func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error, now time.Time) (*RefreshToken, int64, error) {
+func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify func(*RefreshToken) error) (*RefreshToken, int64, error) {
 	rt, err := g.findRefresh(ctx, HashOpaque(token))
 	if err != nil {
 		return nil, 0, err
@@ -169,7 +176,7 @@ func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify f
 	if err := verify(rt); err != nil {
 		return nil, 0, err
 	}
-	expired, err := g.expireChain(ctx, rt, now)
+	expired, err := g.expireChain(ctx, rt)
 	return rt, expired, err
 }
 
@@ -177,7 +184,7 @@ func (g *Grants) RevokeRefreshFamily(ctx context.Context, token string, verify f
 func (g *Grants) consentWithdrawn(ctx context.Context, rt *RefreshToken) error {
 	ctx, cancel := revocationContext(ctx)
 	defer cancel()
-	expired, err := g.expireChain(ctx, rt, time.Now())
+	expired, err := g.expireChain(ctx, rt)
 	if err != nil {
 		return err
 	}
@@ -190,13 +197,11 @@ func (g *Grants) consentWithdrawn(ctx context.Context, rt *RefreshToken) error {
 // 用过期而不是吊销: 已吊销的 refresh 再出现会被当成重放, 而客户端主动撤销、用户收回同意之后
 // 再出示它不是安全事件。
 //
-// 过期时刻截到秒: 存储的时间列可能只存到秒, 带小数写进去会被进位成下一秒,
-// 那一秒里凭证还算有效。过期的行照常由清理任务在保留期后删掉。
-func (g *Grants) expireChain(ctx context.Context, rt *RefreshToken, now time.Time) (int64, error) {
-	at := now.Truncate(time.Second)
+// 过期时刻写 EndedAt, 不写「现在」(理由见 consent.EndedAt)。过期的行照常由清理任务删掉。
+func (g *Grants) expireChain(ctx context.Context, rt *RefreshToken) (int64, error) {
 	if rt.FamilyID == "" {
 		// 没有家族标识的老记录: 只动它自己, 不波及别的同样没有标识的行
-		return g.records.ExpireRefresh(ctx, rt.TokenHash, at)
+		return g.records.ExpireRefresh(ctx, rt.TokenHash, EndedAt)
 	}
-	return g.records.ExpireFamily(ctx, rt.FamilyID, at)
+	return g.records.ExpireFamily(ctx, rt.FamilyID, EndedAt)
 }

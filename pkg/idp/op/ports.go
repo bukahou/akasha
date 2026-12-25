@@ -62,6 +62,9 @@ type KeySetPublisher interface {
 //
 // 键是凭证明文的哈希 (HashOpaque), 实现方从不经手明文。判断"过期没有"的时刻都由调用方传入;
 // 作废与换掉的时刻 (at、now) 存成整秒时往早里截: 进位的话, 作废了的凭证还能用不到一秒, 重用宽限也长了。
+// 作废 (ExpireFamily、ExpireRefresh、ExpireGrant) 时协议核心交来的是 EndedAt (Unix 0 时): 比哪一边的钟都早, 夹在中间的兑换与
+// 续期就写不成了。存过期时刻的列要放得下它: MySQL 的 TIMESTAMP 从 1970-01-01 00:00:01 开始, 写不进去, 作废会全部失败, 用 DATETIME
+// 或整数。
 // 查询本身出错时返回那个错误; "没有" 不是错误 (返回 nil 与 nil)。
 type GrantRecords interface {
 	// InsertCode 登记一张授权码。同一 CodeHash 已存在时返回错误。
@@ -108,7 +111,10 @@ var ErrVerificationUnavailable = keys.ErrVerificationUnavailable
 
 // PairwiseSubStore (client_id, pairwise sub) → 用户 的反查映射, /userinfo 靠它找回用户。
 //
-// 同一映射重复登记不报错, 已有的映射不被覆盖; 查不到返回空串与 nil。
+// 同一映射重复登记不报错; 已有的映射改成这次的用户; 查不到返回空串与 nil。
+//
+// 要改成这次的: sub 由这个人的内部标识算出, 同一个 (client_id, sub) 只可能是同一个人, 编号不同就是他重新建过号。删除账号时
+// 正好有一次兑换在途, 会在删干净之后又登记一条指向旧编号的; 不改的话, 他重新登录之后那个应用的 /userinfo 一直找不到人。
 type PairwiseSubStore interface {
 	RecordPairwiseSub(ctx context.Context, clientID, sub string, userID account.UserID) error
 	LookupPairwiseSub(ctx context.Context, clientID, sub string) (account.UserID, error)

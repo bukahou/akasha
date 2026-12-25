@@ -101,36 +101,11 @@ type Deps struct {
 // HostHooks 内置时上游登录之后交给应用的地方。应用有自己的登录状态, 上游登录只是它登录的一种方式:
 // 成功后由应用建自己的会话再把浏览器送回 next (库不续跑授权请求); 失败时由应用显示。
 type HostHooks struct {
-	// AfterUpstream 上游登录成功、账号可用 (与 AfterUpstreamSignIn 至少给一个)。next 是发起时带的、过了回跳判据的地址;
-	// 没有时为空串
-	//
-	// Deprecated: 内置签发形的一部分 (不再提供); 用 AfterUpstreamSignIn。
-	AfterUpstream func(w http.ResponseWriter, r *http.Request, user *account.User, next string)
-	// AfterUpstreamSignIn 同 AfterUpstream, 收一次成功的上游登录的全部结果 (含上游身份; 给了它就不调 AfterUpstream)
+	// AfterUpstreamSignIn 上游登录成功、账号可用; 收一次成功的上游登录的全部结果 (含上游身份)。必填
 	AfterUpstreamSignIn func(w http.ResponseWriter, r *http.Request, s UpstreamSignIn)
 	// UpstreamFailed 上游登录没成功 (用户取消、状态校验失败、上游出错或暂不可用、账号不可用、
-	// 本服务出错)。nil = FailedPage
+	// 本服务出错)。必填
 	UpstreamFailed func(w http.ResponseWriter, r *http.Request, f UpstreamFailure)
-	// FailedPage UpstreamFailed 为 nil 时显示的提示页 (reason 是 Reason* 之一)
-	//
-	// Deprecated: 内置签发形的一部分 (不再提供); 给 UpstreamFailed。
-	FailedPage func(w http.ResponseWriter, r *http.Request, reason string)
-	// PackNext 可选: 上游登录出发前, 把 next 换成短的形式再放进往返状态 cookie (换下来的部分可另写 cookie);
-	// 回调时 UnpackNext 换回, 换回之后才交给 AfterUpstream / UpstreamFailed。浏览器对单个 cookie 有约 4KB 的
-	// 上限, 内置形的 next 里带着停车请求的句柄, 原样放进状态 cookie 可能超限 (超了浏览器悄悄丢掉)。
-	//
-	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
-	PackNext func(w http.ResponseWriter, provider, next string) string
-	// UnpackNext 见 PackNext
-	//
-	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
-	UnpackNext func(w http.ResponseWriter, r *http.Request, provider, next string) string
-	// Intent 可选: 回调验完上游身份之后、裁决账号之前, 先问这次往返是不是带意图的 (绑定、上游再认证; 内置形由
-	// Engine.BeginLink / BeginReauth 发起)。是 → 由它处理并写完响应, 返回 true: 库不建号、不刷新资料、不调
-	// AfterUpstream; 不是 → false, 照常登录。
-	//
-	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	Intent func(w http.ResponseWriter, r *http.Request, provider string, id account.UpstreamIdentity, next string) bool
 }
 
 // UpstreamSignIn 一次成功的上游登录 (内置时交给应用)。以后要多交的 (上游的认证时刻与方式、上游令牌) 加字段, 不改钩子的形状。
@@ -159,30 +134,7 @@ type UpstreamFailure struct {
 	Reason string
 	// Next 发起时带的 next (还拿得到时; 上下文丢了为空串)
 	Next string
-	// Handle 这次登录是为了一次停车的授权请求时, 那个请求的句柄 (库在 Next 的查询参数里认出自己签过的、
-	// 未过期的句柄; ResumeURL 把句柄放在查询参数里时才认得出)。非空时应用可以直接调
-	// Engine.DenyAuthorize(ctx, Handle, …) 把拒绝回投给客户端; 空 = 不是为了授权, 或句柄已过期
-	//
-	// Deprecated: 内置签发形的一部分 (不再提供); 内置的应用用第三方登录入口 (sociallogin)。
-	Handle string
-	// Intent 这次往返的意图: IntentLink (绑定)、IntentReauth (上游再认证); 空 = 普通的上游登录
-	// (或意图已认不出: 状态丢了、不是同一个用户)
-	//
-	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	Intent string
 }
-
-// 带意图的往返 (内置形的 Engine.BeginLink / BeginReauth)。
-const (
-	// IntentLink 把上游身份绑到已登录的账号
-	//
-	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	IntentLink = "link"
-	// IntentReauth 已登录的用户经上游再认证一次 (近期认证)
-	//
-	// Deprecated: 内置签发形的一部分 (只为 akasha 服务以后的账号功能保留)。
-	IntentReauth = "reauth"
-)
 
 // Pages 联邦端点给人看的错误页 (浏览器顶级导航到这里), 由装配方注入 (本包不依赖页面的实现)。
 type Pages interface {
@@ -223,11 +175,11 @@ func (h *Handler) log() *slog.Logger {
 var errMissingLinks = errors.New("联邦端点缺少登录页或说明页的地址 (Deps.LoginURL、Deps.AuthenticatedURL 都必填)")
 
 // errMissingHostHooks 内置时没给上游登录成功之后的去处, 或失败时既没有应用的处理也没有提示页。
-var errMissingHostHooks = errors.New("联邦端点缺少应用的处理 (HostHooks.AfterUpstream 与 AfterUpstreamSignIn 至少一个, UpstreamFailed 与 FailedPage 至少一个)")
+var errMissingHostHooks = errors.New("联邦端点缺少应用的处理 (HostHooks.AfterUpstreamSignIn 与 UpstreamFailed 都必填)")
 
 func NewHandler(d Deps) (*Handler, error) {
 	if d.Host != nil {
-		if (d.Host.AfterUpstream == nil && d.Host.AfterUpstreamSignIn == nil) || (d.Host.UpstreamFailed == nil && d.Host.FailedPage == nil) {
+		if d.Host.AfterUpstreamSignIn == nil || d.Host.UpstreamFailed == nil {
 			return nil, errMissingHostHooks
 		}
 	} else if d.LoginURL == nil || d.AuthenticatedURL == "" {
@@ -262,11 +214,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		next = ""
 	}
 
-	stored := next
-	if h.host != nil && h.host.PackNext != nil {
-		stored = h.host.PackNext(w, name, next)
-	}
-	authURL, err := provider.Begin(w, stored)
+	authURL, err := provider.Begin(w, next)
 	if errors.Is(err, ErrUpstreamUnavailable) {
 		// 上游还没准备好 (例如还没取到它的发现文档): 回登录页说明, next 留着, 稍后可直接重试
 		h.log().WarnContext(r.Context(), "上游暂不可用, 登录入口回到登录页", "provider", name)
@@ -311,11 +259,6 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.log().Log(r.Context(), level, "上游回调没有走完, 回到登录页", "event", eventCallbackFailed,
 			"provider", name, "reason", f.Reason)
 		h.fail(w, r, name, f.Reason, f.Next)
-		return
-	}
-
-	// 带意图的往返 (绑定、上游再认证) 交给应用的那一侧处理: 不建号、不刷新资料、不建会话
-	if h.host != nil && h.host.Intent != nil && h.host.Intent(w, r, name, upstream, next) {
 		return
 	}
 
@@ -365,12 +308,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 
 	// 内置: 应用建自己的登录状态, 再把浏览器送回 next (库不在这里续跑授权请求)
 	if h.host != nil {
-		if h.host.AfterUpstreamSignIn != nil {
-			h.host.AfterUpstreamSignIn(w, r, UpstreamSignIn{User: user, Upstream: name, Identity: upstream, Created: created,
-				At: time.Now().UTC(), Next: h.unpackNext(w, r, name, next)})
-			return
-		}
-		h.host.AfterUpstream(w, r, user, h.unpackNext(w, r, name, next))
+		h.host.AfterUpstreamSignIn(w, r, UpstreamSignIn{User: user, Upstream: name, Identity: upstream, Created: created,
+			At: time.Now().UTC(), Next: next})
 		return
 	}
 
@@ -403,26 +342,14 @@ func (h *Handler) showServerError(w http.ResponseWriter, r *http.Request) {
 	h.pages.ServerError(w, r, "")
 }
 
-// fail 上游登录没成功: 发事件; 内置时交给应用 (或显示提示页), 否则回登录页 (见 failBack)。
+// fail 上游登录没成功: 发事件; 应用接手结果时交给应用, 否则回登录页 (见 failBack)。
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, provider, reason, next string) {
 	h.notifyFailed(r, provider, reason)
 	if h.host == nil {
 		h.failBack(w, r, reason, next)
 		return
 	}
-	if h.host.UpstreamFailed != nil {
-		h.host.UpstreamFailed(w, r, UpstreamFailure{Provider: provider, Reason: reason, Next: h.unpackNext(w, r, provider, next)})
-		return
-	}
-	h.host.FailedPage(w, r, reason)
-}
-
-// unpackNext 内置形: 把 PackNext 换短的 next 换回来 (没给 UnpackNext 时原样)。
-func (h *Handler) unpackNext(w http.ResponseWriter, r *http.Request, provider, next string) string {
-	if h.host == nil || h.host.UnpackNext == nil || next == "" {
-		return next
-	}
-	return h.host.UnpackNext(w, r, provider, next)
+	h.host.UpstreamFailed(w, r, UpstreamFailure{Provider: provider, Reason: reason, Next: next})
 }
 
 // notifyFailed 发「上游登录没成功」的事件。

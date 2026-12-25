@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
 // # 撤销接口 (RFC 7009)
 //
-// 客户端主动作废自己手里的令牌, 例如用户在客户端那边断开连接。只认 refresh:
-// 访问令牌是自包含的 JWT, 资源服务器离线验签, 签出去就收不回, 到期为止。
+// 客户端主动作废自己手里的令牌, 例如用户在客户端那边断开连接。认 refresh 与随机串的访问令牌 (见 accesstoken.go)。
+// JWT 的访问令牌是自包含的, 资源服务器离线验签, 签出去就收不回, 到期为止。
 // 交来的是签给它自己、还有效的访问令牌时, 照实回 unsupported_token_type (§2.2.1): 回 200 的话, 它会以为已经撤销了。
 // 查不到的串按 §2.2 照样回 200 —— 规范规定无效的令牌不算错误。
 //
@@ -33,6 +32,9 @@ const errCodeUnsupportedTokenType = "unsupported_token_type"
 // isOwnAccessToken token 是不是本服务签给 clientID、还没过期的访问令牌 (登录的或给资源的)。
 // 返回错误 = 这会儿验不了, 说不清。
 func (h *Handler) isOwnAccessToken(ctx context.Context, token, clientID string) (bool, error) {
+	if h.svc.registered != nil {
+		return false, nil // 访问令牌是随机串, 已经按登记查过了
+	}
 	tok, err := h.verifier.VerifyToken(ctx, token, jwt.WithIssuer(h.issuer))
 	if errors.Is(err, ErrVerificationUnavailable) {
 		return false, err
@@ -62,7 +64,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 			writeTokenError(w, http.StatusBadRequest, "invalid_request", re.Desc)
 			return
 		}
-		writeInvalidClient(w)
+		h.writeInvalidClient(w)
 		return
 	}
 	c, _, ok := h.authenticateClient(w, r, clientID, clientSecret)
@@ -75,12 +77,17 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rt, expired, err := h.svc.grants.RevokeRefreshFamily(r.Context(), token, func(rt *RefreshToken) error {
+	owned := func(rt *RefreshToken) error {
 		if rt.ClientID != c.ClientID {
 			return errNotTokenOwner
 		}
 		return nil
-	}, time.Now())
+	}
+	rt, expired, err := h.svc.grants.RevokeRefreshFamily(r.Context(), token, owned)
+	if errors.Is(err, ErrRefreshInvalid) {
+		// 不是 refresh: 随机串的访问令牌登记着, 真的能撤销
+		rt, expired, err = h.svc.revokeByAccessToken(r.Context(), token, owned)
+	}
 	switch {
 	case errors.Is(err, ErrRefreshInvalid):
 		own, verr := h.isOwnAccessToken(r.Context(), token, c.ClientID)

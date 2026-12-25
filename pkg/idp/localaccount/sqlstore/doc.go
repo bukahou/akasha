@@ -29,4 +29,5 @@
 //
 // sql_mode 含 STRICT_TRANS_TABLES (两者的默认); TiDB 用悲观事务 (默认)。不要求 multiStatements 与 parseTime。
 // 表上的 CHECK 约束在 TiDB 默认不生效 (tidb_enable_check_constraint), 长度靠列宽与严格模式。
+// 宜设读时限 (readTimeout, 理由见 store/sqlstore 的包说明)。
 package sqlstore

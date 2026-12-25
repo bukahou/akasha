@@ -71,7 +71,12 @@ type Lookup interface {
 	AccountLabel(ctx context.Context, userID account.UserID) string
 }
 
-// GrantRevoker 撤销同意时, 让这个授权签出的 refresh 与未兑换的授权码立即作废。
+// EndedAt 作废授权时写进去的过期时刻 (Unix 0 时), 不写「现在」: 兑换与续期落库时比的是它们自己开始时看的钟。写「现在」的话,
+// 夹在中间的那一次 —— 看过同意还在、还没写库, 而它的钟慢一点或刚好跨过一秒 —— 会觉得凭证还没过期, 作废之后又签出一组新的,
+// 而且没有同意能再把它收回来。
+var EndedAt = time.Unix(0, 0).UTC()
+
+// GrantRevoker 撤销同意时, 让这个授权签出的 refresh 与未兑换的授权码立即作废 (交来的时刻是 EndedAt)。
 type GrantRevoker interface {
 	ExpireGrant(ctx context.Context, userID account.UserID, clientID, resource string, now time.Time) (int64, error)
 }

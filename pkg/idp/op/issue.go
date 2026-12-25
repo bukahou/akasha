@@ -19,8 +19,8 @@ import (
 // 只签, 不登记令牌: next 是要登记的 refresh 记录 (这次不签 refresh 时为 nil), 由调用方在最后一步连同作废旧凭证一起写进去
 // (Grants.SettleCode、SettleRefresh)。唯一写库的是 pairwise 反查映射 —— 同一个人在同一个 client 里永远是同一条, 之后没换成也不碍事。
 // scope 是这次签进令牌的范围 (g.Scope 的全部或一部分, 见 narrowScope); 续期令牌记的始终是 g.Scope。
-// refresh 是这次要签的 refresh 明文。
-func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, res *resource.Resource, refresh string) (ts *TokenSet, next *RefreshToken, err error) {
+// refresh 是这次要签的 refresh 明文; presented 是续期时交来的那一张 (兑换授权码时为空)。
+func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, res *resource.Resource, refresh, presented string) (ts *TokenSet, next *RefreshToken, err error) {
 	userID, clientID := g.UserID, g.ClientID
 	u, err := s.users.GetUserByID(ctx, userID)
 	if err != nil {
@@ -33,8 +33,8 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, r
 	}
 
 	// internal_id 缺失说明这行是 pairwise 改造前的历史数据 —— 宁可拒绝签发,
-	// 也不能退回用 u.ID 当 sub (那会让下游把不同的人认成同一个)。
-	if u.InternalID == "" {
+	// 也不能退回用 u.ID 当 sub (那会让下游把不同的人认成同一个)。随机串的访问令牌里没有 sub, 不需要它
+	if s.registered == nil && u.InternalID == "" {
 		return nil, nil, errors.New("用户缺少 internal_id, 无法计算 pairwise sub")
 	}
 	if g.Resource != resourceURI(res) {
@@ -42,7 +42,10 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, r
 		return nil, nil, errors.New("签发依据的资源与传入的资源不一致")
 	}
 	if res != nil {
-		return s.issueResourceTokens(g, scope, u, res, refresh)
+		return s.issueResourceTokens(g, scope, u, res, refresh, presented)
+	}
+	if s.signer == nil {
+		return nil, nil, errLoginNotOffered
 	}
 
 	now := time.Now()
@@ -113,13 +116,12 @@ func (s *Service) issueTokens(ctx context.Context, g tokenGrant, scope string, r
 
 // issueResourceTokens 给资源的授权: 访问令牌 + refresh, 不签 id_token。
 //
-//   - sub 按资源登记的 sector 算 (= 那个应用登录客户端的 client_id), 与这个人登录
-//     该应用时拿到的 sub 相同; 不写 pairwise_subs —— /userinfo 不认这种令牌 (aud 不是 issuer)
-//   - aud 是资源地址, 时长按资源登记; 令牌里没有任何用户资料
+//   - 访问令牌怎么造见 accesstoken.go (JWT 或随机串), 时长按资源登记; 随机串的登记 (TokenSet.access) 与 refresh 的一起落库。
+//     不写 pairwise_subs —— /userinfo 不认这种令牌 (aud 不是 issuer)
 //   - 范围按资源现在的登记收窄一次 (登记里删掉的范围不再签进去), 响应里回实际给的范围。收窄到一项都不剩时不签,
 //     返回 ErrScopeUnregistered: 没有范围的令牌说的是「整个资源」, 只有授权时与现在都不分范围的资源才签得出来
 //   - refresh 一律签, 不要求 offline_access: 外部程序代用户长期调接口, 本来就要续期
-func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.User, res *resource.Resource, refresh string) (*TokenSet, *RefreshToken, error) {
+func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.User, res *resource.Resource, refresh, presented string) (*TokenSet, *RefreshToken, error) {
 	now := time.Now()
 	issued := g
 	issued.Scope = res.RetainScope(scope)
@@ -127,17 +129,7 @@ func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.Use
 		return nil, nil, ErrScopeUnregistered
 	}
 	g.Scope = res.RetainScope(g.Scope)
-	base := jwt.MapClaims{
-		"iss": s.issuer,
-		"sub": PairwiseSub(res.Sector, u.InternalID, s.pairwiseSalt),
-		"iat": now.Unix(),
-	}
-	jti, err := randomOpaque()
-	if err != nil {
-		return nil, nil, err
-	}
-	accessToken, err := s.signer.SignClaims(typAccessToken,
-		accessTokenClaims(base, issued, res.URI, jti, now.Add(res.AccessTokenTTL)))
+	minted, err := s.accessTokens.mintAccessToken(accessTokenRequest{grant: issued, user: u, res: res, now: now, presented: presented})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -146,12 +138,13 @@ func (s *Service) issueResourceTokens(g tokenGrant, scope string, u *account.Use
 		return nil, nil, err
 	}
 	ts := &TokenSet{
-		AccessToken:  accessToken,
+		AccessToken:  minted.token,
 		RefreshToken: refresh,
 		TokenType:    "Bearer",
 		ExpiresIn:    int64(res.AccessTokenTTL.Seconds()),
 		Scope:        issued.Scope,
 		issued:       issuedGrant{userID: u.ID, clientID: g.ClientID, resource: res.URI, scope: issued.Scope},
+		access:       minted.record,
 	}
 	return ts, next, nil
 }

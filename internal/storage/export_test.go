@@ -41,6 +41,12 @@ func MigrateUpTo(ctx context.Context, db *gorm.DB, version int64) error {
 	return err
 }
 
+// CaseSensitive 见 caseSensitive。
+var CaseSensitive = caseSensitive
+
+// ServiceReadTimeout 见 serviceReadTimeout。
+const ServiceReadTimeout = serviceReadTimeout
+
 // UserDataTables 删账号时随账号一起删的表 (users 自己除外), 测试拿它与库结构比对。
 var UserDataTables = userDataTables
 

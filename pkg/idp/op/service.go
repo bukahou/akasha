@@ -73,7 +73,18 @@ type TokenSet struct {
 
 	// issued 这次签给了谁、什么授权 (事件通知用; 不进响应)
 	issued issuedGrant
+	// access 要登记的随机串访问令牌; nil = 是 JWT, 不用登记
+	access *AccessToken
 }
+
+// String 令牌的内容不进日志: 用 %v、%+v、%#v 打印出来的都只有占位 (写响应用 JSON 编码, 不经过这里)。
+func (*TokenSet) String() string { return "op.TokenSet(redacted)" }
+
+// GoString 见 String。
+func (ts *TokenSet) GoString() string { return ts.String() }
+
+// LogValue 见 String。
+func (ts *TokenSet) LogValue() slog.Value { return slog.StringValue(ts.String()) }
 
 // issuedGrant 一次签发的归属: 用户 (应用自己的编号)、客户端、资源与范围。
 type issuedGrant struct {
@@ -128,6 +139,10 @@ type Service struct {
 	pairwiseSalt string // 只进 PairwiseSub, 永不出现在任何 token/日志里
 	ttl          TTLConfig
 	logger       *slog.Logger
+	// accessTokens 给资源的访问令牌怎么造 (见 accesstoken.go)
+	accessTokens accessTokenMinter
+	// registered 登记着随机串访问令牌的存储; nil = 访问令牌是 JWT, 收不回
+	registered AccessTokenRecords
 }
 
 // NewService opts 有 WithLogger、WithRefreshReuse 与 WithEvents (都同时用于它内部的 Grants)。
@@ -136,6 +151,7 @@ func NewService(grants GrantRecords, subs PairwiseSubStore, signer ClaimsSigner,
 	return &Service{
 		records: grants, grants: NewGrants(grants, opts...), subs: subs, signer: signer, users: users,
 		issuer: issuer, pairwiseSalt: pairwiseSalt, ttl: ttl, logger: o.logger,
+		accessTokens: jwtAccessTokens{signer: signer, issuer: issuer, pairwiseSalt: pairwiseSalt},
 	}
 }
 
@@ -150,8 +166,11 @@ func (s *Service) UserClaims(ctx context.Context, userID account.UserID) (*accou
 	return s.users.GetUserByID(ctx, userID)
 }
 
+// opaqueBytes 不透明凭证的随机字节数 (写成两倍长的十六进制)。
+const opaqueBytes = 32
+
 func randomOpaque() (string, error) {
-	raw := make([]byte, 32)
+	raw := make([]byte, opaqueBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}

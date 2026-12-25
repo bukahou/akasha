@@ -32,6 +32,13 @@ jobs:
         image: pingcap/tidb:v8.5.3
         ports:
           - 4000:4000
+      # README 写着支持 MySQL 8: 存储那一包另在它上面跑一遍 (默认的排序规则、锁与隔离级别都与 TiDB 不同)
+      mysql:
+        image: mysql:8.4.8
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports:
+          - 3306:3306
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -63,12 +70,14 @@ jobs:
         # 容器启动不等于能接受连接。等待有上限: 超时即失败, 不无限挂着
         run: |
           command -v mysql >/dev/null || { echo "运行环境缺少 mysql 客户端"; exit 1; }
-          timeout 180 bash -c 'until mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done' || {
-            echo "测试数据库 180 秒内未就绪, 最后一次连接的报错:"
-            mysql -h 127.0.0.1 -P 4000 -u root -e "SELECT 1" || true
-            exit 1
-          }
-          mysql -h 127.0.0.1 -P 4000 -u root -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4"
+          for port in 4000 3306; do
+            timeout 180 bash -c "until mysql -h 127.0.0.1 -P $port -u root -e 'SELECT 1' >/dev/null 2>&1; do sleep 2; done" || {
+              echo "测试数据库 (端口 $port) 180 秒内未就绪, 最后一次连接的报错:"
+              mysql -h 127.0.0.1 -P "$port" -u root -e "SELECT 1" || true
+              exit 1
+            }
+          done
+          mysql -h 127.0.0.1 -P 4000 -u root -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 
       - name: 表结构迁移
         # 与上线时同一个命令建表: 迁移文件本身在这里被执行一遍。跑两次: 可重复执行, 第二次照样成功
@@ -85,6 +94,11 @@ jobs:
         env:
           AKASHA_TEST_DB_DSN: root@tcp(127.0.0.1:4000)/akasha?charset=utf8mb4&parseTime=True&loc=UTC
         run: go test -race -count=1 ./...
+
+      - name: 存储的测试, 在 MySQL 8 上
+        env:
+          AKASHA_TEST_DB_DSN: root@tcp(127.0.0.1:3306)/mysql?charset=utf8mb4&parseTime=True&loc=UTC
+        run: go test -race -count=1 ./internal/storage
 
   # pkg/idp (身份内核库) 是嵌套 Go 模块 (自带 go.mod): 根模块经 replace 用它的代码,
   # 但根模块的 go test ./... 不跑它的测试 —— 不单独跑, 它的回归在 CI 里完全不可见。

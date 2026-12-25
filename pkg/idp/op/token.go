@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -44,7 +45,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.logTokenRejected(ctx, known, tokenRejection{code: errCodeInvalidClient, reason: "client_credentials_malformed"})
-		writeInvalidClient(w)
+		h.writeInvalidClient(w)
 		return
 	}
 	c, failed, ok := h.authenticateClient(w, r, clientID, clientSecret)
@@ -56,6 +57,9 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	if rejection != nil {
 		h.rejectToken(w, r, c.ClientID, *rejection)
 		return
+	}
+	if res == nil && r.PostForm.Get("grant_type") == "refresh_token" {
+		res = h.resourceOfRefresh(ctx, r.PostForm.Get("refresh_token"))
 	}
 
 	var ts *TokenSet
@@ -104,20 +108,35 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 // rejection 非 nil 表示要回 invalid_target。
 //
 // 带了的必须登记过。与授权时是否一致由 Service 在消费凭证之前核对 ——
-// 授权时带了资源、换令牌时没带, 同样不一致。
+// 授权时带了资源、兑换时没带, 同样不一致。只给一个资源签时 (OnlyResource) 没带就是那一个 (RFC 8707 §2.2 允许有默认的)。
+// 续期时没带的见 resourceOfRefresh。
 func (h *Handler) tokenResource(form url.Values) (res *resource.Resource, rejection *tokenRejection) {
 	if len(form["resource"]) > 1 {
 		return nil, &tokenRejection{code: ErrCodeInvalidTarget, desc: "only one resource may be requested", reason: "resource_repeated"}
 	}
 	uri := form.Get("resource")
 	if uri == "" {
-		return nil, nil
+		return h.onlyResource, nil // 平时是 nil
 	}
 	res, err := h.resources.FindResource(uri)
 	if err != nil {
 		return nil, &tokenRejection{code: ErrCodeInvalidTarget, desc: "the requested resource is not registered", reason: "resource_not_registered"}
 	}
 	return res, nil
+}
+
+// resourceOfRefresh 续期没带 resource 时, 就是授权时的那一个: 令牌本来只能给它用, 说不说都一样, 而有的客户端续期时不说
+// (golang.org/x/oauth2; 官方的 Go MCP 开发包用它)。登录的、查不到的、资源已不在登记里的返回 nil, 照没带处理, 由 Service 核对。
+func (h *Handler) resourceOfRefresh(ctx context.Context, refreshToken string) *resource.Resource {
+	rt, err := h.svc.records.FindRefresh(ctx, HashOpaque(refreshToken))
+	if err != nil || rt == nil || rt.Resource == "" {
+		return nil // 查询出错的, Service 接着查同一张时会报出来
+	}
+	res, err := h.resources.FindResource(rt.Resource)
+	if err != nil {
+		return nil
+	}
+	return res
 }
 
 // clientCredentials 取出请求里的 client 凭证 (RFC 6749 §2.3.1)。
@@ -178,11 +197,11 @@ type clientAuthFailure struct {
 // 用不取说明文档的客户端登记 (backChannel): 按网址认的客户端在这里只按可信前缀认
 // (见 clientmeta.Directory.Offline) —— 换令牌要核对的都在授权码与 refresh 里。它们不进
 // 按 client_id 的限流表: 落在前缀下的网址可以随便编, 进表只会把表撑大; 它们是公开客户端,
-// 没有可被放大的 secret 核对, 查库的量由按来源地址的限流管。
+// 没有可被放大的 secret 核对, 查库的量由按来源地址的限流管。它们带了任何客户端认证都拒绝 (见 unexpectedClientAuth)。
 func (h *Handler) authenticateClient(w http.ResponseWriter, r *http.Request, clientID, clientSecret string) (c *client.Client, failed clientAuthFailure, ok bool) {
 	c, err := h.backChannel.FindByClientID(r.Context(), clientID)
 	if err != nil {
-		writeInvalidClient(w)
+		h.writeInvalidClient(w)
 		return nil, clientAuthFailure{reason: "client_unknown"}, false
 	}
 	if h.clientLimiter != nil && !c.FromMetadataDocument {
@@ -192,8 +211,12 @@ func (h *Handler) authenticateClient(w http.ResponseWriter, r *http.Request, cli
 		}
 	}
 	if err := c.VerifySecret(clientSecret); err != nil {
-		writeInvalidClient(w)
+		h.writeInvalidClient(w)
 		return nil, clientAuthFailure{clientID: c.ClientID, reason: "client_secret_mismatch"}, false
+	}
+	if h.unexpectedClientAuth(r, c) {
+		h.writeInvalidClient(w)
+		return nil, clientAuthFailure{clientID: c.ClientID, reason: "client_auth_unexpected"}, false
 	}
 	return c, clientAuthFailure{}, true
 }
@@ -210,9 +233,20 @@ func WriteRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
 
 // writeInvalidClient client 认证失败。RFC 6749 §5.2: 回 401 时必须带 WWW-Authenticate,
 // 方案与客户端可用的一致 (本服务支持 Basic)。
-func writeInvalidClient(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="akasha"`)
+func (h *Handler) writeInvalidClient(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="`+h.realm+`"`)
 	writeTokenError(w, http.StatusUnauthorized, errCodeInvalidClient, "client authentication failed")
+}
+
+// unexpectedClientAuth 公开客户端带了客户端认证: 它没有凭证可带, 带了就是没按说明来
+// (draft-ietf-oauth-client-id-metadata-document §5)。只对按网址认的, 以及只给一个资源签时 (OnlyResource) 的全部公开客户端
+// 这样严; 固定名单里的只有带了 client_secret 才拒绝 (Client.VerifySecret), Basic 的空密码与 client_assertion 不理。
+func (h *Handler) unexpectedClientAuth(r *http.Request, c *client.Client) bool {
+	if !c.IsPublic() || h.onlyResource == nil && !c.FromMetadataDocument {
+		return false
+	}
+	_, _, basic := r.BasicAuth()
+	return basic || r.PostForm.Get("client_assertion") != "" || r.PostForm.Get("client_assertion_type") != ""
 }
 
 // errCodeInvalidClient RFC 6749 §5.2: 客户端认证失败。

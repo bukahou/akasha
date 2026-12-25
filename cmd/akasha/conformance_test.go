@@ -156,7 +156,7 @@ func startAkasha(t *testing.T, extra ...map[string]string) *akashaHost {
 	for key, value := range map[string]string{
 		"AKASHA_ISSUER": issuer,
 		// 装配用下面 storagetest 开的库, 这一项只为通过配置校验
-		"AKASHA_DB_DSN":                           "user:password@tcp(127.0.0.1:3306)/akasha",
+		"AKASHA_DB_DSN":                           "user:password@tcp(127.0.0.1:3306)/akasha?parseTime=True",
 		"AKASHA_CLIENTS_FILE":                     clientsFile,
 		"AKASHA_RESOURCES_FILE":                   resourcesFile,
 		"AKASHA_SIGNING_KEY_PATH":                 keyFile,

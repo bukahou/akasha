@@ -42,7 +42,7 @@ func (s *Service) IssueCode(ctx context.Context, req *AuthorizeRequest, userID a
 	return s.IssueCodeAt(ctx, req, userID, time.Now())
 }
 
-// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 中间可能隔着同意页, 内置时是应用确认的登录时刻。
+// IssueCodeAt 同 IssueCode, 用户完成认证的时刻 (auth_time) 由调用方给: 中间可能隔着同意页。
 func (s *Service) IssueCodeAt(ctx context.Context, req *AuthorizeRequest, userID account.UserID, authenticatedAt time.Time) (string, error) {
 	code, err := randomOpaque()
 	if err != nil {
@@ -129,12 +129,12 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, verifier, re
 	if err != nil {
 		return nil, err
 	}
-	ts, next, err := s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), ac.Scope, res, refresh)
+	ts, next, err := s.issueTokens(ctx, grantFromCode(ac, time.Now().Truncate(time.Second)), ac.Scope, res, refresh, "")
 	if err != nil {
 		return nil, err
 	}
 	// 最后一步才写库: 之前哪一步失败, 这张码都没动, 客户端拿它重试照样成
-	if err := s.grants.SettleCode(ctx, ac, next); err != nil {
+	if err := s.grants.settleCode(ctx, ac, next, ts.access); err != nil {
 		return nil, err
 	}
 	return ts, nil
@@ -201,7 +201,7 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, sco
 	if err != nil {
 		return nil, err
 	}
-	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), narrowed, res, refresh)
+	ts, next, err := s.issueTokens(ctx, grantFromRefresh(rt), narrowed, res, refresh, refreshToken)
 	if errors.Is(err, ErrScopeUnregistered) && strings.TrimSpace(scope) != "" {
 		return nil, errRequestedScopeUnregistered
 	}
@@ -209,8 +209,14 @@ func (s *Service) RefreshTokens(ctx context.Context, clientID, refreshToken, sco
 		return nil, err
 	}
 	// 同兑换: 最后一步才换掉旧的
-	if err := s.grants.SettleRefresh(ctx, rt, next); err != nil {
+	reused, err := s.grants.settleRefresh(ctx, rt, next, ts.access)
+	if err != nil {
 		return nil, err
+	}
+	if reused {
+		if err := s.adoptRegistered(ctx, ts, next.TokenHash); err != nil {
+			return nil, err
+		}
 	}
 	return ts, nil
 }

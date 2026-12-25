@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 	"unicode/utf8"
 
 	"github.com/bukahou/akasha/pkg/idp/client"
@@ -53,23 +52,16 @@ func checkAuthorizeValues(q url.Values) error {
 	return nil
 }
 
-// maxMaxAge max_age 认的上限 (再大就等于不限)。
-const maxMaxAge = 10 * 365 * 24 * time.Hour
-
-// parseMaxAge max_age (OIDC Core §3.1.2.1): 非负整数, 单位秒; 没给返回 nil。
-func parseMaxAge(v string) (*time.Duration, error) {
+// checkMaxAge max_age (OIDC Core §3.1.2.1) 要是非负整数。只核对写法: 每次授权都重过一遍上游登录, 多小的值都满足
+// (上游可能沿用自己的会话, 不一定让用户重新输入凭据)。
+func checkMaxAge(v string) error {
 	if v == "" {
-		return nil, nil
+		return nil
 	}
-	seconds, err := strconv.ParseUint(v, 10, 64)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return nil, authErr(ErrCodeInvalidRequest, "max_age must be a non-negative integer")
+	if _, err := strconv.ParseUint(v, 10, 64); err != nil && !errors.Is(err, strconv.ErrRange) {
+		return authErr(ErrCodeInvalidRequest, "max_age must be a non-negative integer")
 	}
-	age := maxMaxAge
-	if seconds < uint64(maxMaxAge/time.Second) {
-		age = time.Duration(seconds) * time.Second
-	}
-	return &age, nil
+	return nil
 }
 
 // authorizeParameters 授权请求的参数 q, 与写成查询串的 raw (停车用它)。GET 在查询串里, raw 就是原样的那一串;

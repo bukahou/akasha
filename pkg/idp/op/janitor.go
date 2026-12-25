@@ -35,6 +35,9 @@ const (
 	RefreshRetention = 7 * 24 * time.Hour
 	// janitorInterval 清理间隔。这不是一个需要及时的任务, 一小时一次即可。
 	janitorInterval = time.Hour
+	// purgeTimeout 一轮清理最多做多久。没有它, 数据库连接卡住 (不断开、也不回话) 时清理会一直停在那一条语句上,
+	// 之后的每一轮都不再跑, 也没有日志。没删完的下一轮接着删。提交事务那一步不看 ctx, 要靠驱动的读时限 (见 sqlstore 的包说明)
+	purgeTimeout = 10 * time.Minute
 )
 
 // Janitor 定期清理过期的一次性凭证。
@@ -100,7 +103,9 @@ func (j *Janitor) Run(ctx context.Context) {
 }
 
 func (j *Janitor) purgeOnce(ctx context.Context) {
-	codes, refreshes, err := j.repo.PurgeExpired(ctx, j.cutoffs(time.Now()))
+	purging, cancel := context.WithTimeout(ctx, purgeTimeout)
+	defer cancel()
+	codes, refreshes, err := j.repo.PurgeExpired(purging, j.cutoffs(time.Now()))
 	if err != nil {
 		// 清理失败不影响任何在线功能, 记下来等下一轮即可 —— 绝不能因此退出
 		j.log().ErrorContext(ctx, "清理过期数据失败", "err", err)

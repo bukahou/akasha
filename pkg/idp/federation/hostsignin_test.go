@@ -21,7 +21,9 @@ func TestHost_登录结果带是否新建与登录时刻(t *testing.T) {
 		Registry: NewRegistry(provider), Accounts: account.NewService(account.NewMemoryStore()), OP: OPBridge{SafeNext: spySafeNext},
 		Host: &HostHooks{
 			AfterUpstreamSignIn: func(_ http.ResponseWriter, _ *http.Request, s UpstreamSignIn) { got = append(got, s) },
-			FailedPage:          func(_ http.ResponseWriter, _ *http.Request, reason string) { t.Errorf("登录没成功: %s", reason) },
+			UpstreamFailed: func(_ http.ResponseWriter, _ *http.Request, f UpstreamFailure) {
+				t.Errorf("登录没成功: %s", f.Reason)
+			},
 		},
 	})
 	if err != nil {

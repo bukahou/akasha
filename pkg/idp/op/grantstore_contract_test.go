@@ -12,9 +12,11 @@ import (
 // 这里跑内存实现那一半。
 
 func TestGrantStoreContract_Memory(t *testing.T) {
-	optest.Run(t, func(*testing.T) optest.Env {
+	newEnv := func(*testing.T) optest.Env {
 		return optest.Env{Store: optest.NewStore(op.NewMemoryRecords()), Tag: optest.UniqueTag("mem"), Users: opaqueUsers}
-	})
+	}
+	optest.Run(t, newEnv)
+	optest.RunClientExpirer(t, newEnv)
 }
 
 // opaqueUsers 内存实现用的用户编号: 不是整数的形状 —— 库不能假设编号的形状。

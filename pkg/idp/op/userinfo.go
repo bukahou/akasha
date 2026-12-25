@@ -29,7 +29,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	token := bearerToken(r)
 	if token == "" {
 		// RFC 6750 §3.1: 请求里没有任何认证信息时只回 realm, 不带错误码
-		w.Header().Set("WWW-Authenticate", `Bearer realm="akasha"`)
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+h.realm+`"`)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -48,14 +48,14 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.log().InfoContext(r.Context(), "userinfo 的 access_token 验证失败", "err", err)
-		writeInvalidToken(w)
+		h.writeInvalidToken(w)
 		return
 	}
 
 	clientID, sub, reason := accessTokenSubject(tok)
 	if reason != "" {
 		h.log().InfoContext(r.Context(), "userinfo 拒绝 access_token", "reason", reason)
-		writeInvalidToken(w)
+		h.writeInvalidToken(w)
 		return
 	}
 
@@ -67,7 +67,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if userID == "" {
 		// token 签名有效但映射不存在: 用户已被删, 或映射登记时出过错
-		writeInvalidToken(w)
+		h.writeInvalidToken(w)
 		return
 	}
 
@@ -82,7 +82,7 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 		// 账号停用后这张票代表的授权已不成立, 等同被撤销: RFC 6750 §3.1 的 invalid_token
 		// ("revoked … or invalid for other reasons")。403 insufficient_scope 说的是
 		// 范围不够, 不适用。
-		writeInvalidToken(w)
+		h.writeInvalidToken(w)
 		return
 	}
 
@@ -100,8 +100,8 @@ func (h *Handler) userinfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeInvalidToken RFC 6750 §3.1 的 invalid_token: 401, 并在 WWW-Authenticate 里说明原因。
-func writeInvalidToken(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="akasha", error="invalid_token"`)
+func (h *Handler) writeInvalidToken(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="`+h.realm+`", error="invalid_token"`)
 	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
 }
 

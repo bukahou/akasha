@@ -15,7 +15,10 @@ import (
 // (回调的 state 与这个浏览器上的往返 cookie 绑定)。
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
-	a.social.Register(mux)
+	a.mux = mux
+	if a.social != nil {
+		a.social.Register(mux)
+	}
 	mux.HandleFunc("GET /{$}", a.home)
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login/password", a.passwordSignIn)
@@ -29,6 +32,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET "+recoveryLinkNewPath, a.recoveryLinkForm)
 	mux.HandleFunc("POST "+recoveryLinkNewPath, a.recoveryLinkComplete)
 	mux.HandleFunc("POST /signout", a.signOut)
+	mux.HandleFunc("GET /account/password", a.passwordForm)
+	mux.HandleFunc("POST /account/password", a.changePassword)
 	mux.HandleFunc("GET /account/delete", a.deleteConfirm)
 	mux.HandleFunc("POST /account/delete", a.deleteAccount)
 	return withSource(http.NewCrossOriginProtection().Handler(mux))
@@ -69,12 +74,15 @@ type accountView struct {
 	User      *account.User
 	Display   string
 	KindLabel string
+	// Local 本地账号 (有口令可改)
+	Local bool
+	Links []Link
 }
 
 // viewOf 显示名字; 没有名字时本地账号显示用户名, 第三方账号显示邮箱 (它没有用户名)。上游可以两样都不给。
 func viewOf(s *signedIn) accountView {
 	v := accountView{User: s.user, Display: cmp.Or(s.user.Name, s.user.Username, s.user.Email, "没有名字的账号")}
-	if s.session.Kind == KindLocal {
+	if v.Local = s.session.Kind == KindLocal; v.Local {
 		v.KindLabel = "用口令登录的账号"
 	} else {
 		v.KindLabel = "用 " + upstreamLabel(s.session.Upstream) + " 登录的账号"
@@ -92,7 +100,9 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 		a.render(w, r, http.StatusOK, homePage, accountView{})
 		return
 	}
-	a.render(w, r, http.StatusOK, homePage, viewOf(s))
+	v := viewOf(s)
+	v.Links = a.cfg.HomeLinks
+	a.render(w, r, http.StatusOK, homePage, v)
 }
 
 // loginButton 一个上游的按钮。
@@ -101,7 +111,7 @@ type loginButton struct{ URL, Label string }
 func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.URL.Query().Get("next"))
 	var buttons []loginButton
-	for _, name := range a.social.UpstreamNames() {
+	for _, name := range a.upstreamNames() {
 		buttons = append(buttons, loginButton{URL: a.social.StartURL(name, next), Label: upstreamLabel(name)})
 	}
 	a.render(w, r, http.StatusOK, loginPage, map[string]any{

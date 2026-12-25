@@ -16,20 +16,21 @@ import (
 var (
 	// ErrNoResources 资源文件里一条都没有 (不需要资源时不给资源文件即可)。导出给调用方: 它可以在自己的
 	// 边界上换成指明自己那项配置的说法
-	ErrNoResources      = errors.New("资源文件没有任何条目 —— 不需要资源时不配置资源文件即可")
-	errNoResources      = ErrNoResources
-	errDuplicateURI     = errors.New("resource 重复")
-	errInvalidURI       = errors.New("resource 必须是不带 query、fragment、用户名部分的绝对地址, 非本机地址只收 https")
-	errURITooLong       = fmt.Errorf("resource 最长 %d 字节", MaxURILength)
-	errEmptyName        = errors.New("name 不能为空")
-	errUnknownSector    = errors.New("sector 必须是 clients 文件里登记过的 client_id (这个应用登录客户端的 client_id)")
-	errInvalidTTL       = fmt.Errorf("access_token_ttl 要在 %s 到 %s 之间", MinAccessTokenTTL, MaxAccessTokenTTL)
-	errInvalidScopeName = errors.New("scope 名字只能用 RFC 6749 §3.3 允许的字符 (可打印 ASCII, 不含空格、\" 与 \\)")
-	errReservedScope    = errors.New("openid / email / profile / offline_access 是身份类范围, 不能登记成资源的范围")
-	errDuplicateScope   = errors.New("scope 名字重复")
-	errUnknownLanguage  = errors.New("scope 说明的语言不在支持之列")
-	errEmptyDescription = errors.New("scope 说明不能为空串 (不需要就整条不写)")
-	errScopesTooLong    = fmt.Errorf("全部 scope 名字用空格连起来最长 %d 字节 (授权记录里 scope 列的宽度)", MaxScopeLength)
+	ErrNoResources         = errors.New("资源文件没有任何条目 —— 不需要资源时不配置资源文件即可")
+	errNoResources         = ErrNoResources
+	errDuplicateURI        = errors.New("resource 重复")
+	errInvalidURI          = errors.New("resource 必须是不带 query、fragment、用户名部分的绝对地址, 非本机地址只收 https")
+	errURITooLong          = fmt.Errorf("resource 最长 %d 字节", MaxURILength)
+	errEmptyName           = errors.New("name 不能为空")
+	errUnknownSector       = errors.New("sector 必须是 clients 文件里登记过的 client_id (这个应用登录客户端的 client_id)")
+	errInvalidTTL          = fmt.Errorf("access_token_ttl 要在 %s 到 %s 之间", MinAccessTokenTTL, MaxAccessTokenTTL)
+	errInvalidScopeName    = errors.New("scope 名字只能用 RFC 6749 §3.3 允许的字符 (可打印 ASCII, 不含空格、\" 与 \\)")
+	errReservedScope       = errors.New("openid / email / profile / offline_access 是身份类范围, 不能登记成资源的范围")
+	errDuplicateScope      = errors.New("scope 名字重复")
+	errUnknownLanguage     = errors.New("scope 说明的语言不在支持之列")
+	errEmptyDescription    = errors.New("scope 说明不能为空串 (不需要就整条不写)")
+	errUnknownDefaultScope = errors.New("默认给的范围没有登记")
+	errScopesTooLong       = fmt.Errorf("全部 scope 名字用空格连起来最长 %d 字节 (授权记录里 scope 列的宽度)", MaxScopeLength)
 )
 
 // MaxURILength 资源地址的长度上限 (库里 resource 列的宽度)。
@@ -94,6 +95,30 @@ func NewRegistryFromFile(path string, opts LoadOptions) (*Registry, error) {
 	return newRegistry(f.Resources), nil
 }
 
+// NewSingleRegistry 只登记一个资源 (应用给自己的接口签令牌时)。规则同资源文件, 只有两处不同: 不用 sector (令牌里没有 sub);
+// 说明的语言不限, 写了就不能是空的。DefaultScopes 里的都要登记过。没写时长 = DefaultAccessTokenTTL。
+func NewSingleRegistry(res Resource) (*Registry, *Resource, error) {
+	if err := validateURI(res.URI); err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(res.Name) == "" {
+		return nil, nil, errEmptyName
+	}
+	if err := validateDescribed(&res, nil); err != nil {
+		return nil, nil, err
+	}
+	for _, name := range res.DefaultScopes {
+		if _, ok := res.FindScope(name); !ok {
+			return nil, nil, fmt.Errorf("%w: %q", errUnknownDefaultScope, name)
+		}
+	}
+	if res.AccessTokenTTL == 0 {
+		res.AccessTokenTTL = DefaultAccessTokenTTL
+	}
+	reg := newRegistry([]Resource{res})
+	return reg, reg.byURI[res.URI], nil
+}
+
 func validateResource(res *Resource, opts LoadOptions) error {
 	if err := validateURI(res.URI); err != nil {
 		return err
@@ -104,6 +129,11 @@ func validateResource(res *Resource, opts LoadOptions) error {
 	if !opts.IsClient(res.Sector) {
 		return fmt.Errorf("%w: %q", errUnknownSector, res.Sector)
 	}
+	return validateDescribed(res, opts.Languages)
+}
+
+// validateDescribed 时长与范围; languages 为 nil = 说明的语言不限。
+func validateDescribed(res *Resource, languages []string) error {
 	if res.AccessTokenTTL != 0 && (res.AccessTokenTTL < MinAccessTokenTTL || res.AccessTokenTTL > MaxAccessTokenTTL) {
 		return errInvalidTTL
 	}
@@ -122,8 +152,8 @@ func validateResource(res *Resource, opts LoadOptions) error {
 		}
 		names[s.Name] = true
 		for lang, text := range s.Description {
-			if !slices.Contains(opts.Languages, lang) {
-				return fmt.Errorf("%w: scope %q 的 %q (支持 %s)", errUnknownLanguage, s.Name, lang, strings.Join(opts.Languages, " / "))
+			if languages != nil && !slices.Contains(languages, lang) {
+				return fmt.Errorf("%w: scope %q 的 %q (支持 %s)", errUnknownLanguage, s.Name, lang, strings.Join(languages, " / "))
 			}
 			if strings.TrimSpace(text) == "" {
 				return fmt.Errorf("%w: scope %q 的 %q", errEmptyDescription, s.Name, lang)

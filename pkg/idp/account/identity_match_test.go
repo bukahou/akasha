@@ -12,45 +12,42 @@ import (
 
 // looseStore 查上游身份时不分大小写的存储 (表的排序规则不是按字节比较的数据库就是这样): 只差大小写的编号查到同一行,
 // 唯一约束也按同一套规则撞。
-type looseStore struct{ *account.MemoryStore }
+type looseStore struct {
+	*account.MemoryStore
+	// subjects 不分大小写的键 → 存下的上游编号
+	subjects map[string]string
+}
+
+func newLooseStore() looseStore {
+	return looseStore{account.NewMemoryStore(), map[string]string{}}
+}
+
+func looseKey(provider, subject string) string { return strings.ToLower(provider + "\x00" + subject) }
 
 func (s looseStore) GetIdentity(ctx context.Context, provider, subject string) (*account.FederatedIdentity, error) {
-	ids, err := s.all(ctx)
-	if err != nil {
-		return nil, err
+	stored, ok := s.subjects[looseKey(provider, subject)]
+	if !ok {
+		return nil, nil
 	}
-	for _, fi := range ids {
-		if strings.EqualFold(fi.Provider, provider) && strings.EqualFold(fi.Subject, subject) {
-			return &fi, nil
-		}
-	}
-	return nil, nil
+	return s.MemoryStore.GetIdentity(ctx, strings.ToLower(provider), stored)
 }
 
 func (s looseStore) CreateUserWithIdentity(ctx context.Context, u *account.User, fi *account.FederatedIdentity) error {
-	if got, err := s.GetIdentity(ctx, fi.Provider, fi.Subject); err != nil || got != nil {
-		return errors.Join(errors.New("撞了上游身份的唯一约束"), err)
+	key := looseKey(fi.Provider, fi.Subject)
+	if _, taken := s.subjects[key]; taken {
+		return errors.New("撞了上游身份的唯一约束")
 	}
-	return s.MemoryStore.CreateUserWithIdentity(ctx, u, fi)
-}
-
-// all 存储里全部的上游身份 (内存存储的编号是连续的, 逐个问)。
-func (s looseStore) all(ctx context.Context) ([]account.FederatedIdentity, error) {
-	var out []account.FederatedIdentity
-	for _, id := range []account.UserID{"mem-user-1", "mem-user-2", "mem-user-3"} {
-		ids, err := s.ListIdentities(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ids...)
+	if err := s.MemoryStore.CreateUserWithIdentity(ctx, u, fi); err != nil {
+		return err
 	}
-	return out, nil
+	s.subjects[key] = fi.Subject
+	return nil
 }
 
 // 存储取回的不是问的那个上游身份 (编号只差大小写): 报错, 不登进别人的账号, 也不改别人的资料。
 func TestSignIn_取回的上游身份必须逐字节相同(t *testing.T) {
 	ctx := context.Background()
-	store := looseStore{account.NewMemoryStore()}
+	store := newLooseStore()
 	svc := account.NewService(store, account.WithLogger(slog.New(slog.DiscardHandler)))
 	owner, _, err := svc.SignInWithUpstream(ctx, account.UpstreamIdentity{Provider: "idp", Subject: "alice", Email: "alice@example.test", Name: "Alice"})
 	if err != nil {
@@ -91,7 +88,7 @@ func (s *racingStore) GetIdentity(ctx context.Context, provider, subject string)
 
 func TestSignIn_建号失败后重查也核对(t *testing.T) {
 	ctx := context.Background()
-	store := &racingStore{looseStore: looseStore{account.NewMemoryStore()}, lookups: 1}
+	store := &racingStore{looseStore: newLooseStore(), lookups: 1}
 	svc := account.NewService(store, account.WithLogger(slog.New(slog.DiscardHandler)))
 	if _, _, err := svc.SignInWithUpstream(ctx, account.UpstreamIdentity{Provider: "idp", Subject: "alice"}); err != nil {
 		t.Fatal(err)
@@ -100,20 +97,5 @@ func TestSignIn_建号失败后重查也核对(t *testing.T) {
 	u, _, err := svc.SignInWithUpstream(ctx, account.UpstreamIdentity{Provider: "idp", Subject: "Alice"})
 	if !errors.Is(err, account.ErrIdentityMismatch) || u != nil {
 		t.Errorf("重查交回别人的上游身份 → (%v, %v), 期望 ErrIdentityMismatch", u, err)
-	}
-}
-
-// 绑定时查归属同样核对: 不当成「已经是自己的」, 也不当成「属于别人」。
-func TestLinkIdentity_取回的上游身份必须逐字节相同(t *testing.T) {
-	ctx := context.Background()
-	store := looseStore{account.NewMemoryStore()}
-	svc := account.NewService(store, account.WithLogger(slog.New(slog.DiscardHandler)))
-	owner, _, err := svc.SignInWithUpstream(ctx, account.UpstreamIdentity{Provider: "idp", Subject: "alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	added, err := account.LinkIdentity(ctx, store, owner.ID, account.FederatedIdentity{Provider: "idp", Subject: "Alice"})
-	if !errors.Is(err, account.ErrIdentityMismatch) || added {
-		t.Errorf("绑定只差大小写的编号 → (%v, %v), 期望 ErrIdentityMismatch", added, err)
 	}
 }

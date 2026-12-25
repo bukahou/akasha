@@ -13,9 +13,9 @@
 
 akasha 服务**不开本地账号**——没有注册页，没有找回密码，认证入口只有上游联邦。
 接入的应用保留各自的本地账号体系，akasha 是它们登录页上的一个额外按钮。
-把登录编进自己服务的应用用身份内核库里两个互相独立的入口（见下「应用的两个入口」）：第三方登录（`pkg/idp/sociallogin`）
-与本地注册（`pkg/idp/localaccount`）。两种账号不互通；给别的应用签令牌只在 akasha 服务。
-akasha 服务自己不引用这两个入口（依赖方向测试守着）。
+把登录编进自己服务的应用用身份内核库里三个互相独立的入口（见下「应用的三个入口」）：第三方登录（`pkg/idp/sociallogin`）、
+本地注册（`pkg/idp/localaccount`）、外部程序连接（`pkg/idp/mcpaccess`）。前两种账号不互通；给别的应用当登录服务的只有 akasha 服务。
+akasha 服务自己不引用这三个入口（依赖方向测试守着）。
 
 akasha **不保留登录态**：没有会话 cookie，也就没有单点登录。每一次 `/authorize` 都重新走一遍上游认证
 （上游自己的会话通常让这一步只是一次选账号）。
@@ -44,7 +44,7 @@ akasha **不保留登录态**：没有会话 cookie，也就没有单点登录�
 `pkg/idp` 里的包与它们之间的依赖：
 
 ```
-idp         akasha 服务的签发方 (idp.NewEngine: 一次装配, 对外只有一个 Engine) → 下面各包 (conformance、sociallogin、localaccount 除外)
+idp         akasha 服务的签发方 (idp.NewEngine: 一次装配, 对外只有一个 Engine) → 下面各包 (conformance、sociallogin、localaccount、mcpaccess 除外)
 op          协议核心 (authorize / token / userinfo / end_session / revoke / 发现文档 / jwks)
             → consent / account / audit / client / keys / ratelimit / resource / rp
 consent     同意页与同意记录、「已授权的应用」页、共用的提示页 → account / audit / i18n / securityheaders
@@ -58,6 +58,8 @@ sociallogin 第三方登录入口 (应用画按钮; 不签发、不保存登录�
 internal    后台任务的看守与就绪检查项 (idp 与 sociallogin 共用) → audit / federation
 localaccount 本地注册入口 (只给门面与接口, 不给页面)            → account / audit / i18n / sqlschema
             (localaccount/sqlstore、memstore: 现成的存储; localaccount/redisstore 是单独的 Go 模块)
+mcpaccess   外部程序连接入口 (应用给连上来的程序签令牌、自己核对; 不给页面)
+            → account / audit / client / clientmeta / consent / federation / internal / op / resource / store
 ```
 
 以下几个不依赖库里别的包：
@@ -92,15 +94,10 @@ sqlschema        编号的建表步骤、版本表与版本核对 (两个 sqlsto
 库里的日志写进 `Config.Logger`，事件（上游登录、同意、签发令牌）交给 `Config.Events`。
 `conformance.Run` 是 HTTP 黑盒测试，任何宿主都能对着自己的服务跑。
 
-`Engine` 是 akasha 服务的签发方（托管形，`Config.SignIn` 零值）：授权请求停车后去库的登录页，每次都经上游登录，
+`Engine` 是 akasha 服务的签发方：授权请求停车后去库的登录页，每次都经上游登录，
 回来后库自己续跑；同意页、「已授权的应用」页也是库的。端点挂在根下。账号的起名、准入与登录通知可以经
 `Config.AccountPolicy` 换；签名私钥的生成与保存读回用 `keys` 包的 `GenerateSigningKey`、`MarshalPrivateKey` /
 `ParsePrivateKey`、`MarshalPublicKeys` / `ParsePublicKeys`。
-
-`Engine` 另有一种装法——**内置签发形（已弃用）**：应用把签发编进自己的服务（`SignIn.ResumeURL` 非 nil，端点可以挂在
-`Config.Mount` 下），自己认人、经 `ContinueAuthorize`、`ApproveConsent` / `DenyConsent` 续跑授权，并有绑定、再认证、
-解绑、注销的入口。这些导出名都标了 `Deprecated`、照常能用。不再提供的是「给别的应用当登录服务」这种用法；应用给外部程序
-（MCP 客户端等）签令牌的入口以后另给，用同一套底层。新应用不要用内置签发形：第三方登录用 `sociallogin`，本地注册用 `localaccount`。
 
 外壳：`cmd/akasha` 读配置、连库并核对表结构版本、建存储与在用公钥集、给出上游的说明，交给 `idp.NewEngine`，
 再挂健康探针、套全局中间件、起服务；命令行子命令也在这里。`internal/` 下的包（`idp/` 开头的是 `pkg/idp` 里的包）：
@@ -121,10 +118,19 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 `pkg/idp`（`github.com/bukahou/akasha/pkg/idp`）不从环境变量读配置、不连数据库，也不带数据库驱动与迁移工具；
 要持久化的东西经小接口交给调用方。akasha 服务在它上面加配置、数据库（`internal/storage` 里的实现）与 HTTP 服务。
 
-### 应用的两个入口
+### 应用的三个入口
+
+| 应用想要的 | 用哪个包 |
+|---|---|
+| 登录页上「用 Google 登录」之类的按钮 | `pkg/idp/sociallogin` |
+| 用户名或邮箱 + 口令，自己管账号 | `pkg/idp/localaccount` |
+| 让 Claude 这类外部程序（MCP 客户端）代表用户调应用自己的 MCP 地址 | `pkg/idp/mcpaccess` |
+
+三个入口互不引用，用一个、两个还是三个由应用定。`mcpaccess` 不管登录，只问「现在登录的是哪个账号」，
+所以前两种账号、以至应用自己原有的账号都能用它。
 
 应用的登录页上：自己画的「用 Google 登录」按钮（以后加别的上游 = 多配一项），旁边是「用户名或邮箱 + 口令」的表单
-和「注册」「忘记口令」。这是两条互不相干的路，背后是两个互相独立、互不引用的包；应用可以只用一个，也可以并排用。
+和「注册」「忘记口令」。这是两条互不相干的路。
 
 **两种账号不互通**：第三方账号没有口令（谁都不能给它设，管理员也不能），本地账号不能绑上游；同一个邮箱可以在两边各有
 一个账号，不合并、不互相找。两种账号放一张用户表时，交给本地注册入口的读取只看本地账号
@@ -146,12 +152,19 @@ integration  只有测试: 库与外壳拼在一起、连真实数据库的端�
 管理员不替别人定口令（发一次性的设定码，本人凭码自己设）；注销是一个编排（停用 → 清库里的数据 → 删用户 → 应用的业务数据）。
 短期状态（流程、计数、码、会话、吊销纪元）每一样单独选后端：内存、SQL（SQLite、MySQL / TiDB）、Redis（单独的模块，Redis 7 起）。
 
-示例：`pkg/idp/examples/signinapp`（两个入口并排的页面应用：一张用户表放两种账号、两个适配层各看各的那一种、
-各自注销；经 HTTP 的黑盒测试，第三方登录走假上游）；`pkg/idp/examples/localapp`（只用本地注册入口的 JSON 接口应用）。
-`pkg/idp/examples/embedapp` 是内置签发形（已弃用）的测试宿主，不是给应用照抄的示例（OIDC 黑盒套件对它跑一遍）。
+**外部程序连接**（`pkg/idp/mcpaccess`）：`mcpaccess.NewMCPAccess(cfg)` 装配；`Register` 挂上授权、令牌、撤销三个端点与
+两份发现文件，`Protect` 包住应用的 MCP 地址（核对令牌、来源与这次调用要的权限，用 `CallerFrom` 取出是哪个账号）。程序发起连接后，
+用户在应用自己的登录页登录，再在应用自己的允许页点允许（`ContinueRequest` 给出要显示的内容，`Allow` / `Deny` 收下决定）。
+程序按它的网址认（说明文件，默认一个都不信，信哪些网址前缀由应用列出）；令牌是随机串、每次调用查库，断开之后下一次调用就被拒。
+`Connections`、`Disconnect`、`DisconnectAll`、`EraseUser` 给「已连接的程序」页、改口令与注销用。不签 `id_token`。
+
+示例：`pkg/idp/examples/signinapp`（第三方登录与本地注册并排的页面应用：一张用户表放两种账号、两个适配层各看各的那一种、
+各自注销；经 HTTP 的黑盒测试，第三方登录走假上游）；`pkg/idp/examples/localapp`（只用本地注册入口的 JSON 接口应用）；
+`pkg/idp/examples/mcpapp`（在 `signinapp` 上面加外部程序连接：允许页、「已连接的程序」页与一个便签 MCP 服务；
+`go run ./cmd/mcpapp` 在本机跑起来，可以拿真的程序连一次）。
 
 `pkg/oidcrp` 是一个单独发布的 Go 模块：接 akasha（或任何 OIDC Provider）的 RP 一侧，给下游应用用。
-akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
+它已并入 `pkg/idp/rp`（akasha 自己用的就是那一份），新接入的应用直接用 `pkg/idp/rp`。
 
 ### 一次登录的流程
 
@@ -172,7 +185,8 @@ akasha 自己的联邦登录用 `pkg/idp/rp`（代码与它相同）。
 
 ```bash
 # 1. 建库并执行表结构迁移 (账号要有建表、改表权限)
-mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4"
+#    COLLATE 不能省: 上游的用户编号与 client_id 区分大小写, 而 MySQL 8 默认的排序规则不区分
+mysql -u root -p -e "CREATE DATABASE akasha DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 AKASHA_DB_DSN="..." go run ./cmd/akasha migrate up    # 查看状态: migrate status
 
 # 2. 生成签名密钥
@@ -281,14 +295,14 @@ AKASHA_TEST_DB_DSN="..." go test -race -count=1 ./...   # 全部测试
 
 - 需要数据库的测试不会静默跳过：没设 `AKASHA_TEST_DB_DSN` 就失败，只有 `-short` 才跳过。
 - HTTP 黑盒测试在库里（`pkg/idp/conformance`）；`cmd/akasha` 的 `TestConformance` 对着进程内起的完整 akasha
-  （真实的临时库、假的上游）跑它，库里的 `TestConformance_内置宿主` 对着一个把库嵌进去的假应用跑它，
-  `pkg/idp/examples/embedapp` 的 `TestConformance_示例内置应用` 对着内置签发形的测试宿主（SQLite 上的 `sqlstore`、
-  应用自己的用户模型）跑它。`pkg/idp/examples/signinapp` 的黑盒测试经 HTTP 走一遍两个入口并排的各条路（含两种账号
-  不互通、各自注销），`pkg/idp/examples/localapp` 的走一遍本地账号的各个流程。
+  （真实的临时库、假的上游）跑它，库里的 `TestConformance_内存存储的宿主` 对着只用库装起来的
+  `idp.Engine`（内存存储、假的上游）跑它。`pkg/idp/examples/signinapp` 的黑盒测试经 HTTP 走一遍两种登录并排的各条路（含两种账号
+  不互通、各自注销），`pkg/idp/examples/localapp` 的走一遍本地账号的各个流程，
+  `pkg/idp/examples/mcpapp` 的用官方 Go 开发包当程序，走一遍连接、调用、补权限、断开、停用与注销。
 - `pkg/idp/examples` 是不发布的嵌套模块（自带 `go.mod`，不打 tag，库不引用它）：SQL 驱动只在它的依赖里。
   它的带库测试与 Redis 的测试同一个规矩：没配连接就失败，只有 `-short` 才跳过；MySQL / TiDB 上每次测试另建
   `akasha_scratch_` 开头的临时库，结束时删掉。
-- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB）。连接串里的那个库不读也不写：测试都在自己新建的、
+- `AKASHA_TEST_DB_DSN` 指向一个 MySQL 协议的数据库服务（流水线里用 TiDB，`internal/storage` 另在 MySQL 8 上跑一遍）。连接串里的那个库不读也不写：测试都在自己新建的、
   名字以 `akasha_scratch_` 开头的临时库里跑（表结构由程序里的迁移建出），结束时删掉，所以这个账号要有建库、删库的权限。
 - 依赖都在 `go.mod` / `go.sum` 里，模块缓存齐全时加 `GOPROXY=off` 也能构建和测试。
 - 页面有基准文件（各包 `testdata/golden/<页面>.<语言>.html`，可直接在浏览器里打开），测试逐字节比对。

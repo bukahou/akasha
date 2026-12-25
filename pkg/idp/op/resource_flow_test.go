@@ -263,7 +263,7 @@ func TestResourceFlow_兑换与刷新(t *testing.T) {
 		t.Errorf("pairwise_subs 里有 %d 条, 期望 0", n)
 	}
 
-	// 刷新: 必须带同一个资源; 换出的令牌 aud、sub 不变
+	// 刷新: 换出的令牌 aud、sub 不变
 	next := mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil))
 	nc := verifiedClaims(t, next.AccessToken)
 	if nc["aud"] != resAPI || nc["sub"] != loginSub || nc["scope"] != "api.read" {
@@ -355,16 +355,19 @@ func TestResourceFlow_兑换时资源必须一致(t *testing.T) {
 	mustTokenSet(t, f.token(exchangeForm(loginCode, verifierA, appA.redirect()), &appA))
 }
 
-// TestResourceFlow_刷新时资源必须一致 同上, 刷新时也一样; 核对不通过不作废 refresh。
+// TestResourceFlow_刷新时资源必须一致 刷新时带了别的资源同样拒绝, 不作废 refresh; 没带就是授权时的那一个。
 func TestResourceFlow_刷新时资源必须一致(t *testing.T) {
 	f := newResourceFixture(t)
 	code := f.login(t, resourceQuery(mcpClient, mcpClient.redirect(), verifierA, resAPI, ""), f.user.ID)
 	ts := mustResourceTokens(t, f.token(resourceExchangeForm(mcpClient, code, verifierA, mcpClient.redirect(), resAPI), nil))
-	for why, res := range map[string]string{"刷新时没带资源": "", "换成另一个资源": resBare} {
-		mustTokenError(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, res), nil),
-			http.StatusBadRequest, ErrCodeInvalidTarget, why)
+	mustTokenError(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resBare), nil),
+		http.StatusBadRequest, ErrCodeInvalidTarget, "换成另一个资源")
+	next := mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil))
+	// 没带: 就是授权时的那一个 (golang.org/x/oauth2 续期不带它)
+	unnamed := mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, next.RefreshToken, ""), nil))
+	if claims := verifiedClaims(t, unnamed.AccessToken); claims["aud"] != resAPI {
+		t.Errorf("没带资源续期: aud = %v, 期望 %s", claims["aud"], resAPI)
 	}
-	mustResourceTokens(t, f.token(resourceRefreshForm(mcpClient, ts.RefreshToken, resAPI), nil))
 
 	// 登录的 refresh 带资源来刷新
 	login := f.loginAndExchange(t, appA, f.user.ID)
