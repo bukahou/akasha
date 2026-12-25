@@ -10,9 +10,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: bukahou/akasha
-  # 同一份镜像另推一份到 GHCR (公开), 两边的标签相同
-  GHCR_IMAGE: ghcr.io/bukahou/akasha
+  IMAGE: ghcr.io/bukahou/akasha
 
 jobs:
   # 发版前把测试再跑一遍。tag 通常打在已过 CI 的提交上, 但"通常"不够 ——
@@ -39,11 +37,6 @@ jobs:
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
@@ -52,9 +45,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: |
-            ${{ env.IMAGE }}
-            ${{ env.GHCR_IMAGE }}
+          images: ${{ env.IMAGE }}
           # v0.1.0 → 0.1.0 / 0.1 / latest
           # 下游清单钉具体版本, latest 只用于临时验证
           tags: |
