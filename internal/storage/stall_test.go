@@ -3,8 +3,11 @@ package storage_test
 import (
 	"bytes"
 	"io"
+	"log/slog"
 	"net"
 	"os"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,9 +71,13 @@ func (r *relay) serve(client net.Conn, target string) {
 	}
 }
 
-// 连接正好卡在提交事务那一步 (对方不断开、也不回话): 到读时限就返回错误, 不一直占着这条连接。
+// 连接正好卡在提交事务那一步 (对方不断开、也不回话): 到读时限就返回错误, 不一直占着这条连接; 日志里写明是等回话超时。
 func TestOpenServiceMySQL_卡在提交(t *testing.T) {
 	storagetest.Open(t) // 没配测试库时按同一套规矩跳过或失败
+	var logged lockedBuffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
 	target := gormmysql.Open(os.Getenv(storagetest.DSNEnv)).(*gormmysql.Dialector).DSNConfig
 	r := startRelay(t, target.Addr)
 	target.Addr = r.addr
@@ -98,11 +105,32 @@ func TestOpenServiceMySQL_卡在提交(t *testing.T) {
 			t.Errorf("返回 %v, 卡在提交上 %v, 期望是提交没做成的错误", err, r.stalled.Load())
 		}
 	case <-time.After(10 * time.Second):
-		t.Error("读时限 1 秒, 10 秒后还没返回")
+		t.Fatal("读时限 1 秒, 10 秒后还没返回")
+	}
+	if out := logged.String(); !strings.Contains(out, `"msg":"数据库连接出错"`) || !strings.Contains(out, "i/o timeout") {
+		t.Errorf("日志没写明是等回话超时: %q", out)
 	}
 }
 
-// 连接串里没写时服务自己加上; 别的连接 (迁移、命令行) 不加。
+// lockedBuffer 可以同时写的缓冲。
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// 连接串里没写 (或写 0) 时服务自己加上, 写了照它的; 别的连接 (迁移、命令行) 写了也不看。
 func TestOpenServiceMySQL_读时限(t *testing.T) {
 	storagetest.Open(t)
 	dsn := os.Getenv(storagetest.DSNEnv)
@@ -111,17 +139,25 @@ func TestOpenServiceMySQL_读时限(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
-		open func(string, storage.LogLevel) (*gorm.DB, error)
-		want time.Duration
+		open  func(string, storage.LogLevel) (*gorm.DB, error)
+		given string // 连接串里写的 readTimeout; 空 = 没写
+		want  time.Duration
 	}{
-		"服务": {storage.OpenServiceMySQL, storage.ServiceReadTimeout},
-		"其余": {storage.OpenMySQL, 0},
+		"服务":           {storage.OpenServiceMySQL, "", storage.ServiceReadTimeout},
+		"服务, 写 0":      {storage.OpenServiceMySQL, "0s", storage.ServiceReadTimeout},
+		"服务, 自己写了的":    {storage.OpenServiceMySQL, "7s", 7 * time.Second},
+		"命令行":          {storage.OpenMySQL, "", 0},
+		"命令行, 连接串里写了的": {storage.OpenMySQL, "7s", 0},
 	} {
-		db, err := c.open(dsn, level)
+		withTimeout := dsn
+		if c.given != "" {
+			withTimeout += "&readTimeout=" + c.given
+		}
+		db, err := c.open(withTimeout, level)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		used := gormmysql.Open(db.Dialector.(*gormmysql.Dialector).DSN).(*gormmysql.Dialector).DSNConfig
+		used := db.Dialector.(*gormmysql.Dialector).DSNConfig
 		if used.ReadTimeout != c.want {
 			t.Errorf("%s: 读时限 %v, 期望 %v", name, used.ReadTimeout, c.want)
 		}

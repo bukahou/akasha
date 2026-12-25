@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -113,8 +114,8 @@ func parseDSN(dsn string) (*mysql.Dialector, error) {
 // 最慢的单条语句是分批清理里的一批, 远用不到这么久。
 const serviceReadTimeout = 20 * time.Second
 
-// OpenServiceMySQL 同 OpenMySQL, 另加上等数据库回话的时限 (连接串里写了 readTimeout 的照它的)。只给一直开着的服务用:
-// 迁移里建索引一类的语句可以跑很久, 命令行里卡住了人看得见。
+// OpenServiceMySQL 同 OpenMySQL, 另有等数据库回话的时限: 连接串里的 readTimeout, 没写或写 0 时是 serviceReadTimeout。
+// 只给一直开着的服务用。
 func OpenServiceMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
 	dialector, err := parseDSN(dsn)
 	if err != nil {
@@ -122,23 +123,43 @@ func OpenServiceMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
 	}
 	if dialector.DSNConfig.ReadTimeout == 0 {
 		dialector.DSNConfig.ReadTimeout = serviceReadTimeout
-		dialector.DSN = dialector.DSNConfig.FormatDSN()
 	}
 	return openPool(dialector, logLevel)
 }
 
-// OpenMySQL 建立连接池并装上日志桥接。失败即返回 error 让调用方 fail-fast。
+// OpenMySQL 建立连接池并装上日志桥接。失败即返回 error 让调用方 fail-fast。给迁移与命令行用。
+//
+// 不设读时限, 连接串里写了 readTimeout 也不看 (它与服务用的是同一个连接串): 建索引一类的语句可以跑很久。到了时限只是这边断开,
+// 数据库照样把索引建完, 而版本没登记上 —— 之后每次迁移都会说索引重复, 要人手工改库。命令行里卡住了人看得见。
 func OpenMySQL(dsn string, logLevel LogLevel) (*gorm.DB, error) {
 	dialector, err := parseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+	dialector.DSNConfig.ReadTimeout = 0
 	return openPool(dialector, logLevel)
 }
 
+// driverLog 把驱动自己的日志 (连接断了、到了读时限) 接到 slog: 默认是往标准错误写一行纯文本。交给调用方的错误只有
+// invalid connection, 为什么断的只写在这里。驱动不给 ctx, 所以这一行没有请求编号。
+type driverLog struct{}
+
+func (driverLog) Print(v ...any) {
+	slog.WarnContext(context.Background(), "数据库连接出错", "err", fmt.Sprint(v...))
+}
+
+// openPool 按 dialector.DSNConfig 连接 (不是它的 DSN 那一串: 上面改的是前者)。
 func openPool(dialector *mysql.Dialector, logLevel LogLevel) (*gorm.DB, error) {
+	dialector.DSNConfig.Logger = driverLog{}
+	connector, err := driver.NewConnector(dialector.DSNConfig)
+	if err != nil {
+		return nil, errBadDSN
+	}
+	pool := sql.OpenDB(connector)
+	dialector.Conn = pool
 	db, err := gorm.Open(dialector, &gorm.Config{Logger: newGormLogger(logLevel)})
 	if err != nil {
+		_ = pool.Close() // 没连上, 要报的是上面那个错
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
 	}
 	sqlDB, err := db.DB()
